@@ -14,6 +14,7 @@ pub use akio::DialOptions
 pub use akio::Error
 pub use akio::FnAcceptor
 pub use akio::Handler
+pub use akio::HoldBy
 pub use akio::IcmpError
 pub use akio::Job
 pub use akio::Live
@@ -214,6 +215,25 @@ impl core::marker::Sync for akio::numa::ThreadPlacement
 impl core::marker::Unpin for akio::numa::ThreadPlacement
 impl core::panic::unwind_safe::RefUnwindSafe for akio::numa::ThreadPlacement
 impl core::panic::unwind_safe::UnwindSafe for akio::numa::ThreadPlacement
+pub mod akio::relay
+pub use akio::relay::End
+pub use akio::relay::Pending
+pub use akio::relay::Relay
+pub use akio::relay::RelayConfig
+pub struct akio::relay::Peer
+impl akio::relay::Peer
+pub fn akio::relay::Peer::relay(&self) -> core::option::Option<&alloc::rcs::arc::Arc<akio_core::relay::Relay>>
+impl akio_core::handler::Handler for akio::relay::Peer
+pub fn akio::relay::Peer::on_close(&mut self, &akio_core::conn::Conn<Self>, core::option::Option<akio_core::error::Error>)
+pub fn akio::relay::Peer::on_data(&mut self, &akio_core::conn::Conn<Self>, &[u8])
+impl core::fmt::Debug for akio::relay::Peer
+pub fn akio::relay::Peer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio::relay::Peer
+impl core::marker::Sync for akio::relay::Peer
+impl core::marker::Unpin for akio::relay::Peer
+impl !core::panic::unwind_safe::RefUnwindSafe for akio::relay::Peer
+impl !core::panic::unwind_safe::UnwindSafe for akio::relay::Peer
+pub fn akio::relay::dial(&akio::Engine, core::net::socket_addr::SocketAddr, akio_core::dial::DialOptions, alloc::rcs::arc::Arc<akio_core::relay::Pending>, impl core::ops::function::FnOnce(core::io::error::Error) + core::marker::Send + 'static)
 #[non_exhaustive] pub enum akio::Accel
 pub akio::Accel::Ebpf(akio::EbpfConfig)
 pub akio::Accel::None

@@ -296,6 +296,87 @@ pub fn alloc::rcs::arc::Arc<C>::collect(&self, &mut akio_core::metrics::Families
 impl<F: core::ops::function::Fn(&mut akio_core::metrics::Families) + core::marker::Send + core::marker::Sync> akio_core::metrics::Collector for akio_core::metrics::FnCollector<F>
 pub fn akio_core::metrics::FnCollector<F>::collect(&self, &mut akio_core::metrics::Families)
 pub fn akio_core::metrics::fn_collector<F: core::ops::function::Fn(&mut akio_core::metrics::Families) + core::marker::Send + core::marker::Sync>(F) -> akio_core::metrics::FnCollector<F>
+pub mod akio_core::relay
+pub enum akio_core::relay::End
+pub akio_core::relay::End::A
+pub akio_core::relay::End::B
+impl akio_core::relay::End
+pub fn akio_core::relay::End::other(self) -> akio_core::relay::End
+impl core::clone::Clone for akio_core::relay::End
+pub fn akio_core::relay::End::clone(&self) -> Self
+impl core::cmp::Eq for akio_core::relay::End
+impl core::cmp::PartialEq for akio_core::relay::End
+pub fn akio_core::relay::End::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_core::relay::End
+pub fn akio_core::relay::End::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for akio_core::relay::End
+pub fn akio_core::relay::End::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for akio_core::relay::End
+impl core::marker::StructuralPartialEq for akio_core::relay::End
+impl core::marker::Send for akio_core::relay::End
+impl core::marker::Sync for akio_core::relay::End
+impl core::marker::Unpin for akio_core::relay::End
+impl core::panic::unwind_safe::RefUnwindSafe for akio_core::relay::End
+impl core::panic::unwind_safe::UnwindSafe for akio_core::relay::End
+pub struct akio_core::relay::Pending
+impl akio_core::relay::Pending
+pub fn akio_core::relay::Pending::closed(&self)
+pub fn akio_core::relay::Pending::conn(&self) -> &alloc::rcs::arc::Arc<ConnInner>
+pub fn akio_core::relay::Pending::early(&self, &[u8]) -> bool
+pub fn akio_core::relay::Pending::fail(&self)
+pub fn akio_core::relay::Pending::forward(&self, &[u8])
+pub fn akio_core::relay::Pending::new(&alloc::rcs::arc::Arc<ConnInner>, akio_core::relay::RelayConfig) -> alloc::rcs::arc::Arc<akio_core::relay::Pending>
+pub fn akio_core::relay::Pending::of<H: akio_core::Handler>(&akio_core::Conn<H>, akio_core::relay::RelayConfig) -> alloc::rcs::arc::Arc<akio_core::relay::Pending>
+pub fn akio_core::relay::Pending::open(&self, &alloc::rcs::arc::Arc<ConnInner>) -> core::option::Option<alloc::rcs::arc::Arc<akio_core::relay::Relay>>
+pub fn akio_core::relay::Pending::relay(&self) -> core::option::Option<alloc::rcs::arc::Arc<akio_core::relay::Relay>>
+impl core::fmt::Debug for akio_core::relay::Pending
+pub fn akio_core::relay::Pending::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_core::relay::Pending
+impl core::marker::Sync for akio_core::relay::Pending
+impl core::marker::Unpin for akio_core::relay::Pending
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_core::relay::Pending
+impl !core::panic::unwind_safe::UnwindSafe for akio_core::relay::Pending
+pub struct akio_core::relay::Relay
+impl akio_core::relay::Relay
+pub fn akio_core::relay::Relay::bytes(&self, akio_core::relay::End) -> u64
+pub fn akio_core::relay::Relay::closed(&self, akio_core::relay::End, core::option::Option<&akio_core::Error>)
+pub fn akio_core::relay::Relay::conn(&self, akio_core::relay::End) -> &alloc::rcs::arc::Arc<ConnInner>
+pub fn akio_core::relay::Relay::forward(&alloc::rcs::arc::Arc<Self>, akio_core::relay::End, &[u8])
+pub fn akio_core::relay::Relay::forward_owned(&alloc::rcs::arc::Arc<Self>, akio_core::relay::End, alloc::vec::Vec<u8>)
+pub fn akio_core::relay::Relay::holding(&self, akio_core::relay::End) -> bool
+pub fn akio_core::relay::Relay::new(&alloc::rcs::arc::Arc<ConnInner>, &alloc::rcs::arc::Arc<ConnInner>, akio_core::relay::RelayConfig) -> alloc::rcs::arc::Arc<akio_core::relay::Relay>
+pub fn akio_core::relay::Relay::of<A: akio_core::Handler, B: akio_core::Handler>(&akio_core::Conn<A>, &akio_core::Conn<B>, akio_core::relay::RelayConfig) -> alloc::rcs::arc::Arc<akio_core::relay::Relay>
+impl core::fmt::Debug for akio_core::relay::Relay
+pub fn akio_core::relay::Relay::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_core::relay::Relay
+impl core::marker::Sync for akio_core::relay::Relay
+impl core::marker::Unpin for akio_core::relay::Relay
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_core::relay::Relay
+impl !core::panic::unwind_safe::UnwindSafe for akio_core::relay::Relay
+#[non_exhaustive] pub struct akio_core::relay::RelayConfig
+pub akio_core::relay::RelayConfig::high: usize
+pub akio_core::relay::RelayConfig::idle_timeout: core::option::Option<core::time::Duration>
+pub akio_core::relay::RelayConfig::low: usize
+impl akio_core::relay::RelayConfig
+pub const akio_core::relay::RelayConfig::HIGH: usize
+pub fn akio_core::relay::RelayConfig::idle_timeout(self, core::option::Option<core::time::Duration>) -> akio_core::relay::RelayConfig
+pub fn akio_core::relay::RelayConfig::low(self, usize) -> akio_core::relay::RelayConfig
+pub fn akio_core::relay::RelayConfig::watermark(self, usize) -> akio_core::relay::RelayConfig
+impl core::clone::Clone for akio_core::relay::RelayConfig
+pub fn akio_core::relay::RelayConfig::clone(&self) -> Self
+impl core::cmp::Eq for akio_core::relay::RelayConfig
+impl core::cmp::PartialEq for akio_core::relay::RelayConfig
+pub fn akio_core::relay::RelayConfig::eq(&self, &Self) -> bool
+impl core::default::Default for akio_core::relay::RelayConfig
+pub fn akio_core::relay::RelayConfig::default() -> akio_core::relay::RelayConfig
+impl core::fmt::Debug for akio_core::relay::RelayConfig
+pub fn akio_core::relay::RelayConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_core::relay::RelayConfig
+impl core::marker::Send for akio_core::relay::RelayConfig
+impl core::marker::Sync for akio_core::relay::RelayConfig
+impl core::marker::Unpin for akio_core::relay::RelayConfig
+impl core::panic::unwind_safe::RefUnwindSafe for akio_core::relay::RelayConfig
+impl core::panic::unwind_safe::UnwindSafe for akio_core::relay::RelayConfig
 pub mod akio_core::telemetry
 #[non_exhaustive] pub struct akio_core::telemetry::ConnInfo
 pub akio_core::telemetry::ConnInfo::age: core::time::Duration
@@ -581,6 +662,25 @@ impl core::marker::Sync for akio_core::Error
 impl core::marker::Unpin for akio_core::Error
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_core::Error
 impl !core::panic::unwind_safe::UnwindSafe for akio_core::Error
+#[non_exhaustive] pub enum akio_core::HoldBy
+pub akio_core::HoldBy::Relay
+pub akio_core::HoldBy::User
+impl core::clone::Clone for akio_core::HoldBy
+pub fn akio_core::HoldBy::clone(&self) -> Self
+impl core::cmp::Eq for akio_core::HoldBy
+impl core::cmp::PartialEq for akio_core::HoldBy
+pub fn akio_core::HoldBy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_core::HoldBy
+pub fn akio_core::HoldBy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for akio_core::HoldBy
+pub fn akio_core::HoldBy::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for akio_core::HoldBy
+impl core::marker::StructuralPartialEq for akio_core::HoldBy
+impl core::marker::Send for akio_core::HoldBy
+impl core::marker::Sync for akio_core::HoldBy
+impl core::marker::Unpin for akio_core::HoldBy
+impl core::panic::unwind_safe::RefUnwindSafe for akio_core::HoldBy
+impl core::panic::unwind_safe::UnwindSafe for akio_core::HoldBy
 #[non_exhaustive] pub enum akio_core::Part
 pub akio_core::Part::Bytes(alloc::vec::Vec<u8>)
 pub akio_core::Part::File
@@ -653,11 +753,13 @@ pub fn akio_core::Conn<H>::filter_allows(&self, core::net::socket_addr::SocketAd
 pub fn akio_core::Conn<H>::flush(&self) -> akio_core::Result<()>
 pub fn akio_core::Conn<H>::handle(&self) -> akio_core::ConnHandle
 pub fn akio_core::Conn<H>::hold_reads(&self, bool)
+pub fn akio_core::Conn<H>::hold_reads_for(&self, akio_core::HoldBy, bool)
 pub fn akio_core::Conn<H>::id(&self) -> u64
 pub fn akio_core::Conn<H>::is_open(&self) -> bool
 pub fn akio_core::Conn<H>::local_addr(&self) -> core::net::socket_addr::SocketAddr
 pub fn akio_core::Conn<H>::max_queued_bytes(&self) -> usize
 pub fn akio_core::Conn<H>::on_drain(&self, impl core::ops::function::FnOnce() + core::marker::Send + 'static)
+pub fn akio_core::Conn<H>::on_queued_below(&self, usize, impl core::ops::function::FnOnce() + core::marker::Send + 'static) -> bool
 pub fn akio_core::Conn<H>::peer_addr(&self) -> core::net::socket_addr::SocketAddr
 pub fn akio_core::Conn<H>::queued_bytes(&self) -> usize
 pub fn akio_core::Conn<H>::rx_interface(&self) -> u32

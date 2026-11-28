@@ -45,7 +45,7 @@ impl Handler for Client {
             Some(p) => p.clone(),
             None => {
                 let rest = data.strip_prefix(b"HEAD").expect("a request first");
-                let p = Pending::new(c.inner(), self.cfg.clone());
+                let p = Pending::of(c, self.cfg.clone());
                 p.forward(rest);
                 self.pending = Some(p.clone());
                 let _ = self.tx.lock().unwrap().send((c.clone(), p));

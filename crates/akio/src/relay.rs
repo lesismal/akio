@@ -24,7 +24,7 @@
 //! }
 //!
 //! fn on_open(engine: &EngineRef, c: &Conn<Client>) -> Client {
-//!     let pending = Pending::new(c.inner(), RelayConfig::default());
+//!     let pending = Pending::of(c, RelayConfig::default());
 //!     if let Some(e) = engine.get() {
 //!         let to = "127.0.0.1:9000".parse().unwrap();
 //!         relay::dial(&e, to, Default::default(), pending.clone(), |_err| {});

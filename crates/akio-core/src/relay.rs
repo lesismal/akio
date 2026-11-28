@@ -10,7 +10,7 @@
 //!
 //! ```ignore
 //! // The client's handler, once the upstream is connected:
-//! let relay = Relay::new(client.inner(), upstream.inner(), RelayConfig::default());
+//! let relay = Relay::of(&client, &upstream, RelayConfig::default());
 //! // client on_data:   relay.forward(End::A, data);
 //! // client on_close:  relay.closed(End::A, err.as_ref());
 //! // upstream handler: the same with End::B (akio's `relay::Peer`).
@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{ConnInner, Error, HoldBy};
+use crate::{Conn, ConnInner, Error, Handler, HoldBy};
 
 /// How a [`Relay`] paces its two directions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,8 +105,10 @@ impl End {
     }
 }
 
-/// One direction: what one side reads, sent to the other.
+/// One direction: what one side reads, sent to the other. A cache line of its own: the two
+/// directions are usually driven by two I/O threads, each counting its bytes.
 #[derive(Default)]
+#[repr(align(64))]
 struct Dir {
     /// The reading side is held until the other side's queue falls to `low`. Taken only when
     /// the backlog crosses `high`, and by the release: it orders "set and hold" against "clear
@@ -159,6 +161,12 @@ impl Relay {
             low: cfg.low.min(cfg.high),
             dirs: [Dir::default(), Dir::default()],
         })
+    }
+
+    /// [`new`](Self::new) for two typed connections.
+    #[must_use]
+    pub fn of<A: Handler, B: Handler>(a: &Conn<A>, b: &Conn<B>, cfg: RelayConfig) -> Arc<Relay> {
+        Relay::new(a.inner(), b.inner(), cfg)
     }
 
     /// The connection at `end`.
@@ -215,12 +223,12 @@ impl Relay {
         }
         // Registered only once the hold is on, so that a release coming at once lifts it.
         let me = Arc::clone(self);
-        if !to.on_queued_below(self.low, Box::new(move || me.resume(from))) {
-            self.resume(from);
+        if !to.on_queued_below(self.low, Box::new(move || me.release(from))) {
+            self.release(from);
         }
     }
 
-    fn resume(&self, from: End) {
+    fn release(&self, from: End) {
         let mut held = self.dirs[from.index()]
             .held
             .lock()
@@ -292,6 +300,12 @@ impl Pending {
             cfg,
             state: Mutex::new(Early::default()),
         })
+    }
+
+    /// [`new`](Self::new) for a typed connection.
+    #[must_use]
+    pub fn of<H: Handler>(a: &Conn<H>, cfg: RelayConfig) -> Arc<Pending> {
+        Pending::new(a.inner(), cfg)
     }
 
     /// The side waiting for its peer.
