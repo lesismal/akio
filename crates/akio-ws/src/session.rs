@@ -826,9 +826,7 @@ impl WsSender {
                 if let Some(r) = self.batch_send(op, payload) {
                     return r;
                 }
-            } else if let Some(r) =
-                self.owner_send(len, || self.send_locked(op, payload, frame))
-            {
+            } else if let Some(r) = self.owner_send(len, || self.send_locked(op, payload, frame)) {
                 return r;
             }
             if let Some(r) = self.late_send(len, |out| {
