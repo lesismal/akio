@@ -3281,6 +3281,52 @@ gap closed), and 8.2 times faster than wazero's interpreter. akit measured the p
 of CPU a request against fit's 6.8 (M5); the call alone is 4.0 µs cheaper. A compiler tier is not
 proposed: what is left is the interpreter's dispatch itself.
 
+### Relay pacing helper (ADR-191, same-run A/B, 2026-11-29)
+
+Measured on gpu51 (Ryzen 7 7800X3D, 16 CPUs, Linux 7.0) under `quiet.sh`, everything in one
+process over loopback. `base` is `main` at `006a7945`, `new` the branch
+`claude/adr191-relay-3d752c` at `a6608763`; 5 rounds (memory 3) alternating `base` and `new`,
+medians. The SOCKS cases are `crates/akio-socks/examples/relay-bench.rs` (the same file built
+against both trees): a SOCKS5 proxy with 2 I/O threads; *bulk*: 8 clients upload 256 KiB writes to
+a sink, 5 s; *echo*: 32 clients each send 64 bytes and wait for them through the proxy from an
+akio echo server (2 threads), 5 s; *memory*: the process's resident bytes per idle tunnel at 2,000
+tunnels (both of its connections, the client sockets and the echo server included). CPU is the
+whole machine's busy time. Work stealing is epoll's default; event loops set
+`AKIO_DEFAULT_SCHEDULING=event-loops`.
+
+| Case | work stealing base | new | | event loops base | new | | io_uring base | new | |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| bulk, Gbit/s | 66.56 | 65.90 | −1.0% | 66.30 | 66.38 | +0.1% | 31.15 | 32.75 | +5.1% |
+| bulk, CPU-s per GB | 0.387 | 0.386 | −0.3% | 0.389 | 0.386 | −0.8% | 0.748 | 0.739 | −1.2% |
+| echo 64 B, round trips/s | 197,289 | 197,260 | −0.0% | 204,252 | 204,421 | +0.1% | 221,721 | 222,130 | +0.2% |
+| echo 64 B, CPU-µs per round trip | 19.19 | 19.16 | −0.2% | 17.99 | 18.02 | +0.2% | 18.50 | 18.56 | +0.3% |
+| memory per tunnel, bytes | 3,709 | 3,865 | +4.2% | 3,531 | 3,688 | +4.4% | 3,770 | 3,912 | +3.8% |
+
+Throughput and CPU do not move: every case is inside the spread of its rounds (bulk on work
+stealing: base 65.6–66.7, new 65.1–66.5; io_uring bulk, base 30.9–31.7, new 31.4–34.1, is
+io_uring's usual ±7%). A tunnel costs about 155 bytes more: the relay itself (80 bytes and its
+`Arc`), which `main`'s hand-written pacing did not keep (it had no "held" flag), and 16 bytes per
+connection (`ConnInner` 496 → 512: the queue-threshold waiters and their fired list, each an
+`Option<Box<..>>`). A first build was 500 bytes (13–16%) larger: 56 bytes per connection
+(the waiters inline), the relay's directions padded to cache lines (192 bytes, allocated aligned)
+and akio-socks's relay in an `Arc<OnceLock>` of its own; all three were removed before these
+rounds.
+
+**Slow reader, resume at half against resume at empty** (`crates/akio/examples/relay-slow.rs`, an
+L4 relay over `akio::relay::Pending` with 2 I/O threads; a 2 GiB download from an upstream writing
+as fast as it can to a client reading 64 KiB at a time; high watermark 256 KiB; `half`:
+`low = high / 2`, `empty`: `low = 0`, which is what `on_drain` gave). Gbit/s, medians of 5:
+
+| Client | work stealing empty | half | event loops empty | half | io_uring empty | half |
+|---|---:|---:|---:|---:|---:|---:|
+| sleeps 200 µs per MiB | 24.12 | 24.11 | 24.00 | 24.07 | 18.26 | 18.17 |
+| reads as fast as it can | 33.56 | 33.73 | 34.40 | 34.40 | 14.83 | 14.86 |
+
+No difference over loopback: the idle gap that resuming at empty leaves is covered by the
+sockets' kernel buffers (several MiB on loopback), so the client never waits for it. The threshold
+notification should matter where the outgoing socket's buffer drains faster than the relay
+resumes (a link with a large bandwidth-delay product); that is not measured here.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

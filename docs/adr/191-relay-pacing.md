@@ -2,7 +2,7 @@
 
 English | [简体中文](191-relay-pacing.zh-CN.md)
 
-Status: proposed (2026-11-29)
+Status: phases 1 and 2 implemented (2026-11-29); phase 3 proposed
 
 ## Context
 
@@ -146,6 +146,54 @@ h3 interop example with them. akit migrates in its own repository, outside this 
 - As it changes every backend's EOF handling, this phase is measured, accepted and committed
   apart from the first two.
 
+## Implementation of phases 1 and 2 (2026-11-29)
+
+What changed from the design above while implementing it, and why:
+
+- **The read holds are a bit set, not another `AtomicBool`.** `hold` became an `AtomicU8` with one
+  bit per `HoldBy` reason, so `read_held()` still loads one atomic for the application's and the
+  relay's holds; `hold_reads_for` sets or clears its bit (`fetch_or` / `fetch_and`) and wakes the
+  loop only when whether reads are held changes. `ConnInner::reads_held_by(HoldBy)` reports one
+  reason. The backends read only `read_held()` and react to `wake_conn` (epoll loops, work
+  stealing, io_uring, DPDK, TUN), so none of them changed.
+- **The threshold check costs no atomic.** The waiters and their maximum (one more than the
+  highest threshold) live in `WriteState` as an `Option<Box<..>>`, `None` without waiters; each
+  flush (`write_locked`, `drain_output`, the datagram flushes) tests it under the write lock it
+  already holds and, with waiters, compares the queued bytes with the maximum; only a hit takes
+  the slow path, which moves the waiters that are due next to the drain waiter (`Drained`, also
+  boxed) for `run_drained`. `ConnInner` grows by 16 bytes (496 to 512). `flush()`'s
+  "still queued" branch now calls `run_drained` too. `mark_closed` runs every waiter.
+- **`Relay::forward` closes `from` with `close_after_send`, not `close`**, when the other side
+  refuses the data: `from`'s own queue is what the other side sent last, and still goes out
+  (akio-socks did this already).
+- **`forward_owned` takes a `Vec<u8>`** (queued with `send_owned`, no copy), not a `ChunkMut`:
+  `on_data_owned` is a hidden UDP-only path, and a TCP relay has no `ChunkMut` to pass.
+- **`Pending` is shared, so its methods take `&self`.** The client's handler and the dial both
+  hold it (`Arc<Pending>`). `open(&self, b) -> Option<Arc<Relay>>` returns `None` when it is
+  settled already (failed, opened before) or the client is gone, and the caller closes `b`.
+  `Pending::forward(data)` is the one line the client's `on_data` needs: kept while dialing
+  (`early`), relayed once open, and the client closed past `high`. `Pending::closed()` is the
+  line for its `on_close`. `open` lets the client's reads go before it sends the early data,
+  under the `Pending`'s lock: a read coming meanwhile waits for the lock and goes out after the
+  early data, and a hold the relay takes because the early data backs `b` up is not undone.
+- **Typed constructors**: `Relay::of(&Conn<A>, &Conn<B>, cfg)` and `Pending::of(&Conn<H>, cfg)`,
+  so an application needs no hidden `Conn::inner()`. `RelayConfig` is `#[non_exhaustive]` with
+  `watermark(high)` (low = high / 2), `low(..)` and `idle_timeout(..)`, so the splicing and
+  half-close options can join later. `Relay::conn(End)` and `Relay::holding(End)` serve the
+  callers and the tests.
+- **akio-socks keeps its own early-data buffer and connect hold.** Its tunnels open the relay
+  in the upstream's `on_open` (before the upstream slot is filled, so a client read that finds
+  the slot finds the relay), and forward through it; the connect wait stays `hold_reads` (the
+  application's reason, which the relay's release no longer lifts), because the SOCKS and
+  CONNECT replies, splicing and the watchdog are tied to that flow. The HTTP/2 and HTTP/3
+  stream tunnels relay to a stream, not a connection, and are unchanged.
+- **akio-turn** opens the relay in ConnectionBind (`tcp::bind`), paced at
+  `TurnConfig::tcp_relay_buffer`; the peer's hold while unbound stays the application's.
+- **The h3 interop example is not migrated**: what it paces is an HTTP/3 upload stream polled
+  with `queued_bytes`, not two connections, like the WebSocket senders left out above.
+- loom: two models (a threshold waiter racing a send runs once; holds of two reasons from two
+  threads), and `budget_epoch` stays a `std` atomic so that the loom build compiles again.
+
 ## Consequences
 
 - Relays need no hand-written pacing, and cannot register callbacks repeatedly for want of a
@@ -172,3 +220,27 @@ h3 interop example with them. akit migrates in its own repository, outside this 
   64 B echo, on epoll event loops, io_uring and work stealing; throughput, CPU per request and
   memory per connection. Also a slow-reading client's large download with `low = high / 2`
   against resuming at empty, to confirm what the threshold notification buys.
+
+### Results of phases 1 and 2 (gpu51, 2026-11-29)
+
+Tests: `crates/akio/tests/relay.rs` covers the list above except phase 3 (an echo upstream that
+reads only once its writes go through, 16 MiB each way; a peer that never reads, whose backlog
+stays within `high` plus 16 reads while the client is held, then a relay release that leaves an
+application hold standing; early data first and in order; a failed dial closing the client after
+its reply; `on_queued_below` false when under, every waiter run at its threshold, run at close,
+`on_drain` untouched; holds of two reasons stacking), plus the two loom models. They pass on macOS
+and on gpu51 with work stealing, event loops and io_uring, with the akio-core, akio, akio-socks,
+akio-turn, akio-epoll, akio-uring, akio-http and akio-ws suites.
+
+Same-run A/B against `main` (`006a7945`), 5 alternating rounds, medians (docs/BENCHMARKS.md,
+"Relay pacing helper"): SOCKS bulk upload and 64 B echo through akio-socks, now relaying with
+`Relay`, at 0.99–1.05× on work stealing, event loops and io_uring, CPU per GB and per round trip
+within ±1.2%: no regression. Memory per idle tunnel +155 bytes (+4%): the relay's own state (80
+bytes and its `Arc`), which the hand-written pacing did not keep, and 16 bytes per connection. A
+first build was +500 bytes (13–16%), and was trimmed before the final rounds (the waiters boxed,
+no cache-line padding of the relay's directions, the relay inside akio-socks's upstream slot).
+
+The slow reader's download through `akio::relay` (2 GiB, high 256 KiB) ran at the same speed with
+`low = high / 2` and with `low = 0` (resume at empty) on every scheduling: over loopback the
+sockets' kernel buffers cover the gap, so what resuming at half buys is not shown by this host. It
+should show on a link with a large bandwidth-delay product, which remains to be measured.

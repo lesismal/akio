@@ -10,6 +10,30 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：转发节流辅助、按原因叠加的读暂停与发送队列阈值通知（akio-core、akio）
+
+ADR-191 的第一、二阶段。把一条连接读到的数据转发到另一条连接时，节流原先要手写，每一份都绕着同样的限制：
+`on_drain` 只有一个槽位、要等队列完全清空才回调，`hold_reads` 只是一个标志（转发恢复读时会把应用自己的
+暂停一起解除），有的写法还没有"已暂停"标志，积压超过水位后每次读都会再次暂停并重新注册回调。
+
+- `Conn::on_queued_below(low, f)`（`ConnInner` 上也有）：排队字节数降到 `low` 或连接关闭时调用 `f` 一次；
+  可以有任意多个等待者，与 `on_drain` 互不影响，在写锁之外执行；队列已经不超过 `low` 时返回 `false`。
+  没有等待者的连接每次冲刷只多一次比较。
+- `Conn::hold_reads_for(HoldBy, bool)`，`HoldBy::{User, Relay}`：不同原因的暂停相互叠加，没有任何原因
+  暂停时才恢复读。`hold_reads` 等同于 `hold_reads_for(HoldBy::User, _)`。
+- `akio::relay`（即 `akio_core::relay`）：`Relay` 为两条连接的两个方向节流（另一侧排队超过
+  `RelayConfig::high`，默认 256 KiB，就暂停这一侧的读，降到 `low`，即一半时恢复，而不必等到清空），
+  `Pending` 在拨号上游期间暂停客户端并缓存早到的数据，`relay::dial` 拨号并用 `relay::Peer` 服务上游。
+
+### 变更：akio-socks 与 akio-turn 改用 `akio::relay::Relay` 转发
+
+SOCKS `CONNECT`/`BIND`、HTTP/1.1 `CONNECT` 隧道（akio-socks）和 TURN 的 TCP 分配（akio-turn，RFC 6062）
+改用 `Relay` 节流：每次积压只暂停一次，在水位的一半时恢复读（256 KiB；`TurnConfig::tcp_relay_buffer`），
+转发也不再解除客户端自己的暂停（上游连接期间的暂停）。splice、早到数据与关闭流程不变。
+在 gpu51 上与 `main` 同轮 A/B（SOCKS bulk 与 64 B echo，工作窃取、事件循环、io_uring）：0.99–1.05 倍，
+CPU 不变；每条隧道多约 155 字节（+4%），即转发自己的状态。回环上降到一半时恢复相对清空才恢复没有收益
+（docs/BENCHMARKS.zh-CN.md）。半关闭（ADR-191 第三阶段）不在其中。
+
 ### 变更：`pin_io_threads` 会绑定工作窃取的 worker（akio）
 
 `EngineBuilder::pin_io_threads`（或 `AKIO_PIN_IO_THREADS=1`）原先不绑定工作窃取的 worker，因此在工作窃取

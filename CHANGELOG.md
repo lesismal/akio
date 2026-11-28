@@ -10,6 +10,37 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a relay pacing helper, read holds by reason and queue thresholds (akio-core, akio)
+
+ADR-191, phases 1 and 2. Relaying what one connection reads to another had to be paced by hand,
+and each copy worked around the same limits: `on_drain` has one slot and fires only once the queue
+is empty, `hold_reads` is one flag (a relay's release lifted the application's hold), and some
+copies had no "held" flag, so past the watermark every read held again and registered another
+callback.
+
+- `Conn::on_queued_below(low, f)` (and `ConnInner`): runs `f` once the bytes queued fall to `low`
+  or the connection closes; any number of waiters, independent of `on_drain`, run outside the write
+  lock; `false` when the queue is at most `low` already. A connection without waiters pays one
+  comparison per flush.
+- `Conn::hold_reads_for(HoldBy, bool)` with `HoldBy::{User, Relay}`: holds of different reasons
+  stack, and reads resume once none holds them. `hold_reads` is `hold_reads_for(HoldBy::User, _)`.
+- `akio::relay` (`akio_core::relay`): `Relay` paces both directions of two connections (holds one
+  side's reads while the other has more than `RelayConfig::high` queued, 256 KiB by default, and
+  lets them go at `low`, half of it, instead of at empty), `Pending` holds a client and keeps its
+  early data while its upstream is dialed, `relay::dial` dials it and serves it with
+  `relay::Peer`.
+
+### Changed: akio-socks and akio-turn relay through `akio::relay::Relay`
+
+SOCKS `CONNECT`/`BIND` and HTTP/1.1 `CONNECT` tunnels (akio-socks) and TURN TCP allocations
+(akio-turn, RFC 6062) pace with `Relay`: one hold per backlog episode, reads resume at half the
+watermark (256 KiB; `TurnConfig::tcp_relay_buffer`), and the relay no longer lifts a client's hold
+of its own (held while its upstream connects). Splicing, early data and closing are unchanged.
+Same-run A/B on gpu51 against `main` (SOCKS bulk and 64 B echo on work stealing, event loops and
+io_uring): 0.99–1.05×, CPU unchanged; a tunnel takes about 155 bytes more (+4%), the relay's own
+state. Resuming at half showed no gain over resuming at empty over loopback (docs/BENCHMARKS.md).
+Half-close (ADR-191 phase 3) is not part of this.
+
 ### Changed: `pin_io_threads` pins work-stealing workers (akio)
 
 `EngineBuilder::pin_io_threads` (or `AKIO_PIN_IO_THREADS=1`) left work-stealing workers unpinned,

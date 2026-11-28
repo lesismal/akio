@@ -440,6 +440,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 连接句柄、关闭期限、接受与关闭钩子 | akio-core、akio、akio-http（ADR-180，akit A232） | 否 | 否 | 与 main 同次 A/B：TCP 接受速率（连接、一次 echo、关闭）与 HTTP/1.1 短连接，分别在没有钩子（不应变化：`ConnInner` 大 8 字节）、设置 `on_accept` + `on_close`（每连接一个装箱包装）、在 `on_accept` 中设置 `close_after`（每连接一个投递任务和一个时间轮定时器）时测量；10 万个各带期限的空闲连接的每连接内存。 |
 | 每个连接的空闲超时；UDP listener 移除；HTTP/3 GOAWAY | akio-core、akio-epoll、akio-uring、akio-quic、akio-h3（ADR-155，akit A78、A22） | 否 | 否 | 与 main 同次 A/B、交替轮次：HTTP/1.1 keep-alive 与 pipelined plaintext、设置 `Config::idle_timeout` 的 TCP echo（epoll、io_uring、工作窃取调度）、64 B 按对端 UDP echo，以及 HTTP/3 请求（请求流 id 检查、QUIC 投递循环的 shutdown 标志）。读路径不变；事件循环的每连接记录大 16 字节（每连接内存）。 |
 | 绝对形式的 HTTP/1 请求目标；`:path` 形式检查 | akio-http、akio-h3（ADR-177，akit A200） | 否 | 否 | 与 main 同次 A/B、交替轮次：HTTP/1.1 pipelined 与 keep-alive plaintext（origin 形式：每个目标多一次字节判断，每个 `Request` 多 16 字节），h2c 和 HTTP/3 请求（`:path` 多一次字节判断）。预计没有变化；绝对形式的请求（一次拆分和一次分配）很少见。 |
+| 转发节流辅助、按原因叠加的读暂停、发送队列阈值通知 | akio-core、akio、akio-socks、akio-turn（ADR-191 第一、二阶段） | 是（BENCHMARKS"转发节流辅助"：SOCKS 的 bulk 与 64 B echo 在工作窃取、事件循环、io_uring 上为 `main` 的 0.99–1.05 倍，CPU 不变；每条隧道内存 +155 B，+4%） | 是（第一版每条隧道 +500 B：等待者改为装箱、去掉缓存行填充、转发放进 akio-socks 的上游槽位） | 在回环上，降到水位一半时恢复相对清空才恢复没有收益（内核缓冲盖住了空档）；需要在带宽时延积大的链路上测（veth 对加 netem 延迟）。第三阶段（半关闭）未实现。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 和 protobuf（什么都没测）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
