@@ -10,7 +10,8 @@
 //! [`NumaConfig::from_env`]) chooses the nodes: [`NumaPlacement::Spread`] puts thread `i` of
 //! each group on node `i % nodes`, [`NumaPlacement::Nodes`] restricts every thread to the nodes
 //! given, [`NumaPlacement::Interface`] to the node of a network interface. A thread is confined
-//! to its node's CPUs (those the process may use), or with [`NumaConfig::per_cpu`] to one CPU;
+//! to its node's CPUs (those the process may use), or with [`NumaConfig::per_cpu`] to one CPU
+//! (work-stealing workers always to their node's CPUs);
 //! [`NumaConfig::incoming_cpu`] also sets `SO_INCOMING_CPU` on each thread's listening socket,
 //! so the kernel hands a connection to the thread on the CPU that received it. The logical pool
 //! ([`Conn::spawn_blocking`](crate::Conn::spawn_blocking)) is confined to the chosen nodes.
@@ -44,13 +45,16 @@ pub struct NumaConfig {
     /// Which nodes the threads go to (default: [`NumaPlacement::Off`]).
     pub placement: NumaPlacement,
     /// Pin each I/O thread to one CPU of its node (round robin) instead of all of them
-    /// (default: false).
+    /// (default: false). Work-stealing workers ([`Scheduling::WorkStealing`](crate::Scheduling))
+    /// always take all of them: a worker runs rounds of any connection, and one CPU each would
+    /// keep a worker from running where the scheduler finds room.
     pub per_cpu: bool,
     /// Set `SO_INCOMING_CPU` on each I/O thread's listening socket to the first CPU of the
     /// thread's set (default: false): in the listener's `SO_REUSEPORT` group the kernel then
     /// prefers the socket of the thread on the CPU that received a connection (TCP since Linux
     /// 6.2) or datagram. Most useful with [`per_cpu`](Self::per_cpu) and the network
-    /// interface's interrupts spread over those CPUs (RSS / `irqbalance`).
+    /// interface's interrupts spread over those CPUs (RSS / `irqbalance`). Not for
+    /// work-stealing listeners, whose sockets are not one per thread.
     pub incoming_cpu: bool,
     /// Confine the logical pool's threads to the chosen nodes' CPUs (default: true).
     pub pool: bool,
@@ -177,8 +181,9 @@ pub struct NumaReport {
     /// The nodes the threads were spread over, in placement order.
     pub nodes: Vec<usize>,
     /// Per group (listeners in the order added, then client threads, then UDP client threads),
-    /// the placement of each of its I/O threads at build time; empty for a group left alone
-    /// (its threads pinned by eBPF CPU steering, or a backend that does not pin).
+    /// the placement of each of its I/O threads at build time (for a work-stealing group, of
+    /// each of its workers, on the CPUs of its node); empty for a group left alone (its
+    /// threads pinned by eBPF CPU steering, or a backend that does not pin).
     pub groups: Vec<Vec<ThreadPlacement>>,
     /// The CPUs the logical pool is confined to (empty: not confined).
     pub pool_cpus: Vec<usize>,

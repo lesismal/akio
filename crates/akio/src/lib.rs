@@ -1195,7 +1195,8 @@ impl EngineBuilder {
     /// threads added later by [`Engine::set_threads`] and groups of listeners added at run time
     /// continue the round. Groups that NUMA placement ([`numa`](Self::numa)) or BPF steering
     /// with [`EbpfConfig::pin_threads`] already pin are left as they are, and work-stealing workers
-    /// are not pinned. Linux only (elsewhere it does nothing).
+    /// are not pinned (NUMA placement confines them to their node's CPUs). Linux only (elsewhere
+    /// it does nothing).
     ///
     /// With as many busy I/O threads as CPUs (one shared group sized to the CPUs, say), the
     /// scheduler can otherwise leave two of them on one CPU for a while, idling another: on
@@ -1770,6 +1771,24 @@ fn place_threads(
             continue;
         }
         let count = g.threads();
+        // Work-stealing workers: each on the CPUs of its node, never one CPU (a worker runs
+        // rounds of any connection) and no `SO_INCOMING_CPU` (pollers own the sockets). Their
+        // pollers, if they have threads of their own, take the same sets.
+        let wide = numa::thread_sets(&nodes, false, count);
+        if g.confine_workers(wide.iter().map(|(_, c)| c.clone()).collect()) {
+            g.pin_threads(wide.iter().map(|(_, c)| c.clone()).collect());
+            report.push(
+                wide.into_iter()
+                    .map(|(node, cpus)| ThreadPlacement {
+                        node,
+                        cpus,
+                        incoming_cpu: None,
+                        sq_thread_cpu: None,
+                    })
+                    .collect(),
+            );
+            continue;
+        }
         // Sets for threads added later too (`set_threads`), up to one per usable CPU.
         let sets = numa::thread_sets(&nodes, cfg.per_cpu, count.max(usable));
         let fds = if cfg.incoming_cpu {

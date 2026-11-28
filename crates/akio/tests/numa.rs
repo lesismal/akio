@@ -89,9 +89,15 @@ fn thread_cpus(prefix: &str) -> Vec<(String, Vec<usize>)> {
 /// host can be well after `start` returned.
 #[cfg(target_os = "linux")]
 fn io_threads(want: &[Vec<usize>]) -> Vec<(String, Vec<usize>)> {
+    named_threads("akio-io-", want)
+}
+
+/// [`io_threads`] for the threads named `prefix*`.
+#[cfg(target_os = "linux")]
+fn named_threads(prefix: &str, want: &[Vec<usize>]) -> Vec<(String, Vec<usize>)> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        let got = thread_cpus("akio-io-");
+        let got = thread_cpus(prefix);
         let done = got.len() == want.len() && got.iter().zip(want).all(|((_, c), w)| c == w);
         if done || std::time::Instant::now() > deadline {
             return got;
@@ -103,7 +109,8 @@ fn io_threads(want: &[Vec<usize>]) -> Vec<(String, Vec<usize>)> {
 #[test]
 fn numa_placement() {
     if common::work_stealing() {
-        return; // work stealing: pollers and workers are placed differently (ADR-104)
+        work_stealing_placement();
+        return;
     }
     // Off unless asked (AKIO_NUMA is not set by the test runner).
     if std::env::var_os("AKIO_NUMA").is_none() {
@@ -233,6 +240,75 @@ fn numa_placement() {
 
         if std::env::var("AKIO_TEST_BACKEND").as_deref() == Ok("uring") {
             sqpoll(&usable);
+        }
+    }
+}
+
+/// Work stealing (ADR-104, ADR-088 update): each worker (`akio-io-w*`) on all CPUs of its node,
+/// with `per_cpu` too, no `SO_INCOMING_CPU`; the report says exactly that. The engine starts from
+/// a thread narrowed to one CPU, so an unconfined worker shows.
+fn work_stealing_placement() {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let e = engine(Some(NumaConfig::spread()), 2).unwrap();
+        assert!(
+            matches!(e.numa_status(), NumaStatus::Degraded(w) if w.contains("Linux-only")),
+            "{:?}",
+            e.numa_status()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let allowed = akio_sys::process::allowed_cpus().unwrap();
+        let nodes = akio_sys::numa::nodes().unwrap();
+        for per_cpu in [false, true] {
+            let mut c = NumaConfig::spread();
+            c.per_cpu = per_cpu;
+            c.incoming_cpu = per_cpu;
+            let e = engine(Some(c), 3).unwrap();
+            let NumaStatus::Placed(r) = e.numa_status().clone() else {
+                panic!("{:?}", e.numa_status());
+            };
+            assert_eq!(r.groups.len(), 1);
+            assert_eq!(r.groups[0].len(), 3, "{r:?}");
+            for (i, p) in r.groups[0].iter().enumerate() {
+                assert_eq!(p.node, r.nodes[i % r.nodes.len()], "worker {i}");
+                let node = nodes.iter().find(|n| n.id == p.node).unwrap();
+                let mut want: Vec<usize> = node
+                    .cpus
+                    .iter()
+                    .copied()
+                    .filter(|c| allowed.contains(c))
+                    .collect();
+                want.sort_unstable();
+                let mut got = p.cpus.clone();
+                got.sort_unstable();
+                assert_eq!(got, want, "worker {i}: the whole node, per_cpu={per_cpu}");
+                assert_eq!(p.incoming_cpu, None, "worker {i}");
+            }
+            // Threads inherit the affinity of the thread that spawns them: started from a
+            // thread narrowed to one CPU, a worker left unconfined would run on that CPU only,
+            // which tells it apart from one on its node even on a one-node host.
+            let narrowed = allowed.len() > 1;
+            if narrowed {
+                akio_sys::process::pin_current_thread(&allowed[..1]).unwrap();
+            }
+            let started = e.start();
+            if narrowed {
+                akio_sys::process::pin_current_thread(&allowed).unwrap();
+            }
+            started.unwrap();
+            echo(&e);
+            let want: Vec<_> = r.groups[0].iter().map(|p| p.cpus.clone()).collect();
+            let got = named_threads("akio-io-w", &want);
+            assert_eq!(got.len(), 3, "{got:?}");
+            for (i, (name, cpus)) in got.iter().enumerate() {
+                assert_eq!(name, &format!("akio-io-w{i}"));
+                assert_eq!(cpus, &want[i], "{name}, per_cpu={per_cpu}");
+            }
+            e.shutdown();
+            e.wait();
         }
     }
 }

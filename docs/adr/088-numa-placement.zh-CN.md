@@ -109,3 +109,23 @@ ring 和已放置的非 SQPOLL ring 与之前一样创建。`tests/numa.rs` 在 
 
 仍未做：在多节点机器上测量（gpu51 只有一个节点，ring 内存所在的节点在那里不可能不同；本次只证明没有退化，不证明
 收益）。
+
+## 更新（2026-11-29）：work-stealing 的 worker 放到所在节点上
+
+work stealing 成为 epoll/kqueue 上 TCP 监听器的默认调度（ADR-104）后，NUMA 放置没有跟上：
+`WorkStealingGroup::threads` 统计的是 worker 数，所以报告里每个 worker 都有一条 `ThreadPlacement`，但
+`pin_threads` 只作用于独立的 poller 线程（默认的 driver 模式下没有）。worker 实际上随处运行，而
+`Engine::numa_status` 却报告 `Placed`。
+
+1. `#[doc(hidden)]` 的 `Group` trait 新增一个带默认实现的方法 `confine_workers(cpus)`：worker `i` 启动时
+   把自己限定在 `cpus[i]` 上；没有 worker 的组返回 `false`，仍照旧经 `pin_threads` 放置。`SharedListener`
+   转发它。
+2. `place_threads` 给 work-stealing 组的总是节点级集合（worker `i` 在节点 `i % n` 上），即使设置了
+   `per_cpu`：worker 会执行任意连接的轮次并从其他 worker 窃取，每个只给一个 CPU 会让它无法移到本节点空闲的
+   CPU 上，而这正是 work stealing 的用处。若有独立 poller，它们取相同的集合。`incoming_cpu` 不适用（监听
+   socket 不是每个 worker 一个），所以报告里每个 worker 的 `incoming_cpu` 都是 `None`。
+3. `pin_io_threads` 仍不绑定 worker（只绑定独立 poller）。
+
+放置仍默认关闭。**验证**：`tests/numa.rs` 现在也在 work stealing 下运行：节点级和 `per_cpu` 两种配置下，
+每个 `akio-io-w*` 线程都恰好位于报告的节点级集合上，流量正常。未测量：把 worker 限定在节点上在多节点机器上
+是否有收益（gpu51 只有一个节点，节点级集合就是全部 CPU，什么也没变）。

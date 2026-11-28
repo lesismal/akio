@@ -271,8 +271,13 @@ impl Workers {
             .all(|d| d.done.load(Ordering::Acquire))
     }
 
-    /// Spawns the threads (idempotent).
-    pub(crate) fn start(self: &Arc<Self>, cfg: &Arc<Config>) -> std::io::Result<()> {
+    /// Spawns the threads (idempotent), worker `i` confined to `pins[i]` (none when empty or
+    /// past the end).
+    pub(crate) fn start(
+        self: &Arc<Self>,
+        cfg: &Arc<Config>,
+        pins: &[Vec<usize>],
+    ) -> std::io::Result<()> {
         let mut hs = self.handles.lock().unwrap_or_else(|p| p.into_inner());
         if !hs.is_empty() {
             return Ok(());
@@ -280,10 +285,16 @@ impl Workers {
         for i in 0..self.shards.len() {
             let me = self.clone();
             let cfg = cfg.clone();
+            let pin = pins.get(i).cloned().unwrap_or_default();
             self.stats[i].set_running(true);
             let h = std::thread::Builder::new()
                 .name(format!("akio-io-w{i}"))
-                .spawn(move || me.run(i, &cfg))?;
+                .spawn(move || {
+                    if !pin.is_empty() {
+                        akio_sys::process::pin_current_thread(&pin).ok();
+                    }
+                    me.run(i, &cfg);
+                })?;
             hs.push(h);
         }
         Ok(())

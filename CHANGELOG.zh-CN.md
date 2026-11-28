@@ -132,6 +132,15 @@ akit A301 的后续。客户端的 TCP peer 连接（接受的和拨出的）没
 发送 RESET 结束：对端的流立即结束，而不必等到其重传放弃；本地 handler 收到 `on_close`
 （`ConnectionAborted`），与 `UtpStream::abort` 一致。API 不变。
 
+### 修复：NUMA 放置把 work-stealing 的 worker 限定在所在节点上（akio）
+
+开启 `EngineBuilder::numa`（或 `AKIO_NUMA`）时，work-stealing 监听器（epoll/kqueue 上的默认）被报告为
+`NumaStatus::Placed`，每个 worker 一条 `ThreadPlacement`，但 worker 从未被限定：这些 CPU 集合只给了独立
+poller 线程，而默认的 driver 模式没有这种线程。现在每个 worker 都运行在所在节点的 CPU 上（worker `i` 在
+节点 `i % n` 上），与报告一致。`NumaConfig::per_cpu` 不作用于 worker（它们总是取所在节点的全部 CPU，
+从而仍能移到节点内空闲的 CPU 上），`incoming_cpu` 不作用于 work-stealing 监听器，报告如实体现
+（`incoming_cpu: None`）。放置仍默认关闭；`pin_io_threads` 仍不绑定 worker。见 ADR-088（2026-11-29 更新）。
+
 ### 修复：引擎优雅关闭时 `H2Client` 的连接随之结束（akio-http）
 
 akit 的 A301。HTTP/1 客户端在 `Engine::shutdown` 时关闭其空闲连接，而 `H2Client` 的连接（来自

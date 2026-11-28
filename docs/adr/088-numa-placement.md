@@ -144,3 +144,26 @@ for it).
 
 Still not done: a measurement on a multi-node host (gpu51 has one node, so the ring's memory
 node cannot differ there; this change is shown not to regress, not to gain).
+
+## Update (2026-11-29): work-stealing workers placed on their node
+
+Work stealing became the default scheduling of TCP listeners on epoll/kqueue (ADR-104), and NUMA
+placement did not follow it: `WorkStealingGroup::threads` counts the workers, so the report listed
+one `ThreadPlacement` per worker, but `pin_threads` only fed the dedicated poller threads (none in
+the default driver mode). The workers ran anywhere while `Engine::numa_status` said `Placed`.
+
+1. A new provided method of the `#[doc(hidden)]` `Group` trait, `confine_workers(cpus)`, gives
+   worker `i` the set `cpus[i]`, applied by the worker thread when it starts; groups without
+   workers return `false` and are placed through `pin_threads` as before. `SharedListener`
+   forwards it.
+2. `place_threads` gives a work-stealing group node-wide sets (worker `i` on node `i % n`) even
+   with `per_cpu`: a worker runs rounds of any connection and steals from the others, so one CPU
+   each would keep it from moving to an idle CPU of its node, which is what work stealing is for.
+   Dedicated pollers, if any, take the same sets. `incoming_cpu` does not apply (the listener's
+   sockets are not one per worker), so the report has `incoming_cpu: None` for every worker.
+3. `pin_io_threads` still does not pin workers (it pins only dedicated pollers).
+
+Placement stays off by default. **Verification**: `tests/numa.rs` now runs under work stealing as
+well: node-wide and `per_cpu` both put every `akio-io-w*` thread on exactly the reported
+node-wide set, traffic flows. Not measured: whether confining workers to a node gains anything on
+a multi-node host (gpu51 has one node, where a node-wide set is every CPU and nothing changes).

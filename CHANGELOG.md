@@ -167,6 +167,17 @@ end with a RESET sent before the socket goes: the remote stream ends at once rat
 its retransmissions give up, and the local handler hears `on_close` (`ConnectionAborted`), as
 for `UtpStream::abort`. No API change.
 
+### Fixed: NUMA placement confines work-stealing workers to their node (akio)
+
+With `EngineBuilder::numa` (or `AKIO_NUMA`) on, a work-stealing listener (the default on
+epoll/kqueue) was reported as `NumaStatus::Placed` with one `ThreadPlacement` per worker, but the
+workers were never confined: the sets went only to dedicated poller threads, which the default
+driver mode does not have. Each worker now runs on the CPUs of its node (worker `i` on node
+`i % n`), as reported. `NumaConfig::per_cpu` does not apply to workers (they always take their
+node's CPUs, so they can still move to an idle CPU of it) and `incoming_cpu` does not apply to
+work-stealing listeners; their report says so (`incoming_cpu: None`). Placement stays off by
+default; `pin_io_threads` still leaves workers unpinned. See ADR-088 (update 2026-11-29).
+
 ### Fixed: an `H2Client` connection ends at the engine's graceful shutdown (akio-http)
 
 akit's A301. The HTTP/1 client closes its idle connections at `Engine::shutdown`, but an

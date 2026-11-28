@@ -181,6 +181,15 @@ pub trait Group: Send + Sync {
     /// (none for an empty set or past the end). Takes effect only before [`start`](Self::start);
     /// groups whose threads cannot be pinned ignore it.
     fn pin_threads(&self, _cpus: Vec<Vec<usize>>) {}
+    /// Groups with work-stealing workers (ADR-104): confines worker `i` to `cpus[i]` when it
+    /// starts (none for an empty set or past the end) and returns `true`; the others ignore it
+    /// and return `false`. The workers are not counted by [`threads`](Self::threads) as threads
+    /// that [`pin_threads`](Self::pin_threads) places (that one places their pollers). Takes
+    /// effect only before [`start`](Self::start). NUMA placement gives each worker the CPUs of
+    /// its node (ADR-088), never one CPU: a worker runs rounds of any connection.
+    fn confine_workers(&self, _cpus: Vec<Vec<usize>>) -> bool {
+        false
+    }
     /// Accept-time balancing (ADR-105): when on, a thread that accepts a connection while it
     /// holds more than its share hands it to the least loaded thread before reading from it
     /// (`akio_core::balance`). TCP listener groups implement it; the others ignore it.

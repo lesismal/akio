@@ -107,6 +107,8 @@ pub struct WorkStealingGroup {
     rr: AtomicUsize,
     started: AtomicBool,
     pins: Mutex<Vec<Vec<usize>>>,
+    /// CPU set per worker ([`Group::confine_workers`], NUMA placement), taken by `start`.
+    worker_pins: Mutex<Vec<Vec<usize>>>,
     /// The listeners, by key; removed ones stay, marked.
     listeners: Mutex<Vec<RListener>>,
     /// Poll tokens of the accept jobs (unique in the group).
@@ -338,6 +340,7 @@ impl WorkStealingGroup {
             rr: AtomicUsize::new(0),
             started: AtomicBool::new(false),
             pins: Mutex::new(Vec::new()),
+            worker_pins: Mutex::new(Vec::new()),
             listeners: Mutex::new(Vec::new()),
             next_token: AtomicU64::new(0),
             listens,
@@ -402,6 +405,11 @@ impl Group for WorkStealingGroup {
         *lock(&self.pins) = cpus;
     }
 
+    fn confine_workers(&self, cpus: Vec<Vec<usize>>) -> bool {
+        *lock(&self.worker_pins) = cpus;
+        true
+    }
+
     fn start(&self) -> io::Result<()> {
         if self.started.swap(true, Ordering::AcqRel) {
             return Ok(());
@@ -411,7 +419,8 @@ impl Group for WorkStealingGroup {
             // Driver mode: polled by the workers.
             s.shared.stats.set_running(true);
         }
-        self.workers.start(&self.cfg)?;
+        let worker_pins = lock(&self.worker_pins).clone();
+        self.workers.start(&self.cfg, &worker_pins)?;
         let pins = lock(&self.pins).clone();
         for (i, slot) in slots.iter_mut().enumerate() {
             let Some(mut lp) = slot.pending.take() else {

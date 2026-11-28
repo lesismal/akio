@@ -85,6 +85,10 @@ impl Group for SharedListener {
         self.group.pin_threads(cpus);
     }
 
+    fn confine_workers(&self, cpus: Vec<Vec<usize>>) -> bool {
+        self.group.confine_workers(cpus)
+    }
+
     fn set_balance(&self, on: bool) {
         // The same for every listener of the group: balancing is part of its key.
         self.group.set_balance(on);
