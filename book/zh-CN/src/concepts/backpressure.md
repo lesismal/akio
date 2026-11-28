@@ -40,7 +40,11 @@ HTTP 中用 `ResponseStream::queued_bytes` / `BodyStream::queued_bytes`，不要
   （`Config::max_queued_bytes` 仍然生效）。HTTP `CONNECT` 或协议升级后的转发使用
   `RawConn::set_relayed`。
 
-akio-socks 正是这样在两个方向上转发的。
+`akio::relay::Relay` 为两条连接在两个方向上做完这一切（ADR-191）：它把两端都标记为转发，
+用自己的原因暂停读（`HoldBy::Relay`，所以转发解除暂停时，应用自己的 `hold_reads` 依然有效），
+并在另一端的队列回落到低水位（`on_queued_below`，默认是高水位的一半）时恢复，而不必等队列
+完全排空，因此恢复读取期间发出方向的 socket 不会闲着。`akio::relay::dial` 拨号另一端，并用
+`akio::relay::Peer` 服务它。akio-socks 和 akio-turn 都用它转发。
 
 ## 线程池与协议
 

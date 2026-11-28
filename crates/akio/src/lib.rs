@@ -32,6 +32,7 @@ use std::{
 
 pub mod dns;
 pub mod numa;
+pub mod relay;
 mod shared;
 #[cfg(all(feature = "tun", any(target_os = "linux", target_os = "macos")))]
 mod tun_engine;
@@ -117,8 +118,8 @@ pub use akio_core::set_pool_auto_sample;
 pub use akio_core::set_pool_sample_interval;
 pub use akio_core::{
     Acceptor, AnyAcceptor, Config, Conn, ConnHandle, ConnInfo, DatagramSender, Datagrams,
-    DatagramsHandler, DatagramsIter, DialOptions, Error, FnAcceptor, Handler, IcmpError, Live,
-    LoopCounters, LoopMeta, LoopMetrics, Metrics, Part, PoolConfig, PoolStats, ReloadReport,
+    DatagramsHandler, DatagramsIter, DialOptions, Error, FnAcceptor, Handler, HoldBy, IcmpError,
+    Live, LoopCounters, LoopMeta, LoopMetrics, Metrics, Part, PoolConfig, PoolStats, ReloadReport,
     Replies, ResponseSlot, ResponseStream, Result, SharedBuf, SlowCallback, SlowHook, SlowRecord,
     Telemetry, Transport, UNIX_ADDR, UdpBinding, UdpStats, fn_acceptor, metrics, telemetry, timer,
 };

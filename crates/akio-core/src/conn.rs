@@ -9,6 +9,9 @@ use std::{
 };
 
 use akio_buf::SharedBuf;
+// A connection's slot in the engine's budget of queued bytes (`budget.rs`, which loom does not
+// model): a `std` atomic under loom too.
+use std::sync::atomic::AtomicU64 as BudgetSlot;
 
 use crate::{
     Config, Error, Handler, LoopStats, Pool, Result,
@@ -423,6 +426,35 @@ pub(crate) struct TransportPoll;
 /// The [`Task`] [`ConnInner::run_on_loop`] posts: a closure that needs no handler.
 pub(crate) struct LoopFn(pub(crate) Box<dyn FnOnce() + Send>);
 
+/// Why a connection's reads are held ([`ConnInner::hold_reads_for`]). Holds of different
+/// reasons stack: reads resume only once none holds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum HoldBy {
+    /// The application ([`Conn::hold_reads`]).
+    User,
+    /// A relay pacing this side against the other's backlog ([`crate::relay::Relay`]).
+    Relay,
+}
+
+impl HoldBy {
+    #[inline]
+    fn bit(self) -> u8 {
+        match self {
+            HoldBy::User => 1,
+            HoldBy::Relay => 2,
+        }
+    }
+}
+
+/// Waiters whose condition the write lock saw met, run once it is released
+/// ([`ConnInner::run_drained`]).
+#[derive(Default)]
+struct Drained {
+    drain: Option<Box<dyn FnOnce() + Send>>,
+    below: Vec<Box<dyn FnOnce() + Send>>,
+}
+
 #[derive(Default)]
 struct WriteState {
     /// UDP: every chunk is one datagram; never coalesced, never partially written.
@@ -447,6 +479,13 @@ struct WriteState {
     write_shut: bool,
     /// Called once the queue is empty again (see [`Conn::on_drain`]).
     drain: Option<Box<dyn FnOnce() + Send>>,
+    /// [`ConnInner::on_queued_below`] waiters: each runs once the queued bytes fall to its
+    /// threshold. Empty for almost every connection.
+    below: Vec<(usize, Box<dyn FnOnce() + Send>)>,
+    /// One more than the highest threshold in `below`, 0 with none: the flushes compare the
+    /// queued bytes against it, so a connection without waiters pays one comparison of a field
+    /// the write lock already holds in cache.
+    below_max: usize,
     /// Called when the peer goes ([`ConnInner::on_peer_gone`]), by their callers' keys. Empty
     /// for almost every connection.
     peer_gone: Vec<(u64, Box<dyn FnOnce() + Send>)>,
@@ -919,13 +958,14 @@ enum Sock {
 pub struct ConnInner {
     id: u64,
     state: AtomicU8,
-    hold: AtomicBool,
+    /// Read holds by reason ([`HoldBy`], one bit each): the application's and a relay's.
+    hold: AtomicU8,
     /// Reads paused because too many ordered responses are pending (see
     /// `Config::max_pending_responses`); separate from `hold`, which is the application's.
     ordered_hold: AtomicBool,
     /// The episode of `Config::max_pending_bytes` in which this connection was parked (ADR-172);
     /// 0: none yet.
-    budget_epoch: AtomicU64,
+    budget_epoch: BudgetSlot,
     /// The loop corked the connection around a callback ([`set_corked`](Self::set_corked)):
     /// an atomic, so corking costs no lock. Read together with `WriteState::corked` (the
     /// application's [`cork`](Self::cork)) under the write lock; cleared under it too.
@@ -963,8 +1003,9 @@ pub struct ConnInner {
     /// cancelling a deadline moves it on.
     close_gen: AtomicU64,
     write: Mutex<WriteState>,
-    /// A drain waiter whose condition was met while the write lock was held; run right after.
-    drained: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Waiters whose condition was met while the write lock was held (the drain waiter, and
+    /// [`on_queued_below`](Self::on_queued_below) ones); run right after.
+    drained: Mutex<Drained>,
     /// Allocated by the first `reserve_response` (HTTP), so plain TCP connections, idle ones
     /// above all, do not carry it.
     ordered: Mutex<Option<Box<Ordered>>>,
@@ -991,9 +1032,9 @@ impl ConnInner {
         Arc::new(ConnInner {
             id,
             state: AtomicU8::new(OPEN),
-            hold: AtomicBool::new(false),
+            hold: AtomicU8::new(0),
             ordered_hold: AtomicBool::new(false),
-            budget_epoch: AtomicU64::new(0),
+            budget_epoch: BudgetSlot::new(0),
             loop_cork: AtomicBool::new(false),
             drain_pending: AtomicBool::new(false),
             pending_limit: pending_limit(&cfg),
@@ -1010,7 +1051,7 @@ impl ConnInner {
                 stats: link.stats(),
                 ..WriteState::default()
             }),
-            drained: Mutex::new(None),
+            drained: Mutex::new(Drained::default()),
             ordered: Mutex::new(None),
             sock: Sock::Tcp(stream),
             link,
@@ -1038,9 +1079,9 @@ impl ConnInner {
         Arc::new(ConnInner {
             id,
             state: AtomicU8::new(OPEN),
-            hold: AtomicBool::new(false),
+            hold: AtomicU8::new(0),
             ordered_hold: AtomicBool::new(false),
-            budget_epoch: AtomicU64::new(0),
+            budget_epoch: BudgetSlot::new(0),
             loop_cork: AtomicBool::new(false),
             drain_pending: AtomicBool::new(false),
             pending_limit: pending_limit(&cfg),
@@ -1058,7 +1099,7 @@ impl ConnInner {
                 stats: link.stats(),
                 ..WriteState::default()
             }),
-            drained: Mutex::new(None),
+            drained: Mutex::new(Drained::default()),
             ordered: Mutex::new(None),
             sock: Sock::Udp {
                 sock,
@@ -1088,9 +1129,9 @@ impl ConnInner {
         Arc::new(ConnInner {
             id,
             state: AtomicU8::new(OPEN),
-            hold: AtomicBool::new(false),
+            hold: AtomicU8::new(0),
             ordered_hold: AtomicBool::new(false),
-            budget_epoch: AtomicU64::new(0),
+            budget_epoch: BudgetSlot::new(0),
             loop_cork: AtomicBool::new(false),
             drain_pending: AtomicBool::new(false),
             pending_limit: pending_limit(&cfg),
@@ -1108,7 +1149,7 @@ impl ConnInner {
                 stats: link.stats(),
                 ..WriteState::default()
             }),
-            drained: Mutex::new(None),
+            drained: Mutex::new(Drained::default()),
             ordered: Mutex::new(None),
             sock: Sock::Virtual { datagram },
             link,
@@ -1133,8 +1174,11 @@ impl ConnInner {
     pub fn drain_output_ecn(&self, sink: &mut dyn FnMut(&[u8], u8) -> usize) -> io::Result<bool> {
         let mut w = self.lock();
         let r = Self::drain_virtual(&mut w, sink);
-        if matches!(r, Ok(true)) {
-            self.stash_drain(&mut w);
+        if let Ok(empty) = r {
+            self.stash_below(&mut w);
+            if empty {
+                self.stash_drain(&mut w);
+            }
         }
         drop(w);
         self.run_drained();
@@ -1269,14 +1313,15 @@ impl ConnInner {
         self.state.load(Ordering::Acquire) == OPEN
     }
 
-    /// Reads are paused: by the application ([`hold_reads`](Self::hold_reads)), because too
+    /// Reads are paused: by the application ([`hold_reads`](Self::hold_reads)) or a relay
+    /// ([`hold_reads_for`](Self::hold_reads_for)), because too
     /// many ordered responses are pending (`Config::max_pending_responses`), or because the
     /// bytes queued across the engine reached `Config::max_pending_bytes` (ADR-172). In the
     /// last case the connection is woken (as by `hold_reads(false)`) once they are back under
     /// the budget.
     #[inline]
     pub fn read_held(&self) -> bool {
-        self.hold.load(Ordering::Acquire)
+        self.hold.load(Ordering::Acquire) != 0
             || self.ordered_hold.load(Ordering::Acquire)
             || self.budget_held()
     }
@@ -1814,6 +1859,26 @@ impl ConnInner {
         w.drain = Some(f);
     }
 
+    /// Calls `f` once, when the bytes queued on this connection (as
+    /// [`queued_bytes`](Self::queued_bytes) counts them) fall to `low` or the connection closes,
+    /// and returns `true`. When they are at most `low` already (or the connection is closing),
+    /// returns `false` and drops `f` without calling it: the caller goes on itself. Any number of
+    /// waiters may be registered; they are independent of [`on_drain`](Self::on_drain). `f` runs
+    /// outside the write lock, on whichever thread wrote the queue down (the I/O thread, or a
+    /// sender), and may send. For flow control between connections that resumes before the
+    /// outgoing queue is empty (ADR-191).
+    pub fn on_queued_below(&self, low: usize, f: Box<dyn FnOnce() + Send>) -> bool {
+        let mut w = self.lock();
+        if !self.is_open() || w.queued + w.file_bytes as usize <= low {
+            drop(w);
+            drop(f); // outside the lock: its captures may run code of their own when dropped
+            return false;
+        }
+        w.below.push((low, f));
+        w.below_max = w.below_max.max(low.saturating_add(1));
+        true
+    }
+
     /// Calls `f` once, on the connection's I/O thread, when the peer goes: it finishes sending
     /// (EOF; on a request-response protocol the client has nothing more to ask, and has most
     /// likely closed: Go's HTTP server cancels a request's context then too) or the connection
@@ -1874,12 +1939,16 @@ impl ConnInner {
             .telemetry
             .budget()
             .forget(self.id, &self.budget_epoch);
-        let waiter = {
+        let (waiter, below) = {
             let mut w = self.lock();
             w.clear();
-            w.drain.take()
+            w.below_max = 0;
+            (w.drain.take(), std::mem::take(&mut w.below))
         };
         if let Some(f) = waiter {
+            f();
+        }
+        for (_, f) in below {
             f();
         }
         self.peer_went();
@@ -1896,11 +1965,14 @@ impl ConnInner {
     /// the write lock is released.
     fn write_locked(&self, w: &mut WriteState, rs: Option<&mut RingSend>) -> io::Result<bool> {
         let r = self.write_queue(w, rs);
-        if matches!(r, Ok(true)) {
-            if w.shutdown_write && !w.write_shut {
-                self.shut_write(w);
+        if let Ok(empty) = r {
+            self.stash_below(w);
+            if empty {
+                if w.shutdown_write && !w.write_shut {
+                    self.shut_write(w);
+                }
+                self.stash_drain(w);
             }
-            self.stash_drain(w);
         }
         r
     }
@@ -1923,9 +1995,38 @@ impl ConnInner {
     #[inline]
     fn stash_drain(&self, w: &mut WriteState) {
         if let Some(f) = w.drain.take() {
-            *self.drained.lock().unwrap_or_else(|p| p.into_inner()) = Some(f);
+            self.drained.lock().unwrap_or_else(|p| p.into_inner()).drain = Some(f);
             self.drain_pending.store(true, Ordering::Release);
         }
+    }
+
+    /// After a flush: moves the [`on_queued_below`](Self::on_queued_below) waiters whose
+    /// threshold the queue fell to aside for [`run_drained`](Self::run_drained) (call with the
+    /// write lock held). One comparison when there are none.
+    #[inline]
+    fn stash_below(&self, w: &mut WriteState) {
+        if w.queued + (w.file_bytes as usize) < w.below_max {
+            self.stash_below_slow(w);
+        }
+    }
+
+    #[cold]
+    fn stash_below_slow(&self, w: &mut WriteState) {
+        let q = w.queued + w.file_bytes as usize;
+        let mut d = self.drained.lock().unwrap_or_else(|p| p.into_inner());
+        let mut max = 0;
+        let mut i = 0;
+        while i < w.below.len() {
+            if q <= w.below[i].0 {
+                d.below.push(w.below.swap_remove(i).1);
+            } else {
+                max = max.max(w.below[i].0 + 1);
+                i += 1;
+            }
+        }
+        w.below_max = max;
+        drop(d);
+        self.drain_pending.store(true, Ordering::Release);
     }
 
     fn run_drained(&self) {
@@ -1936,12 +2037,14 @@ impl ConnInner {
         {
             return;
         }
-        let f = self
-            .drained
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take();
+        let (f, below) = {
+            let mut d = self.drained.lock().unwrap_or_else(|p| p.into_inner());
+            (d.drain.take(), std::mem::take(&mut d.below))
+        };
         if let Some(f) = f {
+            f();
+        }
+        for f in below {
             f();
         }
     }
@@ -2203,8 +2306,11 @@ impl ConnInner {
             }];
             send_datagrams(&mut items);
             let r = items[0].res.take().unwrap_or(Ok(true));
-            if matches!(r, Ok(true)) {
-                c.stash_drain(&mut g);
+            if let Ok(empty) = r {
+                c.stash_below(&mut g);
+                if empty {
+                    c.stash_drain(&mut g);
+                }
             }
             out.push(r);
             drop(g);
@@ -2233,8 +2339,11 @@ impl ConnInner {
             send_datagrams(&mut items);
             for it in &mut items {
                 let r = it.res.take().unwrap_or(Ok(true));
-                if matches!(r, Ok(true)) {
-                    it.inner.stash_drain(it.w);
+                if let Ok(empty) = r {
+                    it.inner.stash_below(it.w);
+                    if empty {
+                        it.inner.stash_drain(it.w);
+                    }
                 }
                 out.push(r);
             }
@@ -2572,6 +2681,7 @@ impl ConnInner {
             }
             Ok(false) => {
                 drop(w);
+                self.run_drained();
                 self.link.wake_conn(self.id);
                 Ok(())
             }
@@ -2641,10 +2751,33 @@ impl ConnInner {
         self.fill_parts(seq, Vec::new(), true);
     }
 
+    /// Pauses (`true`) or resumes (`false`) reading for the application: the same as
+    /// [`hold_reads_for`](Self::hold_reads_for)`(HoldBy::User, hold)`.
     pub fn hold_reads(&self, hold: bool) {
-        if self.hold.swap(hold, Ordering::AcqRel) != hold {
+        self.hold_reads_for(HoldBy::User, hold);
+    }
+
+    /// Pauses (`true`) or resumes (`false`) reading for one reason. Holds of different reasons
+    /// stack: reads resume once no reason holds them (nor the engine's own limits), so a relay's
+    /// release does not lift the application's hold. The I/O thread is woken only when that
+    /// changes whether reads are held.
+    pub fn hold_reads_for(&self, by: HoldBy, hold: bool) {
+        let bit = by.bit();
+        let old = if hold {
+            self.hold.fetch_or(bit, Ordering::AcqRel)
+        } else {
+            self.hold.fetch_and(!bit, Ordering::AcqRel)
+        };
+        let new = if hold { old | bit } else { old & !bit };
+        if (old == 0) != (new == 0) {
             self.link.wake_conn(self.id);
         }
+    }
+
+    /// Whether `by` holds this connection's reads (other reasons may hold them too: see
+    /// [`read_held`](Self::read_held)).
+    pub fn reads_held_by(&self, by: HoldBy) -> bool {
+        self.hold.load(Ordering::Acquire) & by.bit() != 0
     }
 
     /// Runs `job` on the engine's logical pool, with no completion back on the I/O thread
@@ -3435,9 +3568,16 @@ impl<H> Conn<H> {
         self.inner.shutdown_write_after_send();
     }
 
-    /// Pauses (`true`) or resumes (`false`) reading from the peer.
+    /// Pauses (`true`) or resumes (`false`) reading from the peer
+    /// ([`HoldBy::User`](crate::HoldBy::User)).
     pub fn hold_reads(&self, hold: bool) {
         self.inner.hold_reads(hold);
+    }
+
+    /// Pauses or resumes reading for one reason; holds of different reasons stack (see
+    /// [`ConnInner::hold_reads_for`]).
+    pub fn hold_reads_for(&self, by: HoldBy, hold: bool) {
+        self.inner.hold_reads_for(by, hold);
     }
 
     /// Marks (`true`) or unmarks (`false`) this connection as one end of a relay, where what it
@@ -3512,6 +3652,14 @@ impl<H> Conn<H> {
     /// `on_drain` of the outgoing one.
     pub fn on_drain(&self, f: impl FnOnce() + Send + 'static) {
         self.inner.on_drain(Box::new(f));
+    }
+
+    /// Calls `f` once the bytes queued on this connection fall to `low`, or when it closes, and
+    /// returns `true`; returns `false` without keeping or calling `f` when they are at most
+    /// `low` already. Any number of waiters, independent of [`on_drain`](Self::on_drain): see
+    /// [`ConnInner::on_queued_below`]. Relays pace with it through [`crate::relay::Relay`].
+    pub fn on_queued_below(&self, low: usize, f: impl FnOnce() + Send + 'static) -> bool {
+        self.inner.on_queued_below(low, Box::new(f))
     }
 
     /// The type-erased connection state, for protocol crates that outlive the handler type
@@ -4021,6 +4169,60 @@ mod loom_tests {
             sender.join().unwrap();
             assert_eq!(c.uncork_flush().unwrap(), 0);
             assert_eq!(ran.load(StdOrd::SeqCst), 1);
+        });
+    }
+
+    /// A queue-threshold waiter registered while a send races the loop's uncork (ADR-191) runs
+    /// exactly once, whichever comes first: it is kept only while the queue is above its
+    /// threshold, and a flush that writes the queue down moves it aside for one run.
+    #[test]
+    fn loom_queued_below_waiter_runs_once() {
+        let (s, _peer) = socket_pair();
+        loom::model(move || {
+            let link = Arc::new(FakeLink::default());
+            let c = conn(s.try_clone().unwrap(), link.clone());
+            c.set_corked(true);
+            let ran = Arc::new(AtomicUsize::new(0));
+            let sender = {
+                let c = c.clone();
+                thread::spawn(move || c.send(b"abcd").unwrap())
+            };
+            let r = ran.clone();
+            let kept = c.on_queued_below(
+                1,
+                Box::new(move || {
+                    r.fetch_add(1, StdOrd::SeqCst);
+                }),
+            );
+            sender.join().unwrap();
+            assert_eq!(c.uncork_flush().unwrap(), 0);
+            assert_eq!(ran.load(StdOrd::SeqCst), usize::from(kept));
+        });
+    }
+
+    /// Read holds of two reasons toggled from two threads: reads are held exactly while one of
+    /// them holds, and the loop is woken on every change of that (ADR-191).
+    #[test]
+    fn loom_read_holds_stack() {
+        let (s, _peer) = socket_pair();
+        loom::model(move || {
+            let link = Arc::new(FakeLink::default());
+            let c = conn(s.try_clone().unwrap(), link.clone());
+            c.hold_reads(true);
+            let relay = {
+                let c = c.clone();
+                thread::spawn(move || {
+                    c.hold_reads_for(HoldBy::Relay, true);
+                    c.hold_reads_for(HoldBy::Relay, false);
+                })
+            };
+            c.hold_reads(false);
+            relay.join().unwrap();
+            assert!(!c.read_held());
+            // Held at first, released at the end, maybe released and held again between: one
+            // wake per change (2 or 4 with the first hold's).
+            let w = link.wakes.load(StdOrd::SeqCst);
+            assert!(w == 2 || w == 4, "{w} wakes");
         });
     }
 

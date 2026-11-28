@@ -32,6 +32,7 @@ mod handler;
 pub mod hash;
 mod idle;
 pub mod metrics;
+pub mod relay;
 mod sync;
 pub mod telemetry;
 pub mod timer;
@@ -54,6 +55,7 @@ pub use akio_pool::{
 };
 pub use akio_pool::{Job, Pool, PoolConfig, PoolStats, Rejected, blocking, on_pool_thread};
 pub use config::{Config, SlowCallback, SlowHook};
+pub use conn::HoldBy;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub use conn::KernelRead;

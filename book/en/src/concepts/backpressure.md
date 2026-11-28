@@ -44,7 +44,13 @@ grows. Stop reading A while B is behind, and resume A when B has drained:
   pacing bounds memory instead (`Config::max_queued_bytes` still applies). HTTP `CONNECT` or
   upgrade relays use `RawConn::set_relayed`.
 
-akio-socks relays exactly this way in both directions.
+`akio::relay::Relay` does all of this for two connections, both ways (ADR-191): it marks both
+relayed, holds reads with a reason of its own (`HoldBy::Relay`, so the application's
+`hold_reads` stands while the relay releases its hold), and resumes once the other side's queue
+is back to a low watermark (`on_queued_below`, half the high one by default) rather than only
+once it is empty, so the outgoing socket never idles while the reads start again.
+`akio::relay::dial` dials the other side and serves it with `akio::relay::Peer`. akio-socks and
+akio-turn relay with it.
 
 ## Pools and protocols
 

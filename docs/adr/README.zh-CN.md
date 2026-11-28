@@ -154,3 +154,4 @@
 - [ADR-188：关闭时仍有未交付输入的连接会重置对端，io_uring 与 epoll 一致](188-close-resets-undelivered-input.zh-CN.md)（2026-11-28 采纳；akit A302）
 - [ADR-189：WebSocket 的迟到队列计入节流，并以连接的上限为界](189-websocket-late-queue-pacing.zh-CN.md)（2026-11-28 采纳；akit A305）
 - [ADR-190：akio-buf 的线程缓存按字节限界，工作窃取不再使其成倍增长](190-buffer-pool-bytes-per-thread.zh-CN.md)（2026-11-28 采纳；akit A303）
+- [ADR-191：连接之间的转发：通用的节流辅助、读暂停的原因位、发送队列阈值通知与半关闭](191-relay-pacing.zh-CN.md)（2026-11-29 提出；第一、二阶段已实现，第三阶段仍为提议）

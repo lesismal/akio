@@ -154,3 +154,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-188: A connection closed with input it did not deliver resets its peer, on io_uring as on epoll](188-close-resets-undelivered-input.md) (accepted 2026-11-28; akit A302)
 - [ADR-189: A WebSocket's late queue is counted by pacing and bounded by its connection](189-websocket-late-queue-pacing.md) (accepted 2026-11-28; akit A305)
 - [ADR-190: akio-buf's thread caches are bounded in bytes, so that work stealing does not multiply them](190-buffer-pool-bytes-per-thread.md) (accepted 2026-11-28; akit A303)
+- [ADR-191: Relays between connections: a pacing helper, read-hold reasons, queue thresholds and half-close](191-relay-pacing.md) (proposed 2026-11-29; phases 1 and 2 implemented, phase 3 proposed)

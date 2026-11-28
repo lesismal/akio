@@ -1,0 +1,487 @@
+//! The relay helper and its primitives (ADR-191): `Relay` / `Pending` / `relay::dial`, queue
+//! thresholds (`on_queued_below`) and read holds by reason (`hold_reads_for`). On the backend
+//! under test (epoll/kqueue, io_uring with `AKIO_TEST_BACKEND=uring`; event loops with
+//! `AKIO_DEFAULT_SCHEDULING=event-loops`).
+#![allow(missing_docs)]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+mod common;
+
+use std::{
+    io::{ErrorKind, Read, Write},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use akio::relay::{self, End, Pending, RelayConfig};
+use akio::{Config, Conn, DialOptions, Engine, Handler, HoldBy, Listener, fn_acceptor};
+
+const T: Duration = Duration::from_secs(20);
+
+/// The body: a cycle of a prime length, so that a byte lost, repeated or moved shows.
+fn byte(i: usize) -> u8 {
+    (i % 251) as u8
+}
+
+/// The client side of a relay: its first read is `HEAD` (a request) and what follows; the rest
+/// goes to the upstream through `Pending`.
+struct Client {
+    pending: Option<Arc<Pending>>,
+    cfg: RelayConfig,
+    tx: Arc<Mutex<mpsc::Sender<Opening>>>,
+    /// The most bytes seen queued for the upstream after a forward.
+    peak: Arc<AtomicUsize>,
+}
+
+impl Handler for Client {
+    fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
+        let p = match &self.pending {
+            Some(p) => p.clone(),
+            None => {
+                let rest = data.strip_prefix(b"HEAD").expect("a request first");
+                let p = Pending::new(c.inner(), self.cfg.clone());
+                p.forward(rest);
+                self.pending = Some(p.clone());
+                let _ = self.tx.lock().unwrap().send((c.clone(), p));
+                return;
+            }
+        };
+        p.forward(data);
+        if let Some(r) = p.relay() {
+            self.peak
+                .fetch_max(r.conn(End::B).queued_bytes(), Ordering::Relaxed);
+        }
+    }
+
+    fn on_close(&mut self, _c: &Conn<Self>, _err: Option<akio::Error>) {
+        if let Some(p) = &self.pending {
+            p.closed();
+        }
+    }
+}
+
+/// A client connection that sent its request, and its side of the relay.
+type Opening = (Conn<Client>, Arc<Pending>);
+type Opened = mpsc::Receiver<Opening>;
+
+fn engine(cfg: RelayConfig, peak: Arc<AtomicUsize>) -> (Engine, Opened) {
+    let (tx, rx) = mpsc::channel();
+    let tx = Arc::new(Mutex::new(tx));
+    let e = Engine::builder()
+        .config({
+            let mut v = Config::default();
+            v.shutdown_timeout = Duration::from_millis(300);
+            v
+        })
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+                .backend(common::backend())
+                .threads(4)
+                .serve(fn_acceptor(move |_c: &Conn<Client>| Client {
+                    pending: None,
+                    cfg: cfg.clone(),
+                    tx: tx.clone(),
+                    peak: peak.clone(),
+                })),
+        )
+        .build()
+        .unwrap();
+    e.start().unwrap();
+    (e, rx)
+}
+
+fn connect(e: &Engine) -> TcpStream {
+    let s = TcpStream::connect(e.local_addrs()[0]).unwrap();
+    s.set_read_timeout(Some(T)).unwrap();
+    s.set_write_timeout(Some(T)).unwrap();
+    s
+}
+
+fn wait(mut f: impl FnMut() -> bool, what: &str) {
+    let end = Instant::now() + T;
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// An upstream that reads only once its writes went through (an echo server writing back each
+/// read with a blocking `write_all`): without the relay marking both sides relayed, the engine's
+/// write backpressure would stop reading its replies while it waits for us.
+#[test]
+fn relay_through_an_echo_upstream_does_not_deadlock() {
+    const SIZE: usize = 16 << 20;
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let echo = thread::spawn(move || {
+        let (mut s, _) = up.accept().unwrap();
+        s.set_read_timeout(Some(T)).unwrap();
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            let n = common::read_retry(&mut s, &mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            s.write_all(&buf[..n]).unwrap();
+        }
+    });
+    let (e, opened) = engine(RelayConfig::default().watermark(64 << 10), Arc::default());
+    let mut client = connect(&e);
+    client.write_all(b"HEAD").unwrap();
+    let (_, pending) = opened.recv_timeout(T).unwrap();
+    relay::dial(&e, up_addr, DialOptions::default(), pending, |err| {
+        panic!("dial: {err}")
+    });
+    let mut w = client.try_clone().unwrap();
+    let writer = thread::spawn(move || {
+        let mut buf = vec![0u8; 256 << 10];
+        let mut off = 0;
+        while off < SIZE {
+            let n = buf.len().min(SIZE - off);
+            for (i, b) in buf[..n].iter_mut().enumerate() {
+                *b = byte(off + i);
+            }
+            w.write_all(&buf[..n]).unwrap();
+            off += n;
+        }
+    });
+    let mut buf = vec![0u8; 64 << 10];
+    let mut got = 0;
+    while got < SIZE {
+        let n = common::read_retry(&mut client, &mut buf).unwrap();
+        assert!(n > 0, "closed after {got} bytes");
+        for (i, b) in buf[..n].iter().enumerate() {
+            assert_eq!(*b, byte(got + i), "byte {} differs", got + i);
+        }
+        got += n;
+    }
+    writer.join().unwrap();
+    // The client's FIN closes the upstream after what was relayed, then the echo ends.
+    client.shutdown(Shutdown::Write).unwrap();
+    echo.join().unwrap();
+    assert_eq!(common::read_retry(&mut client, &mut buf).unwrap(), 0);
+}
+
+/// An upstream that never reads: the bytes queued for it stay within the high watermark plus
+/// one round of reads, and the relay holds the client. Its release then leaves an application
+/// hold standing.
+#[test]
+fn a_peer_that_never_reads_bounds_the_backlog_and_holds_stack() {
+    const HIGH: usize = 64 << 10;
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let peak = Arc::new(AtomicUsize::new(0));
+    let (e, opened) = engine(RelayConfig::default().watermark(HIGH), peak.clone());
+    let mut client = connect(&e);
+    client.write_all(b"HEAD").unwrap();
+    let (c, pending) = opened.recv_timeout(T).unwrap();
+    relay::dial(
+        &e,
+        up_addr,
+        DialOptions::default(),
+        pending.clone(),
+        |err| panic!("dial: {err}"),
+    );
+    let (mut upstream, _) = up.accept().unwrap();
+    upstream.set_read_timeout(Some(T)).unwrap();
+    wait(|| pending.relay().is_some(), "the relay");
+    let relay = pending.relay().unwrap();
+
+    // Push until the kernel buffers are full too: writes then stall.
+    client
+        .set_write_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let chunk = vec![7u8; 64 << 10];
+    let mut sent = 0usize;
+    loop {
+        match client.write(&chunk) {
+            Ok(n) => sent += n,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => panic!("write: {e}"),
+        }
+        assert!(sent < 256 << 20, "the relay never held the client");
+    }
+    assert!(relay.holding(End::A), "the relay holds the client");
+    assert!(c.inner().reads_held_by(HoldBy::Relay));
+    let read = Config::default().read_buffer;
+    let peak_now = peak.load(Ordering::Relaxed);
+    assert!(
+        peak_now <= HIGH + 16 * read,
+        "{peak_now} bytes queued for the upstream (bound {})",
+        HIGH + 16 * read
+    );
+    let queued = relay.conn(End::B).queued_bytes();
+    assert!(queued <= HIGH + 16 * read, "{queued} bytes queued");
+
+    // The application holds the client too; the upstream starts reading: the relay lets go,
+    // the application's hold stands.
+    c.hold_reads(true);
+    let mut buf = vec![0u8; 256 << 10];
+    let mut got = 0usize;
+    wait(
+        || {
+            if !relay.holding(End::A) {
+                return true;
+            }
+            got += common::read_retry(&mut upstream, &mut buf).unwrap();
+            false
+        },
+        "the relay's release",
+    );
+    assert!(c.inner().reads_held_by(HoldBy::User));
+    assert!(!c.inner().reads_held_by(HoldBy::Relay));
+    assert!(c.inner().read_held(), "the application's hold stands");
+    // Nothing more is read from the client while the application holds it: the upstream gets
+    // what was queued, then nothing.
+    upstream
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    loop {
+        match upstream.read(&mut buf) {
+            Ok(0) => panic!("upstream closed"),
+            Ok(n) => got += n,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => panic!("read: {e}"),
+        }
+    }
+    assert!(got < sent, "reads stayed held ({got} of {sent})");
+    // Released: the rest arrives.
+    c.hold_reads(false);
+    upstream.set_read_timeout(Some(T)).unwrap();
+    while got < sent {
+        let n = common::read_retry(&mut upstream, &mut buf).unwrap();
+        assert!(n > 0);
+        got += n;
+    }
+    assert_eq!(got, sent);
+    assert_eq!(relay.bytes(End::A), sent as u64);
+}
+
+/// Bytes read before the upstream opened go first, in order, then what the client sent while
+/// it waited (held in the kernel meanwhile).
+#[test]
+fn pending_sends_early_data_first_in_order() {
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let (e, opened) = engine(RelayConfig::default(), Arc::default());
+    let mut client = connect(&e);
+    client.write_all(b"HEADearly-").unwrap();
+    let (c, pending) = opened.recv_timeout(T).unwrap();
+    assert!(c.inner().reads_held_by(HoldBy::Relay), "held while dialing");
+    client.write_all(b"while-waiting-").unwrap();
+    thread::sleep(Duration::from_millis(100));
+    relay::dial(
+        &e,
+        up_addr,
+        DialOptions::default(),
+        pending.clone(),
+        |err| panic!("dial: {err}"),
+    );
+    let (mut upstream, _) = up.accept().unwrap();
+    upstream.set_read_timeout(Some(T)).unwrap();
+    wait(|| pending.relay().is_some(), "the relay");
+    client.write_all(b"after").unwrap();
+    let want = b"early-while-waiting-after";
+    let mut got = Vec::new();
+    let mut buf = [0u8; 256];
+    while got.len() < want.len() {
+        let n = common::read_retry(&mut upstream, &mut buf).unwrap();
+        assert!(
+            n > 0,
+            "upstream closed after {:?}",
+            String::from_utf8_lossy(&got)
+        );
+        got.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(got, want);
+    assert!(!c.inner().reads_held_by(HoldBy::Relay));
+    // The reply way: the upstream's bytes reach the client.
+    upstream.write_all(b"reply").unwrap();
+    let mut r = [0u8; 5];
+    client.read_exact(&mut r).unwrap();
+    assert_eq!(&r, b"reply");
+    // The upstream's close closes the client once that is written.
+    drop(upstream);
+    assert_eq!(common::read_retry(&mut client, &mut buf).unwrap(), 0);
+}
+
+/// A failed dial: `on_error` queues a reply, then the client closes once it is written.
+#[test]
+fn pending_failure_closes_the_client_after_its_reply() {
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gone_addr = gone.local_addr().unwrap();
+    drop(gone);
+    let (e, opened) = engine(RelayConfig::default(), Arc::default());
+    let mut client = connect(&e);
+    client.write_all(b"HEAD").unwrap();
+    let (c, pending) = opened.recv_timeout(T).unwrap();
+    relay::dial(
+        &e,
+        gone_addr,
+        DialOptions::default(),
+        pending,
+        move |_err| {
+            let _ = c.send(b"refused");
+        },
+    );
+    let mut got = Vec::new();
+    client.read_to_end(&mut got).unwrap();
+    assert_eq!(got, b"refused");
+}
+
+/// A server connection whose client does not read yet, and the means to fill its queue.
+struct Filled {
+    _e: Engine,
+    conn: Conn<Quiet>,
+    client: TcpStream,
+}
+
+struct Quiet;
+
+impl Handler for Quiet {
+    fn on_data(&mut self, _c: &Conn<Self>, _data: &[u8]) {}
+}
+
+fn filled(bytes: usize) -> Filled {
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let e = Engine::builder()
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+                .backend(common::backend())
+                .threads(2)
+                .serve(fn_acceptor(move |c: &Conn<Quiet>| {
+                    let _ = tx.lock().unwrap().send(c.clone());
+                    Quiet
+                })),
+        )
+        .build()
+        .unwrap();
+    e.start().unwrap();
+    let client = TcpStream::connect(e.local_addrs()[0]).unwrap();
+    client.set_read_timeout(Some(T)).unwrap();
+    let conn = rx.recv_timeout(T).unwrap();
+    let piece = vec![1u8; 64 << 10];
+    let mut n = 0;
+    while n < bytes {
+        conn.send(&piece).unwrap();
+        n += piece.len();
+    }
+    // Some of it went to the kernel; the rest is queued.
+    assert!(conn.queued_bytes() > 1 << 20, "the queue filled");
+    Filled {
+        _e: e,
+        conn,
+        client,
+    }
+}
+
+#[test]
+fn on_queued_below_runs_every_waiter_and_leaves_on_drain() {
+    let mut f = filled(16 << 20);
+    let q = f.conn.queued_bytes();
+    // At most `low` already: not kept, not called.
+    let never = Arc::new(AtomicUsize::new(0));
+    let n2 = never.clone();
+    assert!(!f.conn.on_queued_below(q + (1 << 20), move || {
+        n2.fetch_add(1, Ordering::SeqCst);
+    }));
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    for (i, low) in [0usize, 1 << 20, 4 << 20, 4 << 20].into_iter().enumerate() {
+        let r = ran.clone();
+        let c = f.conn.clone();
+        assert!(f.conn.on_queued_below(low, move || {
+            // Run when the queue fell to the waiter's threshold (or below: one write may
+            // take a lot), outside the write lock (a lock here would deadlock otherwise).
+            let at = c.queued_bytes();
+            r.lock().unwrap().push((i, low, at));
+        }));
+    }
+    let drained = Arc::new(AtomicUsize::new(0));
+    let d = drained.clone();
+    f.conn.on_drain(move || {
+        d.fetch_add(1, Ordering::SeqCst);
+    });
+    let mut buf = vec![0u8; 1 << 20];
+    let mut got = 0;
+    while got < 16 << 20 {
+        got += common::read_retry(&mut f.client, &mut buf).unwrap();
+    }
+    wait(|| drained.load(Ordering::SeqCst) == 1, "on_drain");
+    let ran = ran.lock().unwrap().clone();
+    assert_eq!(ran.len(), 4, "every waiter ran once: {ran:?}");
+    for (_, low, at) in &ran {
+        assert!(at <= low, "a waiter of {low} ran at {at}");
+    }
+    assert_eq!(never.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn on_queued_below_runs_on_close() {
+    let f = filled(16 << 20);
+    let ran = Arc::new(AtomicUsize::new(0));
+    let r = ran.clone();
+    assert!(f.conn.on_queued_below(0, move || {
+        r.fetch_add(1, Ordering::SeqCst);
+    }));
+    f.conn.close();
+    wait(|| ran.load(Ordering::SeqCst) == 1, "the waiter at close");
+    // Closed: at most anything, nothing kept.
+    assert!(!f.conn.on_queued_below(0, || panic!("kept after close")));
+    drop(f.client);
+}
+
+/// Holds of different reasons stack: the relay's release does not lift the application's.
+#[test]
+fn read_holds_stack_by_reason() {
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let (dtx, drx) = mpsc::channel::<Vec<u8>>();
+    let dtx = Mutex::new(dtx);
+    struct Sink(mpsc::Sender<Vec<u8>>);
+    impl Handler for Sink {
+        fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
+            let _ = self.0.send(data.to_vec());
+        }
+    }
+    let e = Engine::builder()
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+                .backend(common::backend())
+                .threads(1)
+                .serve(fn_acceptor(move |c: &Conn<Sink>| {
+                    let _ = tx.lock().unwrap().send(c.clone());
+                    Sink(dtx.lock().unwrap().clone())
+                })),
+        )
+        .build()
+        .unwrap();
+    e.start().unwrap();
+    let mut client = TcpStream::connect(e.local_addrs()[0]).unwrap();
+    let c = rx.recv_timeout(T).unwrap();
+    c.hold_reads(true);
+    c.hold_reads_for(HoldBy::Relay, true);
+    c.hold_reads_for(HoldBy::Relay, false);
+    assert!(c.inner().read_held());
+    client.write_all(b"x").unwrap();
+    assert!(
+        drx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "read while the application held it"
+    );
+    c.hold_reads_for(HoldBy::Relay, true);
+    c.hold_reads(false);
+    assert!(
+        drx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "read while the relay held it"
+    );
+    c.hold_reads_for(HoldBy::Relay, false);
+    assert_eq!(drx.recv_timeout(T).unwrap(), b"x");
+}
