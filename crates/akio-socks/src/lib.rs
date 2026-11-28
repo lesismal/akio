@@ -239,25 +239,38 @@ impl std::fmt::Debug for ProxyConfig {
     }
 }
 
-/// The relay of a tunnel (client: [`End::A`], upstream: [`End::B`]), set when the upstream opens,
-/// before the upstream slot: each side forwards through it, paced both ways at [`HIGH_WATER`]
-/// (ADR-191). Both ends are relayed ([`ConnInner::set_relayed`]): this pacing replaces the
-/// engine's own write backpressure, which would stop reading the upstream while it has client
-/// data queued for it; an upstream that only reads once its writes go through (an echo server)
-/// would then wait on us while we wait on it, and the tunnel hang.
-type RelaySlot = Arc<OnceLock<Arc<Relay>>>;
+/// The far side of a tunnel: its connection, whose data goes back to the client (the slot
+/// derefs to its lock), and the tunnel's relay.
+#[derive(Default)]
+struct Slot {
+    conn: Mutex<Option<Arc<ConnInner>>>,
+    /// The relay (client: [`End::A`], upstream: [`End::B`]), set when the upstream opens, before
+    /// `conn`: each side forwards through it, paced both ways at [`HIGH_WATER`] (ADR-191). Both
+    /// ends are relayed ([`ConnInner::set_relayed`]): this pacing replaces the engine's own write
+    /// backpressure, which would stop reading the upstream while it has client data queued for
+    /// it; an upstream that only reads once its writes go through (an echo server) would then
+    /// wait on us while we wait on it, and the tunnel hang.
+    relay: OnceLock<Arc<Relay>>,
+}
+
+impl std::ops::Deref for Slot {
+    type Target = Mutex<Option<Arc<ConnInner>>>;
+    fn deref(&self) -> &Self::Target {
+        &self.conn
+    }
+}
 
 /// Opens the relay of a tunnel whose upstream `up` connected.
-fn open_relay(slot: &RelaySlot, client: &Arc<ConnInner>, up: &Arc<ConnInner>) -> Arc<Relay> {
+fn open_relay(slot: &Slot, client: &Arc<ConnInner>, up: &Arc<ConnInner>) -> Arc<Relay> {
     let r = Relay::new(client, up, RelayConfig::default().watermark(HIGH_WATER));
-    let _ = slot.set(r.clone());
+    let _ = slot.relay.set(r.clone());
     r
 }
 
-/// Forwards what the client read through the tunnel's relay (set before the upstream slot that
-/// the caller found filled).
-fn forward_up(slot: &RelaySlot, data: &[u8]) {
-    if let Some(r) = slot.get() {
+/// Forwards what the client read through the tunnel's relay (set before the upstream that the
+/// caller found in the slot).
+fn forward_up(slot: &Slot, data: &[u8]) {
+    if let Some(r) = slot.relay.get() {
         r.forward(End::A, data);
     }
 }
@@ -304,8 +317,8 @@ fn reply_and_splice(
     }
 }
 
-/// The far side of a tunnel: its data goes back to the client.
-type UpstreamSlot = Arc<Mutex<Option<Arc<ConnInner>>>>;
+/// The far side of a tunnel, shared by the client's session and the upstream's dial.
+type UpstreamSlot = Arc<Slot>;
 
 struct Upstream {
     client: Arc<ConnInner>,
@@ -388,7 +401,6 @@ type Check = (Connected, Arc<Dest>);
 struct UpstreamAcceptor {
     client: Arc<ConnInner>,
     slot: UpstreamSlot,
-    relay: RelaySlot,
     pending: Arc<Pending>,
     check: Option<Check>,
     watch: Option<Arc<Watch>>,
@@ -420,7 +432,7 @@ impl Acceptor for UpstreamAcceptor {
             c.close();
             return handler;
         };
-        handler.relay = Some(open_relay(&self.relay, &self.client, c.inner()));
+        handler.relay = Some(open_relay(&self.slot, &self.client, c.inner()));
         *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(c.inner().clone());
         if let Some(w) = &self.watch {
             w.established();
@@ -442,7 +454,6 @@ impl Acceptor for UpstreamAcceptor {
 struct DialCtx {
     client: Arc<ConnInner>,
     slot: UpstreamSlot,
-    relay: RelaySlot,
     watch: Option<Arc<Watch>>,
     splice: Option<Arc<SpliceCtl>>,
     /// How long a spliced side may make no progress forwarding before it is closed anyway.
@@ -482,7 +493,6 @@ fn try_dial(
     let acceptor = UpstreamAcceptor {
         client: ctx.client.clone(),
         slot: ctx.slot.clone(),
-        relay: ctx.relay.clone(),
         pending: pending.clone(),
         check: ctx.check.clone(),
         watch: ctx.watch.clone(),
@@ -840,7 +850,6 @@ pub struct SocksSession {
     st: St,
     buf: Vec<u8>,
     upstream: UpstreamSlot,
-    relay: RelaySlot,
     cfg: Arc<ProxyConfig>,
     watch: Option<Arc<Watch>>,
     assoc: Option<Arc<udp::Assoc>>,
@@ -857,7 +866,7 @@ impl std::fmt::Debug for SocksSession {
 impl Acceptor for Socks {
     type Handler = SocksSession;
     fn on_open(&self, c: &Conn<SocksSession>) -> SocksSession {
-        let upstream: UpstreamSlot = Arc::new(Mutex::new(None));
+        let upstream: UpstreamSlot = UpstreamSlot::default();
         let watch = Watch::start(
             c.inner(),
             &upstream,
@@ -883,7 +892,6 @@ impl Acceptor for Socks {
             st: St::Greeting,
             buf: Vec::new(),
             upstream,
-            relay: RelaySlot::default(),
             cfg: self.cfg.clone(),
             watch,
             assoc: None,
@@ -1037,7 +1045,6 @@ impl SocksSession {
         let ctx = DialCtx {
             client: c.inner().clone(),
             slot: self.upstream.clone(),
-            relay: self.relay.clone(),
             watch: self.watch.clone(),
             splice: self.splice.clone(),
             stall: stall(&self.cfg),
@@ -1153,7 +1160,6 @@ impl SocksSession {
         self.bind_cancel = Some(cancel.clone());
         let client = c.inner().clone();
         let slot = self.upstream.clone();
-        let relay = self.relay.clone();
         let deadline = Instant::now() + self.bind_timeout;
         let spawned = std::thread::Builder::new()
             .name("akio-socks-bind".into())
@@ -1188,7 +1194,6 @@ impl SocksSession {
                 let acceptor = UpstreamAcceptor {
                     client: client.clone(),
                     slot,
-                    relay,
                     watch,
                     splice: None,
                     stall: Duration::ZERO,
@@ -1587,9 +1592,9 @@ impl Handler for SocksSession {
                     // Bytes buffered behind the request go first.
                     if !self.buf.is_empty() {
                         let pending = std::mem::take(&mut self.buf);
-                        forward_up(&self.relay, &pending);
+                        forward_up(&self.upstream, &pending);
                     }
-                    forward_up(&self.relay, data);
+                    forward_up(&self.upstream, data);
                     self.st = St::Relaying;
                 }
                 // Early data while the upstream connects is kept for it, up to the relay's high
@@ -1713,8 +1718,7 @@ pub fn connect_proxy_with(engine: EngineRef, cfg: ProxyConfig) -> impl Service {
         ctx.upgrade_raw(Tunnel {
             engine: engine.clone(),
             host: Some((host, port)),
-            upstream: Arc::new(Mutex::new(None)),
-            relay: RelaySlot::default(),
+            upstream: UpstreamSlot::default(),
             pending: Vec::new(),
             splice: SpliceCtl::new(cfg.sockmap.as_ref()),
             cfg: cfg.clone(),
@@ -2046,7 +2050,7 @@ fn stream_tunnel(
         id: IDS.fetch_add(1, Ordering::Relaxed),
         open: AtomicBool::new(true),
         reads,
-        upstream: Arc::new(Mutex::new(None)),
+        upstream: UpstreamSlot::default(),
         st: Mutex::new(StreamSt::default()),
         out: Mutex::new(None),
     });
@@ -2120,7 +2124,6 @@ struct Tunnel {
     engine: EngineRef,
     host: Option<(String, u16)>,
     upstream: UpstreamSlot,
-    relay: RelaySlot,
     pending: Vec<u8>,
     cfg: Arc<ProxyConfig>,
     watch: Option<Arc<Watch>>,
@@ -2159,7 +2162,6 @@ impl RawHandler for Tunnel {
         let ctx = DialCtx {
             client: conn.inner().clone(),
             slot: self.upstream.clone(),
-            relay: self.relay.clone(),
             watch: self.watch.clone(),
             splice: self.splice.clone(),
             stall: stall(&self.cfg),
@@ -2239,9 +2241,9 @@ impl RawHandler for Tunnel {
                 }
                 if !self.pending.is_empty() {
                     let p = std::mem::take(&mut self.pending);
-                    forward_up(&self.relay, &p);
+                    forward_up(&self.upstream, &p);
                 }
-                forward_up(&self.relay, data);
+                forward_up(&self.upstream, data);
             }
             // Early data, bounded like the SOCKS session's.
             None if self.pending.len() + data.len() > HIGH_WATER => {

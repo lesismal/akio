@@ -105,10 +105,9 @@ impl End {
     }
 }
 
-/// One direction: what one side reads, sent to the other. A cache line of its own: the two
-/// directions are usually driven by two I/O threads, each counting its bytes.
+/// One direction: what one side reads, sent to the other. Not padded to a cache line of its own:
+/// that made every tunnel's relay 160 bytes larger (ADR-191, memory per tunnel).
 #[derive(Default)]
-#[repr(align(64))]
 struct Dir {
     /// The reading side is held until the other side's queue falls to `low`. Taken only when
     /// the backlog crosses `high`, and by the release: it orders "set and hold" against "clear

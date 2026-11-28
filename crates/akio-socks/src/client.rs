@@ -611,7 +611,7 @@ type AttemptWatch = Arc<Mutex<Option<Arc<Watch>>>>;
 impl<A: Acceptor> Acceptor for Shared<A> {
     type Handler = A::Handler;
     fn on_open(&self, c: &Conn<A::Handler>) -> A::Handler {
-        let slot: UpstreamSlot = Arc::new(Mutex::new(None));
+        let slot = UpstreamSlot::default();
         if let Some(w) = Watch::start(c.inner(), &slot, self.0.timeout, None, None) {
             let plan = self.0.clone();
             w.on_fire(Box::new(move || {
@@ -927,7 +927,7 @@ impl Acceptor for ControlAcceptor {
         let mut out = Vec::new();
         hs.start(&mut out);
         let _ = c.send_owned(out);
-        let slot: UpstreamSlot = Arc::new(Mutex::new(None));
+        let slot = UpstreamSlot::default();
         Control {
             hs,
             assoc: self.assoc.clone(),

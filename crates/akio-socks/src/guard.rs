@@ -422,7 +422,7 @@ mod tests {
     /// milliseconds after connect (seen on io_uring). Timeouts must never fire early.
     #[test]
     fn never_fires_before_the_timeout() {
-        let slot: UpstreamSlot = Arc::new(Mutex::new(None));
+        let slot = UpstreamSlot::default();
         // A watchdog of our own with a 1 s tick; register just before its first tick ends.
         let dog = spawn_watchdog(1000);
         std::thread::sleep(Duration::from_millis(950));
@@ -468,7 +468,7 @@ mod tests {
     /// idle-reset test taking 1 s instead of 0.3 s when run with the others).
     #[test]
     fn a_shorter_timeout_wakes_a_watchdog_on_a_long_tick() {
-        let slot: UpstreamSlot = Arc::new(Mutex::new(None));
+        let slot = UpstreamSlot::default();
         // A watchdog of our own, asleep for a second; a 100 ms handshake timeout registered as
         // its tick begins (a 25 ms tick).
         let dog = spawn_watchdog(1000);

@@ -452,7 +452,21 @@ impl HoldBy {
 #[derive(Default)]
 struct Drained {
     drain: Option<Box<dyn FnOnce() + Send>>,
-    below: Vec<Box<dyn FnOnce() + Send>>,
+    /// Boxed: almost no connection ever has one, and this costs every `ConnInner` 8 bytes
+    /// rather than a `Vec`'s 24 (memory per connection, ADR-191).
+    #[allow(clippy::box_collection)]
+    below: Option<Box<Vec<Waiter>>>,
+}
+
+/// A callback run once a queue condition is met (`on_drain`, `on_queued_below`).
+type Waiter = Box<dyn FnOnce() + Send>;
+
+/// A connection's [`ConnInner::on_queued_below`] waiters.
+struct Below {
+    /// Each runs once the queued bytes fall to its threshold.
+    waiting: Vec<(usize, Waiter)>,
+    /// One more than the highest threshold in `waiting`.
+    max: usize,
 }
 
 #[derive(Default)]
@@ -479,13 +493,9 @@ struct WriteState {
     write_shut: bool,
     /// Called once the queue is empty again (see [`Conn::on_drain`]).
     drain: Option<Box<dyn FnOnce() + Send>>,
-    /// [`ConnInner::on_queued_below`] waiters: each runs once the queued bytes fall to its
-    /// threshold. Empty for almost every connection.
-    below: Vec<(usize, Box<dyn FnOnce() + Send>)>,
-    /// One more than the highest threshold in `below`, 0 with none: the flushes compare the
-    /// queued bytes against it, so a connection without waiters pays one comparison of a field
-    /// the write lock already holds in cache.
-    below_max: usize,
+    /// [`ConnInner::on_queued_below`] waiters; `None` for almost every connection, so a flush
+    /// pays one test of a field the write lock already holds in cache.
+    below: Option<Box<Below>>,
     /// Called when the peer goes ([`ConnInner::on_peer_gone`]), by their callers' keys. Empty
     /// for almost every connection.
     peer_gone: Vec<(u64, Box<dyn FnOnce() + Send>)>,
@@ -1874,8 +1884,14 @@ impl ConnInner {
             drop(f); // outside the lock: its captures may run code of their own when dropped
             return false;
         }
-        w.below.push((low, f));
-        w.below_max = w.below_max.max(low.saturating_add(1));
+        let b = w.below.get_or_insert_with(|| {
+            Box::new(Below {
+                waiting: Vec::new(),
+                max: 0,
+            })
+        });
+        b.waiting.push((low, f));
+        b.max = b.max.max(low.saturating_add(1));
         true
     }
 
@@ -1942,13 +1958,12 @@ impl ConnInner {
         let (waiter, below) = {
             let mut w = self.lock();
             w.clear();
-            w.below_max = 0;
-            (w.drain.take(), std::mem::take(&mut w.below))
+            (w.drain.take(), w.below.take())
         };
         if let Some(f) = waiter {
             f();
         }
-        for (_, f) in below {
+        for (_, f) in below.map(|b| b.waiting).unwrap_or_default() {
             f();
         }
         self.peer_went();
@@ -2005,7 +2020,9 @@ impl ConnInner {
     /// write lock held). One comparison when there are none.
     #[inline]
     fn stash_below(&self, w: &mut WriteState) {
-        if w.queued + (w.file_bytes as usize) < w.below_max {
+        if let Some(b) = &w.below
+            && w.queued + (w.file_bytes as usize) < b.max
+        {
             self.stash_below_slow(w);
         }
     }
@@ -2013,18 +2030,25 @@ impl ConnInner {
     #[cold]
     fn stash_below_slow(&self, w: &mut WriteState) {
         let q = w.queued + w.file_bytes as usize;
+        let Some(b) = w.below.as_mut() else {
+            return;
+        };
         let mut d = self.drained.lock().unwrap_or_else(|p| p.into_inner());
+        let due = d.below.get_or_insert_with(Box::default);
         let mut max = 0;
         let mut i = 0;
-        while i < w.below.len() {
-            if q <= w.below[i].0 {
-                d.below.push(w.below.swap_remove(i).1);
+        while i < b.waiting.len() {
+            if q <= b.waiting[i].0 {
+                due.push(b.waiting.swap_remove(i).1);
             } else {
-                max = max.max(w.below[i].0 + 1);
+                max = max.max(b.waiting[i].0 + 1);
                 i += 1;
             }
         }
-        w.below_max = max;
+        b.max = max;
+        if b.waiting.is_empty() {
+            w.below = None;
+        }
         drop(d);
         self.drain_pending.store(true, Ordering::Release);
     }
@@ -2039,12 +2063,12 @@ impl ConnInner {
         }
         let (f, below) = {
             let mut d = self.drained.lock().unwrap_or_else(|p| p.into_inner());
-            (d.drain.take(), std::mem::take(&mut d.below))
+            (d.drain.take(), d.below.take())
         };
         if let Some(f) = f {
             f();
         }
-        for f in below {
+        for f in below.map(|b| *b).unwrap_or_default() {
             f();
         }
     }
