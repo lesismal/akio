@@ -87,6 +87,21 @@ HTTP/1.1 与 12 个独占线程相当，波动在 1% 以内；handler 在同一�
 说明下降来自线程池。`EngineBuilder::reserve_pool_cpus(n)` 在绑核时给线程池单独的 CPU；它对 io_uring
 上走线程池的 h2c 有帮助，对 epoll 没有，所以它是用来测量的工具，而不是推荐配置。
 
+### 更新（2026-11-29）：工作窃取的 worker 也会绑核
+
+`pin_io_threads` 原先不处理工作窃取的 worker，因此在工作窃取成为 epoll/kqueue 上的默认调度（ADR-104）后，
+它只绑定 `AKIO_WORK_STEALING_POLLERS=dedicated` 才有的独立 poller，在默认的 driver 模式下什么也不绑。
+现在 `Pinner` 通过 `Group::confine_workers`（NUMA 放置使用的同一方法，见同日的 ADR-088 更新）把一个 CPU
+一组的集合交给线程组的 worker；没有 worker 的线程组仍照旧经 `pin_threads` 绑核。worker 与其他线程组的
+线程轮流取 CPU；独立 poller 不绑核（否则每个都会和一个 worker 挤在同一 CPU 上、无处可去）。工作窃取
+listener 的 worker 数由其 `WorkStealingConfig` 决定（默认每个 CPU 一个），而不是 `io_threads`，所以 worker
+多于 CPU 时会回绕。
+
+仍默认关闭，尽管工作窃取让绑核比每线程事件循环安全得多：在 gpu51 上实测（docs/BENCHMARKS.zh-CN.md
+“工作窃取 worker 绑核”），4 个 CPU 上 4 个 worker（线程池上的 h2c +5.9%）或 8 个 worker 时绑核从不更慢；
+在其中两个 CPU 上有忙循环时快 15–56%：被绑住的 worker 的队列会被窃取，而不是 worker 被迁移。未测量：
+自身会迁移的繁忙进程、与另一个 akio 服务端共用 CPU、多节点机器。
+
 ## 未做
 
 - UDP 和数据报 listener：它们的事件循环是另一种类型。

@@ -718,6 +718,35 @@ setup, `base` = `7d03a0f4`; the listener has 4 threads of its own, unpinned):
 | HTTP/1.1 plaintext, 256 conns (±4–6%) | io_uring | 835,107 | 874,342 | 1.05 |
 | HTTP/1.1 pipelined ×16, 256 conns | epoll | 4,561,560 | 4,499,332 | 0.99 |
 | HTTP/1.1 pipelined ×16, 256 conns | io_uring | 5,120,609 | 5,014,336 | 0.98 |
+
+### Pinning work-stealing workers (`pin_io_threads`, same-run A/B, `tools/bench/ws-pin.sh`)
+
+Measured 2026-11-29 on gpu51 under `quiet.sh` (5 s runs, 5 rounds, medians, unpinned and pinned
+interleaved, a fresh server per run; server on CPUs 0–3, client on 4–11). Work-stealing workers
+(`http-bench … work-stealing`, `bench-server`, `skew-bench server … work-stealing`), unpinned
+against one CPU each (`AKIO_PIN_IO_THREADS=1`; measured with a bench-only switch that pins the same
+way before the option covered workers). `alone`: 4 workers. `over`: 8 workers on the 4 CPUs.
+`noisy`: 4 workers, a busy loop pinned to CPU 0 and one to CPU 1 throughout. skew-bench: 64
+connections at 20 µs of CPU per request, 4 of them at 500 µs. Bold: the rounds' ranges do not
+overlap.
+
+| Load | alone unpinned | alone pinned | ratio | over unpinned | over pinned | ratio | noisy unpinned | noisy pinned | ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| HTTP/1.1 plaintext × 256 | 507,903 | 516,961 | **1.018** | 533,406 | 532,247 | 0.998 | 355,894 | 408,281 | **1.147** |
+| h2c 64 × 16, handlers inline | 3,021,792 | 3,023,961 | 1.001 | 3,112,739 | 3,093,692 | 0.994 | 2,113,824 | 2,428,678 | **1.149** |
+| h2c 64 × 16, handlers on the logical pool | 750,880 | 795,209 | **1.059** | 777,360 | 814,126 | **1.047** | 414,503 | 646,458 | **1.560** |
+| TCP echo 64 B × 256 | 637,207 | 638,812 | 1.003 | 641,557 | 644,964 | 1.005 | 353,683 | 407,097 | **1.151** |
+| skew-bench requests/s | 87,850 | 88,296 | 1.005 | 88,265 | 88,363 | 1.001 | 53,715 | 66,203 | **1.232** |
+| skew-bench light p99 (µs, lower is better) | 1,271 | 1,264 | 0.994 | 1,262 | 1,264 | 1.002 | 2,460 | 1,989 | **0.809** |
+
+HTTP/1.1 pipelined ×16 (alone only) was 3,543,008 against 3,546,044 (1.001).
+
+**Answer: pinned is never slower, and much faster next to busy processes.** Unlike per-thread
+event loops (above: pinned h2c on the pool fell by up to half), a worker pinned to a CPU that
+something else keeps busy does not hold its connections hostage: its queue is stolen by the
+workers on the other CPUs. Unpinned, the scheduler moves the workers around the busy loops
+instead and loses 15–56 %. It stays opt-in: not measured are a busy process that is not pinned
+itself, a server that shares its CPUs with another akio server, and multi-node hosts.
 | h2c 64 conns × 16 streams | epoll | 485,114 | 486,138 | 1.00 |
 | h2c 64 conns × 16 streams | io_uring | 496,445 | 497,068 | 1.00 |
 

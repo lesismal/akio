@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：`pin_io_threads` 会绑定工作窃取的 worker（akio）
+
+`EngineBuilder::pin_io_threads`（或 `AKIO_PIN_IO_THREADS=1`）原先不绑定工作窃取的 worker，因此在工作窃取
+成为 epoll/kqueue 上的默认调度后，默认配置下它什么也不绑。现在每个 worker 与其他线程组的 I/O 线程轮流各取
+一个 CPU；独立 poller（`AKIO_WORK_STEALING_POLLERS=dedicated`）不绑核。工作窃取 listener 默认每个 CPU 一个
+worker（`WorkStealingConfig`），而不是 `io_threads`。仍默认关闭。在 gpu51 上，绑核的 worker 从不更慢（handler
+在逻辑线程池上的 h2c +5.9%，4 个 CPU 上 8 个 worker 无变化），在服务端两个 CPU 上有忙循环时快 15–56%
+（docs/BENCHMARKS.zh-CN.md，`tools/bench/ws-pin.sh`；ADR-130 2026-11-29 更新）。
+
 ### 修复：每个已登记状态码都有原因短语（akio-http）
 
 akit 的 A311。`reason` 原先只给 akio 自己会应答的状态码命名，所以处理器返回的 `412` 会以 `412 Unknown`

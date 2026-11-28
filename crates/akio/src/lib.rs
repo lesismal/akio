@@ -733,15 +733,19 @@ impl Pinner {
     }
 
     /// Pins `g`'s threads (before it starts) to the next CPUs; also those it may grow to, up
-    /// to one per CPU.
+    /// to one per CPU. A work-stealing group's workers take them; its pollers, threads of their
+    /// own only with `AKIO_WORK_STEALING_POLLERS=dedicated`, stay unpinned (each would share a
+    /// worker's CPU with no way out).
     fn pin(&mut self, g: &dyn Group) {
         let n = self.cpus.len();
         let count = g.threads().max(1);
-        let sets = (0..count.max(n))
+        let sets: Vec<Vec<usize>> = (0..count.max(n))
             .map(|i| vec![self.cpus[(self.next + i) % n]])
             .collect();
         self.next = (self.next + count) % n;
-        g.pin_threads(sets);
+        if !g.confine_workers(sets.clone()) {
+            g.pin_threads(sets);
+        }
     }
 }
 
@@ -1194,9 +1198,10 @@ impl EngineBuilder {
     /// continuing from group to group and starting over when there are more threads than CPUs;
     /// threads added later by [`Engine::set_threads`] and groups of listeners added at run time
     /// continue the round. Groups that NUMA placement ([`numa`](Self::numa)) or BPF steering
-    /// with [`EbpfConfig::pin_threads`] already pin are left as they are, and work-stealing workers
-    /// are not pinned (NUMA placement confines them to their node's CPUs). Linux only (elsewhere
-    /// it does nothing).
+    /// with [`EbpfConfig::pin_threads`] already pin are left as they are. Work-stealing workers
+    /// ([`Scheduling::WorkStealing`], the default on epoll/kqueue) are I/O threads here: each
+    /// takes one CPU; their pollers, threads of their own only with dedicated pollers, are not
+    /// pinned. Linux only (elsewhere it does nothing).
     ///
     /// With as many busy I/O threads as CPUs (one shared group sized to the CPUs, say), the
     /// scheduler can otherwise leave two of them on one CPU for a while, idling another: on
@@ -1206,7 +1211,11 @@ impl EngineBuilder {
     /// setup with its handlers on the logical pool (`H2Config::handlers_on_logical_pool`, on the
     /// same CPUs), fell from about 490k to 250k–400k. Turn it on for handlers served inline on CPUs
     /// the I/O threads have to themselves; leave it off when the logical pool or other busy
-    /// processes share those CPUs.
+    /// processes share those CPUs. Work-stealing workers fare better pinned, as the queue of a
+    /// worker stuck behind something busy is stolen by the others: on gpu51 pinned was never
+    /// slower (4 workers on 4 CPUs: HTTP/1.1 plaintext +1.8 %, h2c with handlers on the logical
+    /// pool +5.9 %; 8 workers on 4: unchanged) and 15–56 % faster with busy loops on two of the
+    /// CPUs (docs/BENCHMARKS.md).
     #[must_use]
     pub fn pin_io_threads(mut self, on: bool) -> Self {
         self.pin_io_threads = Some(on);

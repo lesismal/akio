@@ -33,7 +33,8 @@ fn io_affinity() -> Vec<String> {
         .filter_map(|t| {
             let t = t.ok()?;
             let comm = std::fs::read_to_string(t.path().join("comm")).ok()?;
-            if !comm.starts_with("akio-io-") {
+            // Work stealing's dedicated pollers (`akio-io-p*`) are not pinned.
+            if !comm.starts_with("akio-io-") || comm.starts_with("akio-io-p") {
                 return None;
             }
             let status = std::fs::read_to_string(t.path().join("status")).ok()?;
@@ -106,15 +107,20 @@ fn quick() -> Config {
 
 #[test]
 fn io_threads_get_one_cpu_each_in_turn() {
-    if common::work_stealing() || std::env::var("AKIO_DEFAULT_BACKEND").is_ok() {
-        return; // work-stealing workers are not pinned; another default backend changes the groups
+    if std::env::var("AKIO_DEFAULT_BACKEND").is_ok() {
+        return; // another default backend changes the groups
     }
+    // Work stealing (the default on epoll/kqueue): the workers are the I/O threads pinned.
+    let ws = common::work_stealing();
     let cpus = allowed();
     if cpus.len() < 2 {
         eprintln!("skipped: one CPU allowed");
         return;
     }
     let n = cpus.len();
+    // The shared group's threads: `io_threads`, or with work stealing its workers (one per CPU,
+    // `WorkStealingConfig`'s default).
+    let shared = if ws { n } else { 2 };
     // Off: the threads keep the process's CPUs.
     let e = Engine::builder()
         .config(quick())
@@ -123,8 +129,8 @@ fn io_threads_get_one_cpu_each_in_turn() {
         .build()
         .unwrap();
     e.start().unwrap();
-    let off = io_affinity_of(2);
-    assert_eq!(off.len(), 2);
+    let off = io_affinity_of(shared);
+    assert_eq!(off.len(), shared);
     assert!(
         off.iter().all(|c| c.contains('-') || c.contains(',')),
         "{off:?}"
@@ -144,16 +150,19 @@ fn io_threads_get_one_cpu_each_in_turn() {
         .unwrap();
     e.start().unwrap();
     let cpu = |i: usize| cpus[i % n].to_string();
-    // The shared group's 2 threads, then the dedicated listener's.
-    let mut want = vec![cpu(0), cpu(1), cpu(2)];
+    // The shared group's threads, then the dedicated listener's.
+    let mut want: Vec<String> = (0..=shared).map(cpu).collect();
     wait_affinity(&want);
-    // A thread added later continues the shared group's round (its sets reach one per CPU).
-    e.set_threads(0, 3).unwrap();
-    want.push(cpu(2));
-    wait_affinity(&want);
+    // A thread added later continues the shared group's round (its sets reach one per CPU);
+    // work-stealing listeners cannot change their thread count.
+    if !ws {
+        e.set_threads(0, 3).unwrap();
+        want.push(cpu(2));
+        wait_affinity(&want);
+    }
     // A listener added at run time with threads of its own continues after the others.
     e.add_listener(listener().threads(1)).unwrap();
-    want.push(cpu(3));
+    want.push(cpu(shared + 1));
     wait_affinity(&want);
     e.shutdown();
     e.wait();
@@ -174,7 +183,10 @@ fn io_threads_get_one_cpu_each_in_turn() {
         .build()
         .unwrap();
     e.start().unwrap();
-    let want: Vec<String> = io.iter().map(ToString::to_string).collect();
+    // One per CPU in turn over the I/O CPUs (work stealing: its workers, one per CPU, wrap).
+    let want: Vec<String> = (0..if ws { n } else { io.len() })
+        .map(|i| io[i % io.len()].to_string())
+        .collect();
     wait_affinity(&want);
     let mut s = std::net::TcpStream::connect(e.local_addrs()[0]).unwrap();
     std::io::Write::write_all(&mut s, b"x").unwrap();

@@ -102,6 +102,24 @@ h2c pinned was the fastest configuration (4.0M requests/s), which puts the drop 
 `EngineBuilder::reserve_pool_cpus(n)` gives the pool CPUs of its own when pinning; it helped
 pooled h2c on io_uring and not on epoll, so it is a tool to measure with, not a recommendation.
 
+### Update (2026-11-29): work-stealing workers are pinned too
+
+`pin_io_threads` left work-stealing workers alone, so with work stealing as the default on
+epoll/kqueue (ADR-104) it pinned only the dedicated pollers that `AKIO_WORK_STEALING_POLLERS=dedicated`
+adds, and nothing in the default driver mode. `Pinner` now hands its one-CPU sets to a group's
+workers through `Group::confine_workers` (the method NUMA placement uses, ADR-088 update of the
+same day); a group without workers is pinned through `pin_threads` as before. The workers take
+the CPUs in turn with the other groups' threads; dedicated pollers stay unpinned (each would
+share a worker's CPU with no way out). A work-stealing listener's worker count is its
+`WorkStealingConfig` (one per CPU by default), not `io_threads`, so more workers than CPUs wrap.
+
+Still off by default, though work stealing makes pinning far safer than for per-thread loops:
+measured on gpu51 (docs/BENCHMARKS.md, "Pinning work-stealing workers"), pinned was never slower
+with 4 workers on 4 CPUs (h2c on the logical pool +5.9 %) or 8 on 4, and 15–56 % faster with busy
+loops on two of the CPUs, where a pinned worker's queue is stolen instead of the worker being
+moved. Not measured: busy processes that move themselves, CPUs shared with another akio server,
+multi-node hosts.
+
 ## Not done
 
 - UDP and datagram listeners: their loops are of another type.

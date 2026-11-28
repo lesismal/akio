@@ -14,6 +14,7 @@
 | `ktls.sh` | 内核 TLS 对比 akio-tls 自己的记录层（TLS 上的 HTTP/1.1，`ktls-bench` 示例，`ktls` feature；`VETH=1` 让客户端位于 veth 对的另一端） |
 | `ktls-engine.sh` | 引擎中的内核 TLS（ADR-067）：两个构建与不同 `AKIO_KTLS` 模式之间交错进行的 TLS 回显、握手与 HTTPS A/B，每次运行前等待主机空闲 |
 | `uring-eval.sh` | 在裸 ring 上比较 io_uring 的发送方式：`write(2)`、`IORING_OP_SEND` 与 `SEND_ZC`，有无注册文件，按响应大小（akio-uring 中被忽略的 `eval_server` 测试；每请求服务器 CPU 取自 `/proc`） |
+| `ws-pin.sh` | 工作窃取 worker 不绑核与每个绑一个 CPU（`AKIO_PIN_IO_THREADS=1`）对比，场景 `alone`、`over`（worker 数翻倍）与 `noisy`（服务端两个 CPU 上有忙循环）；HTTP/1.1、inline 与逻辑线程池上的 h2c、TCP echo、skew-bench，各轮交替 |
 | `numa.sh` | NUMA 放置 A/B（ADR-088）：同一服务器在未设置 `AKIO_NUMA` 与 `$MODES` 的各模式下（默认 `spread`、`spread+cpu`、`spread+cpu+incoming`），HTTP/1.1、流水线、h2c 与 TCP echo，各轮交替 |
 | `shared.sh [cases]` | 共享 I/O 线程组（ADR-130）：一个服务端开 `LISTENERS`（3）个 HTTP listener，每个独占 I/O 线程与全部共享一组对比，并各自再加绑核（`AKIO_PIN_IO_THREADS=1`），epoll 和 io_uring；HTTP/1.1、流水线和 h2c 同时压所有 listener（每个一个 h2load，求和），以及只压其中一个的 HTTP/1.1；服务端线程数和每请求 CPU（`http-bench` 的 `AKIO_BENCH_LISTENERS`、`AKIO_BENCH_SHARED`）；`BACKENDS` 可加 `work-stealing`；`MODES` 后缀 `-h2pool`（HTTP/2 handler 在逻辑线程池上执行，`AKIO_BENCH_H2_POOL`）、`-cap<N>`（线程池最多 N 个线程，`AKIO_BENCH_POOL_MAX`）和 `-pool<N>`（为逻辑线程池保留 N 个 CPU，`AKIO_POOL_CPUS`） |
 | `udp-dgram.sh` | UDP 64 B echo A/B：基准构建与新构建的每对端 listener，以及 epoll 和 io_uring 上的无连接 `serve_datagrams` listener（`bench-server udp-dgram`，ADR-065；每请求服务器 CPU 取自 `/proc`） |

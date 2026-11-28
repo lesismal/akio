@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: `pin_io_threads` pins work-stealing workers (akio)
+
+`EngineBuilder::pin_io_threads` (or `AKIO_PIN_IO_THREADS=1`) left work-stealing workers unpinned,
+so with work stealing as the default on epoll/kqueue it pinned nothing in the default
+configuration. Each worker now takes one CPU, in turn with the other groups' I/O threads;
+dedicated pollers (`AKIO_WORK_STEALING_POLLERS=dedicated`) stay unpinned. A work-stealing
+listener has one worker per CPU by default (`WorkStealingConfig`), not `io_threads`. Still off by
+default. On gpu51, pinned workers were never slower (h2c with handlers on the logical pool
++5.9 %, 8 workers on 4 CPUs unchanged) and 15–56 % faster with busy loops on two of the server's
+CPUs (docs/BENCHMARKS.md, `tools/bench/ws-pin.sh`; ADR-130 update 2026-11-29).
+
 ### Fixed: a reason phrase for every registered status (akio-http)
 
 akit's A311. `reason` named only the statuses akio answered itself, so a handler's `412` went out as

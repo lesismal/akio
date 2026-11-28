@@ -186,7 +186,7 @@ pub trait Group: Send + Sync {
     /// and return `false`. The workers are not counted by [`threads`](Self::threads) as threads
     /// that [`pin_threads`](Self::pin_threads) places (that one places their pollers). Takes
     /// effect only before [`start`](Self::start). NUMA placement gives each worker the CPUs of
-    /// its node (ADR-088), never one CPU: a worker runs rounds of any connection.
+    /// its node (ADR-088); `pin_io_threads` one CPU each.
     fn confine_workers(&self, _cpus: Vec<Vec<usize>>) -> bool {
         false
     }
