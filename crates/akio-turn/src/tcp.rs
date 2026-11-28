@@ -17,10 +17,11 @@
 //!   connection, which lives in another shard), and the [`Pair`] of `akio` connections.
 //! - Until it is bound, what the peer sends is held, up to `TurnConfig::tcp_relay_buffer`
 //!   bytes; reading the peer then pauses, which closes its TCP window (RFC 6062 section 5.2).
-//! - Once bound, bytes go from one connection straight to the other, never through a shard
-//!   lock: when one side's send queue passes `tcp_relay_buffer`, reading the other side pauses
-//!   (`hold_reads`) until it drains (`on_drain`). Both connections are marked relayed
-//!   ([`Conn::set_relayed`]) so that the engine's own write backpressure cannot deadlock them.
+//! - Once bound, bytes go from one connection straight to the other through an
+//!   [`akio::relay::Relay`], never through a shard lock: when one side's send queue passes
+//!   `tcp_relay_buffer`, reading the other side pauses until that queue is back to half of it
+//!   (ADR-191). Both connections are marked relayed ([`Conn::set_relayed`]) so that the engine's
+//!   own write backpressure cannot deadlock them.
 
 use std::collections::HashMap;
 use std::io;
@@ -30,6 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use akio::relay::{End, Relay, RelayConfig};
 use akio::{Acceptor, Conn, Handler};
 use akio_sys::{Event, Poller, Waker};
 
@@ -70,6 +72,8 @@ struct PairState {
     peer: Option<Conn<TcpPeer>>,
     /// The client's data connection, once bound.
     data: Option<Conn<TurnStreamClient>>,
+    /// The relay between the two (client: [`End::A`], peer: [`End::B`]), once bound.
+    relay: Option<Arc<Relay>>,
     /// The peer's bytes waiting for the bind.
     early: Vec<u8>,
     /// Reading the peer is paused until the bind.
@@ -401,7 +405,7 @@ impl Acceptor for PeerAcceptor {
             inner: Weak::new(),
             id: 0,
             pair: Arc::default(),
-            data: None,
+            relay: None,
             limit: 0,
         };
         let Some(inner) = self.inner.upgrade() else {
@@ -428,7 +432,7 @@ impl Acceptor for PeerAcceptor {
                     inner: self.inner.clone(),
                     id,
                     pair,
-                    data: None,
+                    relay: None,
                     limit,
                 }
             }
@@ -448,7 +452,7 @@ impl Acceptor for PeerAcceptor {
                         inner: self.inner.clone(),
                         id,
                         pair,
-                        data: None,
+                        relay: None,
                         limit,
                     },
                     None => {
@@ -472,8 +476,8 @@ pub struct TcpPeer {
     inner: Weak<Inner>,
     id: u32,
     pair: Arc<Pair>,
-    /// The client's data connection, once bound (copied out of the pair once).
-    data: Option<Conn<TurnStreamClient>>,
+    /// The relay to the client's data connection, once bound (copied out of the pair once).
+    relay: Option<Arc<Relay>>,
     limit: usize,
 }
 
@@ -487,16 +491,16 @@ impl std::fmt::Debug for TcpPeer {
 
 impl Handler for TcpPeer {
     fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
-        if let Some(d) = &self.data {
-            forward(c, d, data, self.limit);
+        if let Some(r) = &self.relay {
+            r.forward(End::B, data);
             return;
         }
         let mut p = lock(&self.pair.0);
-        match p.data.clone() {
-            Some(d) => {
+        match p.relay.clone() {
+            Some(r) => {
                 drop(p);
-                forward(c, &d, data, self.limit);
-                self.data = Some(d);
+                r.forward(End::B, data);
+                self.relay = Some(r);
             }
             None => {
                 // Held for the bind; past the mark, the peer waits (RFC 6062 section 5.2).
@@ -531,13 +535,15 @@ impl Handler for TcpPeer {
 }
 
 /// Binds the client data connection `c` to connection `pair`: what the peer sent meanwhile
-/// goes first (after `response`, the ConnectionBind success). The peer's connection, or `None`
-/// when it is gone (`c` is closed then).
+/// goes first (after `response`, the ConnectionBind success). The relay between the two (`c`:
+/// [`End::A`], the peer: [`End::B`]), paced at `limit` (`TurnConfig::tcp_relay_buffer`), or
+/// `None` when the peer is gone (`c` is closed then).
 pub(crate) fn bind(
     pair: &Pair,
     c: &Conn<TurnStreamClient>,
     response: Vec<u8>,
-) -> Option<Conn<TcpPeer>> {
+    limit: usize,
+) -> Option<Arc<Relay>> {
     let mut p = lock(&pair.0);
     let peer = p.peer.clone().filter(|_| !p.closed);
     let _ = c.send_owned(response);
@@ -551,22 +557,14 @@ pub(crate) fn bind(
     if !early.is_empty() {
         let _ = c.send_owned(early);
     }
+    let relay = Relay::new(
+        c.inner(),
+        peer.inner(),
+        RelayConfig::default().watermark(limit),
+    );
+    p.relay = Some(relay.clone());
     if std::mem::take(&mut p.held) {
         peer.hold_reads(false);
     }
-    Some(peer)
-}
-
-/// Relays `data` read from `from` to `to`; while `to` has more than `limit` bytes queued,
-/// reading `from` pauses (resumed when `to` drains or closes).
-pub(crate) fn forward<A: 'static, B>(from: &Conn<A>, to: &Conn<B>, data: &[u8], limit: usize) {
-    if to.send(data).is_err() {
-        from.close();
-        return;
-    }
-    if to.queued_bytes() > limit {
-        from.hold_reads(true);
-        let f = from.clone();
-        to.on_drain(move || f.hold_reads(false));
-    }
+    Some(relay)
 }

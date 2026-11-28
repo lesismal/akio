@@ -80,6 +80,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use akio::relay::{End, Relay as ConnRelay};
 use akio::{Acceptor, Conn, Engine, Handler, UdpBinding};
 
 pub use crate::auth::{AuthFn, ephemeral_auth, ephemeral_credentials, static_auth};
@@ -978,9 +979,9 @@ pub struct TurnStreamClient {
     inner: Arc<Inner>,
     shard: usize,
     reader: framing::FrameReader,
-    /// A client data connection of a TCP allocation (RFC 6062), once bound: the peer's
-    /// connection, which its bytes go to as they are.
-    peer: Option<Conn<TcpPeer>>,
+    /// A client data connection of a TCP allocation (RFC 6062), once bound: the relay to the
+    /// peer's connection ([`End::B`]), which its bytes go to as they are.
+    peer: Option<Arc<ConnRelay>>,
 }
 
 impl fmt::Debug for TurnStreamClient {
@@ -991,8 +992,8 @@ impl fmt::Debug for TurnStreamClient {
 
 impl Handler for TurnStreamClient {
     fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
-        if let Some(p) = &self.peer {
-            tcp::forward(c, p, data, self.inner.shared.config().tcp_relay_buffer);
+        if let Some(r) = &self.peer {
+            r.forward(End::A, data);
             return;
         }
         let inner = self.inner.clone();
@@ -1014,11 +1015,11 @@ impl Handler for TurnStreamClient {
         self.reader = reader;
         match r {
             Ok(rest) => {
-                if let Some(p) = peer {
+                if let Some(r) = peer {
                     if !rest.is_empty() {
-                        tcp::forward(c, &p, rest, inner.shared.config().tcp_relay_buffer);
+                        r.forward(End::A, rest);
                     }
-                    self.peer = Some(p);
+                    self.peer = Some(r);
                 }
             }
             Err(_) => c.close(),
@@ -1026,8 +1027,8 @@ impl Handler for TurnStreamClient {
     }
 
     fn on_close(&mut self, c: &Conn<Self>, _err: Option<akio::Error>) {
-        if let Some(p) = &self.peer {
-            p.close(); // RFC 6062 section 5.5: the peer's connection goes with it
+        if let Some(r) = &self.peer {
+            r.conn(End::B).close(); // RFC 6062 section 5.5: the peer's connection goes with it
             return;
         }
         let client = c.peer_addr();
@@ -1052,9 +1053,9 @@ fn is_connection_bind(msg: &[u8]) -> bool {
 
 impl TurnStreamClient {
     /// A ConnectionBind request on this connection: answered by the shard of the allocation
-    /// holding the connection id. Returns the peer's connection when this connection is now
-    /// bound to it.
-    fn connection_bind(&self, c: &Conn<Self>, now: Instant, msg: &[u8]) -> Option<Conn<TcpPeer>> {
+    /// holding the connection id. Returns the relay to the peer's connection when this
+    /// connection is now bound to it.
+    fn connection_bind(&self, c: &Conn<Self>, now: Instant, msg: &[u8]) -> Option<Arc<ConnRelay>> {
         let m = stun::Message::parse(msg).ok()?;
         let client = c.peer_addr();
         let id = m
@@ -1078,7 +1079,7 @@ impl TurnStreamClient {
             let _ = c.send_owned(out);
             return None;
         };
-        let peer = tcp::bind(&pair, c, out)?;
+        let peer = tcp::bind(&pair, c, out, self.inner.shared.config().tcp_relay_buffer)?;
         // A data connection now: no allocation of its own, out of the client table (and of
         // the sweep of connections that never allocate).
         self.inner.with_shard(self.shard, Vec::new(), |_, env| {
