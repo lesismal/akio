@@ -20,14 +20,17 @@
 //!     publisher's `on_rtp` (needs `--cfg akio_new`), `frame` with the stopgap that exists at
 //!     both commits (`on_media_data`, then `write_media` per viewer, packetized again).
 //!     Packets/s delivered to all viewers, machine CPU and server-thread CPU per packet.
-//! rtp-fwd-bench nack <secs> <viewers> [hold_every] [pps] [backend]      (akio_new)
-//!     `fwd rtp`, but the server holds back every `hold_every`-th video packet (default 10;
-//!     0 holds none, the reference) and writes it about 30 ms of packets later: the viewers
-//!     see a gap and NACK it (first after 5 ms, again every 10 ms on loopback), lookups miss
-//!     until the late `write_rtp` inserts it into the history (binary search), and later
-//!     NACKs are answered with RTX. Also prints the packets the server re-sent per second
-//!     (its viewer peers' `packets_sent` from the statistics events, minus what was written;
-//!     500 ms granularity).
+//! rtp-fwd-bench nack <secs> <viewers> [drop_every] [hold_every] [pps] [backend]  (akio_new)
+//!     `fwd rtp` with the viewers behind a UDP relay in this process (the server gives them
+//!     the relay's address as its host candidate, `RtcServer::set_host_candidates`), which
+//!     drops every `drop_every`-th VP8 packet the server sends each viewer (default 10; 0
+//!     drops none, the reference, through the same relay). A counter decides, no timer: the
+//!     viewers NACK each gap and the server answers from the stream's history with RTX. With
+//!     `hold_every` > 0 (default 0) the server also holds back every `hold_every`-th video
+//!     packet and writes it about 30 ms of packets later: lookups for it miss until that late
+//!     `write_rtp` inserts it into the history (binary search). Also prints the packets the
+//!     server re-sent per second (its viewer peers' `packets_sent` from the statistics
+//!     events, minus what was written; 500 ms granularity) and the relay's drops per second.
 //! rtp-fwd-bench remb <secs> <on|off> [backend]                          (akio_new)
 //!     `rtp-recv` with the server peer's `set_receive_bitrate_cap` set (a cap far above the
 //!     rate, so it limits nothing: one REMB a second, reported to the publisher as an event)
@@ -103,6 +106,9 @@ struct Snap {
     jiffies: u64,
     srv: u64,
     resent: i64,
+    /// Datagrams the relay dropped so far (`nack`).
+    #[cfg_attr(not(akio_new), allow(dead_code))]
+    dropped: u64,
 }
 
 /// Prints the line for the window between `a` and `b`.
@@ -249,6 +255,7 @@ fn recv_bench(label: &str, secs: u64, be: Backend, cap: Option<u64>) {
         jiffies: cpu_jiffies(),
         srv: srv_ns(),
         resent: 0,
+        dropped: 0,
     };
     let start = Instant::now();
     let (mut a, mut r0) = (None, 0);
@@ -385,8 +392,16 @@ impl PeerHandler for ViewerSide {
 }
 
 #[allow(clippy::too_many_lines)]
-fn fwd_bench(label: &str, secs: u64, n: usize, rtp: bool, hold_every: u64, pps: u64, be: Backend) {
-    let stats = hold_every > 0 || label.starts_with("nack");
+fn fwd_bench(
+    label: &str,
+    secs: u64,
+    n: usize,
+    rtp: bool,
+    (drop_every, hold_every): (Option<u64>, u64),
+    pps: u64,
+    be: Backend,
+) {
+    let stats = hold_every > 0 || drop_every.is_some();
     let (e, server) = start(be, move || {
         let c = picked().set_rtp_mode(rtp);
         if stats {
@@ -396,6 +411,15 @@ fn fwd_bench(label: &str, secs: u64, n: usize, rtp: bool, hold_every: u64, pps: 
         }
     });
     let viewers: Viewers = Arc::new(Mutex::new(Vec::new()));
+    // The viewers reach the server through the relay; the publisher directly.
+    #[cfg(akio_new)]
+    let relay = drop_every.map(|every| {
+        let r = Relay::start(server_addr(&e), every);
+        server.set_host_candidates(vec![r.addr]);
+        r
+    });
+    #[cfg(not(akio_new))]
+    let _ = drop_every;
     let (tx, rx) = channel();
     let mut eps = Vec::new();
     let mut counts = Vec::new();
@@ -437,6 +461,10 @@ fn fwd_bench(label: &str, secs: u64, n: usize, rtp: bool, hold_every: u64, pps: 
         peer.accept_answer(&answer).unwrap();
         let opus = sp.payload_type(audio, Codec::Opus).unwrap();
         let vp8 = sp.payload_type(video, Codec::Vp8).unwrap();
+        #[cfg(akio_new)]
+        if let Some(r) = &relay {
+            r.vp8.store(vp8.get(), Ordering::Relaxed);
+        }
         viewers.lock().unwrap().push(View {
             peer: sp,
             audio,
@@ -452,6 +480,10 @@ fn fwd_bench(label: &str, secs: u64, n: usize, rtp: bool, hold_every: u64, pps: 
     }
     for _ in 0..n {
         rx.recv_timeout(T).expect("viewer connected");
+    }
+    #[cfg(akio_new)]
+    if relay.is_some() {
+        server.set_host_candidates(vec![server_addr(&e)]);
     }
     // One step is a VP8 frame (three packets) and an Opus frame: about four packets.
     let steps = (pps as f64 / 4.0).max(1.0);
@@ -484,6 +516,12 @@ fn fwd_bench(label: &str, secs: u64, n: usize, rtp: bool, hold_every: u64, pps: 
             .iter()
             .map(|v| v.resent.load(Ordering::Relaxed) as i64)
             .sum(),
+        #[cfg(akio_new)]
+        dropped: relay
+            .as_ref()
+            .map_or(0, |r| r.dropped.load(Ordering::Relaxed)),
+        #[cfg(not(akio_new))]
+        dropped: 0,
     };
     let start = Instant::now();
     let mut s0 = None;
@@ -515,6 +553,12 @@ fn fwd_bench(label: &str, secs: u64, n: usize, rtp: bool, hold_every: u64, pps: 
         let r = (b.resent - a0.resent) as f64 / b.at.duration_since(a0.at).as_secs_f64();
         extra.push_str(&format!(" resent/s {r:.0}"));
     }
+    #[cfg(akio_new)]
+    if let Some(r) = &relay {
+        let d = (r.dropped.load(Ordering::Relaxed) - a0.dropped) as f64
+            / b.at.duration_since(a0.at).as_secs_f64();
+        extra.push_str(&format!(" dropped/s {d:.0}"));
+    }
     report(label, a0, b, &extra);
     peer.close();
     ep.close();
@@ -529,6 +573,74 @@ fn fwd_bench(label: &str, secs: u64, n: usize, rtp: bool, hold_every: u64, pps: 
 fn needs_new(what: &str) -> ! {
     eprintln!("{what} needs the ADR-187 tree (RUSTFLAGS=\"--cfg akio_new\")");
     std::process::exit(2);
+}
+
+/// The server's listening address (the engine's one UDP listener).
+#[cfg(akio_new)]
+fn server_addr(e: &Engine) -> SocketAddr {
+    e.local_addrs()[0]
+}
+
+/// A UDP relay between the viewers and the server: each viewer's datagrams go up from a
+/// socket of its own (so the server sees one address per viewer), the server's come back
+/// through the relay's address; every `every`-th VP8 RTP packet down to each viewer is dropped
+/// (0: none). Plain threads with blocking sockets; a counter decides what is dropped.
+#[cfg(akio_new)]
+struct Relay {
+    addr: SocketAddr,
+    vp8: Arc<std::sync::atomic::AtomicU8>,
+    dropped: Arc<AtomicU64>,
+}
+
+#[cfg(akio_new)]
+impl Relay {
+    fn start(server: SocketAddr, every: u64) -> Relay {
+        use std::collections::HashMap;
+        use std::net::UdpSocket;
+        let front = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+        let addr = front.local_addr().unwrap();
+        let vp8 = Arc::new(std::sync::atomic::AtomicU8::new(0xff));
+        let dropped = Arc::new(AtomicU64::new(0));
+        let (v, d) = (vp8.clone(), dropped.clone());
+        std::thread::spawn(move || {
+            let mut ups: HashMap<SocketAddr, Arc<UdpSocket>> = HashMap::new();
+            let mut buf = vec![0u8; 65536];
+            loop {
+                let Ok((len, from)) = front.recv_from(&mut buf) else {
+                    return;
+                };
+                let up = ups.entry(from).or_insert_with(|| {
+                    let up = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+                    up.connect(server).unwrap();
+                    let (front, up2, v, d) = (front.clone(), up.clone(), v.clone(), d.clone());
+                    // Down: the server to this viewer, every `every`-th VP8 packet dropped.
+                    std::thread::spawn(move || {
+                        let mut buf = vec![0u8; 65536];
+                        let mut n = 0u64;
+                        while let Ok(len) = up2.recv(&mut buf) {
+                            let p = &buf[..len];
+                            // RTP (version 2, not RTCP's 200-206) of the VP8 payload type.
+                            let media = len > 12
+                                && p[0] & 0xc0 == 0x80
+                                && !(200..=206).contains(&p[1])
+                                && p[1] & 0x7f == v.load(Ordering::Relaxed);
+                            if media && every > 0 {
+                                n += 1;
+                                if n % every == 0 {
+                                    d.fetch_add(1, Ordering::Relaxed);
+                                    continue;
+                                }
+                            }
+                            let _ = front.send_to(p, from);
+                        }
+                    });
+                    up
+                });
+                let _ = up.send(&buf[..len]);
+            }
+        });
+        Relay { addr, vp8, dropped }
+    }
 }
 
 fn main() {
@@ -550,17 +662,26 @@ fn main() {
             }
             let pps = num(5, (60_000 / n as u64).max(400));
             let label = format!("fwd-{} viewers {n}", if rtp { "rtp" } else { "frame" });
-            fwd_bench(&label, secs, n, rtp, 0, pps, backend(a.get(6)));
+            fwd_bench(&label, secs, n, rtp, (None, 0), pps, backend(a.get(6)));
         }
         "nack" => {
             if !cfg!(akio_new) {
                 needs_new("nack");
             }
             let n = num(3, 10) as usize;
-            let every = num(4, 10);
-            let pps = num(5, (60_000 / n as u64).max(400));
-            let label = format!("nack viewers {n} hold-every {every}");
-            fwd_bench(&label, secs, n, true, every, pps, backend(a.get(6)));
+            let drop = num(4, 10);
+            let hold = num(5, 0);
+            let pps = num(6, (60_000 / n as u64).max(400));
+            let label = format!("nack viewers {n} drop-every {drop} hold-every {hold}");
+            fwd_bench(
+                &label,
+                secs,
+                n,
+                true,
+                (Some(drop), hold),
+                pps,
+                backend(a.get(7)),
+            );
         }
         "remb" => {
             if !cfg!(akio_new) {
