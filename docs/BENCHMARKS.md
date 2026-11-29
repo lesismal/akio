@@ -3683,7 +3683,7 @@ reads the socket. The receive buffers overflowed under bulk transfers, and each 
 retransmissions. kcp-go gathers the ACKs in its interval flush, about 57 to a datagram. Now,
 on a connection whose UDP loop reports the end of its receive batches (`on_batch_end`: epoll,
 io_uring and kqueue), the batch's datagrams are fed without flushing, and what they made due
-goes out once at the batch's end (`ec8a20f5`). A message the handler sends still flushes at
+goes out once at the batch's end (`82516a26`). A message the handler sends still flushes at
 once.
 
 Measured on gpu51 under `quiet.sh`, 3 rounds, medians; same settings as above (fast3, 1,024

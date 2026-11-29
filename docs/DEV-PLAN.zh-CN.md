@@ -411,7 +411,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | Brotli、Zstandard | akio-brotli、akio-zstd（ADR-041、ADR-069） | 是（`tools/codec-bench`，对比 libbrotli / libzstd） | 是（多轮，最近一轮 2026-11-23） | BMI2 路径等待 MSRV 的决定（“未排期的遗留项”）。 |
 | QUIC | akio-quic（M5） | 是（“QUIC 与 HTTP/3”，`quic-bench`） | 是（pacer、GRO、每批一次 ACK、池化缓冲区；ADR-081 更新） | 除 quinn-proto 外没有参考实现（quic-go 未测）。 |
 | HTTP/3、QPACK | akio-h3（M5） | 是（`quic-bench h3`） | 是（429k → 839k req/s，每请求 8.6 次分配） | 开启 QPACK 编码器的情况没有单独优化过。 |
-| KCP | akio-kcp（M5） | 是（BENCHMARKS“较早的行”与“KCP：一个接收批次一起确认”：对比 kcp-go v5，fast3，大块传输不加密 5.3 倍、`aes` 1.24 倍、`aes` + FEC 10/3 0.65 倍；回显 1.3–1.8 倍，每消息 CPU 约减半） | 是（`ec8a20f5`：一个接收批次用一个数据报确认，而不是每个分片一个；大块传输不加密 3.5 → 20.6 Gbit/s，`aes` 1.3 → 3.0） | 带 FEC 的大块传输每次 512 MB 运行仍在接收缓冲丢弃约 2 万个数据报（kcp-go 几乎为零）：下一步是套接字缓冲大小（kcptun 为 4 MiB）与 FEC 解码器每数据报的开销。 |
+| KCP | akio-kcp（M5） | 是（BENCHMARKS“较早的行”与“KCP：一个接收批次一起确认”：对比 kcp-go v5，fast3，大块传输不加密 5.3 倍、`aes` 1.24 倍、`aes` + FEC 10/3 0.65 倍；回显 1.3–1.8 倍，每消息 CPU 约减半） | 是（`82516a26`：一个接收批次用一个数据报确认，而不是每个分片一个；大块传输不加密 3.5 → 20.6 Gbit/s，`aes` 1.3 → 3.0） | 带 FEC 的大块传输每次 512 MB 运行仍在接收缓冲丢弃约 2 万个数据报（kcp-go 几乎为零）：下一步是套接字缓冲大小（kcptun 为 4 MiB）与 FEC 解码器每数据报的开销。 |
 | gRPC | akio-grpc（M4） | 部分（`33fb59ed8` 中的 `grpc-bench` A/B：318k calls/s） | 部分（每个 sink 一把锁、原地解帧） | 没有与参考实现对比（grpc-go、tonic）；protobuf 编解码未测。 |
 | Protobuf 运行时 | akio-protobuf | 是（BENCHMARKS“较早的行”：编码耗时为 prost 的 0.6–0.65；602 字节消息解码 0.83 倍，79 字节持平，2 个 varint 为 18 对 12 ns） | 否 | 不在 gRPC 路径上（pb-bench 只计编码/解码）。 |
 | arpc | akio-arpc（M4、ADR-023） | 部分（`arpc-bench` A/B：8.2M calls/s） | 部分（帧内联编码、原地解码） | 没有与 Go arpc 对比。 |
