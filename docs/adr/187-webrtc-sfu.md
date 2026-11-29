@@ -93,3 +93,17 @@ publisher that is never told keeps sending what is dropped.
   the picked codecs: frames intact at both viewers, across a publisher replaced; PLI; REMB).
 - Not done: forwarding to a simulcast line's other encodings (`write_rtp` writes the first);
   passing unknown header extensions through; a receive-side bandwidth estimate.
+
+## Update (2026-11-29): measured, and one cost removed
+
+Measured on gpu51 (BENCHMARKS "ADR-187"): RTP-mode receive 0.997× of the commit before (server
+thread CPU per packet +0.7%); the REMB of a capped receiver does not show in the publisher's
+rate (0.9995×). Forwarding one publisher's VP8 and Opus to 1, 10 and 100 viewers at 60k
+forwarded packets a second cost the server's I/O thread 1–10% more per forwarded packet with
+`write_rtp` than the frame stopgap (`on_media_data`, `write_media` per viewer): 6.19 against
+6.11 µs, 4.83 against 4.58, 5.32 against 4.85. Part of it was `write_rtp` cloning the line's
+whole `CodecParams` (its `fmtp` string and five feedback names) for every packet and viewer
+where it needs the payload type and clock; it now copies those two. Against `main`: 1.7%, 2.7%
+and 2.3% less server CPU per forwarded packet at 1, 10 and 100 viewers. The rest (a renumbering
+and an `ExtensionValues` per packet and viewer, against the frame path's one packetization per
+frame) is the price of passing packets as they came.

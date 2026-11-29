@@ -135,10 +135,12 @@ impl Rtc {
                 None => return Ok(false),
             },
         };
-        let Some(codec) = pkt
+        // The payload type and clock alone: cloning the parameters (fmtp, feedback names) cost
+        // allocations per packet and viewer.
+        let Some((pt, clock)) = pkt
             .codec
             .and_then(|c| line.codecs.iter().find(|p| p.codec == c))
-            .cloned()
+            .map(|p| (p.pt, p.clock))
         else {
             return Err(err(format!("{:?} not negotiated on {mid}", pkt.codec)));
         };
@@ -157,7 +159,7 @@ impl Rtc {
         } else {
             pacing::Class::Media
         };
-        line.last_pt = Some(codec.pt);
+        line.last_pt = Some(pt);
         let MediaLine {
             ext: map,
             send,
@@ -178,7 +180,7 @@ impl Rtc {
             pkt.rtp_time,
             pkt.received,
             send.next_seq(),
-            codec.clock,
+            clock,
         ) else {
             return Ok(true);
         };
@@ -192,7 +194,7 @@ impl Rtc {
         if has_rid {
             ext.rid = rid.map(str::to_owned);
         }
-        let raw = send.write_with_seq(now, seq, codec.pt, pkt.marker, ts, &pkt.payload, &ext, map);
+        let raw = send.write_with_seq(now, seq, pt, pkt.marker, ts, &pkt.payload, &ext, map);
         let q = pacing::Queued {
             raw,
             twcc: twcc_id,
