@@ -111,7 +111,8 @@ pub struct Kcp {
     rcv_buf: std::collections::VecDeque<Segment>,
     acklist: Vec<(u32, u32)>,
     buffer: Vec<u8>,
-    /// Segments sent, retransmitted, fast-retransmitted; loss events.
+    /// Segments sent for the first time, retransmitted on timeout, fast-retransmitted; loss
+    /// events (`Stats`).
     pub(crate) stats: [u64; 4],
 }
 
@@ -589,7 +590,6 @@ impl Kcp {
                 s.fastack = 0;
                 s.resendts = now.wrapping_add(s.rto);
                 change = true;
-                self.stats[1] += 1;
                 self.stats[2] += 1;
                 true
             } else {
@@ -602,7 +602,9 @@ impl Kcp {
             s.ts = now;
             let (frg, sn, xmit) = (s.frg, s.sn, s.xmit);
             let data = std::mem::take(&mut s.data);
-            self.stats[0] += 1;
+            if xmit == 1 {
+                self.stats[0] += 1;
+            }
             self.room(OVERHEAD + data.len(), out);
             self.header(CMD_PUSH, frg, wnd, now, sn, una, data.len());
             self.buffer.extend_from_slice(&data);
@@ -741,7 +743,7 @@ mod tests {
         }
         assert_eq!(got.len(), msgs.len());
         assert!(got == msgs);
-        assert!(a.stats[1] > 0, "loss caused retransmissions");
+        assert!(a.stats[1] + a.stats[2] > 0, "loss caused retransmissions");
         assert_eq!(a.wait_send(), 0);
     }
 

@@ -3,6 +3,7 @@
 //	go run . server 127.0.0.1:9200 aes 10 3          echoes every session's bytes
 //	go run . client 127.0.0.1:9201 aes 10 3          sends 2 MiB, checks the echo
 //	go run . relay  127.0.0.1:9202 127.0.0.1:9201 7  forwards, dropping every 7th datagram
+//	go run . bench  bulk 64 16384 aes 10 3           loopback benchmark (bench.go)
 //
 // Crypts: none, xor, aes, aes-128, aes-128-gcm; keys are fixed test keys both sides share.
 package main
@@ -55,6 +56,10 @@ func tune(s *kcp.UDPSession) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "bench" {
+		bench(os.Args[2:])
+		return
+	}
 	mode, addr := os.Args[1], os.Args[2]
 	if mode == "relay" {
 		every, _ := strconv.Atoi(os.Args[4])
