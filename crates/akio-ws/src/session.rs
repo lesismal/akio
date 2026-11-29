@@ -612,6 +612,10 @@ impl WsSender {
             return false;
         }
         let id = self.id();
+        // The connection's room is read before the late lock: its write lock is held across
+        // other threads' direct writes, and a read waiting for one under the late lock held up
+        // every late sender behind it.
+        let room = self.tcp().send_room();
         let mut l = self.late_lock();
         l.on = true;
         self.tx.batching.store(true, Ordering::Release);
@@ -619,7 +623,8 @@ impl WsSender {
             let mut b = b.borrow_mut();
             b.owner = id;
             b.buf.clear();
-            self.reserve(&mut b, &mut l);
+            b.room = BATCH_MAX.min(room.saturating_sub(l.bytes.len()));
+            l.reserved = b.room;
         });
         true
     }

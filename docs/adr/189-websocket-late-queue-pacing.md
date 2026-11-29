@@ -87,3 +87,18 @@ everything accepted arrives). All four fail without this change. akit-tunnel's
 240 runs per backend: against akio `5893a0ed` 16 failed on epoll and 24 on io_uring, each with the
 hub's "could not be sent (overloaded)"; against this change none failed on either backend, and no
 send was refused (also 50 of 50 run alone per backend).
+
+## Update (2026-11-29): the room read before the late lock
+
+The same-run A/B this change was not given (BENCHMARKS "ADR-188 to 190") found a broadcast from
+other threads into sessions busy reading 20% slower on epoll, under work stealing and on event
+loops alike (`crates/akio-http/examples/ws-late-bench.rs broadcast`; io_uring and plain echo
+unchanged). Bisected to this change: each read's `begin_batch` took the connection's room
+(`send_room`, the connection's write lock, which a broadcasting thread holds across its direct
+write) while holding the late lock, so a read waited for another thread's system call and every
+late sender queued behind it. The room is now read before the late lock is taken. A direct send
+from another thread between that read and the lock can leave the reservation up to its size above
+the room (at most `BATCH_MAX`, 64 KiB); the batch is sent with `send_admitted`, which never refuses
+on the bound, and late senders still check the live room, so the bound holds within that margin.
+Against `main`: the broadcast +16% (work stealing) and +22% (event loops), back to within 5% of
+the rate before this ADR; echo, pipelined echo and io_uring unchanged.
