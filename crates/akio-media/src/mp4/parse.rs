@@ -57,7 +57,7 @@ fn children<'a>(
     Ok(())
 }
 
-fn be16(b: &[u8], at: usize) -> Result<u16, Mp4Error> {
+pub(super) fn be16(b: &[u8], at: usize) -> Result<u16, Mp4Error> {
     b.get(at..at + 2)
         .map(|s| u16::from_be_bytes([s[0], s[1]]))
         .ok_or(Mp4Error::Truncated)
@@ -77,7 +77,7 @@ pub(super) fn be64(b: &[u8], at: usize) -> Result<u64, Mp4Error> {
 }
 
 /// A full box's version (its flags are not needed here).
-fn version(b: &[u8]) -> Result<u8, Mp4Error> {
+pub(super) fn version(b: &[u8]) -> Result<u8, Mp4Error> {
     b.first().copied().ok_or(Mp4Error::Truncated)
 }
 
@@ -136,7 +136,7 @@ pub(super) fn movie(moov: &[u8], at: &MoovLocation, limits: &Limits) -> Result<M
 }
 
 /// The timescale and duration of an `mvhd` or `mdhd`; an unknown duration (all ones) is 0.
-fn times(b: &[u8]) -> Result<(u32, u64), Mp4Error> {
+pub(super) fn times(b: &[u8]) -> Result<(u32, u64), Mp4Error> {
     if version(b)? == 1 {
         let d = be64(b, 24)?;
         Ok((be32(b, 20)?, if d == u64::MAX { 0 } else { d }))
@@ -235,22 +235,8 @@ fn trak(
     if !have_stbl {
         return Err(Mp4Error::Invalid("minf (no stbl)"));
     }
-    let (format, mut track) = match stbl.stsd {
-        Some(s) => describe(s)?,
-        None => return Err(Mp4Error::Invalid("stbl (no stsd)")),
-    };
-    if track.codec.is_audio() && track.sample_rate == 0 {
-        track.sample_rate = timescale;
-    }
-    let nal_length = match track.codec {
-        Codec::H264 => h264::Config::parse(&track.config).map_or(4, |c| c.length_size),
-        Codec::H265 => h265::Config::parse(&track.config).map_or(4, |c| c.length_size),
-        _ => 0,
-    };
-    if nal_length == 3 {
-        // A 3-byte length is not allowed by either codec's record.
-        return Err(Mp4Error::Invalid("decoder configuration (NAL length size)"));
-    }
+    let stsd = stbl.stsd.ok_or(Mp4Error::Invalid("stbl (no stsd)"))?;
+    let (format, track, nal_length) = codec(stsd, timescale)?;
     let index = SampleIndex::build(&stbl.t, file_size, limits)?;
     Ok(Mp4Track {
         id,
@@ -299,6 +285,25 @@ fn stbl_boxes<'a>(body: &'a [u8], budget: &mut usize, s: &mut Stbl<'a>) -> Resul
     })
 }
 
+/// The format, codec and NAL unit length size (0 but for H.264 and H.265) of a track's
+/// `stsd` body, its media clock being `timescale`.
+pub(super) fn codec(stsd: &[u8], timescale: u32) -> Result<([u8; 4], Track, u8), Mp4Error> {
+    let (format, mut track) = describe(stsd)?;
+    if track.codec.is_audio() && track.sample_rate == 0 {
+        track.sample_rate = timescale;
+    }
+    let nal_length = match track.codec {
+        Codec::H264 => h264::Config::parse(&track.config).map_or(4, |c| c.length_size),
+        Codec::H265 => h265::Config::parse(&track.config).map_or(4, |c| c.length_size),
+        _ => 0,
+    };
+    if nal_length == 3 {
+        // A 3-byte length is not allowed by either codec's record.
+        return Err(Mp4Error::Invalid("decoder configuration (NAL length size)"));
+    }
+    Ok((format, track, nal_length))
+}
+
 /// The format and codec of an `stsd`'s first entry.
 fn describe(stsd: &[u8]) -> Result<([u8; 4], Track), Mp4Error> {
     if be32(stsd, 4)? == 0 {
@@ -312,7 +317,7 @@ fn describe(stsd: &[u8]) -> Result<([u8; 4], Track), Mp4Error> {
     Ok((format, track))
 }
 
-fn elst(b: &[u8], limits: &Limits) -> Result<Vec<Edit>, Mp4Error> {
+pub(super) fn elst(b: &[u8], limits: &Limits) -> Result<Vec<Edit>, Mp4Error> {
     let v = version(b)?;
     if v > 1 {
         return Err(Mp4Error::Invalid("elst version"));
@@ -349,7 +354,7 @@ fn elst(b: &[u8], limits: &Limits) -> Result<Vec<Edit>, Mp4Error> {
 
 /// The packed ISO 639-2/T code of an `mdhd`; a Macintosh code or anything not three letters
 /// is `und`.
-fn language(v: u16) -> String {
+pub(super) fn language(v: u16) -> String {
     if v < 0x400 {
         return "und".to_owned();
     }
@@ -367,7 +372,7 @@ fn language(v: u16) -> String {
 
 /// A name string: NUL-terminated UTF-8, or a QuickTime Pascal string (a length byte first);
 /// at most 256 bytes are kept.
-fn text(b: &[u8]) -> String {
+pub(super) fn text(b: &[u8]) -> String {
     let mut b = &b[..b.len().min(256)];
     if b.first()
         .is_some_and(|&n| n > 0 && usize::from(n) + 1 == b.len())

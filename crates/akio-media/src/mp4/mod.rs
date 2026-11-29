@@ -18,6 +18,13 @@
 //!    `av01` + `av1C`, `vp08` / `vp09` + `vpcC`, `mp4a` + `esds`, `Opus` + `dOps`; other
 //!    formats such as `ac-3` and `ec-3` are [`Codec::Unknown`](crate::av::Codec::Unknown)
 //!    with their [`format`](Mp4Track::format) kept) and its [`SampleIndex`].
+//!
+//!    To describe a file without indexing it, [`Prober`] does both steps through reads of
+//!    its own: the box headers to the `moov`, the `moov`'s boxes but for the bodies of the
+//!    sample tables, of which it reads the entry counts ([`TableCounts`]). Its
+//!    [`ProbedMovie`] has every track's codec, edit list and duration, and the bytes its
+//!    index will take ([`ProbedTrack::index_bytes_estimate`]): some kilobytes read a file,
+//!    whatever its length.
 //! 3. [`Plan::new`] cuts the movie into segments of about a target duration at the keyframes
 //!    of its first video track; [`Plan::segment`] gives a [`Segment`]: the samples of every
 //!    track it holds and, with [`Segment::byte_ranges`], the ranges of the file to read for
@@ -77,6 +84,7 @@
 
 mod index;
 mod parse;
+mod probe;
 mod segment;
 #[cfg(test)]
 mod tests;
@@ -85,7 +93,8 @@ use std::fmt;
 
 use crate::av::{Codec, Time, Track, from_ticks, to_ticks};
 
-pub use index::{Sample, SampleIndex, Samples};
+pub use index::{Sample, SampleIndex, Samples, TableCounts};
+pub use probe::{ProbedMovie, ProbedTrack, Prober};
 pub use segment::{Plan, Segment};
 
 /// A malformed, unsupported or oversized MP4 input.
@@ -475,17 +484,7 @@ impl Movie {
     pub fn av_tracks(&self) -> Vec<Track> {
         self.tracks
             .iter()
-            .map(|t| {
-                let mut a = t.track.clone();
-                if t.nal_length != 0 && t.nal_length != 4 {
-                    match a.codec {
-                        Codec::H264 if a.config.len() > 4 => a.config[4] |= 3,
-                        Codec::H265 if a.config.len() > 21 => a.config[21] |= 3,
-                        _ => {}
-                    }
-                }
-                a
-            })
+            .map(|t| canonical(&t.track, t.nal_length))
             .collect()
     }
 
@@ -493,4 +492,18 @@ impl Movie {
     pub fn index_bytes(&self) -> usize {
         self.tracks.iter().map(|t| t.index.heap_bytes()).sum()
     }
+}
+
+/// A track's codec in the stack's canonical form: an H.264 / H.265 configuration with NAL
+/// unit lengths of `nal_length` bytes rewritten to 4.
+fn canonical(track: &Track, nal_length: u8) -> Track {
+    let mut a = track.clone();
+    if nal_length != 0 && nal_length != 4 {
+        match a.codec {
+            Codec::H264 if a.config.len() > 4 => a.config[4] |= 3,
+            Codec::H265 if a.config.len() > 21 => a.config[21] |= 3,
+            _ => {}
+        }
+    }
+    a
 }

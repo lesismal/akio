@@ -3,14 +3,15 @@
 use crate::{
     av::SECOND,
     fmp4,
-    mp4::{Limits, Locator, Movie, Plan},
+    mp4::{Limits, Locator, Movie, Plan, Prober},
     mpegts,
 };
 
 /// `mp4_read`: the input is a file. `data[0]` bit 0 has the [`Locator`] fed one header read
 /// at a time (as a caller reading through a file does) rather than the whole input; both
 /// must find the same `moov`. A movie that parses has every sample walked (each must lie
-/// within the input), a segment plan made and its first segments muxed to fMP4 and MPEG-TS.
+/// within the input), a segment plan made and its first segments muxed to fMP4 and MPEG-TS;
+/// the [`Prober`] must read it too, its index estimates at least the indexes' sizes.
 pub fn mp4_read(data: &[u8]) {
     let Some((&cfg, file)) = data.split_first() else {
         return;
@@ -36,6 +37,16 @@ pub fn mp4_read(data: &[u8]) {
         if let Ok(m) = &whole {
             let at = found.expect("the stepwise locator lost the moov");
             assert_eq!((at.offset, at.size), (m.moov_offset, m.moov_size));
+        }
+    }
+    let probed = Prober::new(file.len() as u64, &limits).feed(file);
+    if let Ok(m) = &whole {
+        let p = probed
+            .expect("the prober refused a movie that parses")
+            .expect("the prober wants more of a whole file");
+        assert_eq!(p.tracks.len(), m.tracks.len());
+        for (pt, mt) in p.tracks.iter().zip(&m.tracks) {
+            assert!(pt.index_bytes_estimate() >= mt.index.heap_bytes());
         }
     }
     if let Ok(m) = whole {

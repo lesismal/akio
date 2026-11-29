@@ -1115,6 +1115,405 @@ fn locator_reads_headers_only() {
     assert_eq!(loc.feed(&f).unwrap_err(), Mp4Error::Limit("boxes"));
 }
 
+// ---- The probe. ----
+
+/// Probes `file` with exactly the reads the prober asks for (cut at the file's end); returns
+/// the movie, the reads and the bytes read.
+fn probe_reads(file: &[u8], l: &Limits) -> Result<(ProbedMovie, usize, usize), Mp4Error> {
+    let mut p = Prober::new(file.len() as u64, l);
+    let (mut reads, mut bytes) = (0, 0);
+    loop {
+        let (off, len) = p.next_read();
+        let s = (off as usize).min(file.len());
+        let b = &file[s..(s + len).min(file.len())];
+        reads += 1;
+        bytes += b.len();
+        if let Some(m) = p.feed(b)? {
+            return Ok((m, reads, bytes));
+        }
+        assert!(reads <= 2 * l.max_boxes + 2, "the prober does not end");
+    }
+}
+
+/// Checks that the probe of `file` describes what `Movie::from_bytes` parses, and that its
+/// estimates are at least the indexes' sizes and more only by the `stsz` widths.
+fn check_probe(name: &str, file: &[u8]) -> (ProbedMovie, usize, usize) {
+    let l = Limits::default();
+    let m = Movie::from_bytes(file, &l).unwrap();
+    let (p, reads, bytes) = probe_reads(file, &l).unwrap();
+    assert_eq!(
+        (p.major_brand, p.timescale, p.duration, p.file_size),
+        (m.major_brand, m.timescale, m.duration, m.file_size),
+        "{name}"
+    );
+    assert_eq!(
+        (p.moov_offset, p.moov_size),
+        (m.moov_offset, m.moov_size),
+        "{name}"
+    );
+    assert_eq!(p.duration_time(), m.duration_time());
+    assert_eq!(p.av_tracks(), m.av_tracks(), "{name}");
+    assert_eq!(p.tracks.len(), m.tracks.len(), "{name}");
+    for (pt, mt) in p.tracks.iter().zip(&m.tracks) {
+        assert_eq!(
+            (pt.id, pt.handler, &pt.language, &pt.name),
+            (mt.id, mt.handler, &mt.language, &mt.name),
+            "{name}"
+        );
+        assert_eq!(
+            (pt.timescale, pt.duration, pt.format, &pt.track),
+            (mt.timescale, mt.duration, mt.format, &mt.track),
+            "{name}"
+        );
+        assert_eq!((&pt.edits, pt.shift), (&mt.edits, mt.shift), "{name}");
+        assert_eq!(pt.is_video(), mt.is_video());
+        let c = pt.counts;
+        assert_eq!(c.samples, mt.index.len(), "{name}");
+        if let Some(k) = c.stss {
+            assert!(
+                mt.index
+                    .sync_samples()
+                    .is_some_and(|s| s.len() <= k as usize)
+            );
+        } else {
+            assert!(mt.index.sync_samples().is_none());
+        }
+        let (est, real) = (pt.index_bytes_estimate(), mt.index.heap_bytes());
+        let slack = if c.size_bits == 32 {
+            3 * c.samples as usize
+        } else {
+            0
+        };
+        assert!(
+            est >= real && est <= real + slack + 16,
+            "{name} track {}: estimate {est}, index {real}, counts {c:?}",
+            pt.id
+        );
+    }
+    assert!(p.index_bytes_estimate() >= m.index_bytes());
+    // The probe leads to the movie: its location is the moov's.
+    let at = p.location();
+    let moov = &file[at.offset as usize..][..at.size as usize];
+    let again = Movie::parse(moov, &at, &l).unwrap();
+    assert_eq!(again.index_bytes(), m.index_bytes());
+    (p, reads, bytes)
+}
+
+#[test]
+fn probe_fixtures() {
+    let l = Limits::default();
+    for (name, file, _) in FILES {
+        let (p, reads, bytes) = check_probe(name, file);
+        // Two tracks: a few kilobytes in some 60 reads, the tables' entries unread.
+        assert!(reads <= 80, "{name}: {reads} reads");
+        assert!(bytes <= 4096, "{name}: {bytes} bytes");
+        let tables: u64 = p
+            .tracks
+            .iter()
+            .map(|t| {
+                let c = t.counts;
+                u64::from(c.stts) * 8
+                    + u64::from(c.ctts) * 8
+                    + u64::from(c.stss.unwrap_or(0)) * 4
+                    + u64::from(c.stsc) * 12
+                    + u64::from(c.chunks) * 4
+                    + u64::from(c.samples) * u64::from(c.size_bits) / 8
+            })
+            .sum();
+        assert!(
+            (bytes as u64) < p.moov_size - tables + 1024,
+            "{name}: {bytes} bytes of a moov of {} with {tables} bytes of tables",
+            p.moov_size
+        );
+        // Fed the whole file at once, or the whole moov from its location: one feed.
+        let mut pr = Prober::new(file.len() as u64, &l);
+        let whole = pr.feed(file).unwrap().unwrap();
+        assert_eq!(whole.av_tracks(), p.av_tracks());
+        assert_eq!(pr.next_read().1, 0);
+        assert_eq!(
+            pr.feed(file).unwrap_err(),
+            Mp4Error::Invalid("prober (spent)")
+        );
+        let at = p.location();
+        let mut pr = Prober::at(&at, &l);
+        assert_eq!(pr.next_read(), (at.offset, 16));
+        let moov = &file[at.offset as usize..][..at.size as usize];
+        let m = pr.feed(moov).unwrap().unwrap();
+        assert_eq!(m.index_bytes_estimate(), p.index_bytes_estimate());
+        // Fewer bytes than asked for.
+        let mut pr = Prober::at(&at, &l);
+        assert_eq!(pr.feed(&moov[..15]).unwrap_err(), Mp4Error::Truncated);
+        // A location that is not a moov.
+        let mut pr = Prober::at(&MoovLocation::new(0, 32, file.len() as u64), &l);
+        assert_eq!(pr.feed(&file[..32]).unwrap_err(), Mp4Error::Invalid("moov"));
+    }
+}
+
+#[test]
+fn probe_every_table_form() {
+    for sizes in [32u8, 16, 8, 4, 0] {
+        for ctts in [0u8, 1, 2] {
+            for stss in [Stss::List, Stss::None, Stss::Empty, Stss::Reversed] {
+                for (co64, moov_first, large, v1) in
+                    [(false, true, false, false), (true, false, true, true)]
+                {
+                    let max = match sizes {
+                        4 => 15,
+                        8 => 255,
+                        16 => 60_000,
+                        _ => 70_000,
+                    };
+                    let mut v = video(23, |i| {
+                        if sizes == 0 {
+                            9
+                        } else {
+                            (i as u32 * 7919 + 3) % max + 1
+                        }
+                    });
+                    (v.sizes, v.ctts, v.stss, v.co64, v.v1_headers) = (sizes, ctts, stss, co64, v1);
+                    v.edits = vec![Edit {
+                        duration: 900,
+                        media_time: 1024,
+                        rate: 1 << 16,
+                    }];
+                    let mut a = audio(31);
+                    a.co64 = co64;
+                    let (file, _) = build(&[v, a], moov_first, large);
+                    let (p, ..) = check_probe("synth", &file);
+                    assert_eq!(p.tracks[0].counts.size_bits, sizes);
+                    assert_eq!(p.tracks[0].counts.samples, 23);
+                }
+            }
+        }
+    }
+    // An empty track: no tables but the sizes.
+    let mut e = audio(0);
+    e.samples.clear();
+    let (file, _) = build(&[e], false, false);
+    let (p, ..) = check_probe("empty", &file);
+    assert_eq!(p.tracks[0].counts.samples, 0);
+}
+
+#[test]
+fn probe_reads_do_not_grow_with_samples() {
+    // The same layout with 10 and 20,000 samples a track: the same reads, the same bytes.
+    let file = |n: usize| {
+        let mut v = video(n, |i| {
+            if i % 50 == 0 {
+                70_000
+            } else {
+                900 + i as u32 % 97
+            }
+        });
+        v.per_chunk = vec![7];
+        build(&[v, audio(n)], false, false).0
+    };
+    let (small, big) = (file(10), file(20_000));
+    let (_, r1, b1) = check_probe("10", &small);
+    let (p, r2, b2) = check_probe("20000", &big);
+    assert_eq!((r1, b1), (r2, b2));
+    assert!(p.moov_size > 100_000, "{}", p.moov_size);
+    // The video track's sizes need 4 bytes a sample: the estimate is the index's size, but
+    // for a word the counts cannot tell (whether composition offsets end in a run of 0s).
+    let m = Movie::from_bytes(&big, &Limits::default()).unwrap();
+    let (est, real) = (
+        p.tracks[0].index_bytes_estimate(),
+        m.tracks[0].index.heap_bytes(),
+    );
+    assert!(
+        est >= real && est - real <= 8,
+        "estimate {est}, index {real}"
+    );
+}
+
+#[test]
+fn probe_refuses_what_parse_refuses() {
+    let base = video(12, |i| 50 + i as u32);
+    let (good, _) = build(std::slice::from_ref(&base), true, false);
+    let l = Limits::default();
+    let probe = |f: &[u8]| probe_reads(f, &l).map(|_| ());
+    assert_eq!(probe(&good), Ok(()));
+    // A table claiming more entries than its box holds: each of them.
+    for (typ, at) in [
+        (b"stsz", 12),
+        (b"stts", 8),
+        (b"ctts", 8),
+        (b"stss", 8),
+        (b"stsc", 8),
+        (b"stco", 8),
+    ] {
+        let mut f = good.clone();
+        let p = f.windows(4).position(|w| w == typ).unwrap();
+        f[p + at..p + at + 4].copy_from_slice(&1000u32.to_be_bytes());
+        assert_eq!(probe(&f).unwrap_err(), Mp4Error::Truncated, "{typ:?}");
+        assert_eq!(
+            Movie::from_bytes(&f, &l).unwrap_err(),
+            Mp4Error::Truncated,
+            "{typ:?}"
+        );
+    }
+    // Tables a track with samples needs.
+    for (typ, err) in [
+        (b"stsz", "stbl (no sample size table)"),
+        (b"stts", "stbl (no stts)"),
+        (b"stco", "stbl (no stsc or chunk offsets)"),
+        (b"stsd", "stbl (no stsd)"),
+        (b"mvhd", "moov (no mvhd)"),
+        (b"tkhd", "trak (no tkhd)"),
+    ] {
+        let mut f = good.clone();
+        let p = f.windows(4).position(|w| w == typ).unwrap();
+        f[p..p + 4].copy_from_slice(b"free");
+        assert_eq!(probe(&f).unwrap_err(), Mp4Error::Invalid(err), "{typ:?}");
+        assert_eq!(
+            Movie::from_bytes(&f, &l).unwrap_err(),
+            Mp4Error::Invalid(err),
+            "{typ:?}"
+        );
+    }
+    // Two tables of a kind.
+    let mut f = good.clone();
+    let p = f.windows(4).position(|w| w == b"stss").unwrap();
+    f[p..p + 4].copy_from_slice(b"stts");
+    assert_eq!(probe(&f).unwrap_err(), Mp4Error::Invalid("stbl (two stts)"));
+    // A fragmented moov, a compressed one.
+    for (typ, err) in [
+        (b"mvex", Mp4Error::Fragmented),
+        (b"cmov", Mp4Error::Invalid("moov (compressed)")),
+    ] {
+        let mut f = good.clone();
+        let p = f.windows(4).position(|w| w == b"mvhd").unwrap();
+        f[p..p + 4].copy_from_slice(typ);
+        assert_eq!(probe(&f).unwrap_err(), err);
+    }
+    // A box running past its container.
+    let mut f = good;
+    let p = f.windows(4).position(|w| w == b"stsd").unwrap();
+    f[p - 4..p].copy_from_slice(&0x0010_0000u32.to_be_bytes());
+    assert_eq!(probe(&f).unwrap_err(), Mp4Error::Truncated);
+    // What only the tables' entries tell is the full parse's: a chunk past the file.
+    let (mut f, _) = build(std::slice::from_ref(&base), false, false);
+    let stco = f.windows(4).position(|w| w == b"stco").unwrap();
+    f[stco + 12..stco + 16].copy_from_slice(&0xffff_0000u32.to_be_bytes());
+    assert!(probe(&f).is_ok());
+    assert_eq!(
+        Movie::from_bytes(&f, &l).unwrap_err(),
+        Mp4Error::Invalid("chunk (sample data outside the file)")
+    );
+}
+
+#[test]
+fn probe_limits_at_and_over() {
+    let v = video(40, |_| 10);
+    let mut a = audio(40);
+    a.edits = vec![
+        Edit {
+            duration: 1,
+            media_time: 0,
+            rate: 1 << 16
+        };
+        3
+    ];
+    let (file, _) = build(&[v, a], true, false);
+    let d = Limits::default();
+    let probe = |l: Limits| probe_reads(&file, &l).map(|(m, ..)| m);
+    for (at, over, what) in [
+        (
+            Limits {
+                max_samples: 40,
+                ..d
+            },
+            Limits {
+                max_samples: 39,
+                ..d
+            },
+            "samples",
+        ),
+        (
+            Limits { max_tracks: 2, ..d },
+            Limits { max_tracks: 1, ..d },
+            "tracks",
+        ),
+        (
+            Limits { max_edits: 3, ..d },
+            Limits { max_edits: 2, ..d },
+            "edits",
+        ),
+    ] {
+        assert!(probe(at).is_ok(), "{what}");
+        assert_eq!(probe(over).unwrap_err(), Mp4Error::Limit(what));
+    }
+    // Boxes: the probe passes at the count the full parse passes at (the moov's boxes are
+    // counted alike; the locator counts the top level's apart).
+    let parse = |n| Movie::from_bytes(&file, &Limits { max_boxes: n, ..d }).is_ok();
+    let pass = (1..200).find(|&n| parse(n)).unwrap();
+    let at = probe(d).unwrap().location();
+    let moov = &file[at.offset as usize..][..at.size as usize];
+    let by_at = |n| Prober::at(&at, &Limits { max_boxes: n, ..d }).feed(moov);
+    assert!(by_at(pass).unwrap().is_some());
+    assert_eq!(by_at(pass - 1).unwrap_err(), Mp4Error::Limit("boxes"));
+    // The moov's size, for a location given.
+    let moov_limit = |n| {
+        Prober::at(
+            &at,
+            &Limits {
+                max_moov_bytes: n,
+                ..d
+            },
+        )
+        .feed(moov)
+    };
+    assert!(moov_limit(at.size).unwrap().is_some());
+    assert_eq!(
+        moov_limit(at.size - 1).unwrap_err(),
+        Mp4Error::Limit("moov bytes")
+    );
+}
+
+#[test]
+fn probe_never_panics() {
+    let l = Limits::default();
+    for (name, file, _) in FILES {
+        for n in 0..file.len() {
+            let _ = probe_reads(&file[..n], &l);
+        }
+        let m = Movie::from_bytes(file, &l).unwrap();
+        let (a, b) = (
+            m.moov_offset as usize,
+            (m.moov_offset + m.moov_size) as usize,
+        );
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..1500 {
+            let mut f = file.to_vec();
+            for _ in 0..=(rnd() % 4) {
+                let at = a + (rnd() as usize) % (b - a);
+                f[at] = match rnd() % 4 {
+                    0 => 0,
+                    1 => 0xff,
+                    2 => f[at] ^ (1 << (rnd() % 8)),
+                    _ => rnd() as u8,
+                };
+            }
+            let probed = probe_reads(&f, &l);
+            // What the full parse reads, the probe reads alike.
+            if let Ok(m) = Movie::from_bytes(&f, &l) {
+                let (p, ..) = probed.unwrap_or_else(|e| panic!("{name}: probe {e:?}"));
+                assert_eq!(p.av_tracks(), m.av_tracks(), "{name}");
+                for (pt, mt) in p.tracks.iter().zip(&m.tracks) {
+                    assert_eq!(pt.counts.samples, mt.index.len());
+                    assert!(pt.index_bytes_estimate() >= mt.index.heap_bytes());
+                }
+            }
+        }
+    }
+}
+
 // ---- Segments. ----
 
 /// The packets of every segment of `plan`, read from the whole file.

@@ -20,6 +20,135 @@ pub(super) struct Tables<'a> {
     pub(super) stz2: bool,
 }
 
+/// The start of a table box of an `stbl`, as [`Prober`](super::Prober) reads it: the first
+/// bytes of its body (version, flags and the fields before the entries) and the body's
+/// length.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Head {
+    pub(super) b: Vec<u8>,
+    pub(super) len: u64,
+}
+
+/// The table heads of an `stbl`, as [`Tables`] has their bodies.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Heads {
+    pub(super) stts: Option<Head>,
+    pub(super) ctts: Option<Head>,
+    pub(super) stss: Option<Head>,
+    pub(super) stsc: Option<Head>,
+    pub(super) chunks: Option<Head>,
+    pub(super) co64: bool,
+    pub(super) sizes: Option<Head>,
+    pub(super) stz2: bool,
+}
+
+/// The entry counts of a track's sample tables, as [`Prober`](super::Prober) reads them
+/// from the tables' heads without their entries: what [`SampleIndex::estimate_bytes`]
+/// sizes an index by before it is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct TableCounts {
+    /// Samples of the track (the `stsz` / `stz2` count).
+    pub samples: u32,
+    /// Bits a sample's size takes in the file: 0 when every sample has one size (`stsz`'s
+    /// constant), 4, 8 or 16 for `stz2`, 32 for an `stsz` with a size a sample.
+    pub size_bits: u8,
+    /// Entries of `stts` (0 without one).
+    pub stts: u32,
+    /// Entries of `ctts` (0 without one).
+    pub ctts: u32,
+    /// Entries of `stss`, the sync samples; `None` without one (every sample is one).
+    pub stss: Option<u32>,
+    /// Entries of `stsc` (0 without one).
+    pub stsc: u32,
+    /// Chunks: entries of `stco` / `co64` (0 without one).
+    pub chunks: u32,
+}
+
+/// The entry count of a table head, checked against the entries its body has room for.
+fn count(h: &Head, skip: usize, entry: u64) -> Result<u32, Mp4Error> {
+    let n = be32(&h.b, skip)?;
+    let room = h
+        .len
+        .checked_sub(skip as u64 + 4)
+        .ok_or(Mp4Error::Truncated)?;
+    if u64::from(n) * entry > room {
+        return Err(Mp4Error::Truncated);
+    }
+    Ok(n)
+}
+
+/// The counts of a track's tables from their heads, checked as [`SampleIndex::build`]
+/// checks them where the heads tell (limits, counts within their boxes, the tables a track
+/// with samples needs); whether the tables agree with each other is known only once they
+/// are read.
+pub(super) fn counts(h: &Heads, limits: &Limits) -> Result<TableCounts, Mp4Error> {
+    let mut c = TableCounts::default();
+    match &h.sizes {
+        None => return Err(Mp4Error::Invalid("stbl (no sample size table)")),
+        Some(s) if h.stz2 => {
+            let field = *s.b.get(7).ok_or(Mp4Error::Truncated)?;
+            let n = be32(&s.b, 8)?;
+            if n > limits.max_samples {
+                return Err(Mp4Error::Limit("samples"));
+            }
+            let n64 = u64::from(n);
+            let bytes = match field {
+                4 => n64.div_ceil(2),
+                8 => n64,
+                16 => n64 * 2,
+                _ => return Err(Mp4Error::Invalid("stz2 field size")),
+            };
+            // The head holds 12 bytes (the count was read), so the body has as many.
+            if bytes > s.len - 12 {
+                return Err(Mp4Error::Truncated);
+            }
+            (c.samples, c.size_bits) = (n, field);
+        }
+        Some(s) => {
+            let constant = be32(&s.b, 4)?;
+            let n = be32(&s.b, 8)?;
+            if n > limits.max_samples {
+                return Err(Mp4Error::Limit("samples"));
+            }
+            c.samples = n;
+            if constant == 0 {
+                count(s, 8, 4)?;
+                c.size_bits = 32;
+            }
+        }
+    }
+    let len = c.samples;
+    match &h.stts {
+        None if len > 0 => return Err(Mp4Error::Invalid("stbl (no stts)")),
+        None => {}
+        Some(t) => {
+            c.stts = count(t, 4, 8)?;
+            if c.stts == 0 && len > 0 {
+                return Err(Mp4Error::Invalid("stts (fewer samples than stsz)"));
+            }
+        }
+    }
+    if let Some(t) = &h.ctts {
+        if t.b.first().copied().unwrap_or(0) > 1 {
+            return Err(Mp4Error::Invalid("ctts version"));
+        }
+        c.ctts = count(t, 4, 8)?;
+    }
+    if let Some(t) = &h.stss {
+        c.stss = Some(count(t, 4, 4)?);
+    }
+    match (&h.stsc, &h.chunks) {
+        (Some(sc), Some(co)) => {
+            c.chunks = count(co, 4, if h.co64 { 8 } else { 4 })?;
+            c.stsc = count(sc, 4, 12)?;
+        }
+        _ if len > 0 => return Err(Mp4Error::Invalid("stbl (no stsc or chunk offsets)")),
+        _ => {}
+    }
+    Ok(c)
+}
+
 /// One sample of a track, in ticks of the track's timescale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -156,6 +285,37 @@ impl SampleIndex {
             chunk_offset,
             data_bytes,
         })
+    }
+
+    /// The heap bytes the index of a track with these table counts takes once built, as
+    /// [`heap_bytes`](Self::heap_bytes) gives them: never less, and more only by what the
+    /// counts cannot tell, chiefly the width of an `stsz`'s sizes (taken as 4 bytes a
+    /// sample, where the index keeps 1, 2 or 4 by the largest). It counts 4 bytes a sample
+    /// for an `stsz` (by the field size for `stz2`, none when constant), 16 bytes an `stts`
+    /// entry, the lesser of 8 bytes a `ctts` entry and 4 a sample, 4 bytes a sync sample and
+    /// 12 a chunk; entry counts over the sample count are taken as the sample count.
+    pub fn estimate_bytes(c: &TableCounts) -> usize {
+        let n = c.samples as usize;
+        let sizes = match c.size_bits {
+            0 => 0,
+            4 | 8 => n,
+            16 => n.saturating_mul(2),
+            _ => n.saturating_mul(4),
+        };
+        let times = (c.stts as usize).min(n) * size_of::<TimeRun>();
+        let runs = (c.ctts as usize).min(n);
+        let cts = if runs == 0 {
+            0
+        } else {
+            ((runs + 1) * 8).min(n * 4 + 4)
+        };
+        let sync = c.stss.map_or(0, |k| (k as usize).min(n) * 4);
+        let chunks = (c.chunks as usize).max(1).saturating_mul(12);
+        sizes
+            .saturating_add(times)
+            .saturating_add(cts)
+            .saturating_add(sync)
+            .saturating_add(chunks)
     }
 
     /// Number of samples.
