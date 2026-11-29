@@ -1088,6 +1088,7 @@ pub akio_media::hub::HubConfig::keyframe_request_interval: core::time::Duration
 pub akio_media::hub::HubConfig::max_streams: usize
 pub akio_media::hub::HubConfig::max_subscribers: usize
 pub akio_media::hub::HubConfig::on_publish: core::option::Option<akio_media::hub::AuthHook>
+pub akio_media::hub::HubConfig::on_stream_removed: core::option::Option<akio_media::hub::PathHook>
 pub akio_media::hub::HubConfig::on_subscribe: core::option::Option<akio_media::hub::AuthHook>
 pub akio_media::hub::HubConfig::on_unpublish: core::option::Option<akio_media::hub::PathHook>
 impl core::clone::Clone for akio_media::hub::HubConfig
@@ -3544,6 +3545,7 @@ pub akio_media::HubConfig::keyframe_request_interval: core::time::Duration
 pub akio_media::HubConfig::max_streams: usize
 pub akio_media::HubConfig::max_subscribers: usize
 pub akio_media::HubConfig::on_publish: core::option::Option<akio_media::hub::AuthHook>
+pub akio_media::HubConfig::on_stream_removed: core::option::Option<akio_media::hub::PathHook>
 pub akio_media::HubConfig::on_subscribe: core::option::Option<akio_media::hub::AuthHook>
 pub akio_media::HubConfig::on_unpublish: core::option::Option<akio_media::hub::PathHook>
 impl core::clone::Clone for akio_media::hub::HubConfig

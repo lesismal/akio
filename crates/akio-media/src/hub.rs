@@ -144,6 +144,12 @@ pub struct HubConfig {
     pub on_publish: Option<AuthHook>,
     /// Observes a publisher leaving.
     pub on_unpublish: Option<PathHook>,
+    /// Observes a stream leaving the hub's table (ADR-197): its last publisher and subscriber
+    /// gone, its slot of [`max_streams`](Self::max_streams) is free. A publish refused with
+    /// [`HubError::Limit`] may go ahead now, where `on_unpublish` alone misses the slots freed
+    /// by subscribers that waited on a path no publisher came to. Runs once per stream, after
+    /// it is out of the table and without the hub's locks held; it must not block.
+    pub on_stream_removed: Option<PathHook>,
     /// Authorizes a play (every egress).
     pub on_subscribe: Option<AuthHook>,
     /// Keyframe requests of one stream reach its publisher at most once per this interval
@@ -160,6 +166,7 @@ impl Default for HubConfig {
             max_subscribers: DEFAULT_MAX_SUBSCRIBERS,
             on_publish: None,
             on_unpublish: None,
+            on_stream_removed: None,
             on_subscribe: None,
             keyframe_request_interval: DEFAULT_KEYFRAME_REQUEST_INTERVAL,
         }
@@ -257,6 +264,14 @@ struct HubInner {
     streams: Mutex<HashMap<String, Arc<Stream>>>,
     closed: AtomicBool,
     ids: AtomicU64,
+}
+
+/// Tells [`HubConfig::on_stream_removed`] that the stream of `path` left `hub`'s table; called
+/// with none of the hub's locks held.
+fn stream_removed(hub: &HubInner, path: &str) {
+    if let Some(cb) = &hub.cfg.on_stream_removed {
+        cb(path);
+    }
 }
 
 /// A registry of streams by path, each with at most one publisher and any number of
@@ -503,26 +518,41 @@ impl Stream {
             return;
         };
         let me = self.clone();
-        let work = move |map: &mut HashMap<String, Arc<Stream>>| {
+        // True when this stream left the table now: its slot is free.
+        let work = move |map: &mut HashMap<String, Arc<Stream>>| -> bool {
             let mut g = me.lock();
             if me.sweep.swap(false, Ordering::AcqRel) {
                 g.compact();
             }
+            let mut freed = false;
             if !g.removed && g.publisher.is_none() && g.subs.is_empty() {
                 if map.get(&me.path).is_some_and(|s| Arc::ptr_eq(s, &me)) {
                     map.remove(&me.path);
+                    freed = true;
                 }
                 g.removed = true;
             }
+            freed
         };
         // The hub's mutex is taken before a stream's: from here only by try_lock, else later.
-        match hub.streams.try_lock() {
+        // `on_stream_removed` runs once the hub's lock is let go (ADR-197).
+        let freed = match hub.streams.try_lock() {
             Ok(mut map) => work(&mut map),
             Err(TryLockError::Poisoned(p)) => work(&mut p.into_inner()),
             Err(TryLockError::WouldBlock) => {
+                let path = self.path.clone();
                 let hub = hub.clone();
-                crate::timer::after(Duration::ZERO, move || work(&mut lock(&hub.streams)));
+                crate::timer::after(Duration::ZERO, move || {
+                    let freed = work(&mut lock(&hub.streams));
+                    if freed {
+                        stream_removed(&hub, &path);
+                    }
+                });
+                return;
             }
+        };
+        if freed {
+            stream_removed(&hub, &self.path);
         }
     }
 
@@ -1595,6 +1625,74 @@ mod tests {
                 .unwrap_err(),
             HubError::Closed
         );
+    }
+
+    /// ADR-197 (akit's A312): a stream leaving the table tells `on_stream_removed`, once, with
+    /// the hub's locks let go, whether its publisher or its waiting players were the last to go;
+    /// a publish the full hub refused goes ahead then.
+    #[test]
+    fn stream_removed_frees_the_slot() {
+        let removed = Arc::new(Mutex::new(Vec::new()));
+        let unpublished = Arc::new(Mutex::new(Vec::new()));
+        let mut cfg = HubConfig::default();
+        cfg.max_streams = 1;
+        let r2 = removed.clone();
+        let hub_slot: Arc<Mutex<Option<Hub>>> = Arc::new(Mutex::new(None));
+        let h2 = hub_slot.clone();
+        cfg.on_stream_removed = Some(Arc::new(move |p: &str| {
+            // The hub's locks are let go: it can be asked, and published to, from here.
+            let hub = lock(&h2).clone().unwrap();
+            assert!(hub.stream_info(p).is_none(), "{p} still in the table");
+            lock(&r2).push(p.to_owned());
+        }));
+        let u2 = unpublished.clone();
+        cfg.on_unpublish = Some(Arc::new(move |p: &str| lock(&u2).push(p.to_owned())));
+        let hub = Hub::new(cfg);
+        *lock(&hub_slot) = Some(hub.clone());
+
+        // Players waiting on a path no publisher comes to hold the only slot.
+        let (r, _log) = rec();
+        let waiting = hub
+            .subscribe(
+                "a",
+                r,
+                SubscribeOptions::default().wait(Duration::from_secs(60)),
+            )
+            .unwrap();
+        assert_eq!(
+            hub.publish("b", av_tracks(), PeerInfo::default())
+                .unwrap_err(),
+            HubError::Limit
+        );
+        assert!(lock(&removed).is_empty());
+        // They give up: no publisher left, yet the slot is free and said to be.
+        waiting.close();
+        assert_eq!(*lock(&removed), ["a"]);
+        assert!(lock(&unpublished).is_empty());
+        let p = hub.publish("b", av_tracks(), PeerInfo::default()).unwrap();
+
+        // A publisher with players: its leaving is an unpublish, the stream stays for them,
+        // and goes with the last of them.
+        let (r, _log) = rec();
+        let player = hub
+            .subscribe(
+                "b",
+                r,
+                SubscribeOptions::default().wait(Duration::from_secs(60)),
+            )
+            .unwrap();
+        drop(p);
+        assert_eq!(*lock(&unpublished), ["b"]);
+        assert_eq!(*lock(&removed), ["a"]);
+        player.close();
+        assert_eq!(*lock(&removed), ["a", "b"]);
+
+        // A publisher alone: one unpublish, one removal.
+        let p = hub.publish("c", av_tracks(), PeerInfo::default()).unwrap();
+        drop(p);
+        assert_eq!(*lock(&unpublished), ["b", "c"]);
+        assert_eq!(*lock(&removed), ["a", "b", "c"]);
+        *lock(&hub_slot) = None;
     }
 
     #[test]

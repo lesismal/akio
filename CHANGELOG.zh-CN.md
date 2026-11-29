@@ -62,6 +62,12 @@ peer。`ClientConfig::max_conns`（200）、`max_half_open`（32）和 `disk_que
 
 新的 `ClientConfig::max_conns` 默认为 200（与 fib 相同）：种子数多于 200 / `max_peers_per_torrent` 的
 客户端，除非调高该值，连接的 peer 会比以前少。
+### 新增：hub 告知流的名额已空出（akio-media）
+
+akit 的 A312，ADR-197。流离开 hub 的流表（最后的发布者和订阅者都已离开）之后，以路径调用
+`HubConfig::on_stream_removed`，调用时不持有 hub 的任何锁：被已满的 hub 拒绝的发布可以再试。
+`on_unpublish` 覆盖不到在路径上等待的播放者放弃时空出的名额。
+
 ### 新增：挂起或分离请求上的超时（akio-http）
 
 akit 的 A296，ADR-195。`Suspended::deadline(after, on_expiry)` 与 `Detached::deadline(..)` 返回

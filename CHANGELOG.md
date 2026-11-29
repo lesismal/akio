@@ -68,6 +68,13 @@ and `disk_queued` report the counters.
 
 The new `ClientConfig::max_conns` defaults to 200 (fib's): a client with more torrents than
 200 / `max_peers_per_torrent` connects fewer peers than before unless it is raised.
+### Added: the hub tells when a stream's slot is free (akio-media)
+
+akit's A312, ADR-197. `HubConfig::on_stream_removed` is called with the path once a stream leaves
+the hub's table (its last publisher and subscriber gone), with none of the hub's locks held: a
+publish the full hub refused may go ahead. `on_unpublish` misses the slots that players waiting on
+a path freed by giving up.
+
 ### Added: a deadline on a suspended or detached request (akio-http)
 
 akit's A296, ADR-195. `Suspended::deadline(after, on_expiry)` and `Detached::deadline(..)` return a
