@@ -159,8 +159,10 @@ const SITES: &[Site] = &[
     site("crates/akio-arpc/src/lib.rs", "Peer::on_message", "conn.execute", New,
         "the job runs here with REFUSED set and answers SERVER_BUSY"),
     // akio-bittorrent: the disk pool.
-    site("crates/akio-bittorrent/src/client/torrent.rs", "TorrentState::start_check", "self.pool.try_execute", New,
+    site("crates/akio-bittorrent/src/client/torrent.rs", "TorrentState::start_check_with", "self.pool.try_execute", New,
         "the torrent goes to Error (\"disk pool refused the check\")"),
+    site("crates/akio-bittorrent/src/client/torrent.rs", "TorrentState::start_read_for", "self.pool.resume", Resume,
+        "a Reader's read admitted already; refused only by a pool shut down: its callback gets an error (\"client closed\")"),
     site("crates/akio-bittorrent/src/client/torrent.rs", "TorrentState::start_read", "self.pool.try_execute", New,
         "the peer's block request is dropped (no longer served); the peer asks again or times it out"),
     site("crates/akio-bittorrent/src/client/torrent.rs", "TorrentState::on_hash_request", "self.pool.try_execute", New,
