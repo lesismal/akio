@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a request made in process, answered by a `Service` (akio-http)
+
+akit's A306, ADR-194. `akio_http::serve_local(&service, req, reply)` (and `serve_local_with`, with
+a `LocalPool` for `detach_to_pool`) runs a service for a `Request` built in process, not read off a
+connection, and calls `reply` once with its response: answered at once or later from a
+`Detached`/`Suspended`, `500` when nothing answers, a streamed response gathered whole with its
+trailers, a file body read into the body. A service that streams request bodies gets the body as
+one chunk.
+
 ### Added: a client response's server certificate chain, and the certificate a client refused (akio-tls, akio-http)
 
 akit's A277, ADR-193.

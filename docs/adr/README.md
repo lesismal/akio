@@ -157,3 +157,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-191: Relays between connections: a pacing helper, read-hold reasons, queue thresholds and half-close](191-relay-pacing.md) (proposed 2026-11-29; phases 1 and 2 implemented, phase 3 proposed)
 - [ADR-192: An `RtcServer` on a listener bound to port 0](192-rtc-server-port-0.md) (accepted 2026-11-29; akit A268)
 - [ADR-193: A client response's peer certificate chain, and the certificate a client refused](193-client-peer-certificates.md) (accepted 2026-11-29; akit A277)
+- [ADR-194: A request made in process, answered by a `Service`](194-serve-local.md) (accepted 2026-11-29; akit A306)

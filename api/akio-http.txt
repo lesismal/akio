@@ -1506,4 +1506,7 @@ pub fn akio_http::Streaming<S>::call(&self, &mut akio_http::Context)
 pub fn akio_http::Streaming<S>::streams_bodies(&self) -> bool
 pub fn akio_http::parse_http_date(&str) -> core::option::Option<u64>
 pub fn akio_http::serve<S: akio_http::Service>(S) -> akio_http::HttpAcceptor<S>
+pub fn akio_http::serve_local<S: akio_http::Service + ?core::marker::Sized>(&S, akio_http::message::Request, impl core::ops::function::FnOnce(akio_http::message::Response) + core::marker::Send + 'static)
+pub fn akio_http::serve_local_with<S: akio_http::Service + ?core::marker::Sized>(&S, akio_http::message::Request, core::option::Option<akio_http::LocalPool>, impl core::ops::function::FnOnce(akio_http::message::Response) + core::marker::Send + 'static)
 pub fn akio_http::serve_with<S: akio_http::Service>(akio_http::HttpConfig, S) -> akio_http::HttpAcceptor<S>
+pub type akio_http::LocalPool = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(akio_pool::Job) -> core::result::Result<(), akio_pool::Job> + core::marker::Send + core::marker::Sync)>

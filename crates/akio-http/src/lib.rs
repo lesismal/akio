@@ -68,6 +68,7 @@ pub mod raw;
 // reference of the differential tests and the `regex_match` fuzz target.
 #[cfg(any(test, feature = "fuzzing"))]
 mod legacy_re;
+mod local;
 mod router;
 mod session;
 mod tap;
@@ -86,6 +87,7 @@ pub use context::{
 };
 pub use gate::{BodyChunk, BodyFilter, FilterDone};
 pub use h2::H2Config;
+pub use local::{LocalPool, serve_local, serve_local_with};
 pub use message::{FileBody, Headers, Method, Request, Response, Version, parse_http_date};
 pub use observer::ResponseObserver;
 pub use pool::Executor;

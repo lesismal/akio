@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：进程内发起、由 `Service` 应答的请求（akio-http）
+
+akit 的 A306，ADR-194。`akio_http::serve_local(&service, req, reply)`（以及带 `LocalPool` 供
+`detach_to_pool` 使用的 `serve_local_with`）为进程内构造、而非从连接读到的 `Request` 运行服务，并以其响应
+调用 `reply` 一次：立即应答或稍后经 `Detached`/`Suspended` 应答，无人应答时为 `500`，流式响应连同 trailer
+收集为整体，文件 body 读入 body。流式接收请求 body 的服务把 body 作为一个分块收到。
+
 ### 新增：客户端响应携带服务器证书链，以及客户端拒绝的证书（akio-tls、akio-http）
 
 akit 的 A277，ADR-193。

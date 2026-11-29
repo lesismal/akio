@@ -444,6 +444,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 转发节流辅助、按原因叠加的读暂停、发送队列阈值通知 | akio-core、akio、akio-socks、akio-turn（ADR-191 第一、二阶段） | 是（BENCHMARKS"转发节流辅助"：SOCKS 的 bulk 与 64 B echo 在工作窃取、事件循环、io_uring 上为 `main` 的 0.99–1.05 倍，CPU 不变；每条隧道内存 +155 B，+4%） | 是（第一版每条隧道 +500 B：等待者改为装箱、去掉缓存行填充、转发放进 akio-socks 的上游槽位） | 在回环上，降到水位一半时恢复相对清空才恢复没有收益（内核缓冲盖住了空档）；需要在带宽时延积大的链路上测（veth 对加 netem 延迟）。第三阶段（半关闭）见下一行。 |
 | 半关闭：`Handler::on_eof`、`Relay::eof` | akio-core、akio、akio-epoll、akio-uring、akio-mux（ADR-191 第三阶段） | 是（BENCHMARKS"半关闭"：SOCKS 大块与 echo、以客户端 EOF 结束的连接周转、64 B echo 在工作窃取、事件循环、io_uring 上为 `main` 的 −1.4% 到 +0.9%，CPU 在 ±1.6% 以内） | 不适用（无退化） | akio-socks 和 akio-turn 的隧道还不传递半关闭（后续工作）；在 io_uring 和 kqueue 上，半开连接被对端重置要到下次发送或空闲超时才发现。 |
 | 客户端响应的服务器证书链；客户端拒绝的证书 | akio-tls、akio-http `client`、`h2client`（ADR-193，akit A277） | 否 | 否 | 与 main 同轮 A/B：TLS 上的 HTTP/1 客户端（`client-bench`）：每个响应一次 `Arc` 克隆，每个 `ClientResponse` 多 16 字节；服务端不变。 |
+| 进程内发起、由 `Service` 应答的请求 | akio-http `local`（ADR-194，akit A306） | 否 | 否 | 无需测量：连接路径之外的独立 sink，连接路径不变。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 和 protobuf（什么都没测）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
