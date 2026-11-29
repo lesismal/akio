@@ -997,6 +997,11 @@ fn late_sends_count_in_queued_bytes_and_are_bounded_by_the_connections_queue() {
     on_drain.recv_timeout(Duration::from_secs(5)).unwrap();
     send(&mut s, 1, true, b"fin");
     assert_eq!(recv(&mut s).payload, b"fin");
+    // The echo counts until its send is complete on the I/O thread: on io_uring the client can
+    // have read it before the completion is reaped. Once it is, the count is 0.
+    let (drained, on_drain) = mpsc::channel();
+    ws.on_drain(move || drained.send(()).unwrap());
+    on_drain.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(ws.queued_bytes(), 0);
     stop(&e);
 }

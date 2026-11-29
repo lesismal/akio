@@ -1096,6 +1096,10 @@ impl WsSender {
     /// does what the handler sent in that callback, asked from inside it. A send is refused
     /// with `Overloaded` once everything counted here would pass the connection's
     /// `max_queued_bytes`, as the connection itself refuses one.
+    ///
+    /// A send handed to the kernel counts until the connection's I/O thread sees it complete:
+    /// on io_uring the peer may already have read bytes still counted here, for as long as the
+    /// completion takes to be reaped. [`on_drain`](Self::on_drain) runs once the count is 0.
     pub fn queued_bytes(&self) -> usize {
         let n = self.conn.queued_bytes();
         if !self.tx.plain {
