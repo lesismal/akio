@@ -323,14 +323,16 @@ pub struct StreamId {
     pub user: String,
     /// The session (`s=`).
     pub session: String,
-    /// The query of a plain stream ID.
+    /// The query: of a plain stream ID, or of the access control syntax's resource
+    /// (`#!::r=live/cam?token=T,m=publish`), split off `resource`.
     pub query: String,
     /// Every `key=value` of the access control syntax.
     pub params: Vec<(String, String)>,
 }
 
 impl StreamId {
-    /// Parses a stream ID; `None` when it names no resource or is malformed.
+    /// Parses a stream ID; `None` when it names no resource (an `r=` that is only a
+    /// query among them) or is malformed.
     pub fn parse(s: &str) -> Option<StreamId> {
         let mut id = StreamId::default();
         let Some(body) = s.strip_prefix("#!::") else {
@@ -345,7 +347,13 @@ impl StreamId {
                 return None;
             }
             match k {
-                "r" => id.resource = v.trim_start_matches('/').to_owned(),
+                "r" => {
+                    // The resource's query is split off as a plain stream ID's is
+                    // (fit's `parseStreamID`); `params` keeps `r=` as it came.
+                    let (r, q) = v.split_once('?').unwrap_or((v, ""));
+                    id.resource = r.trim_start_matches('/').to_owned();
+                    id.query = q.to_owned();
+                }
                 "m" => {
                     id.mode = match v {
                         "request" => Mode::Request,
@@ -385,5 +393,20 @@ mod tests {
         assert!(StreamId::parse("#!::m=publish").is_none());
         assert!(StreamId::parse("#!::r=a,m=bogus").is_none());
         assert!(StreamId::parse("#!::r=a,junk").is_none());
+    }
+
+    #[test]
+    fn access_control_resource_query() {
+        let id = StreamId::parse("#!::r=/live/cam?token=T&x=1,m=publish").unwrap();
+        assert_eq!(id.resource, "live/cam");
+        assert_eq!(id.query, "token=T&x=1");
+        assert_eq!(id.mode, Mode::Publish);
+        assert_eq!(id.params[0], ("r".into(), "/live/cam?token=T&x=1".into()));
+        let id = StreamId::parse("#!::m=request,r=live/cam?").unwrap();
+        assert_eq!((id.resource.as_str(), id.query.as_str()), ("live/cam", ""));
+        assert_eq!(StreamId::parse("#!::r=live/cam").unwrap().query, "");
+        assert!(StreamId::parse("#!::r=?token=T,m=publish").is_none());
+        assert!(StreamId::parse("#!::r=/?token=T").is_none());
+        assert!(StreamId::parse("?token=T").is_none());
     }
 }

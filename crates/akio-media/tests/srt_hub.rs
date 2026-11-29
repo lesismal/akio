@@ -9,7 +9,7 @@ use std::{
 
 use akio::{Engine, Listener};
 use akio_media::{
-    Codec, Hub,
+    Codec, Hub, HubConfig, PeerInfo,
     mpegts::demux::{Demuxer, Event as TsEvent},
     srt::{self, Config, RejectReason, SrtConfig, SrtError, SrtHandler, SrtServer, SrtSession},
 };
@@ -164,6 +164,61 @@ fn publish_and_play_through_the_hub() {
     wait("unpublished", || {
         hub.stream_info("live/s").is_none_or(|s| !s.publishing)
     });
+}
+
+/// A token in the query of the access control syntax's resource reaches the hub's hook, and the
+/// stream is published under the path without it (A265).
+#[test]
+fn access_control_resource_query_reaches_the_hook() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    let mut hc = HubConfig::default();
+    hc.on_publish = Some(Arc::new(move |path: &str, info: &PeerInfo| {
+        s2.lock()
+            .unwrap()
+            .push((path.to_owned(), info.query.clone()));
+        if info.query == "token=T" {
+            Ok(())
+        } else {
+            Err("bad token".into())
+        }
+    }));
+    let hub = Hub::new(hc);
+    let (e, _srv) = engine(&hub, SrtConfig::default());
+    let addr = e.local_addrs()[0];
+
+    let (pc, _, _) = collector();
+    let publisher = srt::dial(
+        &e,
+        addr,
+        Config::default().stream_id("#!::r=live/cam?token=T,m=publish"),
+        pc,
+    )
+    .unwrap();
+    publish_file(&publisher);
+    wait("stream live", || {
+        hub.stream_info("live/cam").is_some_and(|s| s.publishing)
+    });
+    assert_eq!(
+        seen.lock().unwrap()[0],
+        ("live/cam".to_owned(), "token=T".to_owned())
+    );
+
+    // A wrong token is refused in the handshake, not published under a path holding it.
+    let (pc2, _, closed2) = collector();
+    let _p2 = srt::dial(
+        &e,
+        addr,
+        Config::default().stream_id("#!::r=live/other?token=X,m=publish"),
+        pc2,
+    )
+    .unwrap();
+    assert!(matches!(
+        closed2.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Some(SrtError::Rejected(_))
+    ));
+    assert!(hub.stream_info("live/other?token=X").is_none());
+    publisher.close();
 }
 
 #[test]
