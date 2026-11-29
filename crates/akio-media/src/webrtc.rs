@@ -38,7 +38,9 @@
 //! [`RtcMediaConfig::play_gop_cache`] for the cache. H.264 and H.265 go out as Annex B with
 //! the parameter sets of the track's configuration before each keyframe, VP8, VP9 and AV1
 //! frames as they are, on the RTP clock of 90 kHz, audio (Opus, G.711) as it came. A PLI or FIR from the viewer becomes a keyframe request to the stream's publisher
-//! ([`Subscription::request_keyframe`]). The peer is closed when the stream ends, and the
+//! ([`Subscription::request_keyframe`]). The peer is closed when the stream ends (unless
+//! [`RtcMediaConfig::republish_wait`] is set: then a viewer whose publisher leaves waits that
+//! long for the next one, which it plays on the same peer, timestamps continuing), and the
 //! subscription when the peer closes. If the offer can take none of the stream's codecs the
 //! answer is 406. WebRTC players do not expect B-frames: a stream that has them (an x264
 //! default profile over RTMP) is sent in decode order with presentation times, which some
@@ -144,6 +146,12 @@ pub struct RtcMediaConfig {
     /// WHEP viewers start with the stream's GOP cache (a picture at once, sent as a burst)
     /// instead of at the next keyframe (asked for from the publisher). Default `false`.
     pub play_gop_cache: bool,
+    /// How long a WHEP viewer whose publisher leaves waits for the stream's next publisher
+    /// (a republish, an encoder's reconnect) before its peer is closed; the viewer's
+    /// subscription waits ([`SubscribeOptions::wait`]) and plays the next publisher on the
+    /// same peer, on the codecs its answer negotiated. Zero (the default) closes the viewer
+    /// when its stream ends.
+    pub republish_wait: Duration,
 }
 
 impl Default for RtcMediaConfig {
@@ -153,6 +161,7 @@ impl Default for RtcMediaConfig {
             max_pending_packets: 512,
             max_pending_bytes: 8 << 20,
             play_gop_cache: false,
+            republish_wait: Duration::ZERO,
         }
     }
 }
@@ -320,6 +329,7 @@ impl WebRtcEngine for RtcMedia {
             path: info.path.clone(),
             info: info.peer.clone(),
             gop_cache: self.cfg.play_gop_cache,
+            republish_wait: self.cfg.republish_wait,
         };
         let (peer, sdp) = self
             .server
@@ -750,6 +760,7 @@ struct Player {
     path: String,
     info: PeerInfo,
     gop_cache: bool,
+    republish_wait: Duration,
 }
 
 /// Where one kind of track goes: the stream's track and the line, payload type and clock.
@@ -839,7 +850,7 @@ impl PeerHandler for Player {
         // Media written before now would be dropped, so the subscription starts here; it is
         // made on the timer thread, since subscribing may write the GOP to this peer, which
         // may run this peer's callbacks.
-        let gop_cache = self.gop_cache;
+        let (gop_cache, republish_wait) = (self.gop_cache, self.republish_wait);
         let (shared, hub, path, info, peer) = (
             self.shared.clone(),
             self.hub.clone(),
@@ -862,6 +873,9 @@ impl PeerHandler for Player {
             };
             let mut opts = SubscribeOptions::new(info);
             opts.no_gop_cache = !gop_cache;
+            if !republish_wait.is_zero() {
+                opts.wait = Some(republish_wait);
+            }
             match hub.subscribe(&path, sink, opts) {
                 Ok(sub) => {
                     let mut g = lock(&shared.sub);
@@ -1023,6 +1037,7 @@ mod tests {
         assert_eq!(d.track_timeout, Duration::from_secs(5));
         assert_eq!((d.max_pending_packets, d.max_pending_bytes), (512, 8 << 20));
         assert!(!d.play_gop_cache);
+        assert_eq!(d.republish_wait, Duration::ZERO);
         let s = format!("{:?}", rtc_config());
         assert!(
             s.contains("H265") && s.contains("Av1") && !s.contains("G722"),

@@ -15,19 +15,34 @@
 //! subscription it makes itself (WHEP). With the `webrtc` cargo feature,
 //! `akio_media::webrtc::RtcMedia` is that engine on the in-house WebRTC stack (`akio-webrtc`).
 //! [`NoMedia`] is the placeholder engine: every offer gets `501 Not Implemented`.
+//!
+//! A WHEP offer for a stream with no publisher is answered 404 at once, unless
+//! [`WhipConfig::play_wait`] is set: then the request is held (detached from its connection,
+//! the I/O thread goes on) behind a hub subscription that waits for the stream, and answered
+//! when the stream has tracks, 404 when no publisher comes within the wait, 503 when
+//! [`WhipConfig::max_play_waiters`] offers already wait. A client that goes away while its
+//! offer waits frees its place.
 
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
-use akio_http::{Context, Method, Response, Router};
+use akio_http::{Context, Detached, Method, Response, Router};
 
 use crate::{
-    hub::{Hub, HubError, PeerInfo, Publisher},
+    av::{Packet, Tracks},
+    hub::{Hub, HubError, PeerInfo, Publisher, Sink, SubscribeOptions, Subscription},
     sdp,
 };
+
+/// Default [`WhipConfig::max_play_waiters`].
+pub const DEFAULT_MAX_PLAY_WAITERS: usize = 1024;
 
 /// Why an offer or a session operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +192,14 @@ pub struct WhipConfig {
     pub cors_origin: Option<String>,
     /// `Link` headers advertising ICE servers (RFC 9725 4.6), as full header values.
     pub ice_links: Vec<String>,
+    /// How long a WHEP offer for a stream with no publisher waits for one: the request is
+    /// held and answered once the stream has tracks, or 404 when none comes in time. Zero
+    /// (the default) answers such an offer 404 at once.
+    pub play_wait: Duration,
+    /// Most WHEP offers waiting for a publisher at once ([`play_wait`](Self::play_wait));
+    /// past it an offer that would wait is answered 503. Default
+    /// [`DEFAULT_MAX_PLAY_WAITERS`] (1024); 0 lets no offer wait.
+    pub max_play_waiters: usize,
 }
 
 impl Default for WhipConfig {
@@ -188,6 +211,8 @@ impl Default for WhipConfig {
             max_sessions: 256,
             cors_origin: Some("*".to_owned()),
             ice_links: Vec::new(),
+            play_wait: Duration::ZERO,
+            max_play_waiters: DEFAULT_MAX_PLAY_WAITERS,
         }
     }
 }
@@ -201,6 +226,56 @@ struct Inner {
     engine: Arc<dyn WebRtcEngine>,
     cfg: WhipConfig,
     sessions: Mutex<HashMap<String, Entry>>,
+    /// WHEP offers waiting for a publisher, bounded by [`WhipConfig::max_play_waiters`].
+    waiters: Mutex<HashMap<u64, Arc<Waiter>>>,
+    next_waiter: AtomicU64,
+}
+
+/// A WHEP offer waiting for its stream's publisher.
+struct Waiter {
+    id: u64,
+    state: Mutex<WaitState>,
+}
+
+#[derive(Default)]
+struct WaitState {
+    /// The held request and its offer; taken by whoever answers it (once).
+    held: Option<(Detached, OfferInfo)>,
+    /// The subscription waiting for the stream; closed once the offer is answered.
+    sub: Option<Subscription>,
+}
+
+/// The hub side of a waiting offer: the first event (tracks, or the end of the wait) hands
+/// the answer to the media timer thread, since it runs under the stream's mutex where
+/// nothing may call into the hub (the engine subscribes) or answer a request.
+struct WaitSink {
+    srv: Weak<Inner>,
+    waiter: Weak<Waiter>,
+    fired: bool,
+}
+
+impl WaitSink {
+    fn fire(&mut self, err: Option<HubError>) {
+        if std::mem::replace(&mut self.fired, true) {
+            return;
+        }
+        let (srv, waiter) = (self.srv.clone(), self.waiter.clone());
+        crate::timer::after(Duration::ZERO, move || {
+            if let (Some(srv), Some(w)) = (srv.upgrade(), waiter.upgrade()) {
+                WhipServer(srv).wake(&w, err);
+            }
+        });
+    }
+}
+
+impl Sink for WaitSink {
+    fn on_tracks(&mut self, _tracks: &Tracks) {
+        self.fire(None);
+    }
+    fn on_packet(&mut self, _pkt: &Arc<Packet>) {}
+    fn on_close(&mut self, err: HubError) {
+        self.fire(Some(err));
+    }
 }
 
 /// The WHIP/WHEP endpoints. Cheap to clone; mount with [`routes`](Self::routes).
@@ -212,6 +287,7 @@ impl fmt::Debug for WhipServer {
         f.debug_struct("WhipServer")
             .field("cfg", &self.0.cfg)
             .field("sessions", &self.sessions())
+            .field("play_waiters", &self.play_waiters())
             .finish_non_exhaustive()
     }
 }
@@ -240,7 +316,14 @@ impl WhipServer {
             engine,
             cfg,
             sessions: Mutex::new(HashMap::new()),
+            waiters: Mutex::new(HashMap::new()),
+            next_waiter: AtomicU64::new(1),
         }))
+    }
+
+    /// The number of WHEP offers waiting for a publisher ([`WhipConfig::play_wait`]).
+    pub fn play_waiters(&self) -> usize {
+        lock(&self.0.waiters).len()
     }
 
     /// The number of live sessions (sessions that ended on their own are dropped first).
@@ -259,8 +342,14 @@ impl WhipServer {
         n
     }
 
-    /// Ends every session.
+    /// Ends every session, and answers the offers waiting for a publisher 503.
     pub fn close_all(&self) {
+        let waiting: Vec<Arc<Waiter>> = lock(&self.0.waiters).drain().map(|(_, w)| w).collect();
+        for w in waiting {
+            if let Some((d, _)) = self.finish(&w) {
+                d.respond(self.error_response(&WhipError::Hub(HubError::Closed)));
+            }
+        }
         let all: Vec<Entry> = lock(&self.0.sessions).drain().map(|(_, e)| e).collect();
         for mut e in all {
             e.session.close();
@@ -321,9 +410,125 @@ impl WhipServer {
         ctx.respond(resp);
     }
 
+    fn error_response(&self, e: &WhipError) -> Response {
+        self.cors(Response::text(e.status(), e.to_string()))
+    }
+
     fn error(&self, ctx: &mut Context, e: &WhipError) {
-        let resp = self.cors(Response::text(e.status(), e.to_string()));
+        let resp = self.error_response(e);
         ctx.respond(resp);
+    }
+
+    /// Keeps the session of `answer` and builds its `201 Created`.
+    fn created(&self, answer: Answer) -> Response {
+        let id = random_id();
+        let location = format!("{}/{id}", self.0.cfg.resource_prefix.trim_end_matches('/'));
+        lock(&self.0.sessions).insert(
+            id.clone(),
+            Entry {
+                session: answer.session,
+            },
+        );
+        let mut resp = Response::with_body(201, "application/sdp", answer.sdp.into_bytes())
+            .header("Location", &location)
+            .header("ETag", format!("\"{id}\""));
+        for l in &self.0.cfg.ice_links {
+            resp = resp.header("Link", l);
+        }
+        self.cors(resp)
+    }
+
+    /// Holds a WHEP offer for a stream with no publisher until the stream has tracks
+    /// ([`WhipConfig::play_wait`]).
+    fn wait_for_publisher(&self, ctx: &mut Context, info: OfferInfo) {
+        let cfg = &self.0.cfg;
+        let Some(mut d) = ctx.detach() else { return };
+        let id = self.0.next_waiter.fetch_add(1, Ordering::Relaxed);
+        let w = Arc::new(Waiter {
+            id,
+            state: Mutex::new(WaitState::default()),
+        });
+        {
+            let mut map = lock(&self.0.waiters);
+            if map.len() >= cfg.max_play_waiters {
+                drop(map);
+                return d.respond(self.error_response(&WhipError::Hub(HubError::Limit)));
+            }
+            map.insert(id, w.clone());
+        }
+        // A client that goes away frees its place (and its subscription) at once.
+        let (srv, weak) = (Arc::downgrade(&self.0), Arc::downgrade(&w));
+        d.on_gone(move || {
+            if let (Some(srv), Some(w)) = (srv.upgrade(), weak.upgrade()) {
+                drop(WhipServer(srv).finish(&w));
+            }
+        });
+        let path = info.path.clone();
+        let mut opts = SubscribeOptions::new(info.peer.clone());
+        opts.start_wait = Some(cfg.play_wait);
+        opts.no_gop_cache = true;
+        lock(&w.state).held = Some((d, info));
+        let sink = WaitSink {
+            srv: Arc::downgrade(&self.0),
+            waiter: Arc::downgrade(&w),
+            fired: false,
+        };
+        // The stream may go live meanwhile: then the sink hears its tracks right here and
+        // hands the answer to the timer thread, which finds the request held.
+        match self.0.hub.subscribe(&path, sink, opts) {
+            Ok(sub) => {
+                let mut st = lock(&w.state);
+                if st.held.is_some() {
+                    st.sub = Some(sub);
+                } else {
+                    drop(st);
+                    sub.close();
+                }
+            }
+            Err(e) => {
+                if let Some((d, _)) = self.finish(&w) {
+                    d.respond(self.error_response(&WhipError::Hub(e)));
+                }
+            }
+        }
+    }
+
+    /// Takes a waiting offer out of the table: its request (`None` when it was answered
+    /// already), its subscription closed.
+    fn finish(&self, w: &Arc<Waiter>) -> Option<(Detached, OfferInfo)> {
+        lock(&self.0.waiters).remove(&w.id);
+        let (held, sub) = {
+            let mut st = lock(&w.state);
+            (st.held.take(), st.sub.take())
+        };
+        if let Some(sub) = sub {
+            sub.close();
+        }
+        held
+    }
+
+    /// Answers a waiting offer, on the media timer thread: the stream has tracks (`err` is
+    /// `None`), or the wait ended.
+    fn wake(&self, w: &Arc<Waiter>, err: Option<HubError>) {
+        let Some((d, info)) = self.finish(w) else {
+            return;
+        };
+        let result = match err {
+            Some(e) => Err(WhipError::Hub(e)),
+            None => {
+                let max = self.0.cfg.max_sessions;
+                if max > 0 && self.sessions() >= max {
+                    Err(WhipError::Hub(HubError::Limit))
+                } else {
+                    self.0.engine.play(&info, &self.0.hub)
+                }
+            }
+        };
+        let resp = match result {
+            Ok(a) => self.created(a),
+            Err(e) => self.error_response(&e),
+        };
+        d.respond(resp);
     }
 
     fn offer(&self, ctx: &mut Context, kind: Kind) {
@@ -372,31 +577,19 @@ impl WhipServer {
             },
             Kind::Whep => {
                 if self.0.hub.stream_info(&path).is_none_or(|s| !s.publishing) {
+                    if !self.0.cfg.play_wait.is_zero() {
+                        return self.wait_for_publisher(ctx, info);
+                    }
                     Err(WhipError::Hub(HubError::NotFound))
                 } else {
                     self.0.engine.play(&info, &self.0.hub)
                 }
             }
         };
-        let answer = match result {
-            Ok(a) => a,
-            Err(e) => return self.error(ctx, &e),
+        let resp = match result {
+            Ok(a) => self.created(a),
+            Err(e) => self.error_response(&e),
         };
-        let id = random_id();
-        let location = format!("{}/{id}", self.0.cfg.resource_prefix.trim_end_matches('/'));
-        lock(&self.0.sessions).insert(
-            id.clone(),
-            Entry {
-                session: answer.session,
-            },
-        );
-        let mut resp = Response::with_body(201, "application/sdp", answer.sdp.into_bytes())
-            .header("Location", &location)
-            .header("ETag", format!("\"{id}\""));
-        for l in &self.0.cfg.ice_links {
-            resp = resp.header("Link", l);
-        }
-        let resp = self.cors(resp);
         ctx.respond(resp);
     }
 
@@ -681,6 +874,185 @@ mod tests {
         );
         assert!(d.starts_with("HTTP/1.1 200"), "{d}");
         assert!(post(addr, "/whip/live/3", "application/sdp", OFFER).starts_with("HTTP/1.1 201"));
+        engine.shutdown();
+        engine.wait();
+    }
+
+    type Served = (
+        Engine,
+        std::net::SocketAddr,
+        WhipServer,
+        Hub,
+        std::sync::mpsc::Receiver<String>,
+    );
+
+    /// A WhipServer with the Echo engine and `cfg`, over a hub whose subscribe hook reports
+    /// each WHEP subscription (a waiting offer's) on the returned channel.
+    fn waiting_server(cfg: WhipConfig) -> Served {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let hub = Hub::new(crate::hub::HubConfig {
+            on_subscribe: Some(Arc::new(move |path: &str, info: &PeerInfo| {
+                if info.protocol == "whep" {
+                    let _ = lock(&tx).send(path.to_owned());
+                }
+                Ok(())
+            })),
+            ..crate::hub::HubConfig::default()
+        });
+        let srv = WhipServer::new(
+            hub.clone(),
+            Arc::new(Echo {
+                closed: Arc::new(AtomicUsize::new(0)),
+            }),
+            cfg,
+        );
+        let engine = Engine::builder()
+            .listen(
+                Listener::tcp("127.0.0.1:0".parse().unwrap())
+                    .serve(serve(srv.routes(Router::new()))),
+            )
+            .build()
+            .unwrap();
+        engine.start().unwrap();
+        let addr = engine.local_addrs()[0];
+        (engine, addr, srv, hub, rx)
+    }
+
+    fn waiting(play_wait: Duration, max: usize) -> WhipConfig {
+        WhipConfig {
+            play_wait,
+            max_play_waiters: max,
+            ..WhipConfig::default()
+        }
+    }
+
+    fn tracks() -> Tracks {
+        Arc::from(vec![Track::new(Codec::Opus, vec![])])
+    }
+
+    const RECV: Duration = Duration::from_secs(5);
+
+    /// With `play_wait`, a WHEP offer for a stream with no publisher is held and answered
+    /// 201 once a publisher brings tracks; the waiting subscription is gone afterwards.
+    #[test]
+    fn whep_offer_waits_for_a_publisher() {
+        let d = WhipConfig::default();
+        assert_eq!(d.play_wait, Duration::ZERO);
+        assert_eq!(d.max_play_waiters, DEFAULT_MAX_PLAY_WAITERS);
+        assert_eq!(DEFAULT_MAX_PLAY_WAITERS, 1024);
+        let (engine, addr, srv, hub, rx) = waiting_server(waiting(Duration::from_secs(10), 4));
+        let viewer =
+            std::thread::spawn(move || post(addr, "/whep/live/w", "application/sdp", OFFER));
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/w");
+        assert_eq!(srv.play_waiters(), 1);
+        assert_eq!(srv.sessions(), 0);
+        let publisher = hub
+            .publish("live/w", tracks(), PeerInfo::default())
+            .unwrap();
+        let r = viewer.join().unwrap();
+        assert!(r.starts_with("HTTP/1.1 201"), "{r}");
+        assert!(
+            r.contains("s=play-live/w") && r.contains("Location: "),
+            "{r}"
+        );
+        assert_eq!(srv.play_waiters(), 0);
+        assert_eq!(srv.sessions(), 1);
+        assert_eq!(hub.stream_info("live/w").unwrap().subscribers, 0);
+        // A live stream is answered at once, as without the wait.
+        assert!(post(addr, "/whep/live/w", "application/sdp", OFFER).starts_with("HTTP/1.1 201"));
+        drop(publisher);
+        engine.shutdown();
+        engine.wait();
+    }
+
+    /// Without a publisher in time the held offer is answered 404; with a zero wait (the
+    /// default) at once, without subscribing.
+    #[test]
+    fn whep_wait_expires_with_404() {
+        let (engine, addr, srv, hub, rx) = waiting_server(waiting(Duration::from_millis(50), 4));
+        let r = post(addr, "/whep/live/none", "application/sdp", OFFER);
+        assert!(r.starts_with("HTTP/1.1 404"), "{r}");
+        assert_eq!(rx.try_recv().unwrap(), "live/none");
+        assert_eq!(srv.play_waiters(), 0);
+        assert!(
+            hub.stream_info("live/none")
+                .is_none_or(|s| s.subscribers == 0)
+        );
+        engine.shutdown();
+        engine.wait();
+
+        let (engine, addr, srv, _hub, rx) = waiting_server(waiting(Duration::ZERO, 4));
+        let r = post(addr, "/whep/live/none", "application/sdp", OFFER);
+        assert!(r.starts_with("HTTP/1.1 404"), "{r}");
+        assert!(rx.try_recv().is_err(), "a zero wait does not subscribe");
+        assert_eq!(srv.play_waiters(), 0);
+        engine.shutdown();
+        engine.wait();
+    }
+
+    /// At most `max_play_waiters` offers wait: under and at the bound they are held, past it
+    /// answered 503, and an answered offer frees its place; `close_all` answers the waiting
+    /// ones 503; 0 lets none wait.
+    #[test]
+    fn play_waiters_are_bounded_with_503() {
+        let (engine, addr, srv, hub, rx) = waiting_server(waiting(Duration::from_secs(10), 2));
+        let a = std::thread::spawn(move || post(addr, "/whep/live/a", "application/sdp", OFFER));
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/a");
+        let b = std::thread::spawn(move || post(addr, "/whep/live/b", "application/sdp", OFFER));
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/b");
+        assert_eq!(srv.play_waiters(), 2);
+        let over = post(addr, "/whep/live/c", "application/sdp", OFFER);
+        assert!(over.starts_with("HTTP/1.1 503"), "{over}");
+        assert_eq!(srv.play_waiters(), 2);
+        let pa = hub
+            .publish("live/a", tracks(), PeerInfo::default())
+            .unwrap();
+        let ra = a.join().unwrap();
+        assert!(ra.starts_with("HTTP/1.1 201"), "{ra}");
+        let c = std::thread::spawn(move || post(addr, "/whep/live/c", "application/sdp", OFFER));
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/c");
+        assert_eq!(srv.play_waiters(), 2);
+        srv.close_all();
+        assert_eq!(srv.play_waiters(), 0);
+        let rb = b.join().unwrap();
+        assert!(rb.starts_with("HTTP/1.1 503"), "{rb}");
+        let rc = c.join().unwrap();
+        assert!(rc.starts_with("HTTP/1.1 503"), "{rc}");
+        drop(pa);
+        engine.shutdown();
+        engine.wait();
+
+        let (engine, addr, srv, _hub, _rx) = waiting_server(waiting(Duration::from_secs(10), 0));
+        let r = post(addr, "/whep/live/a", "application/sdp", OFFER);
+        assert!(r.starts_with("HTTP/1.1 503"), "{r}");
+        assert_eq!(srv.play_waiters(), 0);
+        engine.shutdown();
+        engine.wait();
+    }
+
+    /// A client that hangs up while its offer waits frees its place and its subscription.
+    #[test]
+    fn a_waiting_client_that_goes_frees_its_place() {
+        let (engine, addr, srv, hub, rx) = waiting_server(waiting(Duration::from_secs(30), 4));
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(
+            format!(
+                "POST /whep/live/g HTTP/1.1\r\nHost: x\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{OFFER}",
+                OFFER.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/g");
+        drop(s);
+        // The server exposes no event for this: look until a deadline.
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while srv.play_waiters() != 0 {
+            assert!(std::time::Instant::now() < end, "the waiter stayed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(hub.stream_info("live/g").is_none_or(|s| s.subscribers == 0));
         engine.shutdown();
         engine.wait();
     }

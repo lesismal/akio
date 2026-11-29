@@ -60,17 +60,20 @@ impl Setup {
 }
 
 fn setup() -> Setup {
+    setup_with(RtcMediaConfig::default(), WhipConfig::default())
+}
+
+fn setup_with(mut cfg: RtcMediaConfig, whip_cfg: WhipConfig) -> Setup {
     let probe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let udp = probe.local_addr().unwrap();
     drop(probe);
     let hub = Hub::default();
     let rtc = RtcMedia::rtc_server(vec![udp]);
-    let mut cfg = RtcMediaConfig::default();
     cfg.track_timeout = Duration::from_secs(3);
     let whip = WhipServer::new(
         hub.clone(),
         Arc::new(RtcMedia::new(rtc.clone(), cfg)),
-        WhipConfig::default(),
+        whip_cfg,
     );
     let engine = Arc::new(
         Engine::builder()
@@ -722,6 +725,95 @@ fn trickle_patch() {
     assert_eq!(patch("a=candidate:garbage\r\n"), 400);
     peer.close();
     assert_eq!(delete(s.http, &loc), 200);
+    s.engine.shutdown();
+    s.engine.wait();
+}
+
+/// A hub publisher on `path` writing the H.264 + AAC file (looped) until stopped; dropping
+/// it at the end unpublishes.
+fn write_loop(hub: &Hub, path: &str) -> (Arc<AtomicBool>, thread::JoinHandle<()>) {
+    let (tracks, packets) = read_flv(H264_FLV);
+    let publisher = hub
+        .publish(path, tracks.into(), PeerInfo::default())
+        .unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let writer = thread::spawn(move || {
+        let span = packets.last().unwrap().dts + SECOND / 25;
+        let mut round = 0;
+        while !stop2.load(Ordering::Acquire) {
+            for p in &packets {
+                if stop2.load(Ordering::Acquire) {
+                    break;
+                }
+                let mut p = p.clone();
+                p.dts += round * span;
+                p.pts += round * span;
+                publisher.write(p);
+                thread::sleep(Duration::from_millis(2));
+            }
+            round += 1;
+        }
+    });
+    (stop, writer)
+}
+
+/// `WhipConfig::play_wait`: a WHEP offer for a stream with no publisher is held and answered
+/// once one arrives, and the viewer plays. `RtcMediaConfig::republish_wait`: when the
+/// publisher leaves the viewer stays and plays the next publisher on the same peer.
+#[test]
+fn whep_waits_for_a_publisher_and_for_a_republish() {
+    let mut rcfg = RtcMediaConfig::default();
+    rcfg.republish_wait = Duration::from_secs(10);
+    let mut wcfg = WhipConfig::default();
+    wcfg.play_wait = Duration::from_secs(10);
+    let s = setup_with(rcfg, wcfg);
+    let (tx, rx) = channel();
+    let mut vmid = None;
+    let (peer, offer) = s
+        .client()
+        .create_offer(Client(Mutex::new(tx)), |api| {
+            vmid = Some(api.add_media(MediaKind::Video, Direction::RecvOnly, None, None));
+        })
+        .unwrap();
+    let vmid = vmid.unwrap();
+    let addr = s.http;
+    let poster = thread::spawn(move || post_offer(addr, "/whep/live/later", &offer));
+    wait("the offer to wait", || s.whip.play_waiters() == 1);
+    let (stop, writer) = write_loop(&s.hub, "live/later");
+    let (status, _loc, answer) = poster.join().unwrap();
+    assert_eq!(status, 201, "{answer}");
+    assert_eq!(s.whip.play_waiters(), 0);
+    peer.accept_answer(&answer).unwrap();
+    next(
+        &rx,
+        "video from the first publisher",
+        |g| matches!(g, Got::Media(m, Some(RtcCodec::H264), _) if *m == vmid),
+    );
+
+    // The publisher leaves: the viewer stays subscribed, waiting.
+    stop.store(true, Ordering::Release);
+    writer.join().unwrap();
+    wait("the publisher to leave", || {
+        s.hub
+            .stream_info("live/later")
+            .is_some_and(|i| !i.publishing)
+    });
+    assert_eq!(s.hub.stream_info("live/later").unwrap().subscribers, 1);
+    while let Ok(g) = rx.try_recv() {
+        assert!(!matches!(g, Got::Closed), "the viewer was closed");
+    }
+
+    // The next publisher plays on the same peer.
+    let (stop, writer) = write_loop(&s.hub, "live/later");
+    next(&rx, "a keyframe from the next publisher", |g| {
+        assert!(!matches!(g, Got::Closed), "the viewer was closed");
+        matches!(g, Got::Media(m, Some(RtcCodec::H264), d)
+            if *m == vmid && nal_types(d, false).contains(&5))
+    });
+    stop.store(true, Ordering::Release);
+    writer.join().unwrap();
+    peer.close();
     s.engine.shutdown();
     s.engine.wait();
 }
