@@ -74,7 +74,7 @@ WebSocket 发往其流（`WsLink`），所以它们的 `queued_bytes` 已经覆�
 
 ## 更新（2026-11-29）：在取迟到锁之前读取余量
 
-本改动当时没有做的同轮 A/B（BENCHMARKS“ADR-188 至 190”）发现：其他线程向正在读取的会话广播时，
+本改动当时没有做的同轮 A/B（BENCHMARKS“ADR-184 至 190”）发现：其他线程向正在读取的会话广播时，
 epoll 上慢了 20%，工作窃取与事件循环都一样（`crates/akio-http/examples/ws-late-bench.rs broadcast`；
 io_uring 与普通回显不变）。二分定位到本改动：每次读取的 `begin_batch` 在持有迟到锁时读取连接的
 余量（`send_room`，即连接的写锁，而广播线程在直接写入期间持有它），于是读取要等其他线程的系统

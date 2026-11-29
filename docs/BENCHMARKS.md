@@ -3459,7 +3459,7 @@ per forwarded packet, `new`:
 | 100 | 4.85 µs | 5.32 µs | 5.20 against 5.32 (0.977) |
 
 `write_rtp` cloned the line's whole `CodecParams` (an `fmtp` string and five feedback names) per
-packet and viewer; it now copies the payload type and clock (ADR-187 update, `9fc388af`; the last
+packet and viewer; it now copies the payload type and clock (ADR-187 update, `f51493c3`; the last
 column is a 5-round A/B of that commit against `main`). NACK storm: the harness's late inserts
 (every tenth video packet written about 30 ms late) drew no retransmission on gpu51 (0 resent), so
 the history's binary search under NACKs is not measured; the late inserts alone cost 5.00 against
@@ -3496,7 +3496,7 @@ Two regressions, both fixed:
   pieces queued and refill from `on_drain`) — ADR-190 (the bisect point was flat: 256 KiB 1.007,
   io_uring 64 KiB 1.004). Four 64 KiB buffers (one of 256 KiB) kept per thread sent each draining
   queue's burst back to glibc, which faulted the pages in again on the refill: 2.46 million minor
-  faults in a 3-second run against 16 thousand. Fix `21b64781` (ADR-190 update): 64 buffers per
+  faults in a 3-second run against 16 thousand. Fix `c6ece199` (ADR-190 update): 64 buffers per
   class per thread again, and the classes of 16 KiB and more share one 8 MiB budget for the
   process. Against `main`: 256 KiB +35% (work stealing) and +15% (event loops), io_uring 64 KiB
   +86%, the rest unchanged; `relay_memory` on gpu51 rises 9.9–10.9 MiB under work stealing (bound
@@ -3505,7 +3505,7 @@ Two regressions, both fixed:
   loops). Each read's `begin_batch` read the connection's room (its write lock, held by a
   broadcasting thread across a direct write) while holding the late lock. A first try that only
   stopped late sends from reading the room did nothing (0.987); reading the room before the late
-  lock (`833e9af8`, ADR-189 update) gave +16% (work stealing) and +22% (event loops) against
+  lock (`b6fe92e4`, ADR-189 update) gave +16% (work stealing) and +22% (event loops) against
   `main`, io_uring and echo unchanged.
 
 *Confirmation* (the branch with the three fixes against `main` and against `ec7cb8ce`, 5 rounds

@@ -90,7 +90,7 @@ send was refused (also 50 of 50 run alone per backend).
 
 ## Update (2026-11-29): the room read before the late lock
 
-The same-run A/B this change was not given (BENCHMARKS "ADR-188 to 190") found a broadcast from
+The same-run A/B this change was not given (BENCHMARKS "ADR-184 to 190") found a broadcast from
 other threads into sessions busy reading 20% slower on epoll, under work stealing and on event
 loops alike (`crates/akio-http/examples/ws-late-bench.rs broadcast`; io_uring and plain echo
 unchanged). Bisected to this change: each read's `begin_batch` took the connection's room

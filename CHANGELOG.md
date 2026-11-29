@@ -25,7 +25,7 @@ ADR-187 update. 1.7–2.7% less server CPU per forwarded packet.
 
 ADR-190 update. Keeping four 64 KiB buffers (one of 256 KiB) per thread sent a draining queue's
 burst of pieces back to the allocator, which faulted their pages in again on the refill: large
-queued sends were 14–47% slower (BENCHMARKS "ADR-188 to 190"). A thread now keeps up to 64 buffers
+queued sends were 14–47% slower (BENCHMARKS "ADR-184 to 190"). A thread now keeps up to 64 buffers
 of each class again, and the classes of 16 KiB and more share one 8 MiB budget for the whole
 process, so the caches together stay bounded under work stealing (akit A303). Back to the earlier
 rates; `relay_memory` still within its bound.

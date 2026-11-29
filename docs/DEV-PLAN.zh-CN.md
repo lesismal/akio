@@ -428,12 +428,12 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 媒体服务器（RTMP、RTSP、HLS、hub） | akio-media | 部分（`bench_segmenting`，各 ADR 的接入 A/B） | 部分（2026-11-21/22 的 `perf(media)`） | 没有与参考服务器对比（SRS、mediamtx）。 |
 | BitTorrent | akio-bittorrent | 部分（`bt-bench` A/B：回环 2,180 MiB/s） | 部分（SHA-1 分片哈希） | 没有与其他客户端对比。 |
 | io_uring 上关闭时仍有未交付输入则重置对端 | akio-uring、akio-sys（ADR-188，akit A302） | 是（BENCHMARKS"ADR-184 至 190"：io_uring 短连接为此前提交的 0.987 倍，连接周转 0.989 倍；epoll 不变） | 不适用（约 1.3%：每次关闭仍有已就绪 recv 的连接多一个取消请求和一个表项） | – |
-| WebSocket 的迟到队列计入节流，并以连接的上限为界 | akio-ws、akio-core（ADR-189，akit A305） | 是（BENCHMARKS"ADR-184 至 190"：两种后端上回显与流水线回显 0.997–1.005 倍；epoll 上从其他线程向正在读取的会话广播 0.80 倍） | 是（`833e9af8`：在取迟到锁之前读取余量，相对 `main` 工作窃取 +16%、事件循环 +22%） | – |
-| akio-buf 的线程缓存按字节限界 | akio-buf（ADR-190，akit A303） | 是（BENCHMARKS"ADR-184 至 190"：大块排队发送 256 KiB 数据块 0.75 倍，事件循环 0.84 倍，io_uring 上 64 KiB 0.54 倍；16 KiB 不变） | 是（`21b64781`：每线程重新保留 64 个，16 KiB 及以上的级别共享进程级 8 MiB；相对 `main` +35%、+15%、+86%，`relay_memory` 仍在上限内） | – |
+| WebSocket 的迟到队列计入节流，并以连接的上限为界 | akio-ws、akio-core（ADR-189，akit A305） | 是（BENCHMARKS"ADR-184 至 190"：两种后端上回显与流水线回显 0.997–1.005 倍；epoll 上从其他线程向正在读取的会话广播 0.80 倍） | 是（`b6fe92e4`：在取迟到锁之前读取余量，相对 `main` 工作窃取 +16%、事件循环 +22%） | – |
+| akio-buf 的线程缓存按字节限界 | akio-buf（ADR-190，akit A303） | 是（BENCHMARKS"ADR-184 至 190"：大块排队发送 256 KiB 数据块 0.75 倍，事件循环 0.84 倍，io_uring 上 64 KiB 0.54 倍；16 KiB 不变） | 是（`c6ece199`：每线程重新保留 64 个，16 KiB 及以上的级别共享进程级 8 MiB；相对 `main` +35%、+15%、+86%，`relay_memory` 仍在上限内） | – |
 | 就地修改运行中 TURN 服务器的设置，以及排空 | akio-turn（ADR-186，akit A258） | 是（BENCHMARKS"ADR-184 至 190"：分配为此前提交的 0.997 倍，刷新 1.004 倍） | 不适用（无变化） | – |
 | 供嵌入 akio-turn 的服务器使用的钩子 | akio-turn（ADR-186，akit A257） | 部分（BENCHMARKS"ADR-184 至 190"：中继数据报 14 轮中位 0.967 倍，各轮离散 ±15%；`on_relay` 与 `on_event` 在同样的离散范围内；10 万个分配时 `stats()` 140 µs） | 否 | 中继基准（双向满速发送，含丢包）分辨不出几个百分点；测服务端线程每个数据报的 CPU 才能分辨。去掉每个数据报的第二次分配查找没有显示差别，未保留。 |
 | TURN 中继端口范围、nonce 密钥与流消息上限 | akio-turn（ADR-186，akit A256） | 是（BENCHMARKS"ADR-184 至 190"：不设范围时分配速率不变，空闲范围 0.98 倍，2000 个端口中除 32 个外都被其他套接字占用时每秒 499 次；设置上限后 TURN over TCP 吞吐在离散范围内） | 否 | 范围几乎用尽时，每次分配会依次绑定每个被占端口；从上次结束处开始查找即可只绑定一次。 |
-| 面向 SFU 的 RTP 转发 | akio-webrtc、akio-rtp（ADR-187，akit A260） | 是（BENCHMARKS"ADR-184 至 190"：RTP 模式接收 0.997 倍；1–100 个观众时 `write_rtp` 每个转发包的服务端开销比帧权宜路径高 1–10%） | 是（`9fc388af`：不再每包克隆 `CodecParams`，每个转发包的服务端 CPU 少 1.7–2.7%） | NACK 风暴未测：测试程序的迟到插入在回环上没有引发 NACK。 |
+| 面向 SFU 的 RTP 转发 | akio-webrtc、akio-rtp（ADR-187，akit A260） | 是（BENCHMARKS"ADR-184 至 190"：RTP 模式接收 0.997 倍；1–100 个观众时 `write_rtp` 每个转发包的服务端开销比帧权宜路径高 1–10%） | 是（`f51493c3`：不再每包克隆 `CodecParams`，每个转发包的服务端 CPU 少 1.7–2.7%） | NACK 风暴未测：测试程序的迟到插入在回环上没有引发 NACK。 |
 | 接收端码率上限以 REMB 告知；每个 peer 的 ICE consent 超时 | akio-webrtc（ADR-187，akit A261） | 是（BENCHMARKS"ADR-184 至 190"：有设了上限的接收端时发布者速率为无上限时的 1.0005 倍） | 不适用 | – |
 | `RtcServer` 上 peer 自己的配置 | akio-webrtc（akit A259） | 否 | 否 | 无需测量：只是用参数而不是服务器的闭包构建 peer 的配置。 |
 | BitTorrent peer 过滤、连接与拨号上限、磁盘队列、就地修改限额 | akio-bittorrent（ADR-196，akit A284） | 否 | 否 | 无需测量吞吐：每次请求块多一次 relaxed 读（磁盘队列上限），每次拨号一次比较交换；过滤器每个连接或拨号只调用一次。 |

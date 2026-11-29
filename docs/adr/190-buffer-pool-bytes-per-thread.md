@@ -68,7 +68,7 @@ its length: 8.1 MiB, against 52-57 MiB before.
 ## Update (2026-11-29): one budget for the whole process
 
 The bound per thread was not free, as the Consequences above assumed. A same-run A/B on gpu51
-(BENCHMARKS "ADR-188 to 190") of large queued sends behind a slower client
+(BENCHMARKS "ADR-184 to 190") of large queued sends behind a slower client
 (`crates/akio/examples/bigsend-bench.rs`: each connection keeps 2 MiB of exact class-size pieces
 queued and refills from `on_drain`) lost 25% with 256 KiB pieces under work stealing, 14% on event
 loops, and 47% with 64 KiB pieces on io_uring. A connection's queue frees a burst of pieces when it
