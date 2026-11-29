@@ -11,6 +11,7 @@
   - [阻塞任务：逻辑线程池](concepts/blocking.md)
   - [I/O 循环上的定时器](concepts/timers.md)
   - [背压](concepts/backpressure.md)
+  - [调度模式：与 tokio、Pingora、fib 的比较](concepts/scheduling.md)
   - [生命周期与停机](concepts/lifecycle.md)
 - [协议](protocols/index.md)
   - [TCP 与 UDP](protocols/tcp-udp.md)

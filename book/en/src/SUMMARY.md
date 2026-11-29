@@ -11,6 +11,7 @@
   - [Blocking work: the logical pool](concepts/blocking.md)
   - [Timers on the I/O loop](concepts/timers.md)
   - [Backpressure](concepts/backpressure.md)
+  - [Scheduling compared with tokio, Pingora and fib](concepts/scheduling.md)
   - [Lifecycle and shutdown](concepts/lifecycle.md)
 - [Protocols](protocols/index.md)
   - [TCP and UDP](protocols/tcp-udp.md)
