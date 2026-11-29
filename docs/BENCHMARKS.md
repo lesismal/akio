@@ -3569,6 +3569,110 @@ cases ran with the shell's 1,024 descriptors, failed on them, and is not used.
   lookup, the RTX packet's encryption and send. The late inserts (binary search) add 0.18 µs per
   forwarded packet.
 
+### Older rows: HTTP client and server ADRs, regexps, KCP, protobuf, sniffing (same-run A/B, 2026-11-29)
+
+Measured on gpu51 under `quiet.sh` (`rmem_max`/`wmem_max` 16,777,216, `ulimit -n 65536`). Each A/B
+compares an ADR's commit with its parent, 7 rounds alternating the order; medians, and the median of
+the per-round ratios with their range. Server rates: `http-bench` (4 threads, CPUs 0–3) under
+`h2load` (CPUs 4–7, 12–15; 64 connections, pipelined 16, h2c 64 × 16 streams, 5 s per run, a fresh
+server each), server CPU per request from `/proc`. Client rates: `client-bench 5 64 2` (64 request
+loops, plaintext over loopback).
+
+| ADR | Load | parent | commit | per round |
+|---|---|---:|---:|---|
+| 110 (h2 client streams) | client h2, req/s | 271,000 | 268,500 | 0.996 (0.984–1.014) |
+| | client HTTP/1.1 | 266,400 | 266,900 | 0.998 (0.986–1.038) |
+| 111 (h2 client timeouts) | client h2, no timeouts | 269,900 | 271,300 | 1.007 (0.989–1.014) |
+| | client h2, 10 s timeouts | 244,300 | 239,500 | 0.981 (0.940–0.997) |
+| 113 (101 hand-over, h2 tunnels) | client HTTP/1.1, epoll | 269,900 | 266,600 | 0.981 (0.972–1.015) |
+| | client HTTP/1.1, io_uring | 281,000 | 283,200 | 0.998 (0.987–1.035) |
+| 112 (stream coding, compressed copies) | HTTP/1.1 / pipelined / h2c, req/s | 733,800 / 5,602,000 / 4,448,000 | 730,300 / 5,581,000 / 4,549,000 | 0.998 / 1.001 / 1.016 |
+| 116 (body taps, outer filters) | HTTP/1.1 / pipelined / h2c | 739,200 / 5,560,000 / 4,509,000 | 735,400 / 5,521,000 / 4,553,000 | 0.995 / 0.993 / 1.014 |
+| | streamed response, 16 × 4 KiB, resp/s | 114,200 | 114,500 | 1.003 (0.983–1.019) |
+| 118 (trusted PROXY peer) | HTTP/1.1 / pipelined / h2c | 744,700 / 5,574,000 / 4,506,000 | 740,200 / 5,550,000 / 4,566,000 | 0.995 / 1.002 / 1.012 |
+| 157 (`Connection: close`, `limit_body`, sized streams, `Request::local`) | HTTP/1.1 / pipelined / h2c | 729,300 / 5,359,000 / 485,400 | 730,600 / 5,340,000 / 485,000 | 1.002 / 0.997 / 0.998 |
+| | HTTP/3 (`quic-bench h3 5 64`) | 749,100 | 737,000 | 0.980 (0.963–1.035) |
+| | 4 MB uploads, req/s | 9,337 | 9,246 | 0.986 (0.891–1.059) |
+| | 4 MB downloads in 16 KiB writes, chunked | 4,149 | 4,153 | 1.001 (0.994–1.005) |
+
+No ADR here moves a request rate beyond its rounds' spread. Server CPU per request is within
+±1.4% in every case. The h2c rate at ADR-157's commits (485,000) is the pool path HTTP/2
+handlers took then (ADR-176 made them inline); it is the same in both. Variants only the
+commits have:
+- ADR-116: a tapped stream is 112,500 responses a second, 1.7% under the untapped one (a
+  lock per write).
+- ADR-157: uploads with `limit_body` set make 8,823 a second against 9,246 without, inside the
+  uploads' spread (0.891–1.059).
+- ADR-157, a sized streamed download (`Content-Length`): 3,668 a second against 4,153 chunked,
+  with 7.4% less CPU per MB. The server sends the same (about 14.9 KB per send). The bench's
+  in-process client reads a sized body so cheaply that it wakes for each piece: 3.2 times the
+  receives and 4 times the context switches of the chunked run, whose client finds about 66 KB
+  waiting per receive. Not a server cost. Checked again on `main`: the same.
+- ADR-111's timeouts cost 1.9% of the h2 client's rate (a clock read and an atomic store per
+  DATA frame, a timer job per request). Without them the rate is unchanged.
+
+**Regexps (ADR-115, `codec-bench`).** `is_match` of the route and log-filter patterns is
+unchanged between `c5cf4353` and `26c500b5`, within 1 ns on every pattern. Compiling a pattern is
+2–5% slower (the second program). `captures` and `replace_all` (`codec-bench captures`, on main)
+against the `regex` crate on a 44-byte path:
+
+| Case | akio-regex | regex | ratio |
+|---|---:|---:|---:|
+| captures, 2 groups | 1,274 ns | 185 ns | 6.9 |
+| captures, 3 named groups | 862 ns | 153 ns | 5.6 |
+| captures, 2 groups (unanchored pairs) | 856 ns | 146 ns | 5.9 |
+| replace_all `<$1>` | 2,049 ns | 568 ns | 3.6 |
+| replace_all `${2}:${1}` | 2,022 ns | 421 ns | 4.8 |
+
+The groups come from the Pike VM, where `regex` has a one-pass / bounded-backtracker engine;
+about 1 µs a call, no hot path in akio uses it.
+
+**KCP (`kcp-bench` against kcp-go v5, `go run . bench` in `tools/interop/kcp`).** Both sides run
+kcptun's fast3 (nodelay 1, interval 10 ms, resend 2, no congestion control) with 1,024-segment
+windows and a 1,400-byte MTU, client and server in one process over loopback. Bulk: 512 MB in
+16 KiB messages. Echo: 64 bytes, 64 in flight, 10 s. Medians of 3:
+
+| Crypt, FEC | akio Mbit/s | kcp-go Mbit/s | akio retransmissions | kcp-go | akio echo msg/s | kcp-go | akio µs CPU/msg | kcp-go |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| none at all | 3,595 | 3,590 | ~115,000 | 0 | 249,000 | 252,000 | 9.5 | 16.9 |
+| `none` (nonce + CRC) | 2,334 | 3,556 | ~260,000 | 0–392 | 192,000 | 251,000 | 12.8 | 16.9 |
+| `aes` | 1,213 | 2,412 | ~305,000 | 0–9 | 184,000 | 245,000 | 13.3 | 17.0 |
+| `none`, FEC 10/3 | 916 | 2,602 | ~345,000 | 359–480 | 150,000 | 187,000 | 15.6 | 22.3 |
+| `aes`, FEC 10/3 | 726 | 1,793 | ~375,000 | 0–99 | 144,000 | 181,000 | 16.3 | 22.4 |
+
+(akio's retransmissions are halved from the runs' printed sums, which counted the fast ones twice,
+fixed in `a3b7058e`.)
+- akio-kcp uses 25–45% less CPU per echoed message.
+- Its bulk transfer falls behind as soon as a crypt or FEC layer adds work per datagram. That is
+  not the crypt's cost: its sockets drop datagrams at the receive buffer (15,000–26,000 per run,
+  `RcvbufErrors`, against about none for kcp-go). Every drop is then retransmitted many times
+  over, on timeouts as much as on fast resends: with fast resend off it still made 195,000
+  timeout retransmissions for 15,000 drops, at 210 Mbit/s.
+- kcp-go reads in batches on a goroutine of its own, apart from processing, and kcptun runs with
+  4 MiB socket buffers. akio-kcp processes each datagram on the I/O thread that reads it, with
+  the system's default 256 KiB buffers, and there is no way to set them.
+- Open: socket buffers for akio-kcp's sockets (a setting, kcptun's default), then a look at why a
+  drop costs that many retransmissions.
+
+**Protobuf (`protobuf-test --example pb-bench`, akio-protobuf against prost 0.13).** Medians of 3:
+
+| Message | size | encode akio | encode prost | decode akio | decode prost |
+|---|---:|---:|---:|---:|---:|
+| Point (2 varints) | 17 B | 12 ns | 19 ns | 18 ns | 12 ns |
+| Feature (string + message) | 79 B | 18 ns | 27 ns | 44 ns | 44 ns |
+| AllTypes (scalars, repeated, maps, nested) | 602 B | 312 ns | 504 ns | 1,455 ns | 1,753 ns |
+
+akio encodes in 0.6–0.65 of prost's time and decodes larger messages faster (0.83). The smallest
+message decodes 6 ns slower.
+
+**Protocol sniffing (`akio-mux --example sniff-bench`).** A rule's decision takes 2.5–27 ns on
+first bytes (119 ns with a ClientHello's SNI parsed). A six-route table (an SNI route first)
+takes 19–127 ns. A PROXY header parses in 12 ns (v2) or 116 ns (v1). Accepting through a mux
+(a TLS route first, then the protocol's) against the same handler served directly, connect +
+64 bytes + close, 16 clients, 3 rounds: raw 100,500 against 100,300 connections a second, HTTP
+96,400 against 96,300, CPU per connection within 1%. Once per connection, the sniff does not
+show.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

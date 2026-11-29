@@ -392,15 +392,15 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | HTTP/1 请求头解析器、HPACK | akio-ws `http1`、akio-http `hpack` | 是（“编解码微基准”） | 部分 | 完整请求头上耗时为 httparse 的 1.0–1.2x（没有 SIMD）；HPACK 领先 loona-hpack。 |
 | 带联动背压的流式消息体 | akio-http `client`、`h2`，akio-h3（ADR-101） | 否 | 否 | 要测：流式与完整消息体下代理式中继（客户端 ↔ 服务端）的吞吐与内存；`client-bench`（完整消息体路径）与 h2c 的 A/B（HTTP/2 core 释放锁时多一次检查）。 |
 | 客户端响应头/空闲超时与取消、服务端 `on_gone`、运行时写超时 | akio-http `client`、`context`、`session`、`h2`，akio-h3，akio-core（ADR-108） | 否 | 否 | 要测：带与不带响应头和空闲超时的 `client-bench` A/B（每次读消息体一次截止时间 store），HTTP/1 流水线与流式请求体服务（每个流式请求注册一次 peer-gone），h2c 与 h3（每个响应一次原子读）。 |
-| HTTP/2 客户端：流式请求的重置、超时与尾部字段；按流的背压；服务端的流上限、`GOAWAY`、ALPN | akio-http `h2client`（ADR-110） | 否 | 否 | 要测：在安静主机上对 h2c 请求速率（每个请求一个 `StreamCtl`，每个 DATA 帧一次原子读，每次读一次等待队列检查）以及暂停与控速下的流式上传和下载做 A/B。 |
-| HTTP/2 客户端：响应头与空闲超时、`CancelToken` | akio-http `h2client`、`client`（ADR-111） | 否 | 否 | 要测：设置与不设置两个超时时 h2c 请求速率的 A/B（每个 DATA 帧一次读时钟与一次原子存储，每个请求一个定时任务）。 |
-| 任何响应过滤器可设置的流编码；缓存文件的压缩副本 | akio-http `coding`、`message`、`files`（ADR-112） | 否 | 否 | 待测：普通响应（`Response` 多一个 `None` 字）和设置了 `compress` 但不需要副本时缓存文件命中的 A/B；在磁盘线程池上为 1 MiB 以内的文件做副本（gzip 9、brotli 9、zstd 19）的开销。 |
-| HTTP/1 客户端在 `101` 时交出连接；HTTP/2：对扩展 CONNECT 的流式 `2xx` 应答即隧道 | akio-http `client`、`h2`（ADR-113） | 否 | 否 | 要测：热路径未变（每个请求读一次标志）；由经 akit（I49）的 WebSocket 中继基准覆盖。 |
-| 正则的匹配位置、分组与模板（`find`、`captures`、`replace_all`） | akio-regex `pike`（ADR-115） | 否 | 否 | 要测：`is_match` 未变（DFA 程序相同；用日志过滤与路由模式的 A/B 确认）；路径长度文本上 `captures` 与 `replace_all` 对比 `regex` crate，以及多一个程序后的编译时间。 |
-| 消息体旁路、外层响应过滤器 | akio-http `context`、`message`、`tap`（ADR-116） | 否 | 否 | 待测：普通响应（`Response` 与 `BodyStream` 各多一个 `None` 字，过滤器多一次判空）的 A/B，以及有旁路的流（每次写入一次加锁）与无旁路的流的对比；其余由 akit 缓存（I67）的命中与未命中基准覆盖。 |
-| 请求的对端取自受信任的 PROXY 头 | akio-http `session`（ADR-118） | 否 | 否 | 要测：没有 PROXY 层时 HTTP/1.1 与 h2c 请求速率的 A/B（每个请求一次 `OnceLock::get`），在安静主机上。 |
+| HTTP/2 客户端：流式请求的重置、超时与尾部字段；按流的背压；服务端的流上限、`GOAWAY`、ALPN | akio-http `h2client`（ADR-110） | 是（BENCHMARKS“较早的行”：客户端 h2 为此前提交的 0.996 倍，HTTP/1.1 0.998 倍） | 不适用 | 被挂起并节流的流式上传与下载未单独测量。 |
+| HTTP/2 客户端：响应头与空闲超时、`CancelToken` | akio-http `h2client`、`client`（ADR-111） | 是（BENCHMARKS“较早的行”：无超时 h2 1.007 倍；设 10 秒超时 0.981 倍，开销 1.9%） | 不适用 | – |
+| 任何响应过滤器可设置的流编码；缓存文件的压缩副本 | akio-http `coding`、`message`、`files`（ADR-112） | 是（BENCHMARKS“较早的行”：HTTP/1.1、流水线、h2c 0.998–1.016 倍，服务端每请求 CPU 在 ±1.4% 内） | 不适用 | 在磁盘池上生成压缩副本的开销未测。 |
+| HTTP/1 客户端在 `101` 时交出连接；HTTP/2：对扩展 CONNECT 的流式 `2xx` 应答即隧道 | akio-http `client`、`h2`（ADR-113） | 是（BENCHMARKS“较早的行”：客户端 HTTP/1.1 在 epoll 上 0.981 倍（0.972–1.015），io_uring 0.998 倍） | 不适用 | – |
+| 正则的匹配位置、分组与模板（`find`、`captures`、`replace_all`） | akio-regex `pike`（ADR-115） | 是（BENCHMARKS“较早的行”：`is_match` 不变，编译 +2–5%；在路径上 `captures` 是 `regex` crate 的 5.6–6.9 倍，`replace_all` 3.6–4.8 倍） | 否 | 分组来自 Pike VM；若将来热路径需要，可为它做 one-pass 或有界回溯引擎。 |
+| 消息体旁路、外层响应过滤器 | akio-http `context`、`message`、`tap`（ADR-116） | 是（BENCHMARKS“较早的行”：普通响应 0.993–1.014 倍；流式响应 1.003 倍；带 tap 的流比不带的低 1.7%） | 不适用 | – |
+| 请求的对端取自受信任的 PROXY 头 | akio-http `session`（ADR-118） | 是（BENCHMARKS“较早的行”：HTTP/1.1、流水线、h2c 0.995–1.012 倍） | 不适用 | – |
 | WebAssembly 插件：解码、验证与解释器 | akio-wasm（ADR-125） | 部分（W5，2026-11-26：fit 的 Go `headers` guest 在热实例上的一次调用及其各部分，`examples/wasm-bench.rs`，与 wazero 上 fit 的 `BenchmarkGuestCall` 对比，同一 `.wasm`） | 是（W5：融合与折叠 Go 的指令序列、分支收取燃料、类型化宿主调用直接操作槽；调用 9,089 → 5,068 ns，是 wazero 编译器的 1.44 倍、其解释器的 0.12 倍） | 要测：经 Proxy-Wasm `http_routing` guest 的一个请求，以及 fit 的 Go guest（2.6–4.6 MB）的加载时间；再跑一次 akit 的 `wasm` 场景（I76 测得每个请求 14.7 µs，fit 为 6.8 µs）。尚未做的削减，各占百分之几：Go 经其恢复用 `br_table` 的 `PC_B = k; br`、`br_if` 以外指令之后落入的 `Fuel`、每次宿主调用克隆的 `Arc`。 |
-| HTTP/1 遵从 `Connection: close`、`limit_body`、有长度的流式响应、`Request::local` | akio-http `context`、`session`、`message`、`h2`，akio-h3，akio-quic（ADR-157） | 否 | 否 | 要测：HTTP/1.1（keep-alive 和流水线）、h2c 和 h3 请求率的 A/B（`Request` 因 `local` 大 32 字节、每个请求读一次本地地址、`Context` 大约 24 字节、关闭标志来自编码器已有的字段扫描），以及有无 `limit_body` 的流式上传（每个 chunk 一次加法和一次比较）、有长度与 chunked 的流式下载（每次写一次原子操作），在安静主机上。 |
+| HTTP/1 遵从 `Connection: close`、`limit_body`、有长度的流式响应、`Request::local` | akio-http `context`、`session`、`message`、`h2`，akio-h3，akio-quic（ADR-157） | 是（BENCHMARKS“较早的行”：HTTP/1.1、流水线、h2c 0.997–1.002 倍，HTTP/3 0.980 倍（0.963–1.035）；上传 0.986 倍，设 `limit_body` 在离散范围内；分块下载 1.001 倍；定长流每 MB CPU 少 7.4%） | 不适用 | 进程内客户端读取定长 body 时每次读得更少（唤醒更多），所以那里速率较低；不是服务端开销。 |
 | HTTP/1 客户端 | akio-http `client`（ADR-059） | 部分（只有 `client-bench` A/B，270k req/s；2026-11-26 带超时的 A/B，epoll 与 io_uring） | 部分（每连接一个截止时间定时器，`95bca264`；定时器任务按线程排队、不唤醒定时器线程，10 秒超时的开销从 15–17% 降到 1.6–3.3%，`815b2eba`） | 没有与参考实现对比（hyper 客户端、reqwest）。 |
 | 路由与路由正则 | akio-http、akio-regex（ADR-051） | 是（`router-bench`，“编解码微基准”） | 是（每次查找约 28 ns、0 次分配；路由正则快于 `regex`） | – |
 | 日志过滤正则 | akio-regex、akio-log（ADR-047） | 是（“编解码微基准”，`logregex`） | 部分 | 对比 `regex`：无匹配的多选分支 92 对 16 ns，`\b\d+ms\b` 93 对 33 ns；编译更慢。不在热路径上（只用于过滤）。 |
@@ -411,11 +411,11 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | Brotli、Zstandard | akio-brotli、akio-zstd（ADR-041、ADR-069） | 是（`tools/codec-bench`，对比 libbrotli / libzstd） | 是（多轮，最近一轮 2026-11-23） | BMI2 路径等待 MSRV 的决定（“未排期的遗留项”）。 |
 | QUIC | akio-quic（M5） | 是（“QUIC 与 HTTP/3”，`quic-bench`） | 是（pacer、GRO、每批一次 ACK、池化缓冲区；ADR-081 更新） | 除 quinn-proto 外没有参考实现（quic-go 未测）。 |
 | HTTP/3、QPACK | akio-h3（M5） | 是（`quic-bench h3`） | 是（429k → 839k req/s，每请求 8.6 次分配） | 开启 QPACK 编码器的情况没有单独优化过。 |
-| KCP | akio-kcp（M5） | 否（有 `kcp-bench`，没有记录结果） | 否 | 对比 kcp-go 测批量和 echo，带和不带加密 / FEC。 |
+| KCP | akio-kcp（M5） | 是（BENCHMARKS“较早的行”：对比 kcp-go v5，fast3，五种加密/FEC 组合：无加密层时大块传输持平，有加密层时 0.39–0.66 倍；回显 0.76–0.99 倍，每消息 CPU 少 25–45%） | 否 | akio-kcp 的套接字在接收缓冲区丢弃数据报（每次 512 MB 运行 1.5–2.6 万个，kcp-go 为零），每次丢包引起多次重传：需要套接字缓冲区大小设置（kcptun 默认 4 MiB）、与处理分开的批量读取，并查明一次丢包为何引起这么多重传。 |
 | gRPC | akio-grpc（M4） | 部分（`33fb59ed8` 中的 `grpc-bench` A/B：318k calls/s） | 部分（每个 sink 一把锁、原地解帧） | 没有与参考实现对比（grpc-go、tonic）；protobuf 编解码未测。 |
-| Protobuf 运行时 | akio-protobuf | 否 | 否 | 在 gRPC 路径上对比 prost 测编解码。 |
+| Protobuf 运行时 | akio-protobuf | 是（BENCHMARKS“较早的行”：编码耗时为 prost 的 0.6–0.65；602 字节消息解码 0.83 倍，79 字节持平，2 个 varint 为 18 对 12 ns） | 否 | 不在 gRPC 路径上（pb-bench 只计编码/解码）。 |
 | arpc | akio-arpc（M4、ADR-023） | 部分（`arpc-bench` A/B：8.2M calls/s） | 部分（帧内联编码、原地解码） | 没有与 Go arpc 对比。 |
-| 协议嗅探 | akio-mux（M4） | 否 | 否 | 每连接一次；对嗅探和 accept 移交做一个微基准，就能知道它是否要紧。 |
+| 协议嗅探 | akio-mux（M4） | 是（BENCHMARKS“较早的行”：一条规则 2.5–27 ns，六条路由的表 19–127 ns；经 mux 接受连接与普通监听器相差 1% 以内） | 不适用 | – |
 | SOCKS 中继 | akio-socks | 是（`ebpf-bench socks`，用户态中继 A/B `8075a7f9`） | 部分（sockmap splice 选项） | – |
 | eBPF 加速（分流、sockmap、XDP） | akio-ebpf（M5） | 是（“eBPF 加速”） | 否 | 只在回环上测过一次（2026-11-18）；没有调优。 |
 | 用户态 TCP/IP 协议栈、DPDK、AF_XDP | akio-dpdk（M6、ADR-063、ADR-068） | 部分（`stack-bench` 内存线路，veth 上的 AF_XDP；没有网卡） | 是（协议栈为 smoltcp 的 6.5–11x；2026-11-18 的 `perf(dpdk)`） | 从未在真实网卡上测过 DPDK。 |
@@ -459,7 +459,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | hub 告知流的名额已空出 | akio-media `hub`（ADR-198，akit A312） | 否 | 否 | 无需测量：移除流时多返回一个 `bool`；只有设置钩子时才调用，且在 hub 的锁之外。 |
 | akio-socks 的隧道传递半关闭；上游连上时发出早到数据 | akio-socks、akio-http（ADR-191，akit A312） | 否 | 否 | 与 main 的同次 A/B：SOCKS 和 HTTP `CONNECT` 隧道的大块传输与 64 B echo（`relay-bench`），在工作窃取、事件循环和 io_uring 上，以及每条隧道的内存（slot 增加了早到数据缓冲的互斥锁和一个标志）；中继路径每次客户端读取锁一次 slot，与之前相同。 |
 
-待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 和 protobuf（什么都没测）；落后于 RustCrypto 的加密原语
+待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 相对 kcp-go 的丢包与重传（2026-11-29 已测）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
 UTF-8；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；HTTP/1 请求头解析器和
 日志过滤正则；io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
