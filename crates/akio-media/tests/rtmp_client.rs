@@ -219,6 +219,189 @@ fn loopback_push_and_pull_through_only_server() {
     }
 }
 
+type States = Arc<Mutex<Vec<(ClientState, Option<ClientError>)>>>;
+
+/// A TCP proxy whose connections can be cut.
+struct Proxy {
+    addr: SocketAddr,
+    conns: Arc<Mutex<Vec<std::net::TcpStream>>>,
+}
+
+impl Proxy {
+    fn start(to: SocketAddr) -> Proxy {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let conns: Arc<Mutex<Vec<std::net::TcpStream>>> = Arc::default();
+        let c2 = conns.clone();
+        std::thread::spawn(move || {
+            for a in l.incoming() {
+                let Ok(a) = a else { return };
+                let Ok(b) = std::net::TcpStream::connect(to) else {
+                    continue;
+                };
+                c2.lock().unwrap().push(a.try_clone().unwrap());
+                c2.lock().unwrap().push(b.try_clone().unwrap());
+                for (mut r, mut w) in [(a.try_clone().unwrap(), b.try_clone().unwrap()), (b, a)] {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut r, &mut w);
+                        let _ = w.shutdown(std::net::Shutdown::Both);
+                    });
+                }
+            }
+        });
+        Proxy { addr, conns }
+    }
+
+    fn cut(&self) {
+        for c in self.conns.lock().unwrap().drain(..) {
+            let _ = c.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+fn recording(cfg: &mut RtmpClientConfig) -> States {
+    let states: States = Arc::default();
+    let st = states.clone();
+    cfg.on_state = Some(Arc::new(move |s, e| {
+        st.lock().unwrap().push((s, e.cloned()));
+    }));
+    states
+}
+
+/// A298: the state hook hears a push's session go live and end, in order, with the error that
+/// ended it; stats count the bytes and connections.
+#[test]
+fn state_hook_and_stats() {
+    let (hub_b, _srv, addr) = server(RtmpConfig::default());
+    let e = client_engine();
+    let hub_a = Hub::default();
+    let mut cfg = RtmpClientConfig::default();
+    let states = recording(&mut cfg);
+    let (in_b, _sb) = count(&hub_b, "live/s");
+    let url = format!("rtmp://{addr}/live/s");
+    let pusher = client::push(&e, &url, &hub_a, "src", cfg).unwrap();
+    wait_for("push subscribed", 10, || {
+        streaming(&pusher) && hub_a.stream_info("src").is_some_and(|s| s.subscribers == 1)
+    });
+    let source = publish_all(&hub_a, "src", H264);
+    let want = video_count(H264);
+    wait_for("video in B", 10, || {
+        in_b.video.load(Ordering::Relaxed) >= want
+    });
+    drop(source);
+    wait_for("push end", 10, || pusher.is_closed());
+    let got = states.lock().unwrap().clone();
+    assert_eq!(
+        got,
+        [
+            (ClientState::Handshaking, None),
+            (ClientState::Negotiating, None),
+            (ClientState::Streaming, None),
+            (
+                ClientState::Closed,
+                Some(ClientError::Hub(HubError::Unpublished))
+            ),
+        ]
+    );
+    let st = pusher.stats();
+    assert_eq!(st.connections, 1);
+    assert!(st.bytes_sent > H264.len() as u64 / 2, "{st:?}");
+    assert!(st.bytes_received > 3000, "{st:?}"); // S0 S1 S2 and the answers
+    pusher.close();
+    assert_eq!(
+        states.lock().unwrap().len(),
+        4,
+        "close after the end tells nothing"
+    );
+}
+
+/// A298: a refusal for credentials is told as Closed with the server's status (the owner
+/// retries on its own backoff), even with a Reconnect set; a session lost to a server going
+/// away is told as Reconnecting, then Streaming again.
+#[test]
+fn state_hook_tells_refusals_and_reconnects() {
+    let mut hc = akio_media::HubConfig::default();
+    hc.on_publish = Some(Arc::new(|_: &str, i: &PeerInfo| {
+        if i.query == "token=ok" {
+            Ok(())
+        } else {
+            Err("bad token".into())
+        }
+    }));
+    let hub_b = Hub::new(hc);
+    let srv = Engine::builder()
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse().unwrap())
+                .serve(RtmpServer::new(hub_b, RtmpConfig::default())),
+        )
+        .build()
+        .unwrap();
+    srv.start().unwrap();
+    let addr = srv.local_addrs()[0];
+    let e = Arc::new(client_engine());
+    let hub_a = Hub::default();
+    let _source = publish_paced(&hub_a, "src", H264, 30);
+
+    let mut cfg = RtmpClientConfig::default();
+    cfg.reconnect = Some(client::Reconnect::new(&e));
+    let states = recording(&mut cfg);
+    let refused = client::push(
+        &e,
+        &format!("rtmp://{addr}/live/s?token=bad"),
+        &hub_a,
+        "src",
+        cfg,
+    )
+    .unwrap();
+    wait_for("refused", 10, || refused.is_closed());
+    let last = states.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last.0, ClientState::Closed);
+    assert!(
+        matches!(&last.1, Some(ClientError::Rejected { code, description })
+            if code == "NetStream.Publish.Unauthorized" && description == "bad token"),
+        "{last:?}"
+    );
+    assert!(
+        !states
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.0 == ClientState::Reconnecting)
+    );
+
+    let mut cfg = RtmpClientConfig::default();
+    cfg.reconnect = Some(client::Reconnect::new(&e).initial_delay(Duration::from_millis(50)));
+    let states = recording(&mut cfg);
+    let proxy = Proxy::start(addr);
+    let pusher = client::push(
+        &e,
+        &format!("rtmp://{}/live/s?token=ok", proxy.addr),
+        &hub_a,
+        "src",
+        cfg,
+    )
+    .unwrap();
+    wait_for("streaming", 10, || streaming(&pusher));
+    // The connection is cut under it.
+    proxy.cut();
+    wait_for("streaming again", 15, || {
+        pusher.reconnects() == 1 && pusher.state() == ClientState::Streaming
+    });
+    let got = states.lock().unwrap().clone();
+    let i = got
+        .iter()
+        .position(|s| s.0 == ClientState::Reconnecting)
+        .expect("Reconnecting told");
+    assert!(got[i].1.is_some(), "Reconnecting carries the error");
+    assert_eq!(got.last().unwrap().0, ClientState::Streaming);
+    assert_eq!(pusher.stats().connections, 2);
+    pusher.close();
+    assert_eq!(
+        states.lock().unwrap().last().unwrap(),
+        &(ClientState::Closed, None)
+    );
+}
+
 /// A297: a push to `rtmps://` runs over TLS to a server whose certificate the client's roots
 /// trust, under the URL's host name; roots that do not trust it end the push.
 #[test]

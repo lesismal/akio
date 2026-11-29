@@ -53,8 +53,9 @@ pub use conn::{
 };
 pub use listener::{Listener, Mode, Request, StreamId};
 pub use server::{
-    ConnectHook, DEFAULT_MAX_SEND_BACKLOG, SrtConfig, SrtHandler, SrtPeer, SrtServer, SrtSession,
-    dial, pull, pull_rendezvous, push, push_rendezvous, rendezvous,
+    ConnectHook, DEFAULT_MAX_SEND_BACKLOG, PushCloseHook, PushConnectHook, SrtConfig, SrtHandler,
+    SrtPeer, SrtPushConfig, SrtServer, SrtSession, dial, pull, pull_rendezvous, push,
+    push_rendezvous, push_with, rendezvous,
 };
 
 #[cfg(test)]

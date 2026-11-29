@@ -74,8 +74,13 @@ pub const DEFAULT_PORT: u16 = 1935;
 /// The RTMPS port used when an `rtmps://` URL names none.
 pub const DEFAULT_TLS_PORT: u16 = 443;
 
+/// A hook told each [`ClientState`] an [`RtmpClient`] enters
+/// ([`RtmpClientConfig::on_state`]), with the error that ended the session for
+/// [`ClientState::Reconnecting`] and [`ClientState::Closed`] (`None` for a close).
+pub type StateHook = Arc<dyn Fn(ClientState, Option<&ClientError>) + Send + Sync>;
+
 /// Configures [`push`] and [`pull`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct RtmpClientConfig {
     /// Connect to this address instead of resolving the URL's host (which then only names the
@@ -131,6 +136,51 @@ pub struct RtmpClientConfig {
     /// the default, verifies the server against the system's roots (read once per process, on
     /// the first `rtmps://` [`push`] / [`pull`] without one). Not used for `rtmp://`.
     pub tls: Option<TlsClientConfig>,
+    /// Told every state the client enters, in order: [`ClientState::Streaming`] when a session
+    /// goes live, [`ClientState::Reconnecting`] / [`ClientState::Closed`] with the error that
+    /// ended it, and the states between. Called on whichever thread made the change (an I/O
+    /// thread, the media timer, the thread calling [`RtmpClient::close`]), one call at a time
+    /// and never with the client's lock held, so it may read the client; it must not block.
+    /// Default `None`.
+    pub on_state: Option<StateHook>,
+}
+
+impl fmt::Debug for RtmpClientConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RtmpClientConfig")
+            .field("addr", &self.addr)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("handshake_timeout", &self.handshake_timeout)
+            .field("response_timeout", &self.response_timeout)
+            .field("idle_timeout", &self.idle_timeout)
+            .field("chunk_size", &self.chunk_size)
+            .field("window_ack_size", &self.window_ack_size)
+            .field("max_message_size", &self.max_message_size)
+            .field("write_queue_limit", &self.write_queue_limit)
+            .field("max_write_queue", &self.max_write_queue)
+            .field("source_wait", &self.source_wait)
+            .field("buffer_length", &self.buffer_length)
+            .field("encoder", &self.encoder)
+            .field("flash_ver", &self.flash_ver)
+            .field("simple_handshake", &self.simple_handshake)
+            .field("reconnect", &self.reconnect)
+            .field("tls", &self.tls)
+            .field("on_state", &self.on_state.is_some())
+            .finish()
+    }
+}
+
+/// What an [`RtmpClient`] has moved ([`RtmpClient::stats`]), over all its sessions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClientStats {
+    /// Bytes handed to the connections (chunks, handshake and commands; TLS records'
+    /// overhead not counted).
+    pub bytes_sent: u64,
+    /// Bytes received from the server (after TLS).
+    pub bytes_received: u64,
+    /// Connections made (TCP connected), the first one included.
+    pub connections: u64,
 }
 
 impl Default for RtmpClientConfig {
@@ -153,6 +203,7 @@ impl Default for RtmpClientConfig {
             simple_handshake: false,
             reconnect: None,
             tls: None,
+            on_state: None,
         }
     }
 }
@@ -419,6 +470,15 @@ impl RtmpClient {
         self.shared.lock().reconnects
     }
 
+    /// The bytes sent and received and the connections made so far.
+    pub fn stats(&self) -> ClientStats {
+        ClientStats {
+            bytes_sent: self.shared.tx.load(Ordering::Relaxed),
+            bytes_received: self.shared.rx.load(Ordering::Relaxed),
+            connections: self.shared.lock().connections,
+        }
+    }
+
     /// Ends the client: a push sends `FCUnpublish` and `deleteStream`, a pull `deleteStream`,
     /// then the connection closes once that is sent. A pull's hub path is free again when this
     /// returns. Never blocks; idempotent. The engine's graceful shutdown ends a client the
@@ -628,6 +688,24 @@ struct Status {
     streamed: bool,
     /// The error that ended the last session (while reconnecting).
     last_error: Option<ClientError>,
+    /// Connections made.
+    connections: u64,
+    /// States entered and not yet told to [`RtmpClientConfig::on_state`] (only kept with
+    /// one); a handful at most, since each is told right after it is queued.
+    events: std::collections::VecDeque<(ClientState, Option<ClientError>)>,
+    /// A thread is telling `events`.
+    telling: bool,
+}
+
+impl Status {
+    /// Enters `state` (`err`: why the session ended), queuing it for the state hook when there
+    /// is one and the state changes.
+    fn set_state(&mut self, hook: bool, state: ClientState, err: Option<&ClientError>) {
+        if self.state != state && hook {
+            self.events.push_back((state, err.cloned()));
+        }
+        self.state = state;
+    }
 }
 
 /// Shared by the handle, the connection's handler and the timer.
@@ -639,6 +717,10 @@ struct Shared {
     /// The generation of the current connection: each reconnect starts a new one, and what
     /// an older connection's handler does is ignored (changed under `st`'s lock).
     epoch: AtomicU64,
+    /// Bytes handed to connections (shared with the egress).
+    tx: Arc<AtomicU64>,
+    /// Bytes received.
+    rx: AtomicU64,
     st: Mutex<Status>,
 }
 
@@ -648,6 +730,8 @@ impl Shared {
             start: Instant::now(),
             last_rx: AtomicU64::new(0),
             epoch: AtomicU64::new(0),
+            tx: Arc::new(AtomicU64::new(0)),
+            rx: AtomicU64::new(0),
             st: Mutex::new(Status {
                 addr: setup.addrs[0],
                 addrs: setup.addrs.clone(),
@@ -662,6 +746,9 @@ impl Shared {
                 reconnects: 0,
                 streamed: false,
                 last_error: None,
+                connections: 0,
+                events: std::collections::VecDeque::new(),
+                telling: false,
             }),
             setup,
         })
@@ -669,6 +756,42 @@ impl Shared {
 
     fn lock(&self) -> MutexGuard<'_, Status> {
         self.st.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn hooked(&self) -> bool {
+        self.setup.cfg.on_state.is_some()
+    }
+
+    /// Tells the state hook the states queued, in order, unless another thread (or this one,
+    /// from inside the hook) is telling them already; that one tells what is queued meanwhile.
+    fn tell(&self) {
+        let Some(hook) = &self.setup.cfg.on_state else {
+            return;
+        };
+        {
+            let mut g = self.lock();
+            if g.telling || g.events.is_empty() {
+                return;
+            }
+            g.telling = true;
+        }
+        loop {
+            let ev = {
+                let mut g = self.lock();
+                match g.events.pop_front() {
+                    Some(ev) => ev,
+                    None => {
+                        g.telling = false;
+                        return;
+                    }
+                }
+            };
+            hook(ev.0, ev.1.as_ref());
+        }
+    }
+
+    fn sent(&self, n: usize) {
+        self.tx.fetch_add(n as u64, Ordering::Relaxed);
     }
 
     fn touch(&self) {
@@ -684,6 +807,11 @@ impl Shared {
     /// Moves the connection of generation `epoch` to `state` and arms the deadline `what`
     /// (none when `t` is zero).
     fn enter(&self, epoch: u64, state: ClientState, wait: Option<(Duration, &'static str)>) {
+        self.enter_locked(epoch, state, wait);
+        self.tell();
+    }
+
+    fn enter_locked(&self, epoch: u64, state: ClientState, wait: Option<(Duration, &'static str)>) {
         let mut g = self.lock();
         if g.state == ClientState::Closed || !self.current(epoch) {
             return;
@@ -696,7 +824,7 @@ impl Shared {
             g.attempts = 0;
             g.last_error = None;
         }
-        g.state = state;
+        g.set_state(self.hooked(), state, None);
         g.deadline = wait
             .filter(|(t, _)| !t.is_zero())
             .map(|(t, what)| (Instant::now() + t, what));
@@ -706,6 +834,12 @@ impl Shared {
     /// the connection and, if it was streaming, the stream id. A pull's hub path is freed
     /// first: once [`RtmpClient::is_closed`] says so, the path can be pulled again.
     fn end(&self, err: Option<ClientError>) -> Option<(Option<Conn<Session>>, Option<u32>)> {
+        let out = self.end_locked(err);
+        self.tell();
+        out
+    }
+
+    fn end_locked(&self, err: Option<ClientError>) -> Option<(Option<Conn<Session>>, Option<u32>)> {
         let publisher = {
             let g = self.lock();
             if g.state == ClientState::Closed {
@@ -721,7 +855,7 @@ impl Shared {
             return None;
         }
         let streaming = g.state == ClientState::Streaming;
-        g.state = ClientState::Closed;
+        g.set_state(self.hooked(), ClientState::Closed, err.as_ref());
         g.deadline = None;
         g.error = err;
         let held = g.publisher.take();
@@ -763,6 +897,7 @@ impl Shared {
                         Value::Number(f64::from(sid)),
                     ],
                 ));
+                self.sent(out.len());
                 let _ = c.send_owned(out);
             }
             c.close_after_send();
@@ -796,7 +931,7 @@ impl Shared {
                 if r.allows(g.attempts) {
                     let delay = r.delay(g.attempts);
                     g.attempts += 1;
-                    g.state = ClientState::Reconnecting;
+                    g.set_state(self.hooked(), ClientState::Reconnecting, Some(&err));
                     g.deadline = None;
                     g.stream_id = None;
                     g.last_error = Some(err);
@@ -806,6 +941,7 @@ impl Shared {
                     drop(g);
                     let w = Arc::downgrade(self);
                     crate::timer::after(delay, move || redial(&w, &r, next));
+                    self.tell();
                     conn
                 } else {
                     drop(g);
@@ -953,8 +1089,9 @@ fn try_addrs(
         g.addr = addrs[0];
         g.addrs = addrs;
         g.next = 1;
-        g.state = ClientState::Connecting;
+        g.set_state(s.hooked(), ClientState::Connecting, None);
     }
+    s.tell();
     dial(engine, s, epoch);
 }
 
@@ -1009,6 +1146,7 @@ impl Acceptor for Dialer {
                 return Session::new(sh.clone(), None, Phase::Dead, epoch);
             }
             g.conn = Some(c.clone());
+            g.connections += 1;
             g.publisher.clone()
         };
         sh.touch();
@@ -1017,9 +1155,9 @@ impl Acceptor for Dialer {
             ClientState::Handshaking,
             Some((sh.setup.cfg.handshake_timeout, "handshake")),
         );
-        if c.send_owned(handshake::client_hello(sh.setup.cfg.simple_handshake))
-            .is_err()
-        {
+        let hello = handshake::client_hello(sh.setup.cfg.simple_handshake);
+        sh.sent(hello.len());
+        if c.send_owned(hello).is_err() {
             sh.fail(
                 epoch,
                 ClientError::Disconnected("send failed".into()),
@@ -1125,6 +1263,7 @@ impl Session {
     fn send(&mut self, c: &Conn<Self>, m: &Message) {
         let mut out = Vec::with_capacity(m.payload.len() + 16);
         chunk::write_message(&mut out, m, self.setup().chunk_size());
+        self.shared.sent(out.len());
         if c.send_owned(out).is_err() {
             self.fail(c, ClientError::Disconnected("send failed".into()));
         }
@@ -1155,6 +1294,7 @@ impl Session {
             &chunk::control_u32(chunk::SET_CHUNK_SIZE, self.setup().chunk_size() as u32),
             128,
         );
+        self.shared.sent(out.len());
         if c.send_owned(out).is_err() {
             return self.fail(c, ClientError::Disconnected("send failed".into()));
         }
@@ -1498,6 +1638,7 @@ impl Session {
             timeline: Timeline::new(),
             max_queue: cfg.max_write_queue,
             stream: self.shared.setup.url.stream.clone(),
+            tx: self.shared.tx.clone(),
         };
         let backlog = c.clone();
         let sink = Dropper::new(
@@ -1517,6 +1658,9 @@ impl Session {
 impl Handler for Session {
     fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
         self.shared.touch();
+        self.shared
+            .rx
+            .fetch_add(data.len() as u64, Ordering::Relaxed);
         match self.phase {
             Phase::Dead => {}
             Phase::Handshake => self.handshake(c, data),
@@ -1563,6 +1707,8 @@ struct Egress {
     timeline: Timeline,
     max_queue: usize,
     stream: String,
+    /// The client's bytes sent.
+    tx: Arc<AtomicU64>,
 }
 
 impl Egress {
@@ -1578,6 +1724,7 @@ impl Egress {
             &Message::new(csid, msg_type, self.stream_id, ts, body),
             self.chunk_size,
         );
+        self.tx.fetch_add(out.len() as u64, Ordering::Relaxed);
         if self.conn.send_owned(out).is_err() {
             self.end(ClientError::Disconnected("send failed".into()), false);
         }
@@ -1658,6 +1805,7 @@ impl Sink for Egress {
                 Value::Number(f64::from(self.stream_id)),
             ],
         ));
+        self.tx.fetch_add(out.len() as u64, Ordering::Relaxed);
         let _ = self.conn.send_owned(out);
         self.end(ClientError::Hub(err), true);
     }

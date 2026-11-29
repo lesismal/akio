@@ -142,6 +142,55 @@ pub trait SrtHandler: Send + 'static {
     fn on_close(&mut self, _err: Option<SrtError>) {}
 }
 
+/// [`SrtPushConfig::on_connect`]: the push's handshake completed.
+pub type PushConnectHook = Arc<dyn Fn(&SrtSession) + Send + Sync>;
+/// [`SrtPushConfig::on_close`]: the push's session ended, with its error (`None` for a close
+/// of its own: [`SrtSession::close`], its hub stream ending, the engine shutting down).
+pub type PushCloseHook = Arc<dyn Fn(Option<&SrtError>) + Send + Sync>;
+
+/// Configures [`push_with`].
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct SrtPushConfig {
+    /// Told when the handshake completes and the stream starts going out.
+    pub on_connect: Option<PushConnectHook>,
+    /// Told once when the session ends, whether or not it connected (a refused handshake
+    /// carries [`SrtError::Rejected`]).
+    pub on_close: Option<PushCloseHook>,
+    /// How long the push waits for a publisher on its hub path, first and after its publisher
+    /// leaves (a republish); past it the push ends (`None`: the path must be live when the
+    /// socket opens, and the push ends with its publisher). Default 10 s, [`push`]'s.
+    pub source_wait: Option<Duration>,
+}
+
+impl Default for SrtPushConfig {
+    fn default() -> Self {
+        SrtPushConfig {
+            on_connect: None,
+            on_close: None,
+            source_wait: Some(Duration::from_secs(10)),
+        }
+    }
+}
+
+impl fmt::Debug for SrtPushConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SrtPushConfig")
+            .field("on_connect", &self.on_connect.is_some())
+            .field("on_close", &self.on_close.is_some())
+            .field("source_wait", &self.source_wait)
+            .finish()
+    }
+}
+
+/// A session's events not yet told to its push hooks (`None` is Connected, `Some(err)`
+/// Closed), and whether a thread is telling them.
+#[derive(Default)]
+struct Notify {
+    events: std::collections::VecDeque<Option<Option<SrtError>>>,
+    telling: bool,
+}
+
 enum Role {
     /// Received payloads are MPEG-TS for the hub.
     Ingest {
@@ -215,6 +264,10 @@ struct SessionShared {
     remote: SocketAddr,
     stream_id: String,
     on_closed: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// A push's hooks ([`push_with`]); their events are queued in `notify` under the session's
+    /// lock and told once it is released.
+    hooks: Option<SrtPushConfig>,
+    notify: Mutex<Notify>,
 }
 
 /// A handle to an SRT session (cheap to clone, any thread).
@@ -231,7 +284,7 @@ impl fmt::Debug for SrtSession {
 }
 
 impl SrtSession {
-    fn new(conn: Conn, udp: Udp, role: Role) -> SrtSession {
+    fn new(conn: Conn, udp: Udp, role: Role, hooks: Option<SrtPushConfig>) -> SrtSession {
         let remote = udp.peer_addr();
         let stream_id = conn.stream_id().to_owned();
         SrtSession(Arc::new(SessionShared {
@@ -247,7 +300,54 @@ impl SrtSession {
             remote,
             stream_id,
             on_closed: Mutex::new(None),
+            hooks: hooks.filter(|h| h.on_connect.is_some() || h.on_close.is_some()),
+            notify: Mutex::new(Notify::default()),
         }))
+    }
+
+    /// Queues a push hook's event (the session's lock is held).
+    fn queue(&self, ev: Option<Option<SrtError>>) {
+        if self.0.hooks.is_some() {
+            lock(&self.0.notify).events.push_back(ev);
+        }
+    }
+
+    /// Tells the push hooks the queued events, in order, unless another thread (or this one,
+    /// from inside a hook) is telling them; that one tells what is queued meanwhile. Called
+    /// without the session's lock held.
+    fn tell(&self) {
+        let Some(h) = &self.0.hooks else { return };
+        {
+            let mut n = lock(&self.0.notify);
+            if n.telling || n.events.is_empty() {
+                return;
+            }
+            n.telling = true;
+        }
+        loop {
+            let ev = {
+                let mut n = lock(&self.0.notify);
+                match n.events.pop_front() {
+                    Some(ev) => ev,
+                    None => {
+                        n.telling = false;
+                        return;
+                    }
+                }
+            };
+            match ev {
+                None => {
+                    if let Some(f) = &h.on_connect {
+                        f(self);
+                    }
+                }
+                Some(err) => {
+                    if let Some(f) = &h.on_close {
+                        f(err.as_ref());
+                    }
+                }
+            }
+        }
     }
 
     /// The peer's address.
@@ -266,6 +366,8 @@ impl SrtSession {
         let mut g = lock(&self.0.inner);
         let r = g.conn.write(payload, Instant::now());
         self.pump(&mut g);
+        drop(g);
+        self.tell();
         r
     }
 
@@ -290,12 +392,16 @@ impl SrtSession {
         let mut g = lock(&self.0.inner);
         g.conn.close(Instant::now());
         self.pump(&mut g);
+        drop(g);
+        self.tell();
     }
 
     fn handle(&self, data: &[u8]) {
         let mut g = lock(&self.0.inner);
         g.conn.handle(data, Instant::now());
         self.pump(&mut g);
+        drop(g);
+        self.tell();
     }
 
     fn on_timer(&self, at: Instant) {
@@ -305,6 +411,8 @@ impl SrtSession {
         }
         g.conn.handle_timeout(Instant::now());
         self.pump(&mut g);
+        drop(g);
+        self.tell();
     }
 
     /// Sends the output, handles the events and arms the timer.
@@ -317,6 +425,7 @@ impl SrtSession {
             match ev {
                 Event::Connected => {
                     g.connected = true;
+                    self.queue(None);
                     if let Role::Raw(h) = &mut g.role {
                         h.on_connect(self);
                     }
@@ -386,6 +495,7 @@ impl SrtSession {
             return;
         }
         g.closed = true;
+        self.queue(Some(err.clone()));
         match std::mem::replace(&mut g.role, Role::None) {
             Role::Raw(mut h) => h.on_close(err),
             Role::Ingest { publisher, .. } => drop(publisher),
@@ -474,6 +584,8 @@ impl SrtSession {
         let mut g = lock(&self.0.inner);
         g.conn.close(Instant::now());
         self.pump(&mut g);
+        drop(g);
+        self.tell();
     }
 }
 
@@ -705,7 +817,7 @@ impl Handler for SrtPeer {
             ),
             Accepted::Play(path, info) => (play_role(), Some((path, info))),
         };
-        let s = SrtSession::new(conn, Udp::Conn(c.inner().clone()), role);
+        let s = SrtSession::new(conn, Udp::Conn(c.inner().clone()), role, None);
         srv.conns.fetch_add(1, Ordering::Relaxed);
         let conns = srv.conns.clone();
         *lock(&s.0.on_closed) = Some(Box::new(move || {
@@ -733,6 +845,8 @@ impl Handler for SrtPeer {
                 err.map_or_else(|| "closed".to_owned(), |e| e.to_string()),
             )));
             s.pump(&mut g);
+            drop(g);
+            s.tell();
         }
     }
 }
@@ -747,6 +861,7 @@ struct CallerAcceptor {
     role: Mutex<Option<Role>>,
     slot: Arc<Mutex<Option<SrtSession>>>,
     after: Mutex<Option<AfterOpen>>,
+    hooks: Mutex<Option<SrtPushConfig>>,
 }
 
 /// The UDP handler of a caller session.
@@ -765,6 +880,8 @@ impl Handler for CallerPeer {
                 err.map_or_else(|| "closed".to_owned(), |e| e.to_string()),
             )));
             s.pump(&mut g);
+            drop(g);
+            s.tell();
         }
     }
 }
@@ -777,11 +894,17 @@ impl Acceptor for CallerAcceptor {
             c.close();
             return CallerPeer(None);
         };
-        let s = SrtSession::new(conn, Udp::Conn(c.inner().clone()), role);
+        let s = SrtSession::new(
+            conn,
+            Udp::Conn(c.inner().clone()),
+            role,
+            lock(&self.hooks).take(),
+        );
         {
             let mut g = lock(&s.0.inner);
             s.pump(&mut g);
         }
+        s.tell();
         *lock(&self.slot) = Some(s.clone());
         let f = lock(&self.after).take();
         if let Some(f) = f {
@@ -807,6 +930,7 @@ fn dial_role(
     mut cfg: Config,
     role: Role,
     after: Option<AfterOpen>,
+    hooks: Option<SrtPushConfig>,
 ) -> Result<SrtSession, SrtError> {
     cfg.check()?;
     let slot = Arc::new(Mutex::new(None));
@@ -816,6 +940,7 @@ fn dial_role(
         role: Mutex::new(Some(role)),
         slot: slot.clone(),
         after: Mutex::new(after),
+        hooks: Mutex::new(hooks),
     };
     engine.dial_udp(addr, acc, move |e| {
         let _ = tx.send(Err(SrtError::Transport(e.to_string())));
@@ -847,7 +972,7 @@ pub fn dial(
     cfg: Config,
     handler: impl SrtHandler,
 ) -> Result<SrtSession, SrtError> {
-    dial_role(engine, addr, cfg, Role::Raw(Box::new(handler)), None)
+    dial_role(engine, addr, cfg, Role::Raw(Box::new(handler)), None, None)
 }
 
 /// Pushes the hub stream at `path` to the listener at `addr` (an SRT server with
@@ -860,20 +985,38 @@ pub fn push(
     hub: &Hub,
     path: &str,
 ) -> Result<SrtSession, SrtError> {
+    push_with(engine, addr, cfg, hub, path, SrtPushConfig::default())
+}
+
+/// [`push`] whose owner hears the session start and end ([`SrtPushConfig::on_connect`],
+/// [`SrtPushConfig::on_close`]): a gateway counting a target's connections and failures and
+/// dialing it again on its own schedule. The hooks run on whichever thread moved the session
+/// (an I/O thread, the media timer, a caller of [`SrtSession::close`]), one at a time, in
+/// order, without the session's lock held; they must not block (dialing again is done off
+/// them: [`push`] waits briefly for its socket). [`SrtSession::stats`] counts the bytes.
+pub fn push_with(
+    engine: &Engine,
+    addr: SocketAddr,
+    cfg: Config,
+    hub: &Hub,
+    path: &str,
+    push: SrtPushConfig,
+) -> Result<SrtSession, SrtError> {
     let hub = hub.clone();
     let path = path.to_owned();
+    let wait = push.source_wait;
     let after: AfterOpen = Box::new(move |s| {
         let s = s.clone();
         // Subscribe off the I/O thread's session lock (the hub calls back right away).
         std::thread::spawn(move || {
             let mut o = SubscribeOptions::new(PeerInfo::new("srt", Some(s.remote()), ""));
-            o.wait = Some(Duration::from_secs(10));
+            o.wait = wait;
             if start_play(&s, &hub, &path, o, DEFAULT_MAX_SEND_BACKLOG).is_err() {
                 s.close();
             }
         });
     });
-    dial_role(engine, addr, cfg, play_role(), Some(after))
+    dial_role(engine, addr, cfg, play_role(), Some(after), Some(push))
 }
 
 /// Pulls MPEG-TS from the listener at `addr` (`cfg.stream_id` names what to play) and
@@ -896,7 +1039,7 @@ pub fn pull(
         demux: Demuxer::new(),
         publisher: Some(publisher),
     };
-    dial_role(engine, addr, cfg, role, None)
+    dial_role(engine, addr, cfg, role, None, None)
 }
 
 // ---- rendezvous ----------------------------------------------------------------------------
@@ -961,6 +1104,8 @@ impl Handler for RdvPeer {
                 err.map_or_else(|| "closed".to_owned(), |e| e.to_string()),
             )));
             s.pump(&mut g);
+            drop(g);
+            s.tell();
         }
     }
 }
@@ -983,7 +1128,7 @@ fn rendezvous_role(
             },
         )
         .map_err(|e| SrtError::Transport(e.to_string()))?;
-    let s = SrtSession::new(conn, Udp::Bound(binding, remote), role);
+    let s = SrtSession::new(conn, Udp::Bound(binding, remote), role, None);
     *lock(&slot) = Some(s.clone());
     {
         let mut g = lock(&s.0.inner);

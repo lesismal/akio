@@ -221,6 +221,93 @@ fn access_control_resource_query_reaches_the_hook() {
     publisher.close();
 }
 
+/// A298: a push's owner hears its session connect and end (the source leaving and no other
+/// coming within its wait: a close of its own), and a refused one end with the server's reason, without a connect; stats count bytes.
+#[test]
+fn push_hooks_tell_connect_and_close() {
+    let hub = Hub::default();
+    let (e, _) = engine(&hub, SrtConfig::default());
+    let addr = e.local_addrs()[0];
+    let src = hub
+        .publish(
+            "src",
+            {
+                let ts = std::fs::read(TS).unwrap();
+                let mut d = Demuxer::new();
+                let mut tracks = None;
+                let _ = d.feed(&ts, &mut |e| {
+                    if let TsEvent::Tracks(t) = e {
+                        tracks.get_or_insert(t);
+                    }
+                });
+                tracks.unwrap()
+            },
+            PeerInfo::default(),
+        )
+        .unwrap();
+
+    type Events = Arc<Mutex<Vec<String>>>;
+    let hooks = |ev: &Events| {
+        let mut pc = srt::SrtPushConfig::default();
+        pc.source_wait = Some(Duration::from_millis(300));
+        let a = ev.clone();
+        pc.on_connect = Some(Arc::new(move |s: &SrtSession| {
+            assert!(s.is_connected(), "the hook runs without the session's lock");
+            a.lock().unwrap().push("connect".into());
+        }));
+        let b = ev.clone();
+        pc.on_close = Some(Arc::new(move |err: Option<&SrtError>| {
+            b.lock().unwrap().push(format!("close {err:?}"));
+        }));
+        pc
+    };
+    let ev: Events = Arc::default();
+    let push = srt::push_with(
+        &e,
+        addr,
+        Config::default().stream_id("#!::r=live/dst,m=publish"),
+        &hub,
+        "src",
+        hooks(&ev),
+    )
+    .unwrap();
+    wait("connected", || ev.lock().unwrap().len() == 1);
+    assert_eq!(ev.lock().unwrap()[0], "connect");
+    // Refused: the path has a publisher already.
+    let ev2: Events = Arc::default();
+    let _refused = srt::push_with(
+        &e,
+        addr,
+        Config::default().stream_id("#!::r=live/dst,m=publish"),
+        &hub,
+        "src",
+        hooks(&ev2),
+    )
+    .unwrap();
+    wait("refused", || !ev2.lock().unwrap().is_empty());
+    assert_eq!(
+        ev2.lock().unwrap().clone(),
+        [format!(
+            "close {:?}",
+            Some(&SrtError::Rejected(RejectReason::CONFLICT))
+        )]
+    );
+    // The source leaves: the push ends on its own.
+    let ts = std::fs::read(TS).unwrap();
+    let mut d = Demuxer::new();
+    let _ = d.feed(&ts, &mut |e| {
+        if let TsEvent::Packet(p) = e {
+            src.write(p);
+        }
+    });
+    wait("bytes out", || push.stats().bytes_sent > 10_000);
+    drop(src);
+    wait("closed", || ev.lock().unwrap().len() == 2);
+    assert_eq!(ev.lock().unwrap()[1], "close None");
+    push.close();
+    assert_eq!(ev.lock().unwrap().len(), 2, "told once");
+}
+
 #[test]
 fn push_pull_and_encryption() {
     let hub = Hub::default();
