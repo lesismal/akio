@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：Go 的 Unicode 类与 POSIX 类、`\Q...\E` 和八进制转义（akio-regex）
+
+ADR-200，akit A326。akio-regex 按 Go 的 `regexp` 读取它们：`\pL`、`\p{Han}`、`\P{Greek}`、`\p{^Lu}`
+（通用类别、文字——与 Go 一样取 Script 属性——`Any`、`Assigned` 或 `ASCII`，名称按 Go 的方式比较）、方括号中的
+`[[:alpha:]]` 与 `[[:^space:]]`、`\Q...\E`，以及 `\0`、`\12`、`\101`。在 `(?i)` 下先折叠再取反，与 Go
+相同。只有解析器改变；原先能编译的模式编译出的程序不变。
+
 ### 新增：akio-bittorrent 的顺序下载，以及每个文件已有的字节数
 
 ADR-199，akit A320。`Torrent::set_sequential`（以及 `AddOptions::sequential`）在读取等待的分片和高优先级

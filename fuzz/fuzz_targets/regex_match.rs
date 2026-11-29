@@ -6,7 +6,11 @@
 // matches), then against the `regex` crate (a fuzz-only dependency) with the pattern anchored
 // (`^(?:pattern)$`): whatever the router compiles, `regex` compiles and matches the same way.
 // `\d \w \s` and `\b` are ASCII in the router and Unicode in `regex`, so subjects are compared
-// only when they are ASCII or the pattern has none.
+// only when they are ASCII or the pattern has none. Go's syntax the `regex` crate reads otherwise
+// is rewritten for it first (`regex_go.rs`).
+
+#[path = "regex_go.rs"]
+mod regex_go;
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     akio_http::fuzzing::regex_match(data);
@@ -17,7 +21,13 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let Some(ours) = akio_http::fuzzing::RouteRegex::new(&pattern) else {
         return;
     };
-    let theirs = match regex::Regex::new(&format!("^(?:{pattern})$")) {
+    if !regex_go::comparable(&pattern) {
+        return;
+    }
+    let theirs = match regex::Regex::new(&format!(
+        "^(?:{})$",
+        regex_go::to_regex_crate(&pattern)
+    )) {
         Ok(re) => re,
         // Programs past `regex`'s size or nesting limits (akio-regex counts differently).
         Err(regex::Error::CompiledTooBig(_)) => return,

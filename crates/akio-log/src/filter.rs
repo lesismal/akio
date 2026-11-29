@@ -26,9 +26,10 @@ pub const ENV_VAR: &str = "AKIO_LOG";
 /// then optionally `/regex`: only records whose formatted message matches `regex` anywhere are
 /// written (`info,akio_http=debug/connection (reset|refused)`). Everything after the first `/`
 /// is the pattern, as written (commas and spaces included); an empty one filters nothing. The
-/// syntax is the `regex` crate's minus captures, look-around and Unicode classes (`\d` `\w`
-/// `\s` are Unicode-aware, `(?i)` folds case, `\b` is a word boundary); matching takes time
-/// linear in the message whatever the pattern (the in-house `akio-regex` engine).
+/// syntax is the `regex` crate's minus look-around, plus Go's (`\p{Han}` as a script,
+/// `[[:alpha:]]`, `\Q...\E`; `\d` `\w` `\s` are Unicode-aware, `(?i)` folds case, `\b` is a
+/// word boundary); matching takes time linear in the message whatever the pattern (the in-house
+/// `akio-regex` engine).
 ///
 /// ```
 /// use akio_log::{Filter, Level, LevelFilter, Metadata};

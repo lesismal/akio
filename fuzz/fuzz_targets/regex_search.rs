@@ -7,9 +7,15 @@
 // also matched by the NFA alone and fed in pieces through `is_match_fmt`; all the outcomes must
 // agree.
 //
+// Go's syntax the `regex` crate reads otherwise (Unicode classes, `\Q...\E`, octal escapes) is
+// rewritten for it first (`regex_go.rs`).
+//
 // Input: the pattern, then up to 16 subjects, NUL-separated (lossy UTF-8).
 
 use std::fmt;
+
+#[path = "regex_go.rs"]
+mod regex_go;
 
 /// Writes a subject in pieces whose sizes come from `cuts` (moved to character boundaries).
 struct Pieces<'a>(&'a str, &'a [u8]);
@@ -43,7 +49,10 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let Ok(ours) = akio_regex::Regex::new(&pattern) else {
         return;
     };
-    let theirs = match regex::Regex::new(&pattern) {
+    if !regex_go::comparable(&pattern) {
+        return;
+    }
+    let theirs = match regex::Regex::new(&regex_go::to_regex_crate(&pattern)) {
         Ok(re) => re,
         // Programs past `regex`'s size or nesting limits (akio-regex counts differently).
         Err(regex::Error::CompiledTooBig(_)) => return,

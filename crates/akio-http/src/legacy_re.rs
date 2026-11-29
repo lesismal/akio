@@ -991,10 +991,12 @@ mod tests {
 
 /// Old engine error messages for syntax `akio-regex` supports (ADR-051: the router accepts a
 /// superset): flags, `\b \B \A \z`, Unicode / dotted group names, programs of 10 000 to 20 000
-/// instructions.
+/// instructions; Go's Unicode and POSIX classes, `\Q...\E` and octal escapes (ADR-200).
 const SUPERSET: &[&str] = &[
     "group flags are not supported",
     "unsupported escape (assertions, Unicode classes and backreferences are not supported)",
+    "unsupported escape in class",
+    "nested and POSIX classes are not supported",
     "invalid group name",
     "pattern too large",
 ];

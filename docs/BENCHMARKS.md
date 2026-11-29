@@ -3894,3 +3894,39 @@ cargo run --release -p akio-dpdk --example stack-bench
 
 `summarize.py` turns the TSV rows of the network scripts into tables. `start_server` skips ports
 that client sockets of an earlier run still hold (bare Linux's ephemeral range starts at 1024).
+
+### Go's regular expression syntax in akio-regex (akit A326, ADR-200, same-run A/B, 2026-11-30)
+
+Measured on gpu51 under `quiet.sh`, `tools/codec-bench` (`regex`: route constraints, whole-segment,
+ASCII classes; `logregex`: log-filter patterns, unanchored) pinned to CPU 2. `A` is `main` at
+`4eedcbd6`, `B` the branch as first written, `C` the branch as landed (the new syntax's parse
+functions `#[cold]` and `#[inline(never)]`). 8 rounds for B, 6 for the others, the order within a
+round reversed every other round; medians of akio-regex's time per call. `B / A, aligned`: both
+built with `-C llvm-args=-align-loops=64`.
+
+| Case | A, ns | B / A | B / A, aligned | C / A |
+|---|---:|---:|---:|---:|
+| `[0-9]+` on "1234567" | 5.7 | 1.035 | 1.000 | 1.000 |
+| `\d{4}-\d{2}-\d{2}` on "2026-11-14" | 7.7 | 1.000 | 1.000 | 0.987 |
+| `[a-z0-9_-]{3,16}` on "akio-http_user" | 10.6 | 0.995 | 1.000 | 1.000 |
+| `(?:v[0-9]+\|latest)` on "latest" | 5.1 | 1.039 | 1.000 | 1.000 |
+| `[0-9]+` on "12345x" | 5.3 | 1.094 | 0.990 | 0.925 |
+| `compile \d{4}-\d{2}-\d{2}` | 7,353.0 | 0.990 | 0.997 | 0.984 |
+| `connection reset` (86 B) | 7.1 | 1.000 | 0.993 | 1.000 |
+| `timeout\|refused\|unreachable` (86 B, no match) | 85.5 | 0.999 | 1.000 | 0.999 |
+| `(?i)CONNECTION (reset\|refused)` (86 B) | 63.7 | 0.999 | 1.001 | 0.999 |
+| `\b\d+ms\b` (86 B) | 85.5 | 1.001 | 1.001 | 1.001 |
+| `conn \d+\.\d+\.\d+\.\d+:\d+` (86 B) | 30.9 | 1.081 | 1.000 | 0.995 |
+| `[ab]*a[ab]{12}c` (86 B, DFA capped) | 85.5 | 1.002 | 1.001 | 1.000 |
+| `timeout\|refused\|unreachable` (UTF-8, no match) | 85.8 | 1.000 | 1.001 | 0.998 |
+| `(?i)réinitialisée` (UTF-8) | 76.4 | 1.002 | 1.002 | 0.995 |
+| `compile connection reset` | 15,556.8 | 0.999 | 1.008 | 0.997 |
+| `compile (?i)CONNECTION (reset\|refused)` | 24,843.5 | 1.021 | 1.002 | 1.023 |
+| `compile \b\d+ms\b` | 101,837.5 | 0.995 | 1.001 | 1.005 |
+
+The programs these patterns compile to are the same on `A` and `B` (the `Prog` of each, compared
+entry for entry), and the matcher's functions have the same sizes in both binaries (`is_match`
+0xd89 bytes): only their addresses moved. `B`'s 8% on `conn \d+...` and 4–9% on the 5 ns route
+cases are where the hot loops fell: with loops aligned to 64 bytes in both builds they are gone
+(0.990–1.008), and `C`, which keeps the new code apart, is at 0.925–1.023 unaligned. A later
+change elsewhere in the crate can move them again by as much.

@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: Go's Unicode and POSIX classes, `\Q...\E` and octal escapes (akio-regex)
+
+ADR-200, akit A326. akio-regex reads them as Go's `regexp` does: `\pL`, `\p{Han}`, `\P{Greek}`,
+`\p{^Lu}` (a general category, a script — the Script property, as in Go — `Any`, `Assigned` or
+`ASCII`, names compared as Go compares them), `[[:alpha:]]` and `[[:^space:]]` in brackets,
+`\Q...\E`, and `\0`, `\12`, `\101`. Folded then negated under `(?i)`, as in Go. Only the parser
+changes; patterns that compiled before compile to the same program.
+
 ### Added: akio-bittorrent's sequential download, and each file's bytes had
 
 ADR-199, akit A320. `Torrent::set_sequential` (and `AddOptions::sequential`) takes the wanted

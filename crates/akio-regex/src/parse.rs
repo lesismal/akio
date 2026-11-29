@@ -185,10 +185,145 @@ fn perl_class(c: char, ascii: bool) -> Option<(&'static [(u32, u32)], bool)> {
     })
 }
 
+/// ASCII ranges of a POSIX class (`[[:alpha:]]`), as Go's `regexp/syntax` has them.
+#[cold]
+#[inline(never)]
+fn posix_class(name: &str) -> Option<&'static [(u32, u32)]> {
+    Some(match name {
+        "alnum" => &[(0x30, 0x39), (0x41, 0x5a), (0x61, 0x7a)],
+        "alpha" => &[(0x41, 0x5a), (0x61, 0x7a)],
+        "ascii" => &[(0x00, 0x7f)],
+        "blank" => &[(0x09, 0x09), (0x20, 0x20)],
+        "cntrl" => &[(0x00, 0x1f), (0x7f, 0x7f)],
+        "digit" => ASCII_DIGIT,
+        "graph" => &[(0x21, 0x7e)],
+        "lower" => &[(0x61, 0x7a)],
+        "print" => &[(0x20, 0x7e)],
+        "punct" => &[(0x21, 0x2f), (0x3a, 0x40), (0x5b, 0x60), (0x7b, 0x7e)],
+        "space" => ASCII_SPACE,
+        "upper" => &[(0x41, 0x5a)],
+        "word" => ASCII_WORD,
+        "xdigit" => &[(0x30, 0x39), (0x41, 0x46), (0x61, 0x66)],
+        _ => return None,
+    })
+}
+
+/// A Unicode class name as Go's `regexp/syntax` compares them: `_`, `-` and spaces dropped, the
+/// first letter upper case and the rest lower case (`upper case-letter` is `Uppercaseletter`).
+#[cold]
+#[inline(never)]
+fn canonical_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars().filter(|&c| !matches!(c, '_' | '-' | ' ')) {
+        if out.is_empty() {
+            out.push(c.to_ascii_uppercase());
+        } else {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// What a general category name stands for: the two-letter categories it is made of.
+const CATEGORY_NAMES: &[(&str, &[&str])] = &[
+    ("C", &["Cc", "Cf", "Cn", "Co", "Cs"]),
+    ("L", &["Ll", "Lm", "Lo", "Lt", "Lu"]),
+    ("LC", &["Ll", "Lt", "Lu"]),
+    ("M", &["Mc", "Me", "Mn"]),
+    ("N", &["Nd", "Nl", "No"]),
+    ("P", &["Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps"]),
+    ("S", &["Sc", "Sk", "Sm", "So"]),
+    ("Z", &["Zl", "Zp", "Zs"]),
+    // Unicode's long names (Go's `unicode.CategoryAliases`).
+    ("Cased_Letter", &["Ll", "Lt", "Lu"]),
+    ("Close_Punctuation", &["Pe"]),
+    ("Combining_Mark", &["Mc", "Me", "Mn"]),
+    ("Connector_Punctuation", &["Pc"]),
+    ("Control", &["Cc"]),
+    ("Currency_Symbol", &["Sc"]),
+    ("Dash_Punctuation", &["Pd"]),
+    ("Decimal_Number", &["Nd"]),
+    ("Enclosing_Mark", &["Me"]),
+    ("Final_Punctuation", &["Pf"]),
+    ("Format", &["Cf"]),
+    ("Initial_Punctuation", &["Pi"]),
+    ("Letter", &["Ll", "Lm", "Lo", "Lt", "Lu"]),
+    ("Letter_Number", &["Nl"]),
+    ("Line_Separator", &["Zl"]),
+    ("Lowercase_Letter", &["Ll"]),
+    ("Mark", &["Mc", "Me", "Mn"]),
+    ("Math_Symbol", &["Sm"]),
+    ("Modifier_Letter", &["Lm"]),
+    ("Modifier_Symbol", &["Sk"]),
+    ("Nonspacing_Mark", &["Mn"]),
+    ("Number", &["Nd", "Nl", "No"]),
+    ("Open_Punctuation", &["Ps"]),
+    ("Other", &["Cc", "Cf", "Cn", "Co", "Cs"]),
+    ("Other_Letter", &["Lo"]),
+    ("Other_Number", &["No"]),
+    ("Other_Punctuation", &["Po"]),
+    ("Other_Symbol", &["So"]),
+    ("Paragraph_Separator", &["Zp"]),
+    ("Private_Use", &["Co"]),
+    ("Punctuation", &["Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps"]),
+    ("Separator", &["Zl", "Zp", "Zs"]),
+    ("Space_Separator", &["Zs"]),
+    ("Spacing_Mark", &["Mc"]),
+    ("Surrogate", &["Cs"]),
+    ("Symbol", &["Sc", "Sk", "Sm", "So"]),
+    ("Titlecase_Letter", &["Lt"]),
+    ("Unassigned", &["Cn"]),
+    ("Uppercase_Letter", &["Lu"]),
+    ("cntrl", &["Cc"]),
+    ("digit", &["Nd"]),
+    ("punct", &["Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps"]),
+];
+
+/// The ranges a Unicode class name (`\p{name}`) stands for, as Go's `regexp/syntax` resolves
+/// it: `Any`, `Assigned`, `ASCII`, a general category (`Lu`, `L`, `Letter`) or a script (`Han`,
+/// the Script property), compared by [`canonical_name`]. Not sorted or merged.
+#[cold]
+#[inline(never)]
+fn unicode_class(name: &str) -> Option<Vec<(u32, u32)>> {
+    let want = canonical_name(name);
+    let gc = |leaves: &[&str]| -> Vec<(u32, u32)> {
+        let mut r = Vec::new();
+        for leaf in leaves {
+            if let Some((_, t)) = tables::CATEGORIES.iter().find(|(n, _)| n == leaf) {
+                r.extend_from_slice(t);
+            }
+        }
+        r
+    };
+    match want.as_str() {
+        "Any" => return Some(vec![(0, 0x10_ffff)]),
+        "Assigned" => return Some(normalize(gc(&["Cn"]), true)),
+        "Ascii" => return Some(vec![(0, 0x7f)]),
+        _ => {}
+    }
+    if let Some((_, t)) = tables::CATEGORIES
+        .iter()
+        .find(|(n, _)| canonical_name(n) == want)
+    {
+        return Some(t.to_vec());
+    }
+    if let Some((_, leaves)) = CATEGORY_NAMES
+        .iter()
+        .find(|(n, _)| canonical_name(n) == want)
+    {
+        return Some(gc(leaves));
+    }
+    tables::SCRIPTS
+        .iter()
+        .find(|(n, _)| canonical_name(n) == want)
+        .map(|(_, t)| t.to_vec())
+}
+
 /// What an escape stands for.
 enum Escape {
     Char(char),
-    Class(&'static [(u32, u32)], bool),
+    /// A class: sorted, merged ranges, negation and case folding applied.
+    Class(Vec<(u32, u32)>),
     Look(Look),
 }
 
@@ -197,6 +332,8 @@ enum Atom {
     Node(Node),
     /// A `(?flags)` group: it changes the flags and matches nothing.
     Flags,
+    /// `\Q...\E`: literals, one node each (a repetition after it applies to the last one).
+    Literals(Vec<Node>),
 }
 
 struct Parser {
@@ -283,6 +420,12 @@ impl Parser {
             }
             match self.atom()? {
                 Atom::Node(n) => items.push(self.quantifiers(n)?),
+                Atom::Literals(mut lits) => {
+                    if let Some(last) = lits.pop() {
+                        items.extend(lits);
+                        items.push(self.quantifiers(last)?);
+                    }
+                }
                 // A quantifier right after it reaches `atom` and is refused there.
                 Atom::Flags => {}
             }
@@ -316,12 +459,10 @@ impl Parser {
             }),
             '(' => return self.group(),
             '[' => self.class()?,
+            '\\' if self.eat('Q') => return Ok(self.quoted()),
             '\\' => match self.escape(false)? {
                 Escape::Char(c) => self.literal(c),
-                Escape::Class(r, neg) => {
-                    let r = normalize(r.to_vec(), neg);
-                    self.class_node(r)
-                }
+                Escape::Class(r) => self.class_node(r),
                 Escape::Look(l) => Node::Look(l),
             },
             c => self.literal(c),
@@ -491,6 +632,87 @@ impl Parser {
         }
     }
 
+    /// After `\Q`: the characters up to `\E` or the end of the pattern, each a literal, as Go
+    /// reads them (no escapes inside: `\Q\\E` is one `\`).
+    #[cold]
+    #[inline(never)]
+    fn quoted(&mut self) -> Atom {
+        let mut lits = Vec::new();
+        while let Some(c) = self.peek() {
+            self.i += 1;
+            if c == '\\' && self.peek() == Some('E') {
+                self.i += 1;
+                break;
+            }
+            lits.push(self.literal(c));
+        }
+        Atom::Literals(lits)
+    }
+
+    /// After `\p` or `\P` (`negate`): `\pL`, `\p{Greek}`, `\p{^Greek}`. Folded under `(?i)`,
+    /// then negated, as Go does.
+    #[cold]
+    #[inline(never)]
+    fn unicode_escape(&mut self, mut negate: bool) -> Result<Vec<(u32, u32)>, Error> {
+        let start = self.i;
+        let name: String = if self.eat('{') {
+            let from = self.i;
+            while self.peek().is_some_and(|c| c != '}') {
+                self.i += 1;
+            }
+            if !self.eat('}') {
+                self.i = start;
+                return self.err("unclosed Unicode class name");
+            }
+            self.chars[from..self.i - 1]
+                .iter()
+                .map(|&(_, c)| c)
+                .collect()
+        } else {
+            let Some(c) = self.peek() else {
+                return self.err("incomplete escape");
+            };
+            self.i += 1;
+            c.to_string()
+        };
+        let mut name = name.as_str();
+        if let Some(rest) = name.strip_prefix('^') {
+            negate = !negate;
+            name = rest;
+        }
+        let Some(mut r) = unicode_class(name) else {
+            self.i = start;
+            return self.err("unknown Unicode class");
+        };
+        if self.flags.i {
+            r = normalize(r, false);
+            fold(&mut r);
+        }
+        Ok(normalize(r, negate))
+    }
+
+    /// An octal escape after `\` and its first digit `d` (`0` to `7`), as Go reads them: `\0`,
+    /// or two or three digits (`\12`, `\101`); a lone `\1` ... `\7` is a backreference.
+    #[cold]
+    #[inline(never)]
+    fn octal(&mut self, d: u32) -> Result<char, Error> {
+        let octal = |c: Option<char>| c.and_then(|c| c.to_digit(8));
+        if d != 0 && octal(self.peek()).is_none() {
+            self.i -= 1;
+            return self.err("backreferences are not supported");
+        }
+        let mut v = d;
+        for _ in 0..2 {
+            let Some(x) = octal(self.peek()) else {
+                break;
+            };
+            v = v * 8 + x;
+            self.i += 1;
+        }
+        // At most 0o777.
+        Ok(char::from_u32(v).unwrap_or('\0'))
+    }
+
     /// After a `\`.
     fn escape(&mut self, in_class: bool) -> Result<Escape, Error> {
         let Some(c) = self.peek() else {
@@ -498,7 +720,10 @@ impl Parser {
         };
         self.i += 1;
         if let Some((r, neg)) = perl_class(c, self.ascii) {
-            return Ok(Escape::Class(r, neg));
+            return Ok(Escape::Class(normalize(r.to_vec(), neg)));
+        }
+        if c == 'p' || c == 'P' {
+            return Ok(Escape::Class(self.unicode_escape(c == 'P')?));
         }
         if !in_class {
             let look = match c {
@@ -525,13 +750,14 @@ impl Parser {
             'x' => self.hex(2)?,
             'u' => self.hex(4)?,
             'U' => self.hex(8)?,
+            '0'..='7' => self.octal(c as u32 - '0' as u32)?,
             c if c.is_ascii() && !c.is_ascii_alphanumeric() && c != '<' && c != '>' => c,
             _ => {
                 self.i -= 1;
                 return self.err(if in_class {
                     "unsupported escape in class"
                 } else {
-                    "unsupported escape (Unicode classes, backreferences and other assertions are not supported)"
+                    "unsupported escape (backreferences and other assertions are not supported)"
                 });
             }
         }))
@@ -552,7 +778,11 @@ impl Parser {
             }
             first = false;
             if c == '[' {
-                return self.err("nested and POSIX classes are not supported");
+                if self.peek2() == Some(':') {
+                    ranges.extend(self.posix()?);
+                    continue;
+                }
+                return self.err("nested classes are not supported");
             }
             if matches!(
                 (c, self.peek2()),
@@ -564,8 +794,8 @@ impl Parser {
             let lo = if c == '\\' {
                 match self.escape(true)? {
                     Escape::Char(c) => c,
-                    Escape::Class(r, neg) => {
-                        ranges.extend(normalize(r.to_vec(), neg));
+                    Escape::Class(r) => {
+                        ranges.extend(r);
                         if self.peek() == Some('-') && !matches!(self.peek2(), Some(']') | None) {
                             return self.err("invalid range boundary: a class");
                         }
@@ -588,7 +818,7 @@ impl Parser {
                             }
                         }
                     }
-                    Some('[') => return self.err("nested and POSIX classes are not supported"),
+                    Some('[') => return self.err("invalid range boundary: a class"),
                     Some(c) => {
                         self.i += 1;
                         c
@@ -609,6 +839,33 @@ impl Parser {
         }
         let r = normalize(ranges, negate);
         Ok(self.class_node(r))
+    }
+
+    /// At `[:` in a class: `[:alpha:]` or `[:^alpha:]` (ASCII), folded under `(?i)`, then negated,
+    /// as Go does.
+    #[cold]
+    #[inline(never)]
+    fn posix(&mut self) -> Result<Vec<(u32, u32)>, Error> {
+        let from = self.i + 2;
+        let Some(end) = (from..self.chars.len().saturating_sub(1))
+            .find(|&k| self.chars[k].1 == ':' && self.chars[k + 1].1 == ']')
+        else {
+            return self.err("nested classes are not supported");
+        };
+        let name: String = self.chars[from..end].iter().map(|&(_, c)| c).collect();
+        let (negate, name) = match name.strip_prefix('^') {
+            Some(n) => (true, n),
+            None => (false, name.as_str()),
+        };
+        let Some(r) = posix_class(name) else {
+            return self.err("unknown POSIX class");
+        };
+        self.i = end + 2;
+        let mut r = r.to_vec();
+        if self.flags.i {
+            fold(&mut r);
+        }
+        Ok(normalize(r, negate))
     }
 
     fn skip_space(&mut self) {

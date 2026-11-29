@@ -458,6 +458,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 挂起或分离请求上的超时 | akio-http `timed`、`context`（ADR-195，akit A296） | 不适用 | 不适用 | 无需测量：`Suspended` 与 `Detached` 不变；只有使用时才花费一个 `Arc<Mutex>`、一个装箱任务和发往定时器线程本线程分片的两条消息。 |
 | akio-media 支撑 akit 流媒体角色：RTMP 开始期限与前导、RTMP 客户端计数与状态钩子、SRT push 钩子、两种格式的 HLS、WHEP 播放等待 | akio-media（ADR-197，akit A263-A267、A295、A297、A298） | 否 | 否 | 同次 A/B 对比 main：RTMP 向 100 个播放者扇出（每秒包数、每包 CPU；出口现在每包检查一次前导 `Option`）、RTMP push 的发送速率（每条消息一次 relaxed `fetch_add`）、SRT push 每秒包数（每个事件一次 `Option` 检查）、带前缀与 `formats` 的 HLS 播放列表与分片每秒请求数（每个请求要匹配前缀并查找格式）。 |
 | hub 告知流的名额已空出 | akio-media `hub`（ADR-198，akit A312） | 否 | 否 | 无需测量：移除流时多返回一个 `bool`；只有设置钩子时才调用，且在 hub 的锁之外。 |
+| Go 的 Unicode 类与 POSIX 类、`\Q...\E`、八进制转义 | akio-regex `parse`、`tables`（ADR-200，akit A326） | 是（BENCHMARKS“akio-regex 中 Go 的正则表达式语法”：`codec-bench regex` 与 `logregex` 为 `main` 的 0.925–1.023 倍，编译出的程序相同） | 是（最初的构建在一个日志模式上为 1.08 倍、5 ns 的路由用例上为 1.04–1.09 倍：代码对齐所致，循环对齐后消失；新的解析函数现标为 `#[cold]`） | Go 接受而这里仍拒绝的：类中单独的 `[`、`[\d-z]`。Unicode 16.0（regex-syntax 的），Go 1.27 是 17.0。 |
 | akio-socks 的隧道传递半关闭；上游连上时发出早到数据 | akio-socks、akio-http（ADR-191，akit A312） | 否 | 否 | 与 main 的同次 A/B：SOCKS 和 HTTP `CONNECT` 隧道的大块传输与 64 B echo（`relay-bench`），在工作窃取、事件循环和 io_uring 上，以及每条隧道的内存（slot 增加了早到数据缓冲的互斥锁和一个标志）；中继路径每次客户端读取锁一次 slot，与之前相同。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 相对 kcp-go 的丢包与重传（2026-11-29 已测）；落后于 RustCrypto 的加密原语

@@ -31,7 +31,17 @@
 //!   first in the class and a `-` first or last are literal;
 //! * `\d` (Unicode decimal digits), `\w` (Unicode word characters), `\s` (Unicode white space)
 //!   and their negations `\D \W \S`; escapes `\n \t \r \f \v \a`, `\xHH`, `\x{H...}`, `\uHHHH`,
-//!   `\u{H...}`, `\UHHHHHHHH`, `\U{H...}` and any escaped ASCII punctuation;
+//!   `\u{H...}`, `\UHHHHHHHH`, `\U{H...}`, octal `\0`, `\12`, `\101` (as Go reads them: a lone
+//!   `\1` is a backreference, refused) and any escaped ASCII punctuation;
+//! * Unicode classes as Go's `regexp` reads them (akit A326, ADR-200): `\pL`, `\p{Greek}`, their
+//!   negations `\PL`, `\P{Greek}`, `\p{^Greek}`, in or out of brackets. A name is a general
+//!   category (`Lu`, `L`, `LC`, `Letter`, `Uppercase_Letter`), a script (`Han`: the Script
+//!   property, as Go has it, where the `regex` crate reads Script_Extensions), `Any`, `Assigned`
+//!   or `ASCII`, compared as Go does (`_`, `-` and spaces dropped, case ignored); unknown names
+//!   are refused;
+//! * POSIX classes inside brackets: `[[:alpha:]]`, `[[:^space:]]` (ASCII, Go's fourteen names);
+//! * `\Q...\E`: the text up to `\E` (or the end of the pattern) taken literally, a repetition
+//!   after it applying to its last character, as in Go;
 //! * capturing groups `(...)`, `(?P<name>...)`, `(?<name>...)` (at most 1000), non-capturing
 //!   `(?:...)`, alternation `|`, repetition `*` `+` `?` `{m}` `{m,}` `{m,n}` (counts up to 1000),
 //!   greedy or lazy (`*?`; laziness changes where a match ends, not whether a text matches);
@@ -42,9 +52,13 @@
 //!   negation (`(?-i)`) and scoped forms (`(?i:...)`); a `(?flags)` group applies to the rest of
 //!   the enclosing group.
 //!
-//! Everything else is a compile error naming what is not supported: Unicode classes (`\p{L}`),
-//! backreferences, look-around, POSIX and nested classes (`[[:alpha:]]`), class set operations
-//! (`&&`, `--`, `~~`), the flags `u`, `x` and `R`, and special word boundaries (`\<`, `\b{start}`).
+//! Everything else is a compile error naming what is not supported: backreferences, look-around,
+//! nested classes (`[a[bc]]`; Go reads a `[` in a class as itself), class set operations (`&&`,
+//! `--`, `~~`), the flags `u`, `x` and `R`, and special word boundaries (`\<`, `\b{start}`).
+//!
+//! Unicode data (classes, case folding) is regex-syntax 0.8.11's, Unicode 16.0, so a class
+//! matches what the `regex` crate's does; Go 1.27 has Unicode 17.0, whose new scripts are not
+//! known here.
 //!
 //! [`RegexBuilder`] has two options: `ascii_classes` (`\d \w \s` and `\b` are ASCII) and
 //! `whole_text` (the pattern must match the whole text, as if written `\A(?:...)\z`).
@@ -187,7 +201,7 @@ impl RegexBuilder {
 
 impl Regex {
     /// Compiles `pattern` (see the crate documentation for the syntax), with the default options
-    /// (an unanchored search, Unicode classes).
+    /// (an unanchored search, Unicode `\d \w \s` and `\b`).
     pub fn new(pattern: &str) -> Result<Regex, Error> {
         RegexBuilder::new(pattern).build()
     }
@@ -802,15 +816,23 @@ mod tests {
             "\\<",
             "\\>",
             "\\Z",
-            "\\p{L}",
-            "\\pL",
+            "\\p{Foo}",
+            "\\pX",
+            "\\p{L",
+            "\\p",
+            "\\p{}",
             "\\1",
-            "\\0",
+            "\\8",
             "\\e",
+            "\\E",
+            "[\\Qa\\E]",
+            "\\Q\\E*",
+            "[[:foo:]]",
+            "[[:alpha:]",
+            "[a-[:alpha:]]",
             "\\x{D800}",
             "\\x{110000}",
             "\\xZ",
-            "[[:alpha:]]",
             "[a&&b]",
             "[a--b]",
             "[a~~b]",

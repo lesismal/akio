@@ -22,8 +22,12 @@ the pattern. It is the engine behind `akio-log`'s env_logger-style message filte
   ranges and negation, Unicode-aware `\d \w \s` (and `\D \W \S`), repetition `* + ? {m,n}`,
   greedy or lazy, alternation, groups (capturing, named, non-capturing), `^ $ \A \z`,
   `\b \B` (Unicode word boundaries), flags `(?i)` (Unicode simple case folding), `(?m)`, `(?s)`
-  and `(?U)`, negated (`(?-i)`) and scoped (`(?i:...)`). Unicode classes (`\p{..}`),
-  backreferences, look-around and the `u` / `x` / `R` flags are compile errors that say so.
+  and `(?U)`, negated (`(?-i)`) and scoped (`(?i:...)`). Backreferences, look-around and the
+  `u` / `x` / `R` flags are compile errors that say so.
+- Go's syntax beyond that (ADR-200, akit A326), as Go's `regexp` reads it: Unicode classes
+  (`\pL`, `\p{Han}`, `\P{Greek}`, `\p{^Lu}`; a script is the Script property, as in Go, not the
+  `regex` crate's Script_Extensions), POSIX classes in brackets (`[[:alpha:]]`, `[[:^space:]]`),
+  `\Q...\E` and octal escapes (`\0`, `\101`).
 - Engine: a Thompson NFA. A pattern that is a plain literal is searched with `str::contains`.
   Otherwise a DFA is built when the regex is compiled (up to 2048 states, over character classes
   that no instruction tells apart: a table for ASCII, intervals for everything else), so a search
@@ -31,7 +35,7 @@ the pattern. It is the engine behind `akio-log`'s env_logger-style message filte
   by a Pike VM from the state's thread set, using per-thread working memory kept between searches,
   and the search goes back to the DFA as soon as it reaches a known state. There is no
   backtracking: `(a*)*b` on 100 000 `a`s takes linear time.
-- The Unicode tables (`\w`, `\d`, `\s`, simple case folding) are generated from regex-syntax by
+- The Unicode tables (`\w`, `\d`, `\s`, general categories, scripts, simple case folding) are generated from regex-syntax by
   `tools/regex-tables`, so the differential fuzz target `regex_search` compares the two engines
   on the same Unicode data.
 
