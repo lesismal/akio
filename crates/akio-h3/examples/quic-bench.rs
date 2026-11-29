@@ -74,13 +74,31 @@ fn client_engine(threads: usize) -> Engine {
     e
 }
 
+/// One handshake: once connected, a one-byte request and the server's answer, then the close.
+/// The answer comes after the server confirmed the handshake, so the connection ends as an
+/// established one; a client that closed inside `on_connected` would end it while the server
+/// still counted it as a handshake (draining for three PTOs at the initial RTT, about 3 s), and
+/// the run would measure how fast the server's tables fill rather than handshakes.
 struct Hs(mpsc::Sender<bool>);
 impl QuicHandler for Hs {
     fn on_connected(&mut self, c: &Connection) {
-        let _ = self.0.send(true);
-        c.close(0, b"");
+        match c.open_bi() {
+            Some(id) => {
+                let _ = c.send(id, b"h".to_vec());
+                let _ = c.finish(id);
+            }
+            None => {
+                let _ = self.0.send(false);
+                c.close(0, b"");
+            }
+        }
     }
-    fn on_stream_data(&mut self, _c: &Connection, _id: StreamId, _d: B, _fin: bool) {}
+    fn on_stream_data(&mut self, c: &Connection, _id: StreamId, _d: B, fin: bool) {
+        if fin {
+            let _ = self.0.send(true);
+            c.close(0, b"");
+        }
+    }
     fn on_close(&mut self, _c: &Connection, r: ConnectionError) {
         if r != ConnectionError::LocallyClosed {
             let _ = self.0.send(false);
