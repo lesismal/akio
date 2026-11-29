@@ -11,7 +11,7 @@ use std::{
 
 use akio::{Engine, Listener};
 use akio_media::{
-    Codec, Hub,
+    Codec, Hub, HubConfig, PeerInfo,
     amf::{self, Value},
     flv::{self, Decoder, Demuxer, Event},
     rtmp::{
@@ -24,7 +24,10 @@ use akio_media::{
 const SAMPLE: &[u8] = include_bytes!("../testdata/h264_aac.flv");
 
 fn start(cfg: RtmpConfig) -> (Hub, Arc<Engine>, SocketAddr) {
-    let hub = Hub::default();
+    start_with(Hub::default(), cfg)
+}
+
+fn start_with(hub: Hub, cfg: RtmpConfig) -> (Hub, Arc<Engine>, SocketAddr) {
     let srv = RtmpServer::new(hub.clone(), cfg);
     let engine = Arc::new(
         Engine::builder()
@@ -411,6 +414,182 @@ fn timeouts_have_safe_defaults() {
     let cfg = RtmpConfig::default();
     assert_eq!(cfg.handshake_timeout, Duration::from_secs(10));
     assert_eq!(cfg.idle_timeout, Duration::from_secs(60));
+    assert_eq!(cfg.start_timeout, Duration::from_secs(30));
+    assert_eq!(cfg.max_message_bytes, 16 << 20);
+}
+
+fn play(c: &mut Client, name: &str) {
+    c.command(
+        1,
+        &[
+            Value::from("play"),
+            Value::Number(4.0),
+            Value::Null,
+            Value::from(name),
+        ],
+    );
+}
+
+fn publish(c: &mut Client, name: &str) {
+    c.command(
+        1,
+        &[
+            Value::from("publish"),
+            Value::Number(5.0),
+            Value::Null,
+            Value::from(name),
+            Value::from("live"),
+        ],
+    );
+}
+
+/// The next onStatus' code and description; it must come before any media or user control.
+fn first_status(c: &mut Client) -> (String, String) {
+    let m = c.next().expect("connection closed");
+    assert_eq!(m.msg_type, chunk::COMMAND_AMF0, "not a status: {m:?}");
+    let v = amf::decode_all(&m.payload).unwrap();
+    assert_eq!(v[0].as_str(), Some("onStatus"));
+    let f = |k| v[3].get(k).and_then(Value::as_str).unwrap().to_owned();
+    (f("code"), f("description"))
+}
+
+/// A message up to `max_message_bytes` is taken; one byte more closes the connection.
+#[test]
+fn max_message_bytes_bounds_a_clients_messages() {
+    let mut cfg = RtmpConfig::default();
+    cfg.max_message_bytes = 4096;
+    let (_hub, _engine, addr) = start(cfg);
+    for (len, closed) in [(4095, false), (4096, false), (4097, true)] {
+        let mut c = Client::connect(addr, "live", true);
+        // Data outside a publish is read and dropped.
+        c.send(&Message::new(5, chunk::DATA_AMF0, 1, 0, vec![5u8; len]));
+        let t = closed_within(&mut c.s, Duration::from_millis(500));
+        assert_eq!(t.is_some(), closed, "message of {len} bytes");
+    }
+}
+
+/// A hook's refusal is answered as fit answers it: Publish.Unauthorized and Play.Failed with
+/// the hook's reason, and a refused play hears no Play.Reset or Play.Start before it.
+#[test]
+fn hook_refusals_are_unauthorized_and_play_failed() {
+    let mut hc = HubConfig::default();
+    hc.on_publish = Some(Arc::new(|_: &str, i: &PeerInfo| {
+        if i.query == "token=ok" {
+            Ok(())
+        } else {
+            Err("password being checked, try again".into())
+        }
+    }));
+    hc.on_subscribe = Some(Arc::new(|_: &str, i: &PeerInfo| {
+        if i.query == "token=ok" {
+            Ok(())
+        } else {
+            Err("not allowed".into())
+        }
+    }));
+    let mut cfg = RtmpConfig::default();
+    cfg.play_wait = Some(Duration::from_secs(10));
+    let (_hub, _engine, addr) = start_with(Hub::new(hc), cfg);
+
+    let mut c = Client::connect(addr, "live", true);
+    publish(&mut c, "s?token=bad");
+    assert_eq!(
+        first_status(&mut c),
+        (
+            "NetStream.Publish.Unauthorized".into(),
+            "password being checked, try again".into()
+        )
+    );
+    assert!(closed_within(&mut c.s, Duration::from_secs(2)).is_some());
+
+    let mut c = Client::connect(addr, "live", true);
+    play(&mut c, "s?token=bad");
+    assert_eq!(
+        first_status(&mut c),
+        ("NetStream.Play.Failed".into(), "not allowed".into())
+    );
+    assert!(closed_within(&mut c.s, Duration::from_secs(2)).is_some());
+
+    // Allowed: the publish starts; a play (waiting for the tracks) hears StreamBegin, Reset and
+    // Start.
+    let mut p = Client::connect(addr, "live", true);
+    publish(&mut p, "s?token=ok");
+    assert_eq!(p.wait_status(), "NetStream.Publish.Start");
+    let mut c = Client::connect(addr, "live", true);
+    play(&mut c, "s?token=ok");
+    let m = c.next().unwrap();
+    assert_eq!(m.msg_type, chunk::USER_CONTROL);
+    assert_eq!(first_status(&mut c).0, "NetStream.Play.Reset");
+    assert_eq!(first_status(&mut c).0, "NetStream.Play.Start");
+}
+
+/// The play statuses precede the GOP the subscription delivers at once (the publisher is
+/// live before the player comes), however the session and the egress interleave.
+#[test]
+fn play_statuses_precede_the_gop() {
+    let (hub, _engine, addr) = start(RtmpConfig::default());
+    let mut p = Client::connect(addr, "live", true);
+    publish(&mut p, "g");
+    assert_eq!(p.wait_status(), "NetStream.Publish.Start");
+    let tags = Demuxer::new().feed(SAMPLE).unwrap();
+    for t in tags.iter().take(200) {
+        let ty = match t.tag_type {
+            flv::TAG_AUDIO => chunk::AUDIO,
+            flv::TAG_VIDEO => chunk::VIDEO,
+            _ => chunk::DATA_AMF0,
+        };
+        p.send(&Message::new(6, ty, 1, t.ts, t.body.clone()));
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    while hub.stream_info("live/g").is_none_or(|s| s.packets_in < 50) {
+        assert!(Instant::now() < end, "not live");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for _ in 0..20 {
+        let mut c = Client::connect(addr, "live", true);
+        play(&mut c, "g");
+        assert_eq!(c.next().unwrap().msg_type, chunk::USER_CONTROL);
+        assert_eq!(first_status(&mut c).0, "NetStream.Play.Reset");
+        assert_eq!(first_status(&mut c).0, "NetStream.Play.Start");
+        let m = c.next().unwrap();
+        assert_eq!(m.msg_type, chunk::DATA_AMF0, "|RtmpSampleAccess first");
+    }
+}
+
+/// A client that neither publishes nor plays within `start_timeout` is closed even while it
+/// keeps talking; a waiting player and a publisher are not.
+#[test]
+fn start_timeout_closes_clients_that_never_publish_or_play() {
+    let mut cfg = timeouts(5_000, 10_000);
+    cfg.start_timeout = Duration::from_millis(400);
+    cfg.play_wait = Some(Duration::from_secs(30));
+    let (_hub, _engine, addr) = start(cfg);
+    let mut c = Client::connect(addr, "live", true);
+    let t0 = Instant::now();
+    let mut closed = false;
+    for _ in 0..30 {
+        c.send(&Message::new(
+            2,
+            chunk::ACK,
+            0,
+            0,
+            1u32.to_be_bytes().to_vec(),
+        ));
+        if closed_within(&mut c.s, Duration::from_millis(100)).is_some() {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "a talking client that never started was kept");
+    assert!(t0.elapsed() < Duration::from_secs(2));
+
+    let mut pl = Client::connect(addr, "live", true);
+    play(&mut pl, "later");
+    let mut pb = Client::connect(addr, "live", true);
+    publish(&mut pb, "other");
+    assert_eq!(pb.wait_status(), "NetStream.Publish.Start");
+    assert!(closed_within(&mut pl.s, Duration::from_millis(1200)).is_none());
+    assert!(closed_within(&mut pb.s, Duration::from_millis(10)).is_none());
 }
 
 /// A client that stops halfway through the handshake (slowloris) is closed after the

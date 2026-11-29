@@ -470,6 +470,7 @@ impl Acceptor for RtspServer {
                 handshake: cfg.request_timeout,
                 idle: cfg.session_timeout,
                 message: cfg.request_timeout,
+                start: Duration::ZERO,
             },
         );
         let secs = if cfg.session_timeout.is_zero() {

@@ -518,7 +518,9 @@ fn retryable(err: &ClientError) -> bool {
     match err {
         ClientError::BadUrl(_) | ClientError::Hub(_) => false,
         ClientError::Rejected { code, .. } => {
-            !(code.ends_with("Connect.Rejected") || code.ends_with(".Denied"))
+            !(code.ends_with("Connect.Rejected")
+                || code.ends_with(".Denied")
+                || code.ends_with(".Unauthorized"))
         }
         _ => true,
     }

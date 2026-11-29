@@ -10,7 +10,8 @@
 //!   `closeStream`. A publish of `rtmp://host/app/name?query` reserves hub path `app/name`
 //!   (a second publisher hears `NetStream.Publish.BadName` at once) and goes live once the
 //!   metadata and sequence headers make the tracks known; the query reaches the hub's hooks in
-//!   [`PeerInfo::query`]. Players start from the GOP cache with onMetaData and the sequence
+//!   [`PeerInfo::query`]; a hook's refusal is answered `NetStream.Publish.Unauthorized`
+//!   (`NetStream.Play.Failed` for a play) with its reason as the description. Players start from the GOP cache with onMetaData and the sequence
 //!   headers first; a player that falls behind has packets dropped ([`Dropper`], video to the
 //!   next keyframe) and is disconnected past a second limit.
 //!
@@ -28,7 +29,7 @@ pub mod handshake;
 use std::{
     fmt,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -77,7 +78,21 @@ pub struct RtmpConfig {
     /// publisher sends media continuously and clients acknowledge. Default 60 s (nginx-rtmp's
     /// `timeout`); `Duration::ZERO` disables it.
     pub idle_timeout: Duration,
+    /// Time from accept to the client's first accepted `publish` or `play` (a play waiting for
+    /// its publisher counts as started); a client that connects and never does either is
+    /// closed, however much else it sends. Default 30 s; `Duration::ZERO` disables it.
+    pub start_timeout: Duration,
+    /// The largest message a client may send, in bytes (the chunk reader's bound; what it holds
+    /// of messages not yet whole is bounded by twice it). A message claiming more closes the
+    /// connection as soon as its header is in. Default 16 MiB
+    /// ([`DEFAULT_MAX_MESSAGE_BYTES`]); at least 1 KiB is used.
+    pub max_message_bytes: usize,
 }
+
+/// Default [`RtmpConfig::max_message_bytes`].
+pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 16 << 20;
+/// The least [`RtmpConfig::max_message_bytes`] used (commands need a few hundred bytes).
+const MIN_MESSAGE_BYTES: usize = 1 << 10;
 
 impl Default for RtmpConfig {
     fn default() -> Self {
@@ -91,6 +106,8 @@ impl Default for RtmpConfig {
             on_connect: None,
             handshake_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(60),
+            start_timeout: Duration::from_secs(30),
+            max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
         }
     }
 }
@@ -105,6 +122,8 @@ impl fmt::Debug for RtmpConfig {
             .field("play_wait", &self.play_wait)
             .field("handshake_timeout", &self.handshake_timeout)
             .field("idle_timeout", &self.idle_timeout)
+            .field("start_timeout", &self.start_timeout)
+            .field("max_message_bytes", &self.max_message_bytes)
             .finish_non_exhaustive()
     }
 }
@@ -155,14 +174,16 @@ impl Acceptor for RtmpServer {
                 handshake: cfg.handshake_timeout,
                 idle: cfg.idle_timeout,
                 message: Duration::ZERO,
+                start: cfg.start_timeout,
             },
         );
+        let max = cfg.max_message_bytes.max(MIN_MESSAGE_BYTES);
         RtmpSession {
             watch,
             srv: self.0.clone(),
             st: State::C0C1,
             buf: Vec::new(),
-            reader: ChunkReader::new(),
+            reader: ChunkReader::with_limits(max, max.saturating_mul(2)),
             peer_window: 0,
             acked: 0,
             app: String::new(),
@@ -557,6 +578,7 @@ impl RtmpSession {
                 }
                 match self.srv.hub.reserve(&path, self.peer(c, &q)) {
                     Ok(publisher) => {
+                        self.watch.started();
                         self.publish = Some(Ingest {
                             stream_id,
                             publisher,
@@ -572,11 +594,14 @@ impl RtmpSession {
                         );
                     }
                     Err(e) => {
-                        let code = match e {
-                            HubError::StreamBusy => "NetStream.Publish.BadName",
-                            _ => "NetStream.Publish.Denied",
+                        // A hook's refusal is fit's (and nginx-rtmp's on_publish's):
+                        // Unauthorized, the hook's reason as the description.
+                        let (code, desc) = match e {
+                            HubError::StreamBusy => ("NetStream.Publish.BadName", e.to_string()),
+                            HubError::Denied(r) => ("NetStream.Publish.Unauthorized", r),
+                            _ => ("NetStream.Publish.Denied", e.to_string()),
                         };
-                        self.on_status(c, stream_id, "error", code, &e.to_string());
+                        self.on_status(c, stream_id, "error", code, &desc);
                         c.close_after_send();
                     }
                 }
@@ -637,24 +662,39 @@ impl RtmpSession {
             );
             return;
         }
-        // StreamBegin and the play statuses go out before the subscription delivers the GOP.
-        self.send(c, &chunk::user_control(0, stream_id));
-        self.on_status(
-            c,
-            stream_id,
-            "status",
-            "NetStream.Play.Reset",
-            &format!("Playing and resetting {path}."),
-        );
-        self.on_status(
-            c,
-            stream_id,
-            "status",
-            "NetStream.Play.Start",
-            &format!("Started playing {path}."),
-        );
-        self.send(
-            c,
+        // StreamBegin, the play statuses and |RtmpSampleAccess go out once the subscription is
+        // made (a refusal is answered with Play.Failed alone), and before the GOP it delivers:
+        // whichever of this session and the egress (which may write from `subscribe` itself, or
+        // from the publisher's thread right after) comes first sends them.
+        let cs = self.srv.cfg.chunk_size as usize;
+        let mut pre = Vec::new();
+        chunk::write_message(&mut pre, &chunk::user_control(0, stream_id), cs);
+        for (code, desc) in [
+            (
+                "NetStream.Play.Reset",
+                format!("Playing and resetting {path}."),
+            ),
+            ("NetStream.Play.Start", format!("Started playing {path}.")),
+        ] {
+            chunk::write_message(
+                &mut pre,
+                &Message::new(
+                    3,
+                    chunk::COMMAND_AMF0,
+                    stream_id,
+                    0,
+                    amf::encode(&[
+                        Value::from("onStatus"),
+                        Value::Number(0.0),
+                        Value::Null,
+                        status("status", code, &desc),
+                    ]),
+                ),
+                cs,
+            );
+        }
+        chunk::write_message(
+            &mut pre,
             &Message::new(
                 5,
                 chunk::DATA_AMF0,
@@ -666,7 +706,9 @@ impl RtmpSession {
                     Value::Bool(true),
                 ]),
             ),
+            cs,
         );
+        let preamble = Arc::new(Mutex::new(Some(pre)));
         let cfg = &self.srv.cfg;
         let egress = Egress {
             srv: self.srv.clone(),
@@ -677,6 +719,7 @@ impl RtmpSession {
             started: false,
             timeline: Timeline::new(),
             max_queue: cfg.max_write_queue,
+            preamble: Some(preamble.clone()),
         };
         let backlog = c.clone();
         let mut opts = SubscribeOptions::new(self.peer(c, &q));
@@ -688,21 +731,31 @@ impl RtmpSession {
         );
         match self.srv.hub.subscribe(&path, sink, opts) {
             Ok(sub) => {
+                send_preamble(c, &preamble);
                 self.play = Some(sub);
                 self.play_stream = stream_id;
+                self.watch.started();
                 self.watch.set_exempt(true);
             }
             Err(e) => {
-                self.on_status(
-                    c,
-                    stream_id,
-                    "error",
-                    "NetStream.Play.StreamNotFound",
-                    &e.to_string(),
-                );
+                // A hook's refusal is fit's: Play.Failed with the hook's reason.
+                let (code, desc) = match e {
+                    HubError::Denied(r) => ("NetStream.Play.Failed", r),
+                    _ => ("NetStream.Play.StreamNotFound", e.to_string()),
+                };
+                self.on_status(c, stream_id, "error", code, &desc);
                 c.close_after_send();
             }
         }
+    }
+}
+
+/// Sends a play's preamble unless the other side (session or egress) sent it already; the lock
+/// is held while it is queued, so nothing of the egress precedes it.
+fn send_preamble(c: &Conn<RtmpSession>, p: &Mutex<Option<Vec<u8>>>) {
+    let mut g = p.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(b) = g.take() {
+        let _ = c.send_owned(b);
     }
 }
 
@@ -744,10 +797,15 @@ struct Egress {
     started: bool,
     timeline: Timeline,
     max_queue: usize,
+    /// The play's preamble, until this egress has made sure it went out.
+    preamble: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
 impl Egress {
-    fn write(&self, msg_type: u8, ts: u32, body: Vec<u8>) {
+    fn write(&mut self, msg_type: u8, ts: u32, body: Vec<u8>) {
+        if let Some(p) = self.preamble.take() {
+            send_preamble(&self.conn, &p);
+        }
         let csid = match msg_type {
             chunk::AUDIO => 4,
             chunk::VIDEO => 6,
@@ -804,6 +862,9 @@ impl Sink for Egress {
     }
 
     fn on_close(&mut self, _err: HubError) {
+        if let Some(p) = self.preamble.take() {
+            send_preamble(&self.conn, &p);
+        }
         let b = if self.srv.stopping.load(Ordering::Acquire) {
             play_stopped(self.chunk_size, self.stream_id)
         } else {

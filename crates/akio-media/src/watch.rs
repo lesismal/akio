@@ -23,6 +23,8 @@ pub(crate) struct Deadlines {
     pub idle: Duration,
     /// From the first byte of a message until it is complete ([`Watch::set_partial`]).
     pub message: Duration,
+    /// From accept until [`Watch::started`] (an RTMP client's first publish or play).
+    pub start: Duration,
 }
 
 /// Shared between the connection's handler and the timer thread.
@@ -34,6 +36,7 @@ pub(crate) struct Watch {
     /// Milliseconds since `start` (+1) when the pending partial message began; 0: none.
     partial: AtomicU64,
     ready: AtomicBool,
+    started: AtomicBool,
     exempt: AtomicBool,
 }
 
@@ -50,6 +53,11 @@ impl Watch {
     /// The handshake is done (the handshake deadline no longer applies).
     pub(crate) fn ready(&self) {
         self.ready.store(true, Ordering::Relaxed);
+    }
+
+    /// The connection publishes or plays (the start deadline no longer applies).
+    pub(crate) fn started(&self) {
+        self.started.store(true, Ordering::Relaxed);
     }
 
     /// Whether a partial message is held (its deadline starts with the first such call).
@@ -77,6 +85,9 @@ impl Watch {
         if !self.ready.load(Ordering::Relaxed) && !d.handshake.is_zero() && now >= ms(d.handshake) {
             return true;
         }
+        if !self.started.load(Ordering::Relaxed) && !d.start.is_zero() && now >= ms(d.start) {
+            return true;
+        }
         let p = self.partial.load(Ordering::Relaxed);
         if p != 0 && !d.message.is_zero() && now + 1 >= p + ms(d.message) {
             return true;
@@ -93,9 +104,10 @@ pub(crate) fn watch(conn: &Arc<ConnInner>, d: Deadlines) -> Arc<Watch> {
         last: AtomicU64::new(0),
         partial: AtomicU64::new(0),
         ready: AtomicBool::new(false),
+        started: AtomicBool::new(false),
         exempt: AtomicBool::new(false),
     });
-    if !(d.handshake.is_zero() && d.idle.is_zero() && d.message.is_zero()) {
+    if !(d.handshake.is_zero() && d.idle.is_zero() && d.message.is_zero() && d.start.is_zero()) {
         arm(Arc::downgrade(conn), Arc::downgrade(&w), d);
     }
     w
@@ -111,6 +123,11 @@ fn period(w: &Watch, d: &Deadlines) -> Duration {
             Duration::ZERO
         } else {
             d.handshake
+        },
+        if w.started.load(Ordering::Relaxed) {
+            Duration::ZERO
+        } else {
+            d.start
         },
     ] {
         if !t.is_zero() && (p.is_zero() || t < p) {
