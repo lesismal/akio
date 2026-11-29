@@ -22,7 +22,7 @@ changes: [CHANGELOG.md](https://github.com/lesismal/akio/blob/main/CHANGELOG.md)
 | `akio-buf` | size-class buffer pool, `SharedBuf` | [Architecture](architecture.md) |
 | `akio-timer` | hierarchical timer wheel used by the I/O loops | [Architecture](architecture.md) |
 | `akio-sys` | audited `unsafe` syscall wrappers (poller, waker, sockets, batched UDP, OS randomness) | [Architecture](architecture.md) |
-| `akio-crypto` | dependency-free crypto for the protocol crates: SHA-1/2, MD5, HMAC, HKDF, PBKDF2, CRC-32, constant-time AES (CTR, GCM), ChaCha20-Poly1305, base64, randomness | [Architecture](architecture.md) |
+| `akio-crypto` | dependency-free crypto for the protocol crates: SHA-1/2, MD4, MD5, HMAC, HKDF, PBKDF2, CRC-32, constant-time AES (CTR, GCM), ChaCha20-Poly1305, base64, randomness | [Architecture](architecture.md) |
 | `akio-epoll` | epoll / kqueue backend, UDP groups | [Engine and backends](concepts/engine.md) |
 | `akio-uring` | io_uring backend | [Engine and backends](concepts/engine.md) |
 | `akio-ebpf` | `SO_REUSEPORT` steering, sockmap relay | [Engine and backends](concepts/engine.md) |

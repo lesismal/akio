@@ -10,6 +10,10 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: MD4 (akio-crypto)
+
+ADR-202, akit A331. `hash::Md4` (RFC 1320), shaped as `Md5`, for NTLM's NT hash.
+
 ### Fixed: a KCP receive batch is acknowledged in one datagram, not one per segment (akio-kcp)
 
 A session flushed after every datagram it read, so each data datagram drew an acknowledgment

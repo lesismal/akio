@@ -1,4 +1,5 @@
-//! Hash functions: SHA-1, SHA-224, SHA-256, SHA-384, SHA-512 (FIPS 180-4), MD5 (RFC 1321) and
+//! Hash functions: SHA-1, SHA-224, SHA-256, SHA-384, SHA-512 (FIPS 180-4), MD4 (RFC 1320), MD5
+//! (RFC 1321) and
 //! BLAKE2b (RFC 7693; [`Blake2b`] with any digest length from 1 to 64 bytes and an optional key,
 //! [`Blake2b512`] behind the [`Hash`] trait), and the extendable-output functions SHAKE128 and
 //! SHAKE256 (FIPS 202; [`Shake256`] has its own `squeeze` interface instead of the [`Hash`]
@@ -18,12 +19,13 @@
 //! assert_eq!(h.finalize(), Sha1::digest(b"The quick brown fox jumps over the lazy dog"));
 //! ```
 //!
-//! SHA-1 and MD5 are broken as collision-resistant hashes; they are here because protocols
+//! SHA-1, MD4 and MD5 are broken as collision-resistant hashes; they are here because protocols
 //! still use them (WebSocket handshakes, BitTorrent info hashes, STUN, HMAC-SHA1, RTSP digest
-//! authentication).
+//! authentication, NTLM).
 
 mod blake2b;
 mod hw;
+mod md4;
 mod md5;
 mod sha1;
 mod sha256;
@@ -31,6 +33,7 @@ mod sha3;
 mod sha512;
 
 pub use blake2b::{Blake2b, Blake2b512};
+pub use md4::Md4;
 pub use md5::Md5;
 pub use sha1::Sha1;
 pub use sha3::{Shake128, Shake256};

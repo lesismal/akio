@@ -493,6 +493,31 @@ impl core::marker::Sync for akio_crypto::hash::Blake2b512
 impl core::marker::Unpin for akio_crypto::hash::Blake2b512
 impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::hash::Blake2b512
 impl core::panic::unwind_safe::UnwindSafe for akio_crypto::hash::Blake2b512
+pub struct akio_crypto::hash::Md4
+impl akio_crypto::hash::Md4
+pub fn akio_crypto::hash::Md4::digest(&[u8]) -> [u8; 16]
+impl akio_crypto::hash::Md4
+pub fn akio_crypto::hash::Md4::finalize(self) -> [u8; 16]
+pub const fn akio_crypto::hash::Md4::new() -> Self
+pub fn akio_crypto::hash::Md4::update(&mut self, &[u8])
+impl akio_crypto::hash::Hash for akio_crypto::hash::Md4
+pub type akio_crypto::hash::Md4::Output = [u8; 16]
+pub const akio_crypto::hash::Md4::BLOCK_LEN: usize
+pub const akio_crypto::hash::Md4::OUTPUT_LEN: usize
+pub fn akio_crypto::hash::Md4::digest(&[u8]) -> [u8; 16]
+pub fn akio_crypto::hash::Md4::finalize(self) -> [u8; 16]
+pub fn akio_crypto::hash::Md4::update(&mut self, &[u8])
+impl core::clone::Clone for akio_crypto::hash::Md4
+pub fn akio_crypto::hash::Md4::clone(&self) -> Self
+impl core::default::Default for akio_crypto::hash::Md4
+pub fn akio_crypto::hash::Md4::default() -> Self
+impl core::fmt::Debug for akio_crypto::hash::Md4
+pub fn akio_crypto::hash::Md4::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_crypto::hash::Md4
+impl core::marker::Sync for akio_crypto::hash::Md4
+impl core::marker::Unpin for akio_crypto::hash::Md4
+impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::hash::Md4
+impl core::panic::unwind_safe::UnwindSafe for akio_crypto::hash::Md4
 pub struct akio_crypto::hash::Md5
 impl akio_crypto::hash::Md5
 pub fn akio_crypto::hash::Md5::digest(&[u8]) -> [u8; 16]
@@ -691,6 +716,13 @@ pub const akio_crypto::hash::Blake2b512::OUTPUT_LEN: usize
 pub fn akio_crypto::hash::Blake2b512::digest(&[u8]) -> [u8; 64]
 pub fn akio_crypto::hash::Blake2b512::finalize(self) -> [u8; 64]
 pub fn akio_crypto::hash::Blake2b512::update(&mut self, &[u8])
+impl akio_crypto::hash::Hash for akio_crypto::hash::Md4
+pub type akio_crypto::hash::Md4::Output = [u8; 16]
+pub const akio_crypto::hash::Md4::BLOCK_LEN: usize
+pub const akio_crypto::hash::Md4::OUTPUT_LEN: usize
+pub fn akio_crypto::hash::Md4::digest(&[u8]) -> [u8; 16]
+pub fn akio_crypto::hash::Md4::finalize(self) -> [u8; 16]
+pub fn akio_crypto::hash::Md4::update(&mut self, &[u8])
 impl akio_crypto::hash::Hash for akio_crypto::hash::Md5
 pub type akio_crypto::hash::Md5::Output = [u8; 16]
 pub const akio_crypto::hash::Md5::BLOCK_LEN: usize

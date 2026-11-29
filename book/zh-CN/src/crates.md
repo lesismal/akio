@@ -21,7 +21,7 @@ $ cargo doc --workspace --no-deps --open
 | `akio-buf` | 分级缓冲池、`SharedBuf` | [架构](architecture.md) |
 | `akio-timer` | I/O 事件循环使用的分层时间轮 | [架构](architecture.md) |
 | `akio-sys` | 经过审查的 `unsafe` 系统调用封装（poller、唤醒器、socket、批量 UDP、系统随机数） | [架构](architecture.md) |
-| `akio-crypto` | 协议 crate 使用的无依赖密码学：SHA-1/2、MD5、HMAC、HKDF、PBKDF2、CRC-32、常数时间 AES（CTR、GCM）、ChaCha20-Poly1305、base64、随机数 | [架构](architecture.md) |
+| `akio-crypto` | 协议 crate 使用的无依赖密码学：SHA-1/2、MD4、MD5、HMAC、HKDF、PBKDF2、CRC-32、常数时间 AES（CTR、GCM）、ChaCha20-Poly1305、base64、随机数 | [架构](architecture.md) |
 | `akio-epoll` | epoll / kqueue 后端、UDP 线程组 | [Engine 与后端](concepts/engine.md) |
 | `akio-uring` | io_uring 后端 | [Engine 与后端](concepts/engine.md) |
 | `akio-ebpf` | `SO_REUSEPORT` 分流、sockmap 转发 | [Engine 与后端](concepts/engine.md) |

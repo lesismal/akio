@@ -24,7 +24,7 @@ known-answer vector with and without it. Under Miri nothing is detected.
 
 | Module | What |
 |---|---|
-| `hash` | SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, MD5, BLAKE2b-512 (streaming and one-shot, `Hash` trait); BLAKE2b with any digest length up to 64 bytes, keyed or not (RFC 7693); SHAKE128, SHAKE256 (FIPS 202, `squeeze` any length) |
+| `hash` | SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, MD4, MD5, BLAKE2b-512 (streaming and one-shot, `Hash` trait); BLAKE2b with any digest length up to 64 bytes, keyed or not (RFC 7693); SHAKE128, SHAKE256 (FIPS 202, `squeeze` any length) |
 | `mac` | HMAC over any `Hash` (constant-time `verify`) |
 | `kdf` | HKDF (RFC 5869), PBKDF2-HMAC (RFC 8018), Argon2id (RFC 9106, as Go's `argon2.IDKey`; memory allocated fallibly, lanes on scoped threads; ADR-179) |
 | `crc` | CRC-32 (IEEE, as `crc32fast`), CRC-32C (Castagnoli): CPU instructions, else slicing-by-8 |
@@ -66,7 +66,7 @@ change in any release (internal tier, docs/api-stability.md). It is not a genera
 cryptography library (no key zeroization; assembly only for the wide AES-GCM kernel and CRC fold,
 whose VAES / VPCLMULQDQ / AVX-512 intrinsics are newer than the MSRV, for the P-256 and
 Curve25519 field arithmetic and for the RSA Montgomery arithmetic on x86_64, and for the P-256 and Curve25519 field arithmetic on
-aarch64; SHA-512, MD5,
+aarch64; SHA-512, MD4, MD5,
 Poly1305 and the rest of the public-key arithmetic are portable Rust). The public-key half is the base of the in-house TLS/DTLS/QUIC stacks
 planned in DEV-PLAN waves C and D; certificates are in [`akio-x509`](../akio-x509).
 

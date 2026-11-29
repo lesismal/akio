@@ -10,6 +10,10 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：MD4（akio-crypto）
+
+ADR-202，akit A331。`hash::Md4`（RFC 1320），形状与 `Md5` 相同，用于 NTLM 的 NT 散列。
+
 ### 修复：一个 KCP 接收批次用一个数据报确认，而不是每个分片一个（akio-kcp）
 
 会话以前每读一个数据报就 flush，于是每个数据报都引出一个单独的确认数据报，每个确认又让发送方 flush
