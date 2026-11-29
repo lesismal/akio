@@ -19,7 +19,8 @@ use akio_core::ConnInner;
 pub(crate) struct Deadlines {
     /// From accept until [`Watch::ready`].
     pub handshake: Duration,
-    /// Without received bytes (while not [`Watch::set_exempt`]).
+    /// Without received bytes (while not [`Watch::set_exempt`]); [`Watch::set_idle`] changes
+    /// it.
     pub idle: Duration,
     /// From the first byte of a message until it is complete ([`Watch::set_partial`]).
     pub message: Duration,
@@ -38,6 +39,16 @@ pub(crate) struct Watch {
     ready: AtomicBool,
     started: AtomicBool,
     exempt: AtomicBool,
+    /// The idle deadline in milliseconds (0: none).
+    idle: AtomicU64,
+    /// The check timer runs (it stops while no deadline is active).
+    armed: AtomicBool,
+    /// The check timer's epoch: a timer of an older one stops ([`Watch::set_idle`]
+    /// starts a new one when the idle deadline shortens).
+    epoch: AtomicU64,
+    conn: Weak<ConnInner>,
+    /// The handshake and message deadlines (`idle` is the field above).
+    d: Deadlines,
 }
 
 impl Watch {
@@ -78,6 +89,42 @@ impl Watch {
         }
     }
 
+    /// Changes the idle deadline (`Duration::ZERO` disables it), counted from the last read.
+    pub(crate) fn set_idle(self: &Arc<Self>, idle: Duration) {
+        let new = idle.as_millis() as u64;
+        let old = self.idle.swap(new, Ordering::Relaxed);
+        if new == 0 {
+            return;
+        }
+        if old == 0 || new < old {
+            // A running timer may check too seldom for the shorter deadline: a new one
+            // replaces it.
+            self.armed.store(true, Ordering::Release);
+            let g = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+            arm(Arc::downgrade(self), g);
+        } else if !self.armed.swap(true, Ordering::AcqRel) {
+            arm(Arc::downgrade(self), self.epoch.load(Ordering::Acquire));
+        }
+    }
+
+    /// The deadlines in force.
+    fn deadlines(&self) -> Deadlines {
+        Deadlines {
+            idle: Duration::from_millis(self.idle.load(Ordering::Relaxed)),
+            ..self.d
+        }
+    }
+
+    /// Whether a deadline is active (the handshake's until [`ready`](Self::ready), the start's
+    /// until [`started`](Self::started)).
+    fn active(&self) -> bool {
+        let d = self.deadlines();
+        !d.idle.is_zero()
+            || !d.message.is_zero()
+            || (!d.handshake.is_zero() && !self.ready.load(Ordering::Relaxed))
+            || (!d.start.is_zero() && !self.started.load(Ordering::Relaxed))
+    }
+
     /// Whether a deadline passed.
     fn expired(&self, d: &Deadlines) -> bool {
         let now = self.now_ms();
@@ -106,9 +153,15 @@ pub(crate) fn watch(conn: &Arc<ConnInner>, d: Deadlines) -> Arc<Watch> {
         ready: AtomicBool::new(false),
         started: AtomicBool::new(false),
         exempt: AtomicBool::new(false),
+        idle: AtomicU64::new(d.idle.as_millis() as u64),
+        armed: AtomicBool::new(false),
+        epoch: AtomicU64::new(0),
+        conn: Arc::downgrade(conn),
+        d,
     });
-    if !(d.handshake.is_zero() && d.idle.is_zero() && d.message.is_zero() && d.start.is_zero()) {
-        arm(Arc::downgrade(conn), Arc::downgrade(&w), d);
+    if w.active() {
+        w.armed.store(true, Ordering::Relaxed);
+        arm(Arc::downgrade(&w), 0);
     }
     w
 }
@@ -137,22 +190,32 @@ fn period(w: &Watch, d: &Deadlines) -> Duration {
     (p / 4).max(Duration::from_millis(10))
 }
 
-fn arm(conn: Weak<ConnInner>, w: Weak<Watch>, d: Deadlines) {
+fn arm(w: Weak<Watch>, epoch: u64) {
     let Some(ws) = w.upgrade() else { return };
-    let every = period(&ws, &d);
+    let every = period(&ws, &ws.deadlines());
     drop(ws);
     crate::timer::after(every, move || {
-        let (Some(c), Some(ws)) = (conn.upgrade(), w.upgrade()) else {
+        let Some(ws) = w.upgrade() else { return };
+        if ws.epoch.load(Ordering::Acquire) != epoch {
             return;
-        };
+        }
+        let Some(c) = ws.conn.upgrade() else { return };
         if !c.is_open() {
             return;
         }
-        if ws.expired(&d) {
+        if ws.expired(&ws.deadlines()) {
             c.close();
             return;
         }
+        if !ws.active() {
+            // Nothing to watch: stop, unless a deadline came back meanwhile
+            // ([`Watch::set_idle`] arms again when it finds the timer stopped).
+            ws.armed.store(false, Ordering::Release);
+            if !ws.active() || ws.armed.swap(true, Ordering::AcqRel) {
+                return;
+            }
+        }
         drop((c, ws));
-        arm(conn, w, d);
+        arm(w, epoch);
     });
 }

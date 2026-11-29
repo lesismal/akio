@@ -18,7 +18,14 @@
 //! A player starts with the hub's cached GOP and gets RTCP sender reports; over TCP it is cut
 //! back to keyframes ([`Dropper`]) when it falls behind and closed when it falls further.
 //! Authentication is Digest or Basic through [`RtspConfig::credentials`]; the hub's
-//! `on_publish` / `on_subscribe` hooks decide who may publish and play what.
+//! `on_publish` / `on_subscribe` hooks decide who may publish and play what (`on_subscribe`
+//! is asked at DESCRIBE too). [`RtspConfig::on_request`] sees every request first
+//! ([`RequestInfo`]) and may answer it itself, for a policy of its own (its own
+//! authentication schemes, 403, 503 with `Retry-After`).
+//!
+//! A URL's query reaches the hooks and stays on: DESCRIBE's `Content-Base` keeps it
+//! (`rtsp://h/live/cam/?token=T`), and a track's control a client appended after it, as
+//! ffmpeg does (`rtsp://h/live/cam?token=T/streamid=0`), is found there ([`url_path`]).
 //!
 //! [`RtspServer::sessions`] lists the sessions; [`RtspServer::redirect_session`] and
 //! [`RtspServer::redirect_path`] move them to another URL, for load shedding or maintenance,
@@ -79,13 +86,65 @@ pub use message::{Frame, Parser, Reply, Request, Response, RtspError, Transport}
 /// Looks up the password of a user.
 pub type Credentials = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
+/// Sees a request before the server handles it ([`RtspConfig::on_request`]); a [`Response`]
+/// returned answers the request instead.
+pub type RequestHook = Arc<dyn Fn(&RequestInfo<'_>) -> Option<Response> + Send + Sync>;
+
+/// A request as [`RtspConfig::on_request`] sees it.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct RequestInfo<'a> {
+    /// The method (`DESCRIBE`, `SETUP`...).
+    pub method: &'a str,
+    /// The request URI, as the client sent it.
+    pub uri: &'a str,
+    /// The header fields in order.
+    pub headers: &'a [(String, String)],
+    /// The hub path of the connection's session (set up by SETUP or ANNOUNCE and not torn
+    /// down): what PLAY and RECORD act on, whatever their URL says.
+    pub session_path: Option<&'a str>,
+    /// Whether the connection's session records (ANNOUNCE) rather than plays.
+    pub recording: bool,
+    /// The user [`RtspConfig::credentials`] authenticated this request as (`None` without
+    /// credentials, or for an OPTIONS that did not authenticate).
+    pub user: Option<&'a str>,
+    /// The client's address.
+    pub peer: SocketAddr,
+}
+
+impl RequestInfo<'_> {
+    /// The first header field `name` (case-insensitive).
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The hub path the URI names (a track's control included) and its query
+    /// ([`url_path`]).
+    #[must_use]
+    pub fn path_and_query(&self) -> (String, String) {
+        url_path(self.uri)
+    }
+}
+
 /// Configures an [`RtspServer`].
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RtspConfig {
     /// When set, every request must authenticate (Digest or Basic) as a user whose password
-    /// this returns.
+    /// this returns. Checked before [`on_request`](Self::on_request): a request that fails
+    /// is answered 401 without the hook (OPTIONS is never refused).
     pub credentials: Option<Credentials>,
+    /// When set, sees every request (after [`credentials`](Self::credentials) accepted it)
+    /// before the server handles it, on the connection's I/O thread, so it must not block: a
+    /// [`Response`] returned answers the request instead (the server adds `CSeq` and does
+    /// nothing else for it: a PLAY answered so does not start playing). `None` lets the
+    /// server go on. A hook authorizing PLAY or RECORD checks
+    /// [`RequestInfo::session_path`], the stream they act on. Default `None`.
+    pub on_request: Option<RequestHook>,
     /// The realm of the authentication challenge.
     pub realm: String,
     /// A TCP player's queued bytes above which packets are dropped (video to the next
@@ -105,6 +164,11 @@ pub struct RtspConfig {
     /// RFC 2326 section 12.37 asks. Default 60 s; `Duration::ZERO` disables enforcement (60
     /// is still advertised).
     pub session_timeout: Duration,
+    /// How long a connection without a session (none set up, or torn down) may send
+    /// nothing before it is closed; once SETUP or ANNOUNCE makes a session,
+    /// [`session_timeout`](Self::session_timeout) applies instead. `None` (the default):
+    /// `session_timeout` applies throughout; `Some(Duration::ZERO)` disables it.
+    pub idle_timeout: Option<Duration>,
     /// Time allowed for the first request after accept, and for any request once its first
     /// byte arrived; a client trickling a request is closed. Default 10 s; `Duration::ZERO`
     /// disables it.
@@ -130,12 +194,14 @@ impl Default for RtspConfig {
     fn default() -> Self {
         RtspConfig {
             credentials: None,
+            on_request: None,
             realm: "akio-media".to_owned(),
             write_queue_limit: 2 << 20,
             max_write_queue: 16 << 20,
             play_wait: None,
             sender_report_interval: Duration::from_secs(3),
             session_timeout: Duration::from_secs(60),
+            idle_timeout: None,
             request_timeout: Duration::from_secs(10),
             rtcp_sync: true,
             receiver_report_interval: Duration::from_secs(5),
@@ -150,6 +216,9 @@ impl fmt::Debug for RtspConfig {
             .field("write_queue_limit", &self.write_queue_limit)
             .field("max_write_queue", &self.max_write_queue)
             .field("session_timeout", &self.session_timeout)
+            .field("idle_timeout", &self.idle_timeout)
+            .field("credentials", &self.credentials.is_some())
+            .field("on_request", &self.on_request.is_some())
             .field("request_timeout", &self.request_timeout)
             .field("rtcp_sync", &self.rtcp_sync)
             .field("receiver_report_interval", &self.receiver_report_interval)
@@ -468,7 +537,7 @@ impl Acceptor for RtspServer {
             c.inner(),
             crate::watch::Deadlines {
                 handshake: cfg.request_timeout,
-                idle: cfg.session_timeout,
+                idle: cfg.idle_timeout.unwrap_or(cfg.session_timeout),
                 message: cfg.request_timeout,
                 start: Duration::ZERO,
             },
@@ -889,13 +958,43 @@ impl fmt::Debug for RtspSession {
     }
 }
 
-/// Splits an RTSP URL into the hub path (no slashes around it) and the query.
+/// Splits an RTSP URL into the hub path (no slashes around it) and the query. A track's
+/// control (`trackID=N`, `streamid=N`, `track=N`) a client appended after the query, as
+/// ffmpeg does to a base URL with a query (`rtsp://h/live/cam?token=T/streamid=0`), belongs
+/// to the path: that is `("live/cam/streamid=0", "token=T")`.
 pub fn url_path(uri: &str) -> (String, String) {
     let rest = uri
         .split_once("://")
         .map_or(uri, |(_, r)| r.find('/').map_or("", |i| &r[i..]));
     let (p, q) = rest.split_once('?').unwrap_or((rest, ""));
-    (p.trim_matches('/').to_owned(), q.to_owned())
+    let (q, seg) = query_track(q);
+    let mut path = p.trim_matches('/').to_owned();
+    if let Some(seg) = seg {
+        if !path.is_empty() {
+            path.push('/');
+        }
+        path.push_str(seg);
+    }
+    (path, q.to_owned())
+}
+
+/// Splits a query whose last `/` segment names a track ([`track_id`]) into the query and
+/// that segment.
+fn query_track(q: &str) -> (&str, Option<&str>) {
+    match q.rsplit_once('/') {
+        Some((q, seg)) if track_id(seg).is_some() => (q, Some(seg)),
+        _ => (q, None),
+    }
+}
+
+/// A request URI without its query, a track's control found after the query put back on
+/// the path (`rtsp://h/live/cam?token=T/streamid=0` is `rtsp://h/live/cam/streamid=0`).
+fn without_query(uri: &str) -> String {
+    let (a, q) = uri.split_once('?').unwrap_or((uri, ""));
+    match query_track(q).1 {
+        Some(seg) => format!("{}/{seg}", a.trim_end_matches('/')),
+        None => a.to_owned(),
+    }
 }
 
 /// The track number a SETUP URL's last segment names (`trackID=N`, `streamid=N`).
@@ -940,9 +1039,12 @@ impl Handler for RtspSession {
         for f in frames {
             match f {
                 Frame::Request(req) => {
-                    let resp = self.handle(c, &req);
+                    let (resp, served) = match self.gate(c, &req) {
+                        Some(r) => (r, false),
+                        None => (self.handle(c, &req), true),
+                    };
                     let _ = c.send(&resp.encode(req.cseq()));
-                    if req.method == "PLAY" && resp.status == 200 {
+                    if served && req.method == "PLAY" && resp.status == 200 {
                         self.start_play(c);
                     }
                     if self.close_after {
@@ -974,6 +1076,9 @@ impl RtspSession {
             return;
         };
         self.registered = true;
+        if self.srv.cfg.idle_timeout.is_some() {
+            self.watch.set_idle(self.srv.cfg.session_timeout);
+        }
         lock(&self.srv.sessions).insert(
             self.id.clone(),
             Live {
@@ -991,6 +1096,9 @@ impl RtspSession {
     fn unregister(&mut self) -> bool {
         if !std::mem::take(&mut self.registered) {
             return false;
+        }
+        if let Some(idle) = self.srv.cfg.idle_timeout {
+            self.watch.set_idle(idle);
         }
         lock(&self.srv.sessions)
             .remove(&self.id)
@@ -1046,18 +1154,39 @@ impl RtspSession {
         PeerInfo::new("rtsp", Some(c.peer_addr()), self.query.clone())
     }
 
-    fn handle(&mut self, c: &Conn<Self>, req: &Request) -> Response {
-        if let Some(lookup) = self.srv.cfg.credentials.clone() {
-            let ok = req.header("authorization").is_some_and(|h| {
-                auth::verify(h, &req.method, &self.srv.cfg.realm, &self.nonce, &*lookup).is_some()
-            });
-            if !ok && req.method != "OPTIONS" {
-                let [d, b] = auth::challenges(&self.srv.cfg.realm, &self.nonce);
-                return Response::new(401)
-                    .header("WWW-Authenticate", d)
-                    .header("WWW-Authenticate", b);
+    /// What answers a request before the server handles it: 401 when
+    /// [`RtspConfig::credentials`] refuses it, then [`RtspConfig::on_request`]'s answer.
+    /// `None`: the server handles it.
+    fn gate(&self, c: &Conn<Self>, req: &Request) -> Option<Response> {
+        let cfg = &self.srv.cfg;
+        let mut user = None;
+        if let Some(lookup) = &cfg.credentials {
+            user = req
+                .header("authorization")
+                .and_then(|h| auth::verify(h, &req.method, &cfg.realm, &self.nonce, &**lookup));
+            if user.is_none() && req.method != "OPTIONS" {
+                let [d, b] = auth::challenges(&cfg.realm, &self.nonce);
+                return Some(
+                    Response::new(401)
+                        .header("WWW-Authenticate", d)
+                        .header("WWW-Authenticate", b),
+                );
             }
         }
+        let hook = cfg.on_request.as_ref()?;
+        let session_path = self.path.as_deref().filter(|_| self.registered);
+        hook(&RequestInfo {
+            method: &req.method,
+            uri: &req.uri,
+            headers: &req.headers,
+            session_path,
+            recording: session_path.is_some() && self.recorder.is_some(),
+            user: user.as_deref(),
+            peer: c.peer_addr(),
+        })
+    }
+
+    fn handle(&mut self, c: &Conn<Self>, req: &Request) -> Response {
         let session_hdr = self.session_hdr.clone();
         let session = || ("Session", session_hdr.clone());
         match req.method.as_str() {
@@ -1065,7 +1194,7 @@ impl RtspSession {
                 "Public",
                 "OPTIONS, DESCRIBE, ANNOUNCE, SETUP, PLAY, PAUSE, RECORD, TEARDOWN, GET_PARAMETER, SET_PARAMETER",
             ),
-            "DESCRIBE" => self.describe(req),
+            "DESCRIBE" => self.describe(c, req),
             "ANNOUNCE" => self.announce(c, req),
             "SETUP" => self.setup(c, req),
             "PLAY" => {
@@ -1104,8 +1233,13 @@ impl RtspSession {
         }
     }
 
-    fn describe(&self, req: &Request) -> Response {
-        let (path, _query) = url_path(&req.uri);
+    fn describe(&self, c: &Conn<Self>, req: &Request) -> Response {
+        let (path, query) = url_path(&req.uri);
+        // Asked as a play is: DESCRIBE answers the stream's tracks.
+        let peer = PeerInfo::new("rtsp", Some(c.peer_addr()), query);
+        if let Err(e) = self.srv.hub.authorize_subscribe(&path, &peer) {
+            return Response::new(hub_status(&e));
+        }
         let Some(info) = self.srv.hub.stream_info(&path).filter(|i| i.publishing) else {
             return Response::new(404);
         };
@@ -1113,14 +1247,17 @@ impl RtspSession {
         if s.media.is_empty() {
             return Response::new(415);
         }
-        let base = req
-            .uri
-            .split('?')
-            .next()
-            .unwrap_or(&req.uri)
-            .trim_end_matches('/');
+        // The query stays on, after the path's slash, so that the SETUP and PLAY URLs a
+        // client makes of it carry it (the hooks' tokens) whether it puts a track's control
+        // before the query or after it.
+        let (a, q) = req.uri.split_once('?').unwrap_or((&req.uri, ""));
+        let mut base = format!("{}/", a.trim_end_matches('/'));
+        if !q.is_empty() {
+            base.push('?');
+            base.push_str(q);
+        }
         Response::new(200)
-            .header("Content-Base", format!("{base}/"))
+            .header("Content-Base", base)
             .body("application/sdp", s.to_string().into_bytes())
     }
 
@@ -1174,14 +1311,24 @@ impl RtspSession {
         let Some(t) = Transport::parse_all(ts).into_iter().find(|t| !t.multicast) else {
             return Response::new(461);
         };
-        let uri = req.uri.split('?').next().unwrap_or(&req.uri);
+        let uri = without_query(&req.uri);
+        let uri = uri.as_str();
         let (full, query) = url_path(&req.uri);
         let last = full.rsplit('/').next().unwrap_or("");
+        // The last segment after the query (a control appended to a base URL with a query).
+        let after_query = req
+            .uri
+            .split_once('?')
+            .and_then(|(_, q)| q.rsplit_once('/'))
+            .map(|(_, s)| s);
         let index = if self.recorder.is_some() {
             // Match the media by its control (relative or absolute) or by a track id.
             let found = self.announced.iter().position(|m| {
                 m.control().is_some_and(|ctl| {
-                    ctl == uri || ctl == last || uri.ends_with(&format!("/{ctl}"))
+                    ctl == uri
+                        || ctl == last
+                        || uri.ends_with(&format!("/{ctl}"))
+                        || after_query == Some(ctl)
                 })
             });
             let Some(i) = found.or_else(|| track_id(last)) else {
@@ -1447,6 +1594,33 @@ mod tests {
         assert_eq!(track_id("trackID=3"), Some(3));
         assert_eq!(track_id("streamid=1"), Some(1));
         assert_eq!(track_id("x=1"), None);
+        // A track's control after the query (ffmpeg's URLs of a base with a query) belongs
+        // to the path; other segments after the query stay in it.
+        assert_eq!(
+            url_path("rtsp://h/live/cam?token=T/streamid=0"),
+            ("live/cam/streamid=0".into(), "token=T".into())
+        );
+        assert_eq!(
+            url_path("rtsp://h/live/cam/?token=T/trackID=1"),
+            ("live/cam/trackID=1".into(), "token=T".into())
+        );
+        assert_eq!(
+            url_path("rtsp://h/live/cam?a=1/b"),
+            ("live/cam".into(), "a=1/b".into())
+        );
+        assert_eq!(
+            url_path("rtsp://h/live/cam/trackID=0?token=T"),
+            ("live/cam/trackID=0".into(), "token=T".into())
+        );
+        assert_eq!(
+            without_query("rtsp://h/live/cam?token=T/streamid=0"),
+            "rtsp://h/live/cam/streamid=0"
+        );
+        assert_eq!(
+            without_query("rtsp://h/live/cam?a=1/b"),
+            "rtsp://h/live/cam"
+        );
+        assert_eq!(without_query("rtsp://h/live/cam"), "rtsp://h/live/cam");
     }
 
     /// Packets of the H.264 + AAC sample.

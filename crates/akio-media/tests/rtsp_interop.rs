@@ -12,11 +12,11 @@ use std::{
 
 use akio::{Engine, Listener};
 use akio_media::{
-    Codec, Hub, Packet, PeerInfo, Track,
+    Codec, Hub, HubConfig, Packet, PeerInfo, Track,
     av::MILLISECOND,
     codec::h264,
     rtp::Depacketizer,
-    rtsp::{RtspConfig, RtspServer, message::interleaved},
+    rtsp::{RequestInfo, Response, RtspConfig, RtspServer, message::interleaved},
     sdp,
 };
 
@@ -1430,4 +1430,458 @@ fn third_party_redirect() {
     }
     e_a.shutdown();
     e_b.shutdown();
+}
+
+// ---- the request hook, DESCRIBE's authorization, queries, the sessionless idle bound -------
+
+/// A server on `hub` with `cfg`.
+fn start_on(hub: Hub, cfg: RtspConfig) -> (Arc<Engine>, SocketAddr) {
+    let srv = RtspServer::new(hub, cfg);
+    srv.listen_udp("127.0.0.1:0".parse().unwrap()).unwrap();
+    let engine = Arc::new(
+        Engine::builder()
+            .listen(Listener::tcp("127.0.0.1:0".parse().unwrap()).serve(srv))
+            .build()
+            .unwrap(),
+    );
+    engine.start().unwrap();
+    let addr = engine.local_addrs()[0];
+    (engine, addr)
+}
+
+/// A hub whose hooks let only `token=T` publish and play, recording the paths and queries
+/// they saw.
+fn token_hub() -> (Hub, Arc<std::sync::Mutex<Vec<String>>>) {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut hc = HubConfig::default();
+    let check: akio_media::hub::AuthHook = {
+        let seen = seen.clone();
+        Arc::new(move |path: &str, info: &PeerInfo| {
+            seen.lock().unwrap().push(format!("{path}?{}", info.query));
+            if info.query == "token=T" {
+                Ok(())
+            } else {
+                Err("bad token".to_owned())
+            }
+        })
+    };
+    hc.on_publish = Some(check.clone());
+    hc.on_subscribe = Some(check);
+    (Hub::new(hc), seen)
+}
+
+fn session_of(head: &str) -> String {
+    head.lines()
+        .find_map(|l| l.strip_prefix("Session: "))
+        .expect("Session")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+/// What the request hook saw: method, URI, the session path, recording, the user, a header.
+type Seen = (
+    String,
+    String,
+    Option<String>,
+    bool,
+    Option<String>,
+    Option<String>,
+);
+
+/// `on_request` sees every request with the connection's session, and its response answers
+/// instead (a PLAY so answered does not play).
+#[test]
+fn on_request_sees_requests_and_answers_instead() {
+    let hub = Hub::default();
+    let track = Track::video(Codec::H264, h264::Config::from_sets(SPS, PPS).encode());
+    let p = hub
+        .publish(
+            "live/h",
+            Arc::from(vec![track.clone()]),
+            PeerInfo::default(),
+        )
+        .unwrap();
+    let seen: Arc<std::sync::Mutex<Vec<Seen>>> = Arc::default();
+    let mut cfg = RtspConfig::default();
+    cfg.on_request = Some({
+        let seen = seen.clone();
+        Arc::new(move |r: &RequestInfo<'_>| {
+            seen.lock().unwrap().push((
+                r.method.to_owned(),
+                r.uri.to_owned(),
+                r.session_path.map(str::to_owned),
+                r.recording,
+                r.user.map(str::to_owned),
+                r.header("x-token").map(str::to_owned),
+            ));
+            match r.header("x-token") {
+                Some("deny") => Some(Response::new(403)),
+                Some("busy") => Some(Response::new(503).header("Retry-After", "1")),
+                _ => None,
+            }
+        })
+    });
+    let (engine, addr) = start_on(hub.clone(), cfg);
+    let mut c = Client::connect(addr);
+    let url = format!("rtsp://{addr}/live/h");
+    assert_eq!(c.request("DESCRIBE", &url, "X-Token: deny\r\n", "").0, 403);
+    assert_eq!(c.request("DESCRIBE", &url, "X-Token: ok\r\n", "").0, 200);
+    let (st, head, _) = c.request(
+        "SETUP",
+        &format!("{url}/trackID=0"),
+        "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n",
+        "",
+    );
+    assert_eq!(st, 200, "{head}");
+    let session = session_of(&head);
+    let (st, head, _) = c.request(
+        "PLAY",
+        &url,
+        &format!("Session: {session}\r\nX-Token: busy\r\n"),
+        "",
+    );
+    assert_eq!(st, 503);
+    assert!(head.contains("Retry-After: 1"), "{head}");
+    // The PLAY the hook answered did not subscribe.
+    assert_eq!(hub.stream_info("live/h").unwrap().subscribers, 0);
+    assert_eq!(
+        c.request("PLAY", &url, &format!("Session: {session}\r\n"), "")
+            .0,
+        200
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while hub.stream_info("live/h").unwrap().subscribers == 0 {
+        assert!(Instant::now() < deadline, "PLAY did not subscribe");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        c.request("TEARDOWN", &url, &format!("Session: {session}\r\n"), "")
+            .0,
+        200
+    );
+    assert_eq!(c.request("OPTIONS", "*", "", "").0, 200);
+    drop(p);
+    {
+        let s = seen.lock().unwrap();
+        let methods: Vec<&str> = s.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(
+            methods,
+            [
+                "DESCRIBE", "DESCRIBE", "SETUP", "PLAY", "PLAY", "TEARDOWN", "OPTIONS"
+            ]
+        );
+        assert_eq!(s[0].1, url);
+        assert_eq!(s[0].5.as_deref(), Some("deny"));
+        // No session until SETUP made one; the session's path for PLAY and TEARDOWN; none
+        // after TEARDOWN.
+        assert_eq!(s[2].2, None);
+        assert_eq!(s[3].2.as_deref(), Some("live/h"));
+        assert!(!s[3].3);
+        assert_eq!(s[5].2.as_deref(), Some("live/h"));
+        assert_eq!(s[6].2, None);
+        assert!(s.iter().all(|x| x.4.is_none()));
+    }
+
+    // A recording session: the hook sees it record.
+    seen.lock().unwrap().clear();
+    let mut sd = sdp::Session::new("rec");
+    sd.media
+        .push(sdp::track_media(&track, 96, "streamid=0").unwrap());
+    let mut c = Client::connect(addr);
+    let rec = format!("rtsp://{addr}/live/rec");
+    assert_eq!(
+        c.request(
+            "ANNOUNCE",
+            &rec,
+            "Content-Type: application/sdp\r\n",
+            &sd.to_string()
+        )
+        .0,
+        200
+    );
+    assert_eq!(c.request("GET_PARAMETER", &rec, "", "").0, 200);
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0].2, None);
+        assert_eq!(s[1].2.as_deref(), Some("live/rec"));
+        assert!(s[1].3, "recording");
+    }
+    engine.shutdown();
+}
+
+/// A method the request hook saw and the user it was authenticated as.
+type Users = (String, Option<String>);
+
+/// With `credentials`, the check comes first: a request that fails it is answered 401 and the
+/// hook does not see it; one that passes reaches the hook with its user.
+#[test]
+fn credentials_are_checked_before_on_request() {
+    let users: Arc<std::sync::Mutex<Vec<Users>>> = Arc::default();
+    let mut cfg = RtspConfig::default();
+    cfg.credentials = Some(Arc::new(|u: &str| (u == "admin").then(|| "pw".to_owned())));
+    cfg.on_request = Some({
+        let users = users.clone();
+        Arc::new(move |r: &RequestInfo<'_>| {
+            users
+                .lock()
+                .unwrap()
+                .push((r.method.to_owned(), r.user.map(str::to_owned)));
+            (r.method == "DESCRIBE").then(|| Response::new(403))
+        })
+    });
+    let (_hub, engine, addr) = start(cfg);
+    let mut c = Client::connect(addr);
+    let url = format!("rtsp://{addr}/live/x");
+    let (st, head, _) = c.request("DESCRIBE", &url, "", "");
+    assert_eq!(st, 401);
+    assert!(head.contains("WWW-Authenticate: Basic"), "{head}");
+    // admin:no and admin:pw in Basic.
+    let bad = "Authorization: Basic YWRtaW46bm8=\r\n";
+    assert_eq!(c.request("DESCRIBE", &url, bad, "").0, 401);
+    let good = "Authorization: Basic YWRtaW46cHc=\r\n";
+    assert_eq!(c.request("DESCRIBE", &url, good, "").0, 403);
+    assert_eq!(c.request("OPTIONS", "*", "", "").0, 200);
+    assert_eq!(c.request("OPTIONS", "*", good, "").0, 200);
+    assert_eq!(
+        *users.lock().unwrap(),
+        [
+            ("DESCRIBE".to_owned(), Some("admin".to_owned())),
+            ("OPTIONS".to_owned(), None),
+            ("OPTIONS".to_owned(), Some("admin".to_owned())),
+        ]
+    );
+    engine.shutdown();
+}
+
+/// DESCRIBE asks the hub's `on_subscribe`; its `Content-Base` keeps the query, and the SETUP
+/// URLs clients make of it (the control after the query as ffmpeg puts it, or before it)
+/// carry the query to the hook at PLAY.
+#[test]
+fn describe_is_authorized_and_its_base_keeps_the_query() {
+    let (hub, seen) = token_hub();
+    let track = Track::video(Codec::H264, h264::Config::from_sets(SPS, PPS).encode());
+    let _p = hub
+        .publish(
+            "live/q",
+            Arc::from(vec![track]),
+            PeerInfo::new("t", None, "token=T"),
+        )
+        .unwrap();
+    let (engine, addr) = start_on(hub, RtspConfig::default());
+    let mut c = Client::connect(addr);
+    let describe = |c: &mut Client, u: &str| c.request("DESCRIBE", u, "", "").0;
+    assert_eq!(describe(&mut c, &format!("rtsp://{addr}/live/q")), 403);
+    assert_eq!(
+        describe(&mut c, &format!("rtsp://{addr}/live/q?token=X")),
+        403
+    );
+    // Refused before the stream is looked up, as a play is.
+    assert_eq!(describe(&mut c, &format!("rtsp://{addr}/live/none")), 403);
+    assert_eq!(
+        describe(&mut c, &format!("rtsp://{addr}/live/none?token=T")),
+        404
+    );
+    let (st, head, _) = c.request("DESCRIBE", &format!("rtsp://{addr}/live/q?token=T"), "", "");
+    assert_eq!(st, 200, "{head}");
+    assert!(
+        head.contains(&format!("Content-Base: rtsp://{addr}/live/q/?token=T\r\n")),
+        "{head}"
+    );
+    for setup in [
+        // ffmpeg: the control appended to the base.
+        format!("rtsp://{addr}/live/q/?token=T/trackID=0"),
+        // RFC 3986-minded clients: the control before the query.
+        format!("rtsp://{addr}/live/q/trackID=0?token=T"),
+    ] {
+        seen.lock().unwrap().clear();
+        let mut c = Client::connect(addr);
+        let (st, head, _) = c.request(
+            "SETUP",
+            &setup,
+            "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n",
+            "",
+        );
+        assert_eq!(st, 200, "{setup}: {head}");
+        let session = session_of(&head);
+        let (st, _, _) = c.request(
+            "PLAY",
+            &format!("rtsp://{addr}/live/q/?token=T"),
+            &format!("Session: {session}\r\n"),
+            "",
+        );
+        assert_eq!(st, 200);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while seen.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "PLAY did not subscribe");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*seen.lock().unwrap(), ["live/q?token=T"], "{setup}");
+    }
+    engine.shutdown();
+}
+
+/// A recording SETUP whose URL has the query before the track's control
+/// (`rtsp://h/live/cam?token=T/streamid=0`, as ffmpeg writes it after an ANNOUNCE with a
+/// query) finds the track; a control of another form is found there too.
+#[test]
+fn record_setup_finds_the_control_after_the_query() {
+    let (hub, seen) = token_hub();
+    let (engine, addr) = start_on(hub.clone(), RtspConfig::default());
+    let track = Track::video(Codec::H264, h264::Config::from_sets(SPS, PPS).encode());
+    for (control, path) in [("streamid=0", "live/r1"), ("video", "live/r2")] {
+        let mut sd = sdp::Session::new("rec");
+        sd.media
+            .push(sdp::track_media(&track, 96, control).unwrap());
+        let mut c = Client::connect(addr);
+        let base = format!("rtsp://{addr}/{path}?token=T");
+        assert_eq!(
+            c.request(
+                "ANNOUNCE",
+                &base,
+                "Content-Type: application/sdp\r\n",
+                &sd.to_string()
+            )
+            .0,
+            200
+        );
+        let (st, head, _) = c.request(
+            "SETUP",
+            &format!("{base}/{control}"),
+            "Transport: RTP/AVP/TCP;unicast;interleaved=0-1;mode=record\r\n",
+            "",
+        );
+        assert_eq!(st, 200, "{control}: {head}");
+        assert_eq!(c.request("RECORD", &base, "Session: x\r\n", "").0, 200);
+        let mut pz = akio_media::rtp::Packetizer::new(&track, 96);
+        let mut wire = Vec::new();
+        for pk in video_packets() {
+            let mut out = Vec::new();
+            pz.packetize(&pk, &mut out);
+            for r in out {
+                interleaved(0, &r, &mut wire);
+            }
+        }
+        c.s.write_all(&wire).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !hub
+            .stream_info(path)
+            .is_some_and(|i| i.publishing && i.packets_in >= 49)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "{path}: {:?}",
+                hub.stream_info(path)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["live/r1?token=T", "live/r2?token=T"]
+    );
+    engine.shutdown();
+}
+
+/// `idle_timeout` bounds a connection without a session; a session is held to
+/// `session_timeout` instead, and after TEARDOWN the idle bound is back.
+#[test]
+fn idle_timeout_bounds_a_connection_without_a_session() {
+    let hub = Hub::default();
+    let track = Track::video(Codec::H264, h264::Config::from_sets(SPS, PPS).encode());
+    let _p = hub
+        .publish("cam", Arc::from(vec![track]), PeerInfo::default())
+        .unwrap();
+    let mut cfg = RtspConfig::default();
+    cfg.request_timeout = Duration::from_secs(5);
+    cfg.session_timeout = Duration::from_secs(5);
+    cfg.idle_timeout = Some(Duration::from_millis(300));
+    let (engine, addr) = start_on(hub, cfg);
+    // No session: closed after the idle bound.
+    let mut c = Client::connect(addr);
+    assert_eq!(c.request("OPTIONS", "*", "", "").0, 200);
+    let t = closed_within(&mut c.s, Duration::from_secs(3)).expect("still open");
+    assert!(t >= Duration::from_millis(250), "closed too early: {t:?}");
+    // A session: silent past the idle bound, still open (held to the session timeout).
+    let mut c = Client::connect(addr);
+    let (st, head, _) = c.request(
+        "SETUP",
+        &format!("rtsp://{addr}/cam/trackID=0"),
+        "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n",
+        "",
+    );
+    assert_eq!(st, 200, "{head}");
+    assert!(head.contains(";timeout=5"), "{head}");
+    assert!(closed_within(&mut c.s, Duration::from_millis(900)).is_none());
+    // Torn down: the idle bound again.
+    let session = session_of(&head);
+    c.s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(
+        c.request(
+            "TEARDOWN",
+            "rtsp://h/cam",
+            &format!("Session: {session}\r\n"),
+            ""
+        )
+        .0,
+        200
+    );
+    let t = closed_within(&mut c.s, Duration::from_secs(3)).expect("still open");
+    assert!(t >= Duration::from_millis(250), "closed too early: {t:?}");
+    // The shorter bound takes effect at once, not at the session timeout's check period.
+    assert!(t < Duration::from_millis(1000), "closed late: {t:?}");
+    engine.shutdown();
+
+    // `Some(ZERO)` disables the idle bound (the session timeout does not apply without a
+    // session); the default `None` keeps the session timeout for it.
+    for (idle, closes) in [(Some(Duration::ZERO), false), (None, true)] {
+        let mut cfg = RtspConfig::default();
+        cfg.request_timeout = Duration::from_secs(5);
+        cfg.session_timeout = Duration::from_millis(300);
+        cfg.idle_timeout = idle;
+        let (_hub, engine, addr) = start(cfg);
+        let mut c = Client::connect(addr);
+        assert_eq!(c.request("OPTIONS", "*", "", "").0, 200);
+        let closed = closed_within(&mut c.s, Duration::from_millis(1200));
+        assert_eq!(closed.is_some(), closes, "{idle:?}: {closed:?}");
+        engine.shutdown();
+    }
+}
+
+/// ffmpeg publishes and ffprobe plays with `?token=` in the URL, the hub's hooks checking it:
+/// the recording SETUP's control comes after the query, and the play's SETUP URLs are made
+/// of DESCRIBE's `Content-Base`.
+#[test]
+fn ffmpeg_publish_and_play_with_a_query_token() {
+    if !have("ffmpeg") || !have("ffprobe") {
+        eprintln!("ffmpeg/ffprobe not found: skipped");
+        return;
+    }
+    let (hub, seen) = token_hub();
+    let (engine, addr) = start_on(hub.clone(), RtspConfig::default());
+    let url = format!("rtsp://{addr}/live/tok?token=T");
+    let _publisher = publish(&url, "tcp", "libx264", "aac");
+    wait_live(&hub, "live/tok");
+    for t in ["tcp", "udp"] {
+        let p = probe(&url, t);
+        assert!(
+            p.contains("codec_name=h264|width=320|height=240"),
+            "{t}: {p}"
+        );
+        let (ok, log) = decode(&url, t);
+        assert!(ok, "{t}: {log}");
+    }
+    assert!(
+        probe(&format!("rtsp://{addr}/live/tok?token=X"), "tcp").is_empty(),
+        "a bad token played"
+    );
+    let s = seen.lock().unwrap();
+    assert!(
+        s.iter()
+            .all(|q| q == "live/tok?token=T" || q == "live/tok?token=X"),
+        "{s:?}"
+    );
+    drop(s);
+    engine.shutdown();
 }

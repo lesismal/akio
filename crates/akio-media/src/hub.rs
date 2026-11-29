@@ -702,6 +702,15 @@ impl Hub {
         self.subscribe_boxed(path, Box::new(sink), opts)
     }
 
+    /// Asks [`HubConfig::on_subscribe`] whether `info` may play `path` (an RTSP DESCRIBE,
+    /// which answers a stream's tracks without subscribing).
+    pub(crate) fn authorize_subscribe(&self, path: &str, info: &PeerInfo) -> Result<(), HubError> {
+        match &self.0.cfg.on_subscribe {
+            Some(hook) => hook(path, info).map_err(HubError::Denied),
+            None => Ok(()),
+        }
+    }
+
     /// [`subscribe`](Self::subscribe) with a boxed sink.
     pub fn subscribe_boxed(
         &self,
@@ -709,9 +718,7 @@ impl Hub {
         mut sink: Box<dyn Sink>,
         opts: SubscribeOptions,
     ) -> Result<Subscription, HubError> {
-        if let Some(hook) = &self.0.cfg.on_subscribe {
-            hook(path, &opts.info).map_err(HubError::Denied)?;
-        }
+        self.authorize_subscribe(path, &opts.info)?;
         let waits = opts.wait.is_some() || opts.start_wait.is_some();
         loop {
             let mut need_key = false;
