@@ -3673,6 +3673,47 @@ takes 19–127 ns. A PROXY header parses in 12 ns (v2) or 116 ns (v1). Accepting
 96,400 against 96,300, CPU per connection within 1%. Once per connection, the sniff does not
 show.
 
+### KCP: a receive batch acknowledged together (2026-11-30, same-run A/B against kcp-go)
+
+The akio-kcp gap above came from the acknowledgments, not from socket buffers or the crypt.
+A session fed each datagram on its own and flushed after it, so every data datagram drew an ACK
+datagram of its own (24 bytes), and every ACK made the sender flush again. Datagrams went out
+in roughly twice the number they needed to, each a system call on the I/O thread that also
+reads the socket. The receive buffers overflowed under bulk transfers, and each drop cost
+retransmissions. kcp-go gathers the ACKs in its interval flush, about 57 to a datagram. Now,
+on a connection whose UDP loop reports the end of its receive batches (`on_batch_end`: epoll,
+io_uring and kqueue), the batch's datagrams are fed without flushing, and what they made due
+goes out once at the batch's end (`ec8a20f5`). A message the handler sends still flushes at
+once.
+
+Measured on gpu51 under `quiet.sh`, 3 rounds, medians; same settings as above (fast3, 1,024
+windows, MTU 1,400, one process over loopback). `main` is `0fa15521`; drops are the host's
+`RcvbufErrors` during the run.
+
+| Load | `main` | fixed | kcp-go v5 |
+|---|---:|---:|---:|
+| bulk 512 MB, no crypt, Mbit/s | 3,492 | 20,640 | 3,902 |
+| CPU per MB | 3.20 ms | 0.90 ms | 5.51 ms |
+| fast retransmissions / drops | 115,107 / 6,984 | 3,248 / 209 | 0 / 0 |
+| bulk, `aes`, Mbit/s | 1,303 | 3,037 | 2,445 |
+| CPU per MB | 7.71 ms | 3.96 ms | 7.14 ms |
+| fast retransmissions / drops | 307,013 / 19,548 | 148,751 / 10,214 | 0 / 0 |
+| bulk, `aes` + FEC 10/3, Mbit/s | 759 | 1,175 | 1,800 |
+| CPU per MB | 13.50 ms | 8.89 ms | 9.65 ms |
+| fast retransmissions / drops | 345,241 / 23,929 | 257,630 / 19,354 | 0–857 / 0–1,117 |
+| echo, 64 B × 64 in flight, no crypt, msg/s | 249,263 | 450,806 | 252,521 |
+| CPU per message | 9.52 µs | 4.54 µs | 16.87 µs |
+| echo, `aes` + FEC 10/3, msg/s | 145,807 | 237,589 | 181,125 |
+| CPU per message | 16.19 µs | 8.75 µs | 22.45 µs |
+
+With the fix, akio-kcp is ahead of kcp-go everywhere except bulk transfers with FEC: 0.65× of
+kcp-go there, and still dropping about 20,000 datagrams a run. Variance on the fixed side's
+plain bulk run is wide (12.4–21.2 Gbit/s), all far above `main`. A second change was tried, a
+fast retransmission repeated only a smoothed RTT after the previous one. It made no consistent
+difference (FEC bulk 1,213–1,240 against 1,135–1,198 Mbit/s; the others equal) and was not kept.
+Test: `tests::a_batch_is_acknowledged_together`. 64 data segments fed as one batch are
+acknowledged in 2 datagrams; fed with a flush after each, 64.
+
 ### HttpArena: work stealing vs event loops against six frameworks (2026-11-30)
 
 akio `main` at `4eedcbd6`, one HttpArena entry built twice: `akio-steal`

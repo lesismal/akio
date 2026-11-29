@@ -411,7 +411,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | Brotli、Zstandard | akio-brotli、akio-zstd（ADR-041、ADR-069） | 是（`tools/codec-bench`，对比 libbrotli / libzstd） | 是（多轮，最近一轮 2026-11-23） | BMI2 路径等待 MSRV 的决定（“未排期的遗留项”）。 |
 | QUIC | akio-quic（M5） | 是（“QUIC 与 HTTP/3”，`quic-bench`） | 是（pacer、GRO、每批一次 ACK、池化缓冲区；ADR-081 更新） | 除 quinn-proto 外没有参考实现（quic-go 未测）。 |
 | HTTP/3、QPACK | akio-h3（M5） | 是（`quic-bench h3`） | 是（429k → 839k req/s，每请求 8.6 次分配） | 开启 QPACK 编码器的情况没有单独优化过。 |
-| KCP | akio-kcp（M5） | 是（BENCHMARKS“较早的行”：对比 kcp-go v5，fast3，五种加密/FEC 组合：无加密层时大块传输持平，有加密层时 0.39–0.66 倍；回显 0.76–0.99 倍，每消息 CPU 少 25–45%） | 否 | akio-kcp 的套接字在接收缓冲区丢弃数据报（每次 512 MB 运行 1.5–2.6 万个，kcp-go 为零），每次丢包引起多次重传：需要套接字缓冲区大小设置（kcptun 默认 4 MiB）、与处理分开的批量读取，并查明一次丢包为何引起这么多重传。 |
+| KCP | akio-kcp（M5） | 是（BENCHMARKS“较早的行”与“KCP：一个接收批次一起确认”：对比 kcp-go v5，fast3，大块传输不加密 5.3 倍、`aes` 1.24 倍、`aes` + FEC 10/3 0.65 倍；回显 1.3–1.8 倍，每消息 CPU 约减半） | 是（`ec8a20f5`：一个接收批次用一个数据报确认，而不是每个分片一个；大块传输不加密 3.5 → 20.6 Gbit/s，`aes` 1.3 → 3.0） | 带 FEC 的大块传输每次 512 MB 运行仍在接收缓冲丢弃约 2 万个数据报（kcp-go 几乎为零）：下一步是套接字缓冲大小（kcptun 为 4 MiB）与 FEC 解码器每数据报的开销。 |
 | gRPC | akio-grpc（M4） | 部分（`33fb59ed8` 中的 `grpc-bench` A/B：318k calls/s） | 部分（每个 sink 一把锁、原地解帧） | 没有与参考实现对比（grpc-go、tonic）；protobuf 编解码未测。 |
 | Protobuf 运行时 | akio-protobuf | 是（BENCHMARKS“较早的行”：编码耗时为 prost 的 0.6–0.65；602 字节消息解码 0.83 倍，79 字节持平，2 个 varint 为 18 对 12 ns） | 否 | 不在 gRPC 路径上（pb-bench 只计编码/解码）。 |
 | arpc | akio-arpc（M4、ADR-023） | 部分（`arpc-bench` A/B：8.2M calls/s） | 部分（帧内联编码、原地解码） | 没有与 Go arpc 对比。 |
@@ -462,7 +462,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | Go 的 Unicode 类与 POSIX 类、`\Q...\E`、八进制转义 | akio-regex `parse`、`tables`（ADR-200，akit A326） | 是（BENCHMARKS“akio-regex 中 Go 的正则表达式语法”：`codec-bench regex` 与 `logregex` 为 `main` 的 0.925–1.023 倍，编译出的程序相同） | 是（最初的构建在一个日志模式上为 1.08 倍、5 ns 的路由用例上为 1.04–1.09 倍：代码对齐所致，循环对齐后消失；新的解析函数现标为 `#[cold]`） | Go 接受而这里仍拒绝的：类中单独的 `[`、`[\d-z]`。Unicode 16.0（regex-syntax 的），Go 1.27 是 17.0。 |
 | akio-socks 的隧道传递半关闭；上游连上时发出早到数据 | akio-socks、akio-http（ADR-191，akit A312） | 否 | 否 | 与 main 的同次 A/B：SOCKS 和 HTTP `CONNECT` 隧道的大块传输与 64 B echo（`relay-bench`），在工作窃取、事件循环和 io_uring 上，以及每条隧道的内存（slot 增加了早到数据缓冲的互斥锁和一个标志）；中继路径每次客户端读取锁一次 slot，与之前相同。 |
 
-待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 相对 kcp-go 的丢包与重传（2026-11-29 已测）；落后于 RustCrypto 的加密原语
+待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
 UTF-8；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；HTTP/1 请求头解析器和
 日志过滤正则；io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
