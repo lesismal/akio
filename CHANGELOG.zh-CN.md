@@ -10,6 +10,19 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：akio-bittorrent 的 peer 过滤、连接上限与就地修改限额
+
+ADR-192，akit A284。`ClientConfig::filter` 按地址拒绝 peer（TCP 连接一打开就关闭、uTP 连接被忽略、
+从不拨号、DHT 不应答），可用 `Client::set_filter` 替换，用 `Client::refilter` 重新询问并关闭它现在拒绝的
+peer。`ClientConfig::max_conns`（200）、`max_half_open`（32）和 `disk_queue_bytes`（64 MiB）限制客户端的
+连接总数、同时进行的拨号数和等待写盘的已下载分片。`Client::set_limits(Limits)` 和
+`Torrent::set_limits(TorrentLimits)` 就地修改连接上限、上传名额和速率，保留 peer；`Client::connections`、
+`half_open` 和 `disk_queued` 报告这些计数。
+
+### 变更：akio-bittorrent 客户端的连接总数最多 200
+
+新的 `ClientConfig::max_conns` 默认为 200（与 fib 相同）：种子数多于 200 / `max_peers_per_torrent` 的
+客户端，除非调高该值，连接的 peer 会比以前少。
 ### 新增：挂起或分离请求上的超时（akio-http）
 
 akit 的 A296，ADR-195。`Suspended::deadline(after, on_expiry)` 与 `Detached::deadline(..)` 返回

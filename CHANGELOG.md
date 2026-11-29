@@ -10,6 +10,21 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-bittorrent's peer filter, connection bounds and limits changed in place
+
+ADR-192, akit A284. `ClientConfig::filter` refuses peers by address (closed as they connect over
+TCP, their uTP connections ignored, never dialed, no DHT answers), replaced by
+`Client::set_filter` and asked again by `Client::refilter`, which closes the peers it now refuses.
+`ClientConfig::max_conns` (200), `max_half_open` (32) and `disk_queue_bytes` (64 MiB) bound the
+client's connections, its dials at once and the downloaded pieces waiting for the disk.
+`Client::set_limits(Limits)` and `Torrent::set_limits(TorrentLimits)` change the connection
+bounds, upload slots and rates in place, keeping the peers; `Client::connections`, `half_open`
+and `disk_queued` report the counters.
+
+### Changed: an akio-bittorrent client keeps at most 200 connections in all
+
+The new `ClientConfig::max_conns` defaults to 200 (fib's): a client with more torrents than
+200 / `max_peers_per_torrent` connects fewer peers than before unless it is raised.
 ### Added: a deadline on a suspended or detached request (akio-http)
 
 akit's A296, ADR-195. `Suspended::deadline(after, on_expiry)` and `Detached::deadline(..)` return a

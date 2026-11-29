@@ -31,6 +31,7 @@
 //! println!("{:?}", t.stats());
 //! ```
 
+mod limits;
 mod lsd;
 mod peer;
 mod rate;
@@ -59,6 +60,7 @@ use crate::port::UdpPort;
 use crate::tracker::{AnnounceRequest, Event, TrackerClient};
 use crate::wire::{PeerId, new_peer_id};
 
+pub use limits::{Limits, PeerFilter, TorrentLimits};
 pub use resume::ResumeError;
 pub use storage::{FileStamp, FileStorage, MemoryStorage, Storage};
 
@@ -278,6 +280,17 @@ pub struct ClientConfig {
     pub upload_slots: usize,
     /// Connections per torrent (default 50).
     pub max_peers_per_torrent: usize,
+    /// Peer connections of every torrent together (default 200; [`Limits::max_conns`]).
+    pub max_conns: usize,
+    /// Dials in progress at once (default 32; [`Limits::max_half_open`]).
+    pub max_half_open: usize,
+    /// Bytes of downloaded pieces waiting for the disk (default 64 MiB;
+    /// [`Limits::disk_queue_bytes`]).
+    pub disk_queue_bytes: u64,
+    /// Peers refused by address (default: none). A refused peer is closed as soon as it
+    /// connects over TCP, its uTP connection ignored, never dialed, and as a DHT node gets no
+    /// answers. Replace it with [`Client::set_filter`].
+    pub filter: Option<PeerFilter>,
     /// I/O threads per listener (default 2).
     pub threads: usize,
     /// Disk and hashing threads (default 4).
@@ -315,6 +328,12 @@ impl fmt::Debug for ClientConfig {
             .field("lsd", &self.lsd)
             .field("rate_limits", &self.rate_limits)
             .field("seed_limits", &self.seed_limits)
+            .field("max_conns", &self.max_conns)
+            .field("max_half_open", &self.max_half_open)
+            .field("max_peers_per_torrent", &self.max_peers_per_torrent)
+            .field("upload_slots", &self.upload_slots)
+            .field("disk_queue_bytes", &self.disk_queue_bytes)
+            .field("filter", &self.filter.is_some())
             .field("resume_dir", &self.resume_dir)
             .field("resume_interval", &self.resume_interval)
             .finish_non_exhaustive()
@@ -335,6 +354,10 @@ impl Default for ClientConfig {
             trackers: true,
             upload_slots: 4,
             max_peers_per_torrent: 50,
+            max_conns: 200,
+            max_half_open: 32,
+            disk_queue_bytes: 64 << 20,
+            filter: None,
             threads: 2,
             disk_threads: 4,
             tracker_timeout: Duration::from_secs(5),
@@ -430,6 +453,7 @@ pub(crate) struct ClientInner {
     pub(crate) listen: SocketAddr,
     pub(crate) http: akio_http::client::Client,
     pub(crate) rates: Arc<rate::GlobalRates>,
+    pub(crate) gate: Arc<limits::Gate>,
     torrents: Mutex<HashMap<InfoHash, Arc<TorrentShared>>>,
     /// Other hashes of torrents (a hybrid torrent's truncated v2 hash) to their key.
     aliases: Mutex<HashMap<InfoHash, InfoHash>>,
@@ -612,8 +636,20 @@ impl Client {
             cfg.rate_limits.upload,
             cfg.rate_limits.download,
         ));
+        let gate = limits::Gate::new(
+            cfg.filter.clone(),
+            &Limits {
+                max_conns: cfg.max_conns,
+                max_half_open: cfg.max_half_open,
+                max_peers_per_torrent: cfg.max_peers_per_torrent,
+                upload_slots: cfg.upload_slots,
+                disk_queue_bytes: cfg.disk_queue_bytes,
+                rate_limits: cfg.rate_limits,
+            },
+        );
         let inner = Arc::new(ClientInner {
             peer_id: cfg.peer_id.unwrap_or_else(new_peer_id),
+            gate,
             cfg,
             engine,
             port: port.clone(),
@@ -637,7 +673,14 @@ impl Client {
         });
         let _ = cell.set(Arc::downgrade(&inner));
         let w = Arc::downgrade(&inner);
-        port.on_accept(move |s| Some(Box::new(peer::UtpPeer::incoming(w.clone(), s.peer_addr()))));
+        port.on_accept(move |s| {
+            let c = w.upgrade()?;
+            let addr = s.peer_addr();
+            if c.closed.load(Ordering::Relaxed) || !c.gate.allows(&addr) || !c.gate.conn_room() {
+                return None; // ignored
+            }
+            Some(Box::new(peer::UtpPeer::incoming(w.clone(), addr)))
+        });
         let w = Arc::downgrade(&inner);
         port.on_datagram(move |from, data| {
             if let Some(c) = w.upgrade() {
@@ -714,6 +757,66 @@ impl Client {
     pub fn rate_limits(&self) -> RateLimits {
         let (upload, download) = self.inner.rates.get();
         RateLimits { upload, download }
+    }
+
+    /// The client's limits.
+    pub fn limits(&self) -> Limits {
+        self.inner.gate.get(self.rate_limits())
+    }
+
+    /// Changes the client's limits in place, keeping the peers: past a lowered connection
+    /// bound the peers that moved the fewest bytes go (per torrent, then across the client);
+    /// the upload slots are chosen again at once; torrents with their own
+    /// ([`Torrent::set_limits`]) keep them.
+    pub fn set_limits(&self, limits: Limits) {
+        self.inner.gate.set(&limits);
+        self.set_rate_limits(limits.rate_limits);
+        let all = self.inner.all();
+        for t in &all {
+            t.with(|st, cx| st.limits_changed(cx));
+        }
+        let mut excess = self
+            .inner
+            .gate
+            .conns()
+            .saturating_sub(self.inner.gate.max_conns());
+        for t in &all {
+            if excess == 0 {
+                break;
+            }
+            let share = excess.div_ceil(all.len());
+            excess -= t.with(|st, cx| st.drop_worst(share.min(excess), cx));
+        }
+    }
+
+    /// Replaces the peer filter ([`ClientConfig::filter`]; `None` allows every peer) and
+    /// closes the connected peers it refuses.
+    pub fn set_filter(&self, filter: Option<PeerFilter>) {
+        self.inner.gate.set_filter(filter);
+        self.refilter();
+    }
+
+    /// Asks the filter again about every connected peer, closing those it now refuses (for a
+    /// filter whose answers changed), and forgets the refused addresses not connected.
+    pub fn refilter(&self) {
+        for t in self.inner.all() {
+            t.with(|st, cx| st.refilter(cx));
+        }
+    }
+
+    /// Peer connections of every torrent, handshaken.
+    pub fn connections(&self) -> usize {
+        self.inner.gate.conns()
+    }
+
+    /// Dials in progress.
+    pub fn half_open(&self) -> usize {
+        self.inner.gate.half_open()
+    }
+
+    /// Bytes of downloaded pieces waiting to be checked and written.
+    pub fn disk_queued(&self) -> u64 {
+        self.inner.gate.disk_queued()
     }
 
     /// Bootstraps the DHT from more nodes.
@@ -1025,6 +1128,17 @@ impl Torrent {
         self.shared.lock().rate_limits()
     }
 
+    /// Changes this torrent's own limits in place, keeping its peers (past a lowered
+    /// connection bound the peers that moved the fewest bytes go).
+    pub fn set_limits(&self, limits: TorrentLimits) {
+        self.shared.with(|st, cx| st.set_limits(limits, cx));
+    }
+
+    /// This torrent's own limits.
+    pub fn limits(&self) -> TorrentLimits {
+        self.shared.lock().limits()
+    }
+
     /// Changes this torrent's seed limits.
     pub fn set_seed_limits(&self, limits: SeedLimits) {
         let mut st = self.shared.lock();
@@ -1305,7 +1419,7 @@ fn dht_flush(client: &Arc<ClientInner>, out: Vec<(SocketAddr, Vec<u8>)>, events:
 
 fn on_dht_datagram(client: &Arc<ClientInner>, from: SocketAddr, data: &[u8]) {
     let Some(d) = &client.dht else { return };
-    if data.first() != Some(&b'd') {
+    if data.first() != Some(&b'd') || !client.gate.allows(&from) {
         return;
     }
     let (out, events) = {

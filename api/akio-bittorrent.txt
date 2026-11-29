@@ -263,15 +263,22 @@ pub fn akio_bittorrent::client::Client::add_magnet(&self, &str, akio_bittorrent:
 pub fn akio_bittorrent::client::Client::add_resume(&self, &[u8], akio_bittorrent::client::AddOptions) -> core::result::Result<akio_bittorrent::client::Torrent, akio_bittorrent::client::AddError>
 pub fn akio_bittorrent::client::Client::add_torrent(&self, akio_bittorrent::metainfo::MetaInfo, akio_bittorrent::client::AddOptions) -> core::result::Result<akio_bittorrent::client::Torrent, akio_bittorrent::client::AddError>
 pub fn akio_bittorrent::client::Client::close(&self)
+pub fn akio_bittorrent::client::Client::connections(&self) -> usize
 pub fn akio_bittorrent::client::Client::dht_bootstrap(&self, &[core::net::socket_addr::SocketAddr])
 pub fn akio_bittorrent::client::Client::dht_nodes(&self) -> usize
 pub fn akio_bittorrent::client::Client::dht_nodes6(&self) -> usize
+pub fn akio_bittorrent::client::Client::disk_queued(&self) -> u64
 pub fn akio_bittorrent::client::Client::engine(&self) -> &alloc::rcs::arc::Arc<akio::Engine>
+pub fn akio_bittorrent::client::Client::half_open(&self) -> usize
+pub fn akio_bittorrent::client::Client::limits(&self) -> akio_bittorrent::client::Limits
 pub fn akio_bittorrent::client::Client::listen_addr(&self) -> core::net::socket_addr::SocketAddr
 pub fn akio_bittorrent::client::Client::new(akio_bittorrent::client::ClientConfig) -> core::io::error::Result<akio_bittorrent::client::Client>
 pub fn akio_bittorrent::client::Client::peer_id(&self) -> akio_bittorrent::wire::PeerId
 pub fn akio_bittorrent::client::Client::rate_limits(&self) -> akio_bittorrent::client::RateLimits
+pub fn akio_bittorrent::client::Client::refilter(&self)
 pub fn akio_bittorrent::client::Client::remove(&self, &akio_bittorrent::metainfo::InfoHash) -> core::option::Option<akio_bittorrent::client::Torrent>
+pub fn akio_bittorrent::client::Client::set_filter(&self, core::option::Option<akio_bittorrent::client::PeerFilter>)
+pub fn akio_bittorrent::client::Client::set_limits(&self, akio_bittorrent::client::Limits)
 pub fn akio_bittorrent::client::Client::set_rate_limits(&self, akio_bittorrent::client::RateLimits)
 pub fn akio_bittorrent::client::Client::torrent(&self, &akio_bittorrent::metainfo::InfoHash) -> core::option::Option<akio_bittorrent::client::Torrent>
 pub fn akio_bittorrent::client::Client::torrents(&self) -> alloc::vec::Vec<akio_bittorrent::client::Torrent>
@@ -288,10 +295,14 @@ impl !core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::Client
 pub akio_bittorrent::client::ClientConfig::data_dir: std::path::PathBuf
 pub akio_bittorrent::client::ClientConfig::dht: bool
 pub akio_bittorrent::client::ClientConfig::dht_bootstrap: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
+pub akio_bittorrent::client::ClientConfig::disk_queue_bytes: u64
 pub akio_bittorrent::client::ClientConfig::disk_threads: usize
 pub akio_bittorrent::client::ClientConfig::encryption: akio_bittorrent::mse::Policy
+pub akio_bittorrent::client::ClientConfig::filter: core::option::Option<akio_bittorrent::client::PeerFilter>
 pub akio_bittorrent::client::ClientConfig::listen: core::net::socket_addr::SocketAddr
 pub akio_bittorrent::client::ClientConfig::lsd: bool
+pub akio_bittorrent::client::ClientConfig::max_conns: usize
+pub akio_bittorrent::client::ClientConfig::max_half_open: usize
 pub akio_bittorrent::client::ClientConfig::max_peers_per_torrent: usize
 pub akio_bittorrent::client::ClientConfig::on_event: core::option::Option<akio_bittorrent::client::EventFn>
 pub akio_bittorrent::client::ClientConfig::peer_id: core::option::Option<akio_bittorrent::wire::PeerId>
@@ -353,6 +364,29 @@ impl core::marker::Sync for akio_bittorrent::client::storage::FileStorage
 impl core::marker::Unpin for akio_bittorrent::client::storage::FileStorage
 impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::storage::FileStorage
 impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::storage::FileStorage
+#[non_exhaustive] pub struct akio_bittorrent::client::Limits
+pub akio_bittorrent::client::Limits::disk_queue_bytes: u64
+pub akio_bittorrent::client::Limits::max_conns: usize
+pub akio_bittorrent::client::Limits::max_half_open: usize
+pub akio_bittorrent::client::Limits::max_peers_per_torrent: usize
+pub akio_bittorrent::client::Limits::rate_limits: akio_bittorrent::client::RateLimits
+pub akio_bittorrent::client::Limits::upload_slots: usize
+impl core::clone::Clone for akio_bittorrent::client::Limits
+pub fn akio_bittorrent::client::Limits::clone(&self) -> Self
+impl core::cmp::Eq for akio_bittorrent::client::Limits
+impl core::cmp::PartialEq for akio_bittorrent::client::Limits
+pub fn akio_bittorrent::client::Limits::eq(&self, &Self) -> bool
+impl core::default::Default for akio_bittorrent::client::Limits
+pub fn akio_bittorrent::client::Limits::default() -> Self
+impl core::fmt::Debug for akio_bittorrent::client::Limits
+pub fn akio_bittorrent::client::Limits::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for akio_bittorrent::client::Limits
+impl core::marker::StructuralPartialEq for akio_bittorrent::client::Limits
+impl core::marker::Send for akio_bittorrent::client::Limits
+impl core::marker::Sync for akio_bittorrent::client::Limits
+impl core::marker::Unpin for akio_bittorrent::client::Limits
+impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::Limits
+impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::Limits
 pub struct akio_bittorrent::client::MemoryStorage
 impl akio_bittorrent::client::storage::MemoryStorage
 pub fn akio_bittorrent::client::storage::MemoryStorage::new(u64) -> akio_bittorrent::client::storage::MemoryStorage
@@ -445,6 +479,7 @@ pub fn akio_bittorrent::client::Torrent::info(&self) -> core::option::Option<aki
 pub fn akio_bittorrent::client::Torrent::info_hash(&self) -> akio_bittorrent::metainfo::InfoHash
 pub fn akio_bittorrent::client::Torrent::info_hash_v2(&self) -> core::option::Option<akio_bittorrent::metainfo::InfoHashV2>
 pub fn akio_bittorrent::client::Torrent::is_complete(&self) -> bool
+pub fn akio_bittorrent::client::Torrent::limits(&self) -> akio_bittorrent::client::TorrentLimits
 pub fn akio_bittorrent::client::Torrent::metainfo(&self) -> core::option::Option<akio_bittorrent::metainfo::MetaInfo>
 pub fn akio_bittorrent::client::Torrent::name(&self) -> core::option::Option<alloc::string::String>
 pub fn akio_bittorrent::client::Torrent::pause(&self)
@@ -455,6 +490,7 @@ pub fn akio_bittorrent::client::Torrent::resume(&self)
 pub fn akio_bittorrent::client::Torrent::resume_data(&self) -> core::option::Option<alloc::vec::Vec<u8>>
 pub fn akio_bittorrent::client::Torrent::save_resume_data(&self) -> core::io::error::Result<bool>
 pub fn akio_bittorrent::client::Torrent::seed_limits(&self) -> akio_bittorrent::client::SeedLimits
+pub fn akio_bittorrent::client::Torrent::set_limits(&self, akio_bittorrent::client::TorrentLimits)
 pub fn akio_bittorrent::client::Torrent::set_rate_limits(&self, akio_bittorrent::client::RateLimits)
 pub fn akio_bittorrent::client::Torrent::set_seed_limits(&self, akio_bittorrent::client::SeedLimits)
 pub fn akio_bittorrent::client::Torrent::stats(&self) -> akio_bittorrent::client::TorrentStats
@@ -469,6 +505,26 @@ impl core::marker::Sync for akio_bittorrent::client::Torrent
 impl core::marker::Unpin for akio_bittorrent::client::Torrent
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::Torrent
 impl !core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::Torrent
+#[non_exhaustive] pub struct akio_bittorrent::client::TorrentLimits
+pub akio_bittorrent::client::TorrentLimits::max_peers: core::option::Option<usize>
+pub akio_bittorrent::client::TorrentLimits::rate_limits: akio_bittorrent::client::RateLimits
+pub akio_bittorrent::client::TorrentLimits::upload_slots: core::option::Option<usize>
+impl core::clone::Clone for akio_bittorrent::client::TorrentLimits
+pub fn akio_bittorrent::client::TorrentLimits::clone(&self) -> Self
+impl core::cmp::Eq for akio_bittorrent::client::TorrentLimits
+impl core::cmp::PartialEq for akio_bittorrent::client::TorrentLimits
+pub fn akio_bittorrent::client::TorrentLimits::eq(&self, &Self) -> bool
+impl core::default::Default for akio_bittorrent::client::TorrentLimits
+pub fn akio_bittorrent::client::TorrentLimits::default() -> Self
+impl core::fmt::Debug for akio_bittorrent::client::TorrentLimits
+pub fn akio_bittorrent::client::TorrentLimits::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for akio_bittorrent::client::TorrentLimits
+impl core::marker::StructuralPartialEq for akio_bittorrent::client::TorrentLimits
+impl core::marker::Send for akio_bittorrent::client::TorrentLimits
+impl core::marker::Sync for akio_bittorrent::client::TorrentLimits
+impl core::marker::Unpin for akio_bittorrent::client::TorrentLimits
+impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::TorrentLimits
+impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::TorrentLimits
 #[non_exhaustive] pub struct akio_bittorrent::client::TorrentStats
 pub akio_bittorrent::client::TorrentStats::bytes_left: u64
 pub akio_bittorrent::client::TorrentStats::downloaded: u64
@@ -515,6 +571,7 @@ pub fn akio_bittorrent::client::storage::MemoryStorage::may_have_data(&self) -> 
 pub fn akio_bittorrent::client::storage::MemoryStorage::read(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<u8>>
 pub fn akio_bittorrent::client::storage::MemoryStorage::write(&self, u64, &[u8]) -> core::io::error::Result<()>
 pub type akio_bittorrent::client::EventFn = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(akio_bittorrent::metainfo::InfoHash, &akio_bittorrent::client::TorrentEvent) + core::marker::Send + core::marker::Sync)>
+pub type akio_bittorrent::client::PeerFilter = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&core::net::socket_addr::SocketAddr) -> bool + core::marker::Send + core::marker::Sync)>
 pub mod akio_bittorrent::dht
 #[non_exhaustive] pub enum akio_bittorrent::dht::DhtEvent
 pub akio_bittorrent::dht::DhtEvent::Announced

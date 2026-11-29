@@ -12,12 +12,14 @@ use std::time::{Duration, Instant};
 use akio_core::ConnInner;
 use akio_pool::Pool;
 
+use super::limits::{ConnSlot, DialSlot, Gate};
 use super::rate::{Bucket, GlobalRates};
 use super::resume::{self, ResumeData};
 use super::storage::Storage;
 use super::webseed::{self, Fetch, MAX_WEB_SEEDS};
 use super::{
-    ClientInner, PeerInfo, RateLimits, SeedLimits, TorrentEvent, TorrentStats, TorrentStatus,
+    ClientInner, PeerInfo, RateLimits, SeedLimits, TorrentEvent, TorrentLimits, TorrentStats,
+    TorrentStatus,
 };
 use crate::merkle::{self, Hash, MerkleTree};
 use crate::metainfo::{Info, InfoHash, InfoHashV2, MetaInfo, PieceLayers, sha1};
@@ -141,6 +143,8 @@ pub(crate) struct Peer {
     pex_sent: HashSet<SocketAddr>,
     last_pex: Instant,
     unchoked_at: Instant,
+    /// Its place in the client's connections, given back when it is dropped.
+    _slot: ConnSlot,
 }
 
 impl Peer {
@@ -224,7 +228,7 @@ pub(crate) struct Dial {
 #[derive(Default)]
 pub(crate) struct Cx {
     pub(crate) events: Vec<TorrentEvent>,
-    pub(crate) dials: Vec<Dial>,
+    pub(crate) dials: Vec<(Dial, DialSlot)>,
     pub(crate) dht_ping: Vec<SocketAddr>,
     pub(crate) announce: Option<crate::tracker::Event>,
     pub(crate) close: Vec<Link>,
@@ -299,8 +303,10 @@ pub(crate) struct TorrentState {
     pub(crate) last_dht: Option<Instant>,
     pub(crate) our_id: PeerId,
     pub(crate) listen_port: u16,
-    pub(crate) max_peers: usize,
-    pub(crate) upload_slots: usize,
+    /// The torrent's own bounds; `None` follows the client's.
+    own_max_peers: Option<usize>,
+    own_upload_slots: Option<usize>,
+    pub(crate) gate: Arc<Gate>,
     pub(crate) use_utp: bool,
     pub(crate) mse: crate::mse::Policy,
     pub(crate) pex: bool,
@@ -452,8 +458,9 @@ impl TorrentShared {
                 last_dht: None,
                 our_id: client.peer_id,
                 listen_port: client.listen.port(),
-                max_peers: cfg.max_peers_per_torrent,
-                upload_slots: cfg.upload_slots,
+                own_max_peers: None,
+                own_upload_slots: None,
+                gate: client.gate.clone(),
                 use_utp: cfg.utp,
                 mse: cfg.encryption,
                 pex: cfg.pex,
@@ -522,8 +529,8 @@ impl TorrentShared {
         let Some(client) = self.client.upgrade() else {
             return;
         };
-        for d in cx.dials {
-            super::peer::dial(&client, self, d);
+        for (d, slot) in cx.dials {
+            super::peer::dial(&client, self, d, slot);
         }
         for a in cx.dht_ping {
             client.dht_ping(a);
@@ -597,6 +604,77 @@ impl TorrentState {
 
     pub(crate) fn rate_limits(&self) -> RateLimits {
         RateLimits::new(self.up.rate(), self.down.rate())
+    }
+
+    /// Connections this torrent keeps.
+    pub(crate) fn max_peers(&self) -> usize {
+        self.own_max_peers
+            .unwrap_or_else(|| self.gate.max_peers_per_torrent())
+    }
+
+    fn upload_slots(&self) -> usize {
+        self.own_upload_slots
+            .unwrap_or_else(|| self.gate.upload_slots())
+    }
+
+    pub(crate) fn limits(&self) -> TorrentLimits {
+        TorrentLimits {
+            max_peers: self.own_max_peers,
+            upload_slots: self.own_upload_slots,
+            rate_limits: self.rate_limits(),
+        }
+    }
+
+    /// Takes new limits in place: past the connection bound the peers that gave and took
+    /// least go; the upload slots are chosen again at once.
+    pub(crate) fn set_limits(&mut self, l: TorrentLimits, cx: &mut Cx) {
+        self.own_max_peers = l.max_peers;
+        self.own_upload_slots = l.upload_slots;
+        self.set_rate_limits(l.rate_limits);
+        self.limits_changed(cx);
+    }
+
+    /// The client's or the torrent's limits changed.
+    pub(crate) fn limits_changed(&mut self, cx: &mut Cx) {
+        let excess = self.peers.len().saturating_sub(self.max_peers());
+        self.drop_worst(excess, cx);
+        if self.running() {
+            self.rechoke(Instant::now());
+            self.connect_more(Instant::now(), cx);
+        }
+    }
+
+    /// Drops the `n` peers that moved the fewest bytes.
+    pub(crate) fn drop_worst(&mut self, n: usize, cx: &mut Cx) -> usize {
+        if n == 0 {
+            return 0;
+        }
+        let mut keys: Vec<(u64, u64)> = self
+            .peers
+            .iter()
+            .map(|(k, p)| (p.downloaded + p.uploaded, *k))
+            .collect();
+        keys.sort_unstable();
+        let n = n.min(keys.len());
+        for &(_, k) in &keys[..n] {
+            self.remove_peer(k, cx);
+        }
+        n
+    }
+
+    /// Closes the connected peers the filter now refuses.
+    pub(crate) fn refilter(&mut self, cx: &mut Cx) {
+        let refused: Vec<u64> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| !self.gate.allows(&p.addr))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in refused {
+            self.remove_peer(k, cx);
+        }
+        let gate = self.gate.clone();
+        self.known.retain(|a, k| k.connected || gate.allows(a));
     }
 
     pub(crate) fn add_web_seed(&mut self, url: &str) {
@@ -697,7 +775,7 @@ impl TorrentState {
         if addr.port() == self.listen_port && (addr.ip().is_loopback()) {
             return; // ourselves
         }
-        if self.known.len() >= 2000 {
+        if self.known.len() >= 2000 || !self.gate.allows(&addr) {
             return;
         }
         self.known.entry(addr).or_insert(Known {
@@ -980,7 +1058,11 @@ impl TorrentState {
             }
             self.remove_peer(old, cx);
         }
-        if !self.running() || self.peers.len() >= self.max_peers + 5 {
+        if !self.running()
+            || self.peers.len() >= self.max_peers() + 5
+            || !self.gate.conn_room()
+            || !self.gate.allows(&addr)
+        {
             if let Some(k) = self.known.get_mut(&addr) {
                 k.connecting = None;
             }
@@ -1031,6 +1113,7 @@ impl TorrentState {
             // The first PEX message goes out at the next tick, then one a minute.
             last_pex: now.checked_sub(PEX_INTERVAL).unwrap_or(now),
             unchoked_at: now,
+            _slot: self.gate.take_conn(),
         };
         if p.ext {
             let mut h = ExtendedHandshake::default();
@@ -1162,7 +1245,7 @@ impl TorrentState {
             .filter(|k| k.connecting.is_some())
             .count();
         let mut room = self
-            .max_peers
+            .max_peers()
             .saturating_sub(self.peers.len() + connecting)
             .min(8);
         if room == 0 {
@@ -1182,9 +1265,16 @@ impl TorrentState {
             if k.banned || k.connected || connected.contains(addr) || k.next_try > now {
                 continue;
             }
+            if !self.gate.allows(addr) {
+                continue;
+            }
+            // The client's bounds of dials and connections.
+            let Some(slot) = self.gate.reserve_dial() else {
+                break;
+            };
             k.connecting = Some(now);
             room -= 1;
-            cx.dials.push(Dial {
+            let d = Dial {
                 addr: *addr,
                 utp: self.use_utp && !k.no_utp,
                 mse: match self.mse {
@@ -1192,7 +1282,8 @@ impl TorrentState {
                     crate::mse::Policy::Require => true,
                     crate::mse::Policy::Prefer => !k.plaintext,
                 },
-            });
+            };
+            cx.dials.push((d, slot));
         }
     }
 
@@ -1363,7 +1454,11 @@ impl TorrentState {
     }
 
     pub(crate) fn fill_requests(&mut self, key: u64) {
-        if self.status == TorrentStatus::Checking || !self.running() || self.info.is_none() {
+        if self.status == TorrentStatus::Checking
+            || !self.running()
+            || self.info.is_none()
+            || self.gate.disk_full()
+        {
             return;
         }
         let Some(p) = self.peers.get(&key) else {
@@ -1422,7 +1517,7 @@ impl TorrentState {
         cands.sort_by_key(|a| std::cmp::Reverse(a.1));
         let mut unchoke: HashSet<u64> = cands
             .iter()
-            .take(self.upload_slots)
+            .take(self.upload_slots())
             .map(|(k, _)| *k)
             .collect();
         if now.duration_since(self.last_optimistic) >= OPTIMISTIC_INTERVAL
@@ -1475,7 +1570,7 @@ impl TorrentState {
     /// Unchokes an interested peer at once when an upload slot is free.
     fn quick_unchoke(&mut self, key: u64) {
         let unchoked = self.peers.values().filter(|p| !p.am_choking).count();
-        if unchoked > self.upload_slots {
+        if unchoked > self.upload_slots() {
             return;
         }
         if let Some(p) = self.peers.get_mut(&key) {
@@ -1857,7 +1952,10 @@ impl TorrentState {
         self.verifying.insert(index);
         let me = self.me.clone();
         let layers = self.layers.clone();
+        // Counted against `Limits::disk_queue_bytes` until the piece is written (or dropped).
+        let queued = self.gate.queue_disk(buf.len() as u64);
         let job = Box::new(move || {
+            let _queued = queued;
             let ok = info.verify_piece_with(&layers, index as usize, &buf);
             let res = if ok {
                 storage
@@ -2501,6 +2599,7 @@ impl TorrentState {
             || self.web_seeds.is_empty()
             || !self.running()
             || self.status != TorrentStatus::Downloading
+            || self.gate.disk_full()
         {
             return;
         }

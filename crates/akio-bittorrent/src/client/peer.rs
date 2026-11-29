@@ -9,6 +9,7 @@ use std::sync::{Arc, Weak};
 use akio_core::{Acceptor, Conn, Handler};
 
 use super::ClientInner;
+use super::limits::DialSlot;
 use super::torrent::{Dial, Link, TorrentShared};
 use crate::mse::{self, CRYPTO_PLAINTEXT, CRYPTO_RC4, Initiator, Policy, Rc4, Receiver};
 use crate::port::{StreamHandler, UtpStream};
@@ -40,6 +41,8 @@ pub(crate) struct Session {
     parser: Parser,
     torrent: Option<(Arc<TorrentShared>, u64)>,
     got_bytes: bool,
+    /// An outgoing connection's place among the client's dials, until its handshake ends.
+    dial_slot: Option<DialSlot>,
 }
 
 impl Session {
@@ -63,6 +66,7 @@ impl Session {
             parser: Parser::default(),
             torrent: None,
             got_bytes: false,
+            dial_slot: None,
         }
     }
 
@@ -252,6 +256,7 @@ impl Session {
         let addr = self.dial.as_ref().map_or(self.addr, |(d, _)| d.addr);
         let encrypted = self.encrypted;
         let key = t.with(|st, cx| st.add_peer(link, enc, &hs, addr, outgoing, encrypted, cx));
+        self.dial_slot = None;
         let Some(key) = key else { return self.fail() };
         self.torrent = Some((t, key));
         self.phase = Phase::Messages;
@@ -298,6 +303,7 @@ impl Session {
 
     fn on_close(&mut self) {
         self.phase = Phase::Dead;
+        self.dial_slot = None;
         if let Some((t, key)) = self.torrent.take() {
             t.with(|st, cx| st.remove_peer(key, cx));
             return;
@@ -330,8 +336,18 @@ impl Acceptor for TcpAcceptor {
     type Handler = TcpPeer;
     fn on_open(&self, c: &Conn<TcpPeer>) -> TcpPeer {
         let client = self.client.get().cloned().unwrap_or_default();
-        let mut s = Session::new(client, crate::port::canonical(c.peer_addr()), None);
+        let addr = crate::port::canonical(c.peer_addr());
+        // Refused by address, or the client's connections are all taken: closed as it opens.
+        let refused = client.upgrade().is_none_or(|cl| {
+            cl.closed.load(std::sync::atomic::Ordering::Relaxed)
+                || !cl.gate.allows(&addr)
+                || !cl.gate.conn_room()
+        });
+        let mut s = Session::new(client, addr, None);
         s.start(Link::Tcp(c.inner().clone()));
+        if refused {
+            s.fail();
+        }
         TcpPeer { s }
     }
 
@@ -363,6 +379,8 @@ struct DialAcceptor {
     client: Weak<ClientInner>,
     dial: Dial,
     torrent: Weak<TorrentShared>,
+    /// Handed to the session once connected; dropped with the acceptor on a failed dial.
+    slot: std::sync::Mutex<Option<DialSlot>>,
 }
 
 impl Acceptor for DialAcceptor {
@@ -373,6 +391,7 @@ impl Acceptor for DialAcceptor {
             self.dial.addr,
             Some((self.dial, self.torrent.clone())),
         );
+        s.dial_slot = self.slot.lock().unwrap_or_else(|p| p.into_inner()).take();
         s.start(Link::Tcp(c.inner().clone()));
         TcpPeer { s }
     }
@@ -410,19 +429,19 @@ impl StreamHandler for UtpPeer {
 }
 
 /// Starts a connection a torrent asked for.
-pub(crate) fn dial(client: &Arc<ClientInner>, t: &Arc<TorrentShared>, d: Dial) {
+pub(crate) fn dial(client: &Arc<ClientInner>, t: &Arc<TorrentShared>, d: Dial, slot: DialSlot) {
     let weak_t = Arc::downgrade(t);
     if d.utp {
-        let h = UtpPeer {
-            s: Session::new(Arc::downgrade(client), d.addr, Some((d, weak_t))),
-        };
-        client.port.connect(d.addr, h);
+        let mut s = Session::new(Arc::downgrade(client), d.addr, Some((d, weak_t)));
+        s.dial_slot = Some(slot);
+        client.port.connect(d.addr, UtpPeer { s });
         return;
     }
     let acc = DialAcceptor {
         client: Arc::downgrade(client),
         dial: d,
         torrent: weak_t.clone(),
+        slot: std::sync::Mutex::new(Some(slot)),
     };
     client.engine.dial(d.addr, acc, move |_e| {
         // Never inline under the torrent's lock: dials are made after it is released.
