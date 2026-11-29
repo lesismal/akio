@@ -182,11 +182,14 @@ fn relay_through_an_echo_upstream_does_not_deadlock() {
 #[test]
 fn a_peer_that_never_reads_bounds_the_backlog_and_holds_stack() {
     const HIGH: usize = 64 << 10;
-    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    // Small socket buffers at the test's ends: what the kernel takes stays small whatever the
+    // host's TCP autotuning allows (Linux grows a loopback send buffer up to tcp_wmem's max).
+    let up = common::small_buffer_listener();
     let up_addr = up.local_addr().unwrap();
     let peak = Arc::new(AtomicUsize::new(0));
     let (e, opened) = engine(RelayConfig::default().watermark(HIGH), peak.clone());
     let mut client = connect(&e);
+    common::small_buffers(&client);
     client.write_all(b"HEAD").unwrap();
     let (c, pending) = opened.recv_timeout(T).unwrap();
     relay::dial(
@@ -270,6 +273,12 @@ fn a_peer_that_never_reads_bounds_the_backlog_and_holds_stack() {
         got += n;
     }
     assert_eq!(got, sent);
+    // The relay counts a chunk after its send returns, on the client's I/O thread: on io_uring
+    // the upstream can have the bytes before the count is added.
+    wait(
+        || relay.bytes(End::A) == sent as u64,
+        "the relayed byte count",
+    );
     assert_eq!(relay.bytes(End::A), sent as u64);
 }
 
@@ -363,7 +372,9 @@ fn filled(bytes: usize) -> Filled {
     let tx = Mutex::new(tx);
     let e = Engine::builder()
         .listen(
-            Listener::tcp("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            // Small socket buffers: the kernel takes little of `bytes`, whatever the host's
+            // TCP autotuning would give a client that does not read.
+            Listener::tcp_from_std(common::small_buffer_listener())
                 .backend(common::backend())
                 .threads(2)
                 .serve(fn_acceptor(move |c: &Conn<Quiet>| {
@@ -375,6 +386,7 @@ fn filled(bytes: usize) -> Filled {
         .unwrap();
     e.start().unwrap();
     let client = TcpStream::connect(e.local_addrs()[0]).unwrap();
+    common::small_buffers(&client);
     client.set_read_timeout(Some(T)).unwrap();
     let conn = rx.recv_timeout(T).unwrap();
     let piece = vec![1u8; 64 << 10];

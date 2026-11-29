@@ -1,6 +1,8 @@
 //! TURN over TCP and TLS listeners, driven by the crate's sans-io client over blocking sockets.
 #![allow(missing_docs)]
 
+mod common;
+
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::sync::Arc;
@@ -22,6 +24,11 @@ struct Server {
 }
 
 fn server(f: impl FnOnce(&mut TurnConfig)) -> Server {
+    server_on(Listener::tcp("127.0.0.1:0".parse().unwrap()), f)
+}
+
+/// [`server`] with its plain TCP listener `tcp`.
+fn server_on(tcp: Listener, f: impl FnOnce(&mut TurnConfig)) -> Server {
     let auth = static_auth("akio", [("alice", "wonderland")]);
     let mut cfg =
         TurnConfig::new("akio", auth, "127.0.0.1".parse().unwrap()).allow_private_peers(true);
@@ -38,7 +45,7 @@ fn server(f: impl FnOnce(&mut TurnConfig)) -> Server {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let engine = Arc::new(
         Engine::builder()
-            .listen(Listener::tcp(any).threads(1).serve(turn.stream()))
+            .listen(tcp.threads(1).serve(turn.stream()))
             .listen(
                 Listener::tcp(any)
                     .threads(1)
@@ -234,8 +241,13 @@ fn garbage_and_idle_connections_are_closed() {
 /// queued, and the connection keeps working once it reads again.
 #[test]
 fn slow_reader_drops_relayed_data() {
-    let srv = server(|c| c.max_stream_queue = 8 * 1024);
-    let mut c = StreamClient::new(tcp(srv.tcp), srv.tcp);
+    // Small socket buffers on both ends: what the kernel takes for the stalled reader stays
+    // far below the ~4 MB relayed to it, whatever the host's TCP autotuning allows.
+    let l = Listener::tcp_from_std(common::small_buffer_listener());
+    let srv = server_on(l, |c| c.max_stream_queue = 8 * 1024);
+    let s = tcp(srv.tcp);
+    common::small_buffers(&s);
+    let mut c = StreamClient::new(s, srv.tcp);
     let relayed = c.allocate();
     let p = peer();
     let pa = p.local_addr().unwrap();

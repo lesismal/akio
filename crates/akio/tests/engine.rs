@@ -209,7 +209,7 @@ fn relayed_connection_keeps_reading_past_the_watermark() {
     let e = Engine::builder()
         .config(cfg)
         .listen(
-            Listener::tcp(localhost())
+            Listener::tcp_from_std(common::small_buffer_listener())
                 .backend(common::backend())
                 .threads(1)
                 .serve(fn_acceptor(move |c: &Conn<QueueWatch>| {
@@ -221,7 +221,10 @@ fn relayed_connection_keeps_reading_past_the_watermark() {
         .unwrap();
     e.start().unwrap();
     let data: Vec<u8> = (0..16 << 20).map(|i: usize| (i * 7 % 253) as u8).collect();
+    // Small socket buffers: while the client does not read, the echo must queue in the
+    // engine, not in a kernel buffer the host's TCP autotuning grew to megabytes.
     let mut w = connect(e.local_addrs()[0]);
+    common::small_buffers(&w);
     w.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
     let mut r = w.try_clone().unwrap();
     let send = data.clone();
@@ -860,7 +863,7 @@ fn write_timeout_closes_connections_that_stop_reading() {
             v
         })
         .listen(
-            Listener::tcp(localhost())
+            Listener::tcp_from_std(common::small_buffer_listener())
                 .backend(common::backend())
                 .threads(2)
                 .serve(fn_acceptor(move |_c: &Conn<H>| H(k.clone()))),
@@ -872,6 +875,7 @@ fn write_timeout_closes_connections_that_stop_reading() {
     // `stalled` asks for 8 MiB and never reads; `reader` reads it all, which takes longer than
     // the timeout in total but makes progress all along.
     let mut stalled = connect(addr);
+    common::small_buffers(&stalled);
     stalled.write_all(b"go").unwrap();
     let mut reader = connect(addr);
     reader.write_all(b"go").unwrap();

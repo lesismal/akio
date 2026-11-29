@@ -391,7 +391,7 @@ fn send_queue_gauge_and_backpressure_events() {
     let e = Engine::builder()
         .config(quick())
         .listen(
-            Listener::tcp(localhost())
+            Listener::tcp_from_std(common::small_buffer_listener())
                 .backend(common::backend())
                 .threads(1)
                 .serve(fn_acceptor(|_c: &Conn<Flood>| Flood)),
@@ -400,6 +400,7 @@ fn send_queue_gauge_and_backpressure_events() {
         .unwrap();
     e.start().unwrap();
     let mut c = connect(e.local_addrs()[0]);
+    common::small_buffers(&c);
     c.write_all(b"go").unwrap();
     assert!(wait_until(Duration::from_secs(5), || {
         let m = e.metrics();

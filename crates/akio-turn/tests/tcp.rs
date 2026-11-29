@@ -2,6 +2,8 @@
 //! crate's sans-io client on blocking sockets, peers as plain TCP sockets.
 #![allow(missing_docs)]
 
+mod common;
+
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -29,6 +31,11 @@ struct Server {
 }
 
 fn server(f: impl FnOnce(&mut TurnConfig)) -> Server {
+    server_on(Listener::tcp("127.0.0.1:0".parse().unwrap()), f)
+}
+
+/// [`server`] with its plain TCP listener `tcp`.
+fn server_on(tcp: Listener, f: impl FnOnce(&mut TurnConfig)) -> Server {
     let auth = static_auth("akio", [("alice", "wonderland"), ("bob", "builder")]);
     let mut cfg =
         TurnConfig::new("akio", auth, "127.0.0.1".parse().unwrap()).allow_private_peers(true);
@@ -44,7 +51,7 @@ fn server(f: impl FnOnce(&mut TurnConfig)) -> Server {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let engine = Arc::new(
         Engine::builder()
-            .listen(Listener::tcp(any).threads(2).serve(turn.stream()))
+            .listen(tcp.threads(2).serve(turn.stream()))
             .listen(
                 Listener::tcp(any)
                     .threads(1)
@@ -478,13 +485,19 @@ fn tcp_allocate_refusals() {
 /// instead of queueing; nothing is lost once the client reads again.
 #[test]
 fn backpressure_from_a_slow_data_connection() {
-    let srv = server(|c| c.tcp_relay_buffer = 16 * 1024);
+    // Small socket buffers wherever the test owns a socket (the server's listener, the peer,
+    // the client): what the kernel takes stays far below the total whatever the host's TCP
+    // autotuning allows (Linux grows a loopback send buffer up to tcp_wmem's maximum).
+    let l = Listener::tcp_from_std(common::small_buffer_listener());
+    let srv = server_on(l, |c| c.tcp_relay_buffer = 16 * 1024);
     let mut ctl = Control::new(Box::new(tcp(srv.tcp)), srv.tcp, ("alice", "wonderland"));
     ctl.allocate();
-    let (l, pa) = peer_listener();
+    let l = common::small_buffer_listener();
+    let pa = l.local_addr().unwrap();
     let id = ctl.connect(pa);
     let peer = accept(&l);
     let mut data = tcp(srv.tcp);
+    common::small_buffers(&data);
     let first = bind_data(&ctl, &mut data, id).unwrap();
     assert!(first.is_empty());
     let total = 64 << 20;

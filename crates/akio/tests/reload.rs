@@ -286,7 +286,7 @@ fn reloaded_write_timeout_applies_to_open_connections() {
     let e = Engine::builder()
         .config(cfg.clone())
         .listen(
-            Listener::tcp(localhost())
+            Listener::tcp_from_std(common::small_buffer_listener())
                 .backend(common::backend())
                 .threads(1)
                 .serve(fn_acceptor(move |_c: &Conn<Flood>| Flood(k.clone()))),
@@ -296,6 +296,7 @@ fn reloaded_write_timeout_applies_to_open_connections() {
     e.start().unwrap();
     let addr = e.local_addrs()[0];
     let mut stalled = connect(addr);
+    common::small_buffers(&stalled);
     stalled.write_all(b"go").unwrap();
     // No write timeout: the stalled connection stays.
     thread::sleep(Duration::from_millis(600));
@@ -317,6 +318,7 @@ fn reloaded_write_timeout_applies_to_open_connections() {
     // Turned off again: a new stalled connection stays, its check (if one was pending) ends.
     e.telemetry().live().set_write_timeout(None);
     let mut stalled2 = connect(addr);
+    common::small_buffers(&stalled2);
     stalled2.write_all(b"go").unwrap();
     thread::sleep(Duration::from_millis(600));
     stalled2.write_all(b"go").unwrap();

@@ -36,6 +36,45 @@ pub(crate) fn read_retry(s: &mut impl std::io::Read, buf: &mut [u8]) -> std::io:
     }
 }
 
+/// The socket buffer size [`small_buffers`] pins: tests of a peer that stops reading need
+/// what the kernel absorbs to stay far below the megabytes they send.
+pub(crate) const SMALL_BUFFER: usize = 64 << 10;
+
+/// Pins `fd`'s send and receive buffers to [`SMALL_BUFFER`] (Linux doubles it).
+///
+/// Tests of a peer that stops reading must not depend on how much the kernel buffers for
+/// it. Linux autotunes a TCP send buffer up to `net.ipv4.tcp_wmem[2]`, in steps of twice
+/// the congestion window times a segment's truesize, which on loopback (64 KiB segments) is
+/// 128 KiB: with gpu51's 16 MiB maximum, a loopback connection to a peer that never reads
+/// took ~12 MB, more than these tests' 4–8 MiB replies, so nothing was left queued in the
+/// engine (no write timeout, no backpressure) whenever the window had grown. A size set
+/// with `SO_SNDBUF` / `SO_RCVBUF` turns autotuning off for that socket, and the sockets a
+/// listener accepts inherit its sizes.
+pub(crate) fn small_buffers(fd: &impl std::os::fd::AsRawFd) {
+    for opt in [libc::SO_SNDBUF, libc::SO_RCVBUF] {
+        let v = SMALL_BUFFER as libc::c_int;
+        // SAFETY: a valid socket and an `int` of the size given.
+        let r = unsafe {
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_SOCKET,
+                opt,
+                (&raw const v).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(r, 0, "setsockopt: {}", std::io::Error::last_os_error());
+    }
+}
+
+/// A loopback listener whose accepted connections have [`small_buffers`]: serve it with
+/// [`akio::Listener::tcp_from_std`].
+pub(crate) fn small_buffer_listener() -> std::net::TcpListener {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    small_buffers(&l);
+    l
+}
+
 /// An address whose connects hang (their SYNs go unanswered), held open while this lives.
 pub(crate) struct BlackHole {
     pub(crate) addr: std::net::SocketAddr,

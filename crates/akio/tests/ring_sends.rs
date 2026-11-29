@@ -45,11 +45,21 @@ fn engine<H: Handler>(
     threads: usize,
     open: impl Fn(&Conn<H>) -> H + Send + Sync + 'static,
 ) -> Option<Engine> {
+    let l = Listener::tcp("127.0.0.1:0".parse::<SocketAddr>().unwrap());
+    engine_on(l, cfg, threads, open)
+}
+
+/// [`engine`] on the listener given.
+fn engine_on<H: Handler>(
+    l: Listener,
+    cfg: Config,
+    threads: usize,
+    open: impl Fn(&Conn<H>) -> H + Send + Sync + 'static,
+) -> Option<Engine> {
     let e = Engine::builder()
         .config(cfg)
         .listen(
-            Listener::tcp("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-                .backend(ring_backend()?)
+            l.backend(ring_backend()?)
                 .threads(threads)
                 .serve(fn_acceptor(open)),
         )
@@ -283,10 +293,14 @@ fn write_timeout_ends_a_ring_send_to_a_stalled_peer() {
     let s2 = seen.clone();
     let mut c = cfg();
     c.write_timeout = Some(Duration::from_millis(300));
-    let Some(e) = engine(c, 1, move |_c: &Conn<Big>| Big(s2.clone())) else {
+    // Small socket buffers: the 8 MiB send stays in flight however much the host's TCP
+    // autotuning would give a peer that never reads.
+    let l = Listener::tcp_from_std(common::small_buffer_listener());
+    let Some(e) = engine_on(l, c, 1, move |_c: &Conn<Big>| Big(s2.clone())) else {
         return;
     };
     let mut stalled = connect(&e);
+    common::small_buffers(&stalled);
     stalled.write_all(b"go").unwrap();
     let t0 = Instant::now();
     while seen.0.load(Ordering::SeqCst) == 0 && t0.elapsed() < Duration::from_secs(5) {
