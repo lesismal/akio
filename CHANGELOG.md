@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-bittorrent reads a torrent's bytes while it downloads, and file priorities
+
+ADR-192, akit A287. `Torrent::reader(file)` gives a `Reader` whose `read_at(offset, len, done)`
+asks for its pieces before any other, reads ahead (`set_readahead`, 4 MiB by default) and calls
+`done` on the disk pool once they are had and checked. `Torrent::set_file_priorities` (`Skip`,
+`Normal`, `High`) chooses what downloads; `is_wanted_complete` says the wanted pieces are had.
+
 ### Added: akio-bittorrent's peer filter, connection bounds and limits changed in place
 
 ADR-192, akit A284. `ClientConfig::filter` refuses peers by address (closed as they connect over

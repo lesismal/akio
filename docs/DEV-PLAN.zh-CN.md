@@ -434,6 +434,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 接收端码率上限以 REMB 告知；每个 peer 的 ICE consent 超时 | akio-webrtc（ADR-187，akit A261） | 否 | 否 | 吞吐量无需测量：失去 consent 期间 peer 的定时器多一个截止时间，设了上限的 peer 每秒随报告多一个 REMB。可检查收到 REMB 的报告（每个 REMB 一个事件）不出现在发布者的媒体路径上。 |
 | `RtcServer` 上 peer 自己的配置 | akio-webrtc（akit A259） | 否 | 否 | 无需测量：只是用参数而不是服务器的闭包构建 peer 的配置。 |
 | BitTorrent peer 过滤、连接与拨号上限、磁盘队列、就地修改限额 | akio-bittorrent（ADR-192，akit A284） | 否 | 否 | 无需测量吞吐：每次请求块多一次 relaxed 读（磁盘队列上限），每次拨号一次比较交换；过滤器每个连接或拨号只调用一次。 |
+| BitTorrent 种子数据读取器、文件优先级 | akio-bittorrent（ADR-192，akit A287） | 否 | 否 | 与 main 的 `bt-bench` A/B（无读取器、无优先级）：选片时每个候选分片多读一个 map 和一个 `Vec`。有读取器时，对限速的 seeder 流式读一个文件，测首字节和每个范围的时间。 |
 | QUIC 服务端的握手限制 | akio-quic（ADR-185，akit A245） | 否 | 否 | 与 main 同次 A/B：QUIC 握手速率（每秒新连接数，`quic-bench` 每个请求一个连接），以及来自大量地址的 Initial 洪泛下服务端的内存（从 `max_handshakes` 的一半起发 Retry，超过上限丢弃）；大块传输与 echo 不变（握手确认后每个包没有额外开销）。 |
 | 立即结束 WebSocket | akio-ws、akio-http、akio-h3、akio-quic（ADR-184，akit A238） | 否 | 否 | 与 main 同次 A/B、交替轮次：HTTP/1.1、HTTP/2 与 HTTP/3 WebSocket echo（会话每次读取和每条消息多读一个原子标志），以及 QUIC echo 与大块传输（投递循环每轮多读一个标志）。预计不变。 |
 | WebSocket 的读取暂停、排空通知与对端地址 | akio-ws、akio-http、akio-h3（ADR-183，akit A236） | 否 | 否 | 与 main 同次 A/B、交替轮次：HTTP/2 客户端 WebSocket echo 吞吐（每个 DATA 读一次链路的暂停标志），以及 HTTP/1.1 与 HTTP/3 WebSocket echo（预计不变：数据路径上没有别的变化）；用 `hold_reads` / `on_drain` 调速的 WebSocket 到 WebSocket 中继，对比丢弃式中继的吞吐与内存峰值。 |

@@ -53,3 +53,35 @@ recheck. Each part below is one request, landed as its own change.
 - Tests: `tests/limits.rs` (never dialed until allowed, an incoming refused peer closed,
   `refilter`, the bounds raised and lowered in place, the disk queue bounded behind a storage
   that holds its writes).
+
+## A287: a reader of a torrent's bytes, and file priorities
+
+### Decision
+
+- `Torrent::set_file_priorities(&[FilePriority])` (`Skip`, `Normal`, `High`) and
+  `file_priorities`. Set before a magnet link's info dictionary, they apply once it comes. Each
+  piece takes the highest priority of the files in it (a piece shared with a wanted file is
+  downloaded); `Skip` pieces are neither requested of peers nor of web seeds, nor make the client
+  interested. `Torrent::is_wanted_complete` says the wanted pieces are had; such a torrent stays
+  `Downloading` (it is not complete).
+- `Torrent::reader(file) -> Reader`, `Reader::read_at(offset, len, done)`: `done` gets the bytes
+  on a disk-pool thread (`Pool::resume`, as a downloaded piece, so a read admitted is not refused
+  for a full queue), at once when the pieces are had, else once they are downloaded and checked.
+  A waiting read's pieces are urgent (rank 4); the pieces after it up to `Reader::readahead`
+  (4 MiB by default, `set_readahead`) are the reader's window (rank 3); then `High` (2),
+  `Normal` (1). The picker takes new pieces of the highest rank a peer has, urgent and window
+  pieces in order (a player reads on from there), others rarest first as before; a partial piece
+  of a lower rank waits while a reader's piece is not started; web seeds take urgent and window
+  pieces first too. Reads are bounded (1,024 waiting per torrent, then `WouldBlock`); a removed
+  torrent or a closed client fails its waiting reads with `Interrupted`. Dropping the reader ends
+  its window.
+- Callbacks never run under the torrent's lock: `Cx::later` holds them until the lock is
+  released.
+
+### Consequences
+
+- akit's `bt_stream` answers a range from `read_at` without waiting on an I/O thread, and a
+  temporary torrent streams one file with the others skipped.
+- Tests: `tests/reader.rs` (skipped files not downloaded, then wanted again; a read with every
+  file skipped gets its piece and the two read ahead and nothing else, on a pool thread; reads at
+  the end; a waiting read failed by removal).

@@ -46,3 +46,28 @@ engine 上运行客户端、按地址拒绝 peer 并限制连接数、运行时�
   也是 akit 要求的。
 - 测试：`tests/limits.rs`（放行之前从不拨号、入站被拒 peer 被关闭、`refilter`、就地调高调低上限、
   在暂停写入的存储后面磁盘队列有界）。
+
+## A287：种子数据的读取器与文件优先级
+
+### 决定
+
+- `Torrent::set_file_priorities(&[FilePriority])`（`Skip`、`Normal`、`High`）和 `file_priorities`。在磁力链接的
+  info 字典到达之前设置的，到达后生效。每个分片取其中各文件的最高优先级（与需要的文件共享的分片照样下载）；
+  `Skip` 的分片既不向 peer 也不向 web seed 请求，也不使客户端对 peer 感兴趣。`Torrent::is_wanted_complete`
+  表示需要的分片都已拥有；这样的种子仍是 `Downloading`（它并不完整）。
+- `Torrent::reader(file) -> Reader`，`Reader::read_at(offset, len, done)`：`done` 在磁盘池线程上拿到数据
+  （和下载完的分片一样用 `Pool::resume`，已接纳的读不会因队列满被拒绝）；分片已有则立即，否则等它们下载并
+  校验之后。等待中的读所需的分片是紧急的（rank 4）；其后直到 `Reader::readahead`（默认 4 MiB，
+  `set_readahead`）的分片是该读取器的预读窗口（rank 3）；然后是 `High`（2）、`Normal`（1）。选片时取某 peer
+  拥有的最高 rank 的新分片，紧急和窗口分片按顺序取（播放器从那里往后读），其余照旧最稀有优先；读取器的分片
+  还没开始时，较低 rank 的未完成分片先等着；web seed 也先取紧急和窗口分片。读有上限（每个种子最多 1,024
+  个在等，之后返回 `WouldBlock`）；种子被移除或客户端关闭时，等待中的读以 `Interrupted` 失败。读取器被丢弃
+  时它的窗口随之结束。
+- 回调从不在种子的锁内运行：`Cx::later` 保存它们直到锁释放。
+
+### 后果
+
+- akit 的 `bt_stream` 用 `read_at` 回答一个范围请求，不在 I/O 线程上等待；临时种子只流式播放一个文件，
+  其余文件跳过。
+- 测试：`tests/reader.rs`（跳过的文件不下载，之后重新需要；所有文件都跳过时，一次读只拿到它的分片和预读的
+  两个分片，没有别的，且在池线程上回调；文件末尾的读；移除种子使等待中的读失败）。

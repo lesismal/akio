@@ -18,8 +18,8 @@ use super::resume::{self, ResumeData};
 use super::storage::Storage;
 use super::webseed::{self, Fetch, MAX_WEB_SEEDS};
 use super::{
-    ClientInner, PeerInfo, RateLimits, SeedLimits, TorrentEvent, TorrentLimits, TorrentStats,
-    TorrentStatus,
+    ClientInner, FilePriority, PeerInfo, RateLimits, SeedLimits, TorrentEvent, TorrentLimits,
+    TorrentStats, TorrentStatus,
 };
 use crate::merkle::{self, Hash, MerkleTree};
 use crate::metainfo::{Info, InfoHash, InfoHashV2, MetaInfo, PieceLayers, sha1};
@@ -56,6 +56,12 @@ const MAX_HASH_SERVING: usize = 8;
 /// Merkle trees kept to answer hash requests.
 const MAX_TREES: usize = 64;
 const WEB_SEED_BACKOFF_MAX: Duration = Duration::from_secs(600);
+/// A piece's rank: one a read waits for, then one in a reader's readahead (both taken in
+/// order), then high, normal and skipped files' pieces.
+const RANK_URGENT: u8 = 4;
+const RANK_WINDOW: u8 = 3;
+/// Most reads waiting for their pieces in a torrent.
+const MAX_WAITERS: usize = 1024;
 
 /// Resume data without file stamps, the storage to stamp them from, and its generation.
 pub(crate) type ResumeSnapshot = (ResumeData, Option<Arc<dyn Storage>>, u64);
@@ -234,6 +240,22 @@ pub(crate) struct Cx {
     pub(crate) close: Vec<Link>,
     pub(crate) web: Vec<Fetch>,
     pub(crate) aliases: Vec<InfoHash>,
+    /// Run after the lock is released (a reader's callback the pool refused).
+    pub(crate) later: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+/// What a reader's read is told.
+pub(crate) type ReadDone = Box<dyn FnOnce(std::io::Result<Vec<u8>>) + Send>;
+
+/// A read waiting for its pieces.
+struct Waiter {
+    /// Its pieces, `first..end`.
+    first: u32,
+    end: u32,
+    /// Bytes in the torrent's data.
+    off: u64,
+    len: usize,
+    done: ReadDone,
 }
 
 #[derive(Debug, Clone)]
@@ -319,6 +341,16 @@ pub(crate) struct TorrentState {
     /// Totals of earlier sessions, from resume data.
     prior_uploaded: u64,
     prior_downloaded: u64,
+    /// File priorities as set (applied once the info dictionary is known).
+    file_prio: Vec<FilePriority>,
+    /// Each piece's rank from its files (0 skipped, 1 normal, 2 high); empty: all normal.
+    piece_rank: Vec<u8>,
+    /// Pieces reads wait for, with how many reads wait for each.
+    urgent: HashMap<u32, u32>,
+    /// Each reader's readahead, pieces `start..end`.
+    windows: HashMap<u64, (u32, u32)>,
+    waiters: Vec<Waiter>,
+    next_reader: u64,
     /// Bumped by every change resume data records; `saved_gen` is the one last saved.
     pub(crate) resume_gen: u64,
     pub(crate) saved_gen: u64,
@@ -469,6 +501,12 @@ impl TorrentShared {
                 pieces_checked: 0,
                 prior_uploaded: 0,
                 prior_downloaded: 0,
+                file_prio: Vec::new(),
+                piece_rank: Vec::new(),
+                urgent: HashMap::new(),
+                windows: HashMap::new(),
+                waiters: Vec::new(),
+                next_reader: 1,
                 resume_gen: 1,
                 saved_gen: 0,
                 saved_stats: (0, 0),
@@ -519,10 +557,12 @@ impl TorrentShared {
         r
     }
 
-    pub(crate) fn finish(self: &Arc<Self>, cx: Cx) {
-        for l in cx.close {
+    pub(crate) fn finish(self: &Arc<Self>, mut cx: Cx) {
+        for l in cx.close.drain(..) {
             l.close();
         }
+        let later = std::mem::take(&mut cx.later);
+        let _later = RunLater(later);
         if !cx.events.is_empty() {
             self.cv.notify_all();
         }
@@ -548,6 +588,17 @@ impl TorrentShared {
             for e in &cx.events {
                 cb(self.info_hash, e);
             }
+        }
+    }
+}
+
+/// Runs what was left for after the lock when dropped (on every return of `finish`).
+struct RunLater(Vec<Box<dyn FnOnce() + Send>>);
+
+impl Drop for RunLater {
+    fn drop(&mut self) {
+        for f in self.0.drain(..) {
+            f();
         }
     }
 }
@@ -872,6 +923,7 @@ impl TorrentState {
         self.info = Some(info);
         self.meta = None;
         self.update_blocked();
+        self.update_ranks();
         // Peers that told us their pieces before we knew how many there are.
         let keys: Vec<u64> = self.peers.keys().copied().collect();
         for k in keys {
@@ -1287,13 +1339,229 @@ impl TorrentState {
         }
     }
 
+    // ---- priorities and readers --------------------------------------------------------
+
+    /// Piece `i`'s rank (0: not wanted).
+    fn rank(&self, i: u32) -> u8 {
+        if self.urgent.contains_key(&i) {
+            return RANK_URGENT;
+        }
+        if self.windows.values().any(|&(s, e)| i >= s && i < e) {
+            return RANK_WINDOW;
+        }
+        self.piece_rank.get(i as usize).copied().unwrap_or(1)
+    }
+
+    /// A reader waits or reads ahead: pieces are taken in order of rank.
+    fn reading(&self) -> bool {
+        !self.urgent.is_empty() || !self.windows.is_empty()
+    }
+
+    /// Recomputes the pieces' ranks from the file priorities.
+    fn update_ranks(&mut self) {
+        let Some(info) = self.info.clone() else {
+            return;
+        };
+        if self.file_prio.iter().all(|p| *p == FilePriority::Normal) {
+            self.piece_rank = Vec::new();
+            return;
+        }
+        let mut r = vec![0u8; info.num_pieces()];
+        for (f, file) in info.files.iter().enumerate() {
+            if file.padding || file.length == 0 {
+                continue;
+            }
+            let v = match self.file_prio.get(f).copied().unwrap_or_default() {
+                FilePriority::Skip => 0,
+                FilePriority::Normal => 1,
+                FilePriority::High => 2,
+            };
+            for i in info.file_pieces(f) {
+                r[i] = r[i].max(v);
+            }
+        }
+        self.piece_rank = r;
+    }
+
+    pub(crate) fn file_priorities(&self) -> Vec<FilePriority> {
+        let n = self
+            .info
+            .as_ref()
+            .map_or(self.file_prio.len(), |i| i.files.len());
+        (0..n)
+            .map(|f| self.file_prio.get(f).copied().unwrap_or_default())
+            .collect()
+    }
+
+    pub(crate) fn set_file_priorities(&mut self, p: &[FilePriority], cx: &mut Cx) {
+        self.file_prio = p.to_vec();
+        self.update_ranks();
+        self.wanted_changed(cx);
+    }
+
+    /// What is wanted changed: interest and requests again, dials for a torrent that wants
+    /// again.
+    fn wanted_changed(&mut self, cx: &mut Cx) {
+        let keys: Vec<u64> = self.peers.keys().copied().collect();
+        for k in keys {
+            self.update_interest(k);
+            self.fill_requests(k);
+        }
+        self.web_seed_work(Instant::now(), cx);
+    }
+
+    /// Whether every wanted piece is had (every piece, without skipped files).
+    pub(crate) fn wanted_complete(&self) -> bool {
+        self.info.is_some()
+            && (0..self.have.len()).all(|i| self.have.get(i) || self.rank(i as u32) == 0)
+    }
+
+    pub(crate) fn new_reader(&mut self) -> u64 {
+        let id = self.next_reader;
+        self.next_reader += 1;
+        id
+    }
+
+    pub(crate) fn drop_reader(&mut self, id: u64) {
+        self.windows.remove(&id);
+    }
+
+    /// Reads `len` bytes at `off` of the torrent's data once their pieces are had, asking for
+    /// them first; `ahead` bytes after them are read ahead by reader `id`.
+    pub(crate) fn read(
+        &mut self,
+        id: u64,
+        off: u64,
+        len: usize,
+        ahead: u64,
+        done: ReadDone,
+        cx: &mut Cx,
+    ) {
+        let Some(info) = self.info.clone() else {
+            return cx.later.push(Box::new(move || {
+                done(Err(std::io::ErrorKind::NotFound.into()));
+            }));
+        };
+        let pl = u64::from(info.piece_length);
+        let n = info.num_pieces() as u32;
+        let first = (off / pl) as u32;
+        let end = ((off + len as u64).div_ceil(pl) as u32).min(n);
+        let ahead_end = ((off + len as u64 + ahead).div_ceil(pl) as u32).min(n);
+        if ahead_end > end {
+            self.windows.insert(id, (end, ahead_end));
+        } else {
+            self.windows.remove(&id);
+        }
+        if (first..end).all(|i| self.have.get(i as usize)) || len == 0 {
+            self.start_read_for(off, len, done, cx);
+        } else if self.waiters.len() >= MAX_WAITERS {
+            cx.later.push(Box::new(move || {
+                done(Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "too many reads waiting for their pieces",
+                )));
+            }));
+        } else {
+            for i in first..end {
+                if !self.have.get(i as usize) {
+                    *self.urgent.entry(i).or_default() += 1;
+                }
+            }
+            self.waiters.push(Waiter {
+                first,
+                end,
+                off,
+                len,
+                done,
+            });
+        }
+        self.wanted_changed(cx);
+    }
+
+    /// Reads on the pool; `done` runs there.
+    fn start_read_for(&self, off: u64, len: usize, done: ReadDone, cx: &mut Cx) {
+        let Some(storage) = self.storage.clone() else {
+            return cx.later.push(Box::new(move || {
+                done(Err(std::io::ErrorKind::NotFound.into()));
+            }));
+        };
+        if len == 0 {
+            return cx.later.push(Box::new(move || done(Ok(Vec::new()))));
+        }
+        // Like a downloaded piece, a read admitted is not refused for a full queue; only a pool
+        // shut down refuses it.
+        let slot = Arc::new(Mutex::new(Some(done)));
+        let mine = slot.clone();
+        let job = Box::new(move || {
+            let done = mine.lock().unwrap_or_else(|p| p.into_inner()).take();
+            if let Some(done) = done {
+                done(storage.read(off, len));
+            }
+        });
+        if self.pool.resume(job).is_err() {
+            cx.later.push(Box::new(move || {
+                let done = slot.lock().unwrap_or_else(|p| p.into_inner()).take();
+                if let Some(done) = done {
+                    done(Err(std::io::Error::other("client closed")));
+                }
+            }));
+        }
+    }
+
+    /// Starts the reads whose pieces are all had now.
+    fn wake_readers(&mut self, cx: &mut Cx) {
+        if self.waiters.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        while i < self.waiters.len() {
+            let w = &self.waiters[i];
+            if (w.first..w.end).all(|p| self.have.get(p as usize)) {
+                let w = self.waiters.swap_remove(i);
+                for p in w.first..w.end {
+                    self.unurge(p);
+                }
+                self.start_read_for(w.off, w.len, w.done, cx);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn unurge(&mut self, p: u32) {
+        if let Some(c) = self.urgent.get_mut(&p) {
+            *c -= 1;
+            if *c == 0 {
+                self.urgent.remove(&p);
+            }
+        }
+    }
+
+    /// Fails every waiting read (the torrent was removed, the client closed).
+    pub(crate) fn fail_readers(&mut self, why: &'static str, cx: &mut Cx) {
+        self.urgent.clear();
+        self.windows.clear();
+        for w in self.waiters.drain(..) {
+            let done = w.done;
+            cx.later.push(Box::new(move || {
+                done(Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    why,
+                )));
+            }));
+        }
+    }
+
     // ---- interest, choking, requests ----------------------------------------------------
 
     fn wants_from(&self, p: &Peer) -> bool {
         self.info.is_some()
             && self.status != TorrentStatus::Checking
             && p.have.ones().any(|i| {
-                !self.have.get(i) && !self.verifying.contains(&(i as u32)) && !self.blocked.get(i)
+                !self.have.get(i)
+                    && !self.verifying.contains(&(i as u32))
+                    && !self.blocked.get(i)
+                    && self.rank(i as u32) > 0
             })
     }
 
@@ -1363,9 +1631,30 @@ impl TorrentState {
             .map(|(i, _)| *i)
             .collect();
         partial.sort_unstable_by_key(|i| {
-            (self.availability.get(*i as usize).copied().unwrap_or(0), *i)
+            (
+                std::cmp::Reverse(self.rank(*i)),
+                self.availability.get(*i as usize).copied().unwrap_or(0),
+                *i,
+            )
         });
-        if let Some(&i) = partial.first() {
+        // A piece a reader wants that is not started goes before a partial piece it does not.
+        let reader_first = self.reading()
+            && partial.first().is_some_and(|&i| self.rank(i) < RANK_WINDOW)
+            && self
+                .urgent
+                .keys()
+                .copied()
+                .chain(self.windows.values().flat_map(|&(s, e)| s..e))
+                .any(|i| {
+                    !self.have.get(i as usize)
+                        && p.have.get(i as usize)
+                        && ok_piece(i)
+                        && !self.downloading.contains_key(&i)
+                        && !self.verifying.contains(&i)
+                        && !self.blocked.get(i as usize)
+                        && !self.web_busy(i)
+                });
+        if let Some(&i) = partial.first().filter(|_| !reader_first) {
             let pd = self.downloading.get_mut(&i)?;
             let b = pd.blocks.iter().position(|&s| s == 0)?;
             pd.blocks[b] = 1;
@@ -1388,10 +1677,21 @@ impl TorrentState {
                     && !self.blocked.get(i as usize)
                     && ok_piece(i)
                     && !self.web_busy(i)
+                    && self.rank(i) > 0
             })
             .collect();
+        // The highest rank first: pieces reads wait for and readers' readahead in order, then
+        // high-priority files, then the rest.
+        let top = cands.iter().map(|&i| self.rank(i)).max().unwrap_or(0);
+        let cands: Vec<u32> = if self.reading() || top > 1 {
+            cands.into_iter().filter(|&i| self.rank(i) == top).collect()
+        } else {
+            cands
+        };
         if !cands.is_empty() {
-            let i = if self.have.count() < RANDOM_FIRST {
+            let i = if top >= RANK_WINDOW {
+                cands[0] // in order: a reader reads on from here
+            } else if self.have.count() < RANDOM_FIRST {
                 cands[crate::rand_u32() as usize % cands.len()]
             } else {
                 let min = cands
@@ -1993,6 +2293,7 @@ impl TorrentState {
                 self.have.set(index as usize, true);
                 self.resume_gen += 1;
                 cx.events.push(TorrentEvent::PieceVerified(index));
+                self.wake_readers(cx);
                 let keys: Vec<u64> = self.peers.keys().copied().collect();
                 for k in &keys {
                     if let Some(p) = self.peers.get_mut(k) {
@@ -2614,7 +2915,8 @@ impl TorrentState {
                 return;
             }
             let free = |st: &Self, i: u32| {
-                !st.have.get(i as usize)
+                st.rank(i) > 0
+                    && !st.have.get(i as usize)
                     && !st.downloading.contains_key(&i)
                     && !st.verifying.contains(&i)
                     && !st.blocked.get(i as usize)
@@ -2622,8 +2924,13 @@ impl TorrentState {
                     && !st.ws_verifying.contains_key(&i)
             };
             let n = info.num_pieces() as u32;
-            let pick = (0..n)
-                .find(|&i| free(self, i) && self.availability.get(i as usize) == Some(&0))
+            let urgent = (0..n)
+                .filter(|&i| free(self, i) && self.rank(i) >= RANK_WINDOW)
+                .max_by_key(|&i| (self.rank(i), std::cmp::Reverse(i)));
+            let pick = urgent
+                .or_else(|| {
+                    (0..n).find(|&i| free(self, i) && self.availability.get(i as usize) == Some(&0))
+                })
                 .or_else(|| (0..n).find(|&i| free(self, i)));
             let Some(i) = pick else { return };
             let ws = &mut self.web_seeds[w];

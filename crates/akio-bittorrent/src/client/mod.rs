@@ -61,6 +61,7 @@ use crate::tracker::{AnnounceRequest, Event, TrackerClient};
 use crate::wire::{PeerId, new_peer_id};
 
 pub use limits::{Limits, PeerFilter, TorrentLimits};
+
 pub use resume::ResumeError;
 pub use storage::{FileStamp, FileStorage, MemoryStorage, Storage};
 
@@ -121,6 +122,20 @@ pub enum TorrentEvent {
     /// Fast-resume data was refused (damaged, another torrent, an unknown version); the
     /// torrent's data is checked in full.
     ResumeRejected(String),
+}
+
+/// A file's priority ([`Torrent::set_file_priorities`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum FilePriority {
+    /// Not downloaded (its pieces shared with wanted files still are, and a [`Reader`] still
+    /// asks for what it reads).
+    Skip,
+    /// Downloaded rarest first (the default).
+    #[default]
+    Normal,
+    /// Downloaded before the normal files.
+    High,
 }
 
 /// Upload and download rate limits in bytes per second (`None`: unlimited, the default).
@@ -1045,7 +1060,10 @@ impl Client {
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(&h);
         }
-        t.with(|st, cx| st.pause(cx));
+        t.with(|st, cx| {
+            st.pause(cx);
+            st.fail_readers("torrent removed", cx);
+        });
         Some(Torrent { shared: t })
     }
 
@@ -1070,7 +1088,10 @@ impl Client {
             })
             .collect();
         for (t, _) in &all {
-            t.with(|st, cx| st.pause(cx));
+            t.with(|st, cx| {
+                st.pause(cx);
+                st.fail_readers("client closed", cx);
+            });
         }
         // Give `stopped` announces a moment.
         std::thread::sleep(Duration::from_millis(50));
@@ -1255,6 +1276,43 @@ impl Torrent {
         })
     }
 
+    /// Sets the files' priorities, in [`Info::files`] order (missing entries are
+    /// [`FilePriority::Normal`], extra ones ignored). Set before the info dictionary arrives
+    /// (a magnet link), they apply once it does. A torrent with skipped files stays
+    /// [`TorrentStatus::Downloading`] once it has what it wants
+    /// ([`is_wanted_complete`](Self::is_wanted_complete)).
+    pub fn set_file_priorities(&self, priorities: &[FilePriority]) {
+        self.shared
+            .with(|st, cx| st.set_file_priorities(priorities, cx));
+    }
+
+    /// The files' priorities (as many as the info dictionary has files, once known).
+    pub fn file_priorities(&self) -> Vec<FilePriority> {
+        self.shared.lock().file_priorities()
+    }
+
+    /// Whether every piece not of skipped files only is had.
+    pub fn is_wanted_complete(&self) -> bool {
+        self.shared.lock().wanted_complete()
+    }
+
+    /// A reader of file `file`'s bytes (an index of [`Info::files`]); `None` before the info
+    /// dictionary or for an index out of range.
+    pub fn reader(&self, file: usize) -> Option<Reader> {
+        let mut st = self.shared.lock();
+        let info = st.info.clone()?;
+        let f = info.files.get(file)?;
+        let (offset, len) = (f.offset, f.length);
+        let id = st.new_reader();
+        Some(Reader {
+            shared: self.shared.clone(),
+            id,
+            offset,
+            len,
+            readahead: DEFAULT_READAHEAD,
+        })
+    }
+
     /// Waits until every piece is had; `false` on timeout.
     pub fn wait_complete(&self, timeout: Duration) -> bool {
         self.wait(timeout, torrent::TorrentState::is_complete)
@@ -1263,6 +1321,79 @@ impl Torrent {
     /// Waits for the info dictionary (magnet links); `false` on timeout.
     pub fn wait_metadata(&self, timeout: Duration) -> bool {
         self.wait(timeout, |st| st.info.is_some())
+    }
+}
+
+/// Bytes a [`Reader`] reads ahead by default.
+const DEFAULT_READAHEAD: u64 = 4 << 20;
+
+/// Reads a torrent's file while it downloads ([`Torrent::reader`]): a read asks for its pieces
+/// before any other and completes once they are had and checked, on the client's disk pool,
+/// never on an I/O thread; the pieces after it, up to the readahead, are asked for next, in
+/// order. Dropping the reader ends its readahead (reads already started still complete).
+pub struct Reader {
+    shared: Arc<TorrentShared>,
+    id: u64,
+    offset: u64,
+    len: u64,
+    readahead: u64,
+}
+
+impl fmt::Debug for Reader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reader")
+            .field("torrent", &self.shared.info_hash)
+            .field("len", &self.len)
+            .field("readahead", &self.readahead)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Reader {
+    /// The file's length.
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    /// Whether the file is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The bytes read ahead of each read (default 4 MiB; 0 reads nothing ahead).
+    pub fn readahead(&self) -> u64 {
+        self.readahead
+    }
+
+    /// Sets the bytes read ahead of the next reads.
+    pub fn set_readahead(&mut self, bytes: u64) {
+        self.readahead = bytes;
+    }
+
+    /// Reads up to `len` bytes at `offset` of the file (fewer at its end, none past it) and
+    /// calls `done` with them on a pool thread once their pieces are had: at once when they
+    /// are, else after they are downloaded and checked, asked for before any other piece. A
+    /// paused torrent's read waits until it is resumed. Errors: the storage's read error;
+    /// `Interrupted` when the torrent is removed or the client closed first; `WouldBlock` past
+    /// 1,024 reads waiting in the torrent.
+    pub fn read_at(
+        &self,
+        offset: u64,
+        len: usize,
+        done: impl FnOnce(io::Result<Vec<u8>>) + Send + 'static,
+    ) {
+        let start = offset.min(self.len);
+        let n = (len as u64).min(self.len - start) as usize;
+        let ahead = self.readahead.min(self.len - start - n as u64);
+        self.shared.with(|st, cx| {
+            st.read(self.id, self.offset + start, n, ahead, Box::new(done), cx);
+        });
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.shared.lock().drop_reader(self.id);
     }
 }
 

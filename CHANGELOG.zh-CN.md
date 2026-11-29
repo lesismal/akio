@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：akio-bittorrent 边下载边读取种子数据，以及文件优先级
+
+ADR-192，akit A287。`Torrent::reader(file)` 返回 `Reader`，其 `read_at(offset, len, done)` 先于其他分片请求
+所需分片、向后预读（`set_readahead`，默认 4 MiB），在分片拥有并校验后于磁盘池上调用 `done`。
+`Torrent::set_file_priorities`（`Skip`、`Normal`、`High`）决定下载哪些文件；`is_wanted_complete` 表示需要的
+分片都已拥有。
+
 ### 新增：akio-bittorrent 的 peer 过滤、连接上限与就地修改限额
 
 ADR-192，akit A284。`ClientConfig::filter` 按地址拒绝 peer（TCP 连接一打开就关闭、uTP 连接被忽略、
