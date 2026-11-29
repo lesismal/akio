@@ -40,7 +40,7 @@ known-answer vector with and without it. Under Miri nothing is detected.
 | `x448`, `ed448` | X448 (RFC 7748) and Ed448 (RFC 8032, pure, empty context; strict verification like Ed25519), ADR-046: portable constant-time code on the generic seven-limb Montgomery field (fixed windows with masked table scans, the ladder's masked swaps), no assembly |
 | `dsa` | DSA verification only (FIPS 186-4; 1024/160, 2048/224, 2048/256, 3072/256; keys checked once), for legacy certificates and CRLs |
 | `p256`, `p384` | ECDH and ECDSA on NIST P-256 / P-384: RFC 6979 nonces, any `Hash` for prehashing, DER and fixed-width (P1363) signatures, validated SEC1 points (compressed and uncompressed) |
-| `rsa` | RSA PKCS#1 v1.5 and PSS (MGF1) with SHA-256/384/512 (SHA-1 verification only), 2048–8192-bit moduli; private keys use the CRT with blinding and a check of the result |
+| `rsa` | RSA PKCS#1 v1.5 and PSS (MGF1) with SHA-256/384/512 (SHA-1 verification only), and OAEP encryption and decryption (SHA-1 to SHA-512, MGF1 of the same hash), 2048–8192-bit moduli; private keys use the CRT with blinding and a check of the result |
 | `der`, `pem` | strict DER reader and writer (rejects BER), common OIDs, PEM (RFC 7468) |
 | `p521` | ECDH and ECDSA on NIST P-521 (ADR-049), the same API with 66-byte scalars: SHA-512 by default, RFC 6979 nonces over 521 bits, 132-byte fixed-width signatures; portable Rust on its own Mersenne-prime field and complete formulas |
 | `pkey` | `PrivateKey` / `PublicKey` over all of the above (DSA public keys only): PKCS#8 v1/v2, SEC1, PKCS#1, SubjectPublicKeyInfo, PEM, RSA keys as `rsaEncryption` or `id-RSASSA-PSS` with their `PssParams` restrictions (RFC 4055; ADR-049); `SignatureAlgorithm` as TLS and X.509 name them |
@@ -319,7 +319,10 @@ doubling is bound by it).
   P1363), P-384/SHA-384 and SHA-512, P-521/SHA-512 (DER and P1363), ECDH P-256 (SPKI and raw
   points), P-384 and P-521, RSA PKCS#1
   v1.5 verification (2048/SHA-256, 3072/SHA-384, 4096/SHA-512), RSA-PSS verification
-  (2048/SHA-256/32, 4096/SHA-512/64), RSA PKCS#1 v1.5 signature generation; RFC 7748, 8032 and
+  (2048/SHA-256/32, 4096/SHA-512/64), RSA PKCS#1 v1.5 signature generation, RSA-OAEP decryption
+  (2048/SHA-1, 2048/SHA-256, and SHA-1 to SHA-512 at 2048 to 4096 bits), RSA-OAEP encryption
+  byte for byte against Go's `crypto/rsa` with a fixed seed (`go_rsa_oaep.txt`, printed by
+  `go_rsa_oaep.go`, a unit test of `rsa`); RFC 7748, 8032 and
   6979 vectors in unit tests. Every "valid" vector is accepted and every "invalid" one rejected.
   P-521 also against RFC 6979 A.2.7 (SHA-512 and SHA-256, the values OpenSSL's deterministic
   ECDSA gives), and OpenSSL-made `id-RSASSA-PSS` keys with and without parameters (PKCS#8 and

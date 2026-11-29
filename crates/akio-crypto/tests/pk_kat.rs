@@ -1,6 +1,6 @@
 //! Public-key known-answer tests: Wycheproof (X25519, Ed25519, ECDSA P-256/P-384/P-521 in DER
 //! and P1363 form, ECDH P-256/P-384/P-521 with SPKI and raw points, RSA PKCS#1 v1.5 and PSS verification,
-//! RSA PKCS#1 v1.5 signature generation), vendored under `tests/data/`.
+//! RSA PKCS#1 v1.5 signature generation, RSA-OAEP decryption), vendored under `tests/data/`.
 
 mod common;
 
@@ -235,6 +235,61 @@ fn wycheproof_rsa_verify() {
     rsa_verify_file("wycheproof_rsa_signature_4096_sha512.json", false);
     rsa_verify_file("wycheproof_rsa_pss_2048_sha256_mgf1_32.json", true);
     rsa_verify_file("wycheproof_rsa_pss_4096_sha512_mgf1_64.json", true);
+}
+
+/// OAEP's hash, SHA-224 included (`hash_alg` leaves it out: no SHA-224 signatures).
+fn oaep_hash(s: &str) -> HashAlg {
+    match s {
+        "SHA-224" => HashAlg::Sha224,
+        s => hash_alg(s).unwrap_or_else(|| panic!("hash {s}")),
+    }
+}
+
+/// Wycheproof's OAEP decryption vectors; each valid message also encrypted and decrypted back.
+fn rsa_oaep_file(name: &str) -> Count {
+    let mut c = Count::default();
+    for (g, t) in wycheproof(name) {
+        assert_eq!(g.get("sha").str(), g.get("mgfSha").str(), "{name}");
+        let h = oaep_hash(g.get("sha").str());
+        let PrivateKey::Rsa(k) = PrivateKey::from_pkcs8_der(&g.get("privateKeyPkcs8").hex())
+            .unwrap_or_else(|e| panic!("tc {:?}: {e}", t.get("tcId")))
+        else {
+            unreachable!()
+        };
+        let (ct, label) = (t.get("ct").hex(), t.get("label").hex());
+        let out = k.decrypt_oaep(h, &ct, &label);
+        let ok = match &out {
+            Ok(m) => {
+                assert_eq!(*m, t.get("msg").hex(), "tc {:?}", t.get("tcId"));
+                let again = k.public_key().encrypt_oaep(h, m, &label).unwrap();
+                assert_ne!(again, ct, "a random seed");
+                assert_eq!(k.decrypt_oaep(h, &again, &label).unwrap(), *m);
+                true
+            }
+            Err(e) => {
+                assert_eq!(*e, akio_crypto::Error::Verification);
+                false
+            }
+        };
+        c.check(&t, ok, name);
+    }
+    c
+}
+
+#[test]
+fn wycheproof_rsa_oaep() {
+    for (name, min) in [
+        ("wycheproof_rsa_oaep_2048_sha1.json", 30),
+        ("wycheproof_rsa_oaep_2048_sha256.json", 30),
+        ("wycheproof_rsa_oaep_misc.json", 60),
+    ] {
+        let c = rsa_oaep_file(name);
+        // The misc file has valid and acceptable vectors only.
+        assert!(
+            c.total >= min && (c.rejected >= 15 || name.ends_with("misc.json")),
+            "{name}: {c:?}"
+        );
+    }
 }
 
 #[test]

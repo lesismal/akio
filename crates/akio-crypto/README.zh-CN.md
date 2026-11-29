@@ -39,7 +39,7 @@
 | `x448`、`ed448` | X448（RFC 7748）与 Ed448（RFC 8032，纯 Ed448、空上下文；与 Ed25519 一样严格验证），ADR-046：基于通用 7 limb Montgomery 域的可移植常数时间代码（固定窗口加掩码查表、梯子的掩码交换），无汇编 |
 | `dsa` | 仅 DSA 验签（FIPS 186-4；1024/160、2048/224、2048/256、3072/256；密钥只检查一次），用于遗留证书与 CRL |
 | `p256`、`p384` | NIST P-256 / P-384 上的 ECDH 与 ECDSA：RFC 6979 nonce，可用任意 `Hash` 预哈希，DER 与定长（P1363）签名，带校验的 SEC1 点（压缩与非压缩） |
-| `rsa` | RSA PKCS#1 v1.5 与 PSS（MGF1），SHA-256/384/512（SHA-1 仅验证），模数 2048–8192 位；私钥运算使用 CRT、盲化并校验结果 |
+| `rsa` | RSA PKCS#1 v1.5 与 PSS（MGF1），SHA-256/384/512（SHA-1 仅验证），OAEP 加密与解密（SHA-1 至 SHA-512，MGF1 使用同一散列），模数 2048–8192 位；私钥运算使用 CRT、盲化并校验结果 |
 | `der`、`pem` | 严格 DER 读写器（拒绝 BER）、常用 OID、PEM（RFC 7468） |
 | `p521` | NIST P-521 上的 ECDH 与 ECDSA（ADR-049），API 相同、标量 66 字节：默认 SHA-512，基于 521 位的 RFC 6979 nonce，132 字节定长签名；可移植 Rust，独立的 Mersenne 素数域与完备公式 |
 | `pkey` | 覆盖以上所有算法的 `PrivateKey` / `PublicKey`（DSA 只有公钥）：PKCS#8 v1/v2、SEC1、PKCS#1、SubjectPublicKeyInfo、PEM，RSA 密钥可为 `rsaEncryption` 或带 `PssParams` 限制的 `id-RSASSA-PSS`（RFC 4055；ADR-049）；按 TLS 与 X.509 命名的 `SignatureAlgorithm` |
@@ -240,7 +240,8 @@ ring 的 2.20 倍（3072：2.19 倍，4096：2.55 倍），RSA-2048 证书握手
   P-384/SHA-384 与 SHA-512、P-521/SHA-512（DER 与 P1363）、ECDH P-256（SPKI 与原始点）、P-384 与 P-521、
   RSA PKCS#1 v1.5 验证（2048/SHA-256、
   3072/SHA-384、4096/SHA-512）、RSA-PSS 验证（2048/SHA-256/32、4096/SHA-512/64）、RSA PKCS#1 v1.5
-  签名生成；单元测试中有 RFC 7748、8032 与 6979 向量。所有 "valid" 向量都被接受，所有 "invalid" 向量都被拒绝。
+  签名生成、RSA-OAEP 解密（2048/SHA-1、2048/SHA-256，以及 2048 至 4096 位的 SHA-1 至 SHA-512）、以固定种子与 Go 的 `crypto/rsa` 逐字节对照的 RSA-OAEP 加密（`go_rsa_oaep.txt`，由
+  `go_rsa_oaep.go` 打印，`rsa` 的单元测试）；单元测试中有 RFC 7748、8032 与 6979 向量。所有 "valid" 向量都被接受，所有 "invalid" 向量都被拒绝。
   P-521 另有 RFC 6979 A.2.7（SHA-512 与 SHA-256，也是 OpenSSL 确定性 ECDSA 的结果）；OpenSSL 生成的
   `id-RSASSA-PSS` 密钥（带与不带参数；PKCS#8 与 SPKI 编码逐字节相同，验证 OpenSSL 的签名，限制得到执行）。
 - `tests/pk_compat.rs` 与 ring 和 RustCrypto p256/p384 交叉比对（Ed25519、ECDSA RFC 6979 与 RSA PKCS#1

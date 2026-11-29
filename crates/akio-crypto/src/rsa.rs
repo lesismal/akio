@@ -1,11 +1,14 @@
 //! RSA signatures: PKCS#1 v1.5 and PSS (RFC 8017) with SHA-256/384/512 (and SHA-1 for legacy
-//! verification), moduli of 2048 to 8192 bits.
+//! verification), and encryption with OAEP (RFC 8017 §7.1, MGF1 over the OAEP hash, SHA-1 as
+//! MySQL's `caching_sha2_password` uses it), moduli of 2048 to 8192 bits.
 //!
 //! Private-key operations use the CRT with constant-time Montgomery exponentiation (fixed
 //! 5-bit windows over the full exponent length), base blinding (a random `r`, `rᵉ` and `r⁻¹`
 //! kept per key and squared after each use), and check the result against the public key
 //! before releasing it (fault attacks). Verification is variable time (public data) and
 //! compares the full encoded message, so BER variations of the DigestInfo never verify.
+//! OAEP decryption checks the padding in constant time and fails the same way whichever check
+//! fails (Manger's attack).
 //!
 //! Key generation is not provided; load keys with [`PrivateKey::from_pkcs1_der`] or through
 //! [`pkey`](crate::pkey).
@@ -14,6 +17,7 @@ use std::sync::Mutex;
 
 use crate::Error;
 use crate::bignum::{self, Mont};
+use crate::ct;
 use crate::hash::{Hash, Sha1, Sha224, Sha256, Sha384, Sha512};
 
 /// The smallest accepted modulus in bits.
@@ -21,11 +25,11 @@ pub const MIN_BITS: usize = 2048;
 /// The largest accepted modulus in bits.
 pub const MAX_BITS: usize = 8192;
 
-/// The hash function of an RSA signature.
+/// The hash function of an RSA signature or of OAEP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HashAlg {
-    /// SHA-1: legacy, for verifying old signatures only.
+    /// SHA-1: legacy, for verifying old signatures and for OAEP (not offered for signing).
     Sha1,
     /// SHA-224 (DSA signatures; not offered for RSA signing).
     Sha224,
@@ -172,6 +176,29 @@ impl PublicKey {
         Self::from_components(n, e)
     }
 
+    /// From a DER `SubjectPublicKeyInfo` of an `rsaEncryption` key (a key restricted to
+    /// RSASSA-PSS is refused: [`Error::Unsupported`]).
+    pub fn from_spki_der(der: &[u8]) -> Result<PublicKey, Error> {
+        match crate::pkey::PublicKey::from_spki_der(der)? {
+            crate::pkey::PublicKey::Rsa(k) => Ok(k),
+            _ => Err(Error::Unsupported),
+        }
+    }
+
+    /// From the first PEM block of `text` that holds an RSA public key: `PUBLIC KEY` (SPKI, as
+    /// [`from_spki_der`](Self::from_spki_der)) or `RSA PUBLIC KEY` (PKCS#1). [`Error::Encoding`]
+    /// if there is none.
+    pub fn from_pem(text: &[u8]) -> Result<PublicKey, Error> {
+        for (label, der) in crate::pem::decode(text)? {
+            match label.as_str() {
+                "PUBLIC KEY" => return Self::from_spki_der(&der),
+                "RSA PUBLIC KEY" => return Self::from_pkcs1_der(&der),
+                _ => {}
+            }
+        }
+        Err(Error::Encoding)
+    }
+
     /// The PKCS#1 `RSAPublicKey` DER.
     #[must_use]
     pub fn to_pkcs1_der(&self) -> Vec<u8> {
@@ -219,6 +246,52 @@ impl PublicKey {
             return Err(Error::Verification);
         }
         Ok(bignum::to_be(&self.n.pow_public(&s, self.e), self.len))
+    }
+
+    /// The longest message [`encrypt_oaep`](Self::encrypt_oaep) takes with `hash`: the modulus
+    /// length less twice the digest length less 2 (214 bytes for a 2048-bit key and SHA-1).
+    #[must_use]
+    pub fn max_oaep_len(&self, hash: HashAlg) -> usize {
+        self.len.saturating_sub(2 * hash.output_len() + 2)
+    }
+
+    /// RSAES-OAEP encryption of `msg` (RFC 8017 §7.1.1) with `hash` for the label's digest and
+    /// for MGF1, a random seed and the optional `label` (most uses pass `b""`); as Go's
+    /// `rsa.EncryptOAEP` and OpenSSL's `RSA_PKCS1_OAEP_PADDING` (with SHA-1). The ciphertext
+    /// has the modulus length. [`Error::InvalidLength`] if `msg` is longer than
+    /// [`max_oaep_len`](Self::max_oaep_len), [`Error::Random`] if no randomness could be had.
+    pub fn encrypt_oaep(&self, hash: HashAlg, msg: &[u8], label: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut seed = vec![0u8; hash.output_len()];
+        crate::rand::fill_random(&mut seed).map_err(|_| Error::Random)?;
+        self.encrypt_oaep_seeded(hash, msg, label, &seed)
+    }
+
+    /// [`encrypt_oaep`](Self::encrypt_oaep) with the seed given (tests compare it with Go's).
+    fn encrypt_oaep_seeded(
+        &self,
+        hash: HashAlg,
+        msg: &[u8],
+        label: &[u8],
+        seed_in: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let h_len = hash.output_len();
+        if self.len < 2 * h_len + 2 || msg.len() > self.max_oaep_len(hash) {
+            return Err(Error::InvalidLength);
+        }
+        // EM = 0x00 || maskedSeed || maskedDB, DB = lHash || PS || 0x01 || M.
+        let mut em = vec![0u8; self.len];
+        let (seed, db) = em[1..].split_at_mut(h_len);
+        seed.copy_from_slice(seed_in);
+        db[..h_len].copy_from_slice(&hash.digest(label));
+        let m_at = db.len() - msg.len();
+        db[m_at - 1] = 1;
+        db[m_at..].copy_from_slice(msg);
+        hash.mgf1_xor(seed, db);
+        hash.mgf1_xor(db, seed);
+        // EM starts with 0x00, so it is below n: `m^e mod n` needs no range check. The base is
+        // secret; `pow_public` varies in time with `n` and `e` only.
+        let m = bignum::from_be(&em, self.n.limbs()).ok_or(Error::InvalidLength)?;
+        Ok(bignum::to_be(&self.n.pow_public(&m, self.e), self.len))
     }
 
     /// Verifies a PKCS#1 v1.5 signature (RSASSA-PKCS1-v1_5) on `msg`.
@@ -494,7 +567,7 @@ impl PrivateKey {
                 let mut e = m.m.clone();
                 let mut two = vec![0u64; e.len()];
                 two[0] = 2;
-                crate::ct::sub_limbs(&mut e, &m.m, &two);
+                ct::sub_limbs(&mut e, &m.m, &two);
                 let rm = m.to_mont(&m.reduce_any(&r));
                 m.out_of_mont(&m.pow(&rm, &e))
             };
@@ -579,6 +652,52 @@ impl PrivateKey {
         Ok(bignum::to_be(&m, self.public.len))
     }
 
+    /// RSAES-OAEP decryption (RFC 8017 §7.1.2) of `ciphertext` made by
+    /// [`PublicKey::encrypt_oaep`] with the same `hash` and `label`. Every failure (a
+    /// ciphertext of the wrong length or not below the modulus, a wrong label, damaged padding)
+    /// is [`Error::Verification`]; the padding is checked in constant time, so which check failed
+    /// does not show.
+    pub fn decrypt_oaep(
+        &self,
+        hash: HashAlg,
+        ciphertext: &[u8],
+        label: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let pubk = &self.public;
+        let h_len = hash.output_len();
+        if ciphertext.len() != pubk.len || pubk.len < 2 * h_len + 2 {
+            return Err(Error::Verification);
+        }
+        // The range check is on the public ciphertext.
+        let c = bignum::from_be(ciphertext, pubk.n.limbs()).ok_or(Error::Verification)?;
+        if !bignum::lt_vartime(&c, &pubk.n.m) {
+            return Err(Error::Verification);
+        }
+        let mut em = self.private_op(ciphertext)?;
+        let (y, rest) = em.split_at_mut(1);
+        let (seed, db) = rest.split_at_mut(h_len);
+        hash.mgf1_xor(db, seed);
+        hash.mgf1_xor(seed, db);
+        let mut good = ct::is_zero(u64::from(y[0]));
+        good &= ct::mask(u64::from(crate::ct_eq(&db[..h_len], &hash.digest(label))));
+        // After lHash: zeros, then 0x01, then the message. `looking` is all ones until the 0x01.
+        let mut looking = u64::MAX;
+        let mut at = 0u64;
+        for (i, &b) in (0u64..).zip(&db[h_len..]) {
+            let one = ct::eq(u64::from(b), 1);
+            let zero = ct::is_zero(u64::from(b));
+            at = ct::select(looking & one, i, at);
+            good &= !(looking & !one & !zero);
+            looking &= !one;
+        }
+        good &= !looking;
+        if good == 0 {
+            return Err(Error::Verification);
+        }
+        let start = h_len + 1 + usize::try_from(at).map_err(|_| Error::Verification)?;
+        Ok(db[start..].to_vec())
+    }
+
     /// A PKCS#1 v1.5 signature of `msg`.
     pub fn sign_pkcs1v15(&self, hash: HashAlg, msg: &[u8]) -> Result<Vec<u8>, Error> {
         self.sign_pkcs1v15_prehash(hash, &hash.digest(msg))
@@ -626,5 +745,130 @@ impl PrivateKey {
         em.extend_from_slice(&h);
         em.push(0xbc);
         self.private_op(&em)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pkey;
+
+    fn data(name: &str) -> String {
+        let p = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        if s == "-" {
+            return Vec::new();
+        }
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn key(file: &str) -> PrivateKey {
+        let der = &crate::pem::decode_label(data(file).as_bytes(), "PRIVATE KEY").unwrap()[0];
+        match pkey::PrivateKey::from_pkcs8_der(der).unwrap() {
+            pkey::PrivateKey::Rsa(k) => *k,
+            _ => unreachable!(),
+        }
+    }
+
+    /// Go's `rsa.EncryptOAEP` given the same seed makes the same ciphertext
+    /// (`tests/data/go_rsa_oaep.txt`), and it decrypts back.
+    #[test]
+    fn oaep_matches_go() {
+        let mut n = 0;
+        for l in data("go_rsa_oaep.txt")
+            .lines()
+            .filter(|l| l.starts_with("oaep "))
+        {
+            let f: Vec<&str> = l.split(' ').collect();
+            let k = key(f[1]);
+            let h = match f[2] {
+                "sha1" => HashAlg::Sha1,
+                "sha256" => HashAlg::Sha256,
+                "sha384" => HashAlg::Sha384,
+                "sha512" => HashAlg::Sha512,
+                x => panic!("{x}"),
+            };
+            let (seed, label, msg, ct) = (unhex(f[3]), unhex(f[4]), unhex(f[5]), unhex(f[6]));
+            let pubk = k.public_key();
+            assert_eq!(
+                pubk.encrypt_oaep_seeded(h, &msg, &label, &seed).unwrap(),
+                ct,
+                "{l}"
+            );
+            assert_eq!(k.decrypt_oaep(h, &ct, &label).unwrap(), msg, "{l}");
+            if msg.len() == pubk.max_oaep_len(h) {
+                let long = [msg.as_slice(), &[0]].concat();
+                assert_eq!(
+                    pubk.encrypt_oaep(h, &long, &label),
+                    Err(Error::InvalidLength)
+                );
+            }
+            n += 1;
+        }
+        assert_eq!(n, 48);
+    }
+
+    #[test]
+    fn oaep_failures() {
+        let k = key("rsa2048_test_key.pem");
+        let pubk = k.public_key();
+        assert_eq!(pubk.max_oaep_len(HashAlg::Sha1), 214);
+        assert_eq!(pubk.max_oaep_len(HashAlg::Sha256), 190);
+        let ct = pubk.encrypt_oaep(HashAlg::Sha1, b"secret", b"").unwrap();
+        assert_eq!(ct.len(), 256);
+        assert_eq!(k.decrypt_oaep(HashAlg::Sha1, &ct, b"").unwrap(), b"secret");
+        let fail = Err(Error::Verification);
+        assert_eq!(k.decrypt_oaep(HashAlg::Sha1, &ct, b"x"), fail);
+        assert_eq!(k.decrypt_oaep(HashAlg::Sha256, &ct, b""), fail);
+        assert_eq!(k.decrypt_oaep(HashAlg::Sha1, &ct[1..], b""), fail);
+        let mut bad = ct;
+        bad[100] ^= 1;
+        assert_eq!(k.decrypt_oaep(HashAlg::Sha1, &bad, b""), fail);
+        // The modulus itself: not below n.
+        assert_eq!(k.decrypt_oaep(HashAlg::Sha1, &pubk.modulus(), b""), fail);
+        // An empty message, and the longest.
+        for m in [&[][..], &[7u8; 214][..]] {
+            let ct = pubk.encrypt_oaep(HashAlg::Sha1, m, b"l").unwrap();
+            assert_eq!(k.decrypt_oaep(HashAlg::Sha1, &ct, b"l").unwrap(), m);
+        }
+    }
+
+    #[test]
+    fn public_key_from_pem() {
+        let k = key("rsa3072_test_key.pem");
+        let pubk = k.public_key();
+        let spki = pkey::PublicKey::Rsa(pubk.clone()).to_spki_der();
+        assert_eq!(PublicKey::from_spki_der(&spki).unwrap(), *pubk);
+        // As MySQL sends it, after other text.
+        let text = format!("note\n{}", crate::pem::encode("PUBLIC KEY", &spki));
+        assert_eq!(PublicKey::from_pem(text.as_bytes()).unwrap(), *pubk);
+        let pkcs1 = crate::pem::encode("RSA PUBLIC KEY", &pubk.to_pkcs1_der());
+        assert_eq!(PublicKey::from_pem(pkcs1.as_bytes()).unwrap(), *pubk);
+        assert_eq!(
+            PublicKey::from_pem(crate::pem::encode("CERTIFICATE", &spki).as_bytes()),
+            Err(Error::Encoding)
+        );
+        // A key restricted to PSS, and another type, are not RSA encryption keys.
+        let pss = &crate::pem::decode_label(data("rsa_pss_test_key.pem").as_bytes(), "PRIVATE KEY")
+            .unwrap()[0];
+        let pss = pkey::PrivateKey::from_pkcs8_der(pss).unwrap().public_key();
+        assert!(matches!(pss, pkey::PublicKey::RsaPss(..)));
+        assert_eq!(
+            PublicKey::from_spki_der(&pss.to_spki_der()),
+            Err(Error::Unsupported)
+        );
+        let ed = pkey::PublicKey::Ed25519(
+            crate::ed25519::SigningKey::from_seed(&[1; 32]).verifying_key(),
+        );
+        assert_eq!(
+            PublicKey::from_spki_der(&ed.to_spki_der()),
+            Err(Error::Unsupported)
+        );
     }
 }

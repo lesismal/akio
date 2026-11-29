@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：使用 OAEP 的 RSA 加密（akio-crypto）
+
+ADR-203，akit A329。`rsa::PublicKey::encrypt_oaep(hash, msg, label)`（RFC 8017，MGF1 使用同一散列，与 Go 的
+`rsa.EncryptOAEP` 以及 OpenSSL 用 SHA-1 的 `RSA_PKCS1_OAEP_PADDING` 相同）和 `max_oaep_len`；
+`rsa::PrivateKey::decrypt_oaep`，其填充检查以常数时间进行且只有一种失败；`rsa::PublicKey::from_spki_der` 和
+`from_pem`（`PUBLIC KEY` 或 `RSA PUBLIC KEY`）。与 Go 的密文逐字节对照，并通过 Wycheproof 的 OAEP 向量。
+
 ### 新增：MD4（akio-crypto）
 
 ADR-202，akit A331。`hash::Md4`（RFC 1320），形状与 `Md5` 相同，用于 NTLM 的 NT 散列。

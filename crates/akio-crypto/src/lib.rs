@@ -51,7 +51,8 @@
 //! - [`p256`], [`p384`], [`p521`]: ECDH and ECDSA on the NIST curves (RFC 6979 nonces; DER and
 //!   fixed-width signatures; validated SEC1 points; P-521 on its own Mersenne-prime field with
 //!   complete formulas, portable Rust).
-//! - [`rsa`]: RSA PKCS#1 v1.5 and PSS signatures, 2048–8192-bit keys (CRT, blinding).
+//! - [`rsa`]: RSA PKCS#1 v1.5 and PSS signatures and OAEP encryption, 2048–8192-bit keys (CRT,
+//!   blinding).
 //! - [`der`], [`pem`]: strict ASN.1 DER reading/writing, PEM.
 //! - [`pkey`]: algorithm-agnostic keys (PKCS#8, SEC1, PKCS#1, SubjectPublicKeyInfo; RSA keys as
 //!   `rsaEncryption` or `id-RSASSA-PSS` with [`PssParams`](pkey::PssParams)) and signatures by

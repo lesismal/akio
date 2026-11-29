@@ -1133,6 +1133,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::rsa::HashAlg
 impl core::panic::unwind_safe::UnwindSafe for akio_crypto::rsa::HashAlg
 pub struct akio_crypto::rsa::PrivateKey
 impl akio_crypto::rsa::PrivateKey
+pub fn akio_crypto::rsa::PrivateKey::decrypt_oaep(&self, akio_crypto::rsa::HashAlg, &[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, akio_crypto::Error>
 pub fn akio_crypto::rsa::PrivateKey::from_components(&[u8], &[u8], &[u8], &[u8], &[u8], &[u8], &[u8], &[u8]) -> core::result::Result<akio_crypto::rsa::PrivateKey, akio_crypto::Error>
 pub fn akio_crypto::rsa::PrivateKey::from_pkcs1_der(&[u8]) -> core::result::Result<akio_crypto::rsa::PrivateKey, akio_crypto::Error>
 pub fn akio_crypto::rsa::PrivateKey::public_key(&self) -> &akio_crypto::rsa::PublicKey
@@ -1153,9 +1154,13 @@ impl core::panic::unwind_safe::UnwindSafe for akio_crypto::rsa::PrivateKey
 pub struct akio_crypto::rsa::PublicKey
 impl akio_crypto::rsa::PublicKey
 pub fn akio_crypto::rsa::PublicKey::bits(&self) -> usize
+pub fn akio_crypto::rsa::PublicKey::encrypt_oaep(&self, akio_crypto::rsa::HashAlg, &[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, akio_crypto::Error>
 pub fn akio_crypto::rsa::PublicKey::exponent(&self) -> u64
 pub fn akio_crypto::rsa::PublicKey::from_components(&[u8], &[u8]) -> core::result::Result<akio_crypto::rsa::PublicKey, akio_crypto::Error>
+pub fn akio_crypto::rsa::PublicKey::from_pem(&[u8]) -> core::result::Result<akio_crypto::rsa::PublicKey, akio_crypto::Error>
 pub fn akio_crypto::rsa::PublicKey::from_pkcs1_der(&[u8]) -> core::result::Result<akio_crypto::rsa::PublicKey, akio_crypto::Error>
+pub fn akio_crypto::rsa::PublicKey::from_spki_der(&[u8]) -> core::result::Result<akio_crypto::rsa::PublicKey, akio_crypto::Error>
+pub fn akio_crypto::rsa::PublicKey::max_oaep_len(&self, akio_crypto::rsa::HashAlg) -> usize
 pub fn akio_crypto::rsa::PublicKey::modulus(&self) -> alloc::vec::Vec<u8>
 pub fn akio_crypto::rsa::PublicKey::signature_len(&self) -> usize
 pub fn akio_crypto::rsa::PublicKey::to_pkcs1_der(&self) -> alloc::vec::Vec<u8>

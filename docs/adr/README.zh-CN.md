@@ -166,3 +166,4 @@
 - [ADR-200：akio-regex 读取 Go 的正则表达式语法](200-regex-go-syntax.zh-CN.md)（2026-11-29 采纳；akit A326）
 - [ADR-201：基于调用方阻塞传输的 TLS 客户端](201-blocking-tls-client.zh-CN.md)（2026-11-30 采纳；akit A328）
 - [ADR-202：akio-crypto 中的 MD4](202-md4.zh-CN.md)（2026-11-30 采纳；akit A331）
+- [ADR-203：akio-crypto 中使用 OAEP 的 RSA 加密](203-rsa-oaep.zh-CN.md)（2026-11-30 采纳；akit A329）

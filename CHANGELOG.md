@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: RSA encryption with OAEP (akio-crypto)
+
+ADR-203, akit A329. `rsa::PublicKey::encrypt_oaep(hash, msg, label)` (RFC 8017, MGF1 over the
+same hash, as Go's `rsa.EncryptOAEP` and OpenSSL's `RSA_PKCS1_OAEP_PADDING` with SHA-1) and
+`max_oaep_len`; `rsa::PrivateKey::decrypt_oaep`, whose padding check runs in constant time and
+fails one way; `rsa::PublicKey::from_spki_der` and `from_pem` (`PUBLIC KEY` or
+`RSA PUBLIC KEY`). Checked against Go's ciphertexts byte for byte and Wycheproof's OAEP vectors.
+
 ### Added: MD4 (akio-crypto)
 
 ADR-202, akit A331. `hash::Md4` (RFC 1320), shaped as `Md5`, for NTLM's NT hash.

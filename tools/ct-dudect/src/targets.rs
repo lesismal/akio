@@ -229,6 +229,14 @@ pub(crate) fn all() -> Vec<Spec> {
             make: rsa_key,
         },
         Spec {
+            name: "rsa2048-oaep-decrypt-check",
+            kind: Kind::Secret,
+            hw: true,
+            batch: 100,
+            about: "RSA-2048 OAEP decrypt, failing: a wrong label (lHash check) vs a random ciphertext (leading byte)",
+            make: rsa_oaep,
+        },
+        Spec {
             name: "aes128-gcm-open-tag",
             kind: Kind::Secret,
             hw: true,
@@ -589,6 +597,31 @@ fn rsa_key() -> Box<dyn Target> {
                 key.sign_pkcs1v15_prehash(HashAlg::Sha256, digest)
                     .expect("sign"),
             );
+        },
+    )
+}
+
+/// Ciphertexts that fail OAEP decoding at different checks: one made with another label (the
+/// leading byte is zero, the label's digest differs) or random bytes below `n` (the leading
+/// byte, almost always nonzero). Which check failed is the secret.
+fn rsa_oaep() -> Box<dyn Target> {
+    let (a, _) = rsa_keys();
+    boxed(
+        a,
+        |key, c, rng| {
+            if c == 0 {
+                key.public_key()
+                    .encrypt_oaep(HashAlg::Sha1, &rng.array::<32>(), b"other")
+                    .expect("encrypt")
+            } else {
+                let mut ct = vec![0u8; 256];
+                rng.fill(&mut ct[1..]);
+                ct
+            }
+        },
+        |key, ct| {
+            let r = key.decrypt_oaep(HashAlg::Sha1, black_box(ct), b"label");
+            assert!(black_box(r).is_err());
         },
     )
 }

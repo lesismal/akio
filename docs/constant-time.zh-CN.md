@@ -51,6 +51,7 @@ release 构建经过反汇编，所有条件分支都已列出（`crates/akio-cr
 | `p521-sign` | ECDSA P-521 签名（RFC 6979 nonce、`k·G`、`k⁻¹`）：私钥 1 对随机私钥，消息固定 |
 | `rsa2048-sign-msg` | RSA-2048 PKCS#1 v1.5 签名（CRT、盲化）：全零摘要对随机摘要 |
 | `rsa2048-sign-key` | RSA-2048 签名：测试密钥 A 对测试密钥 B（两个固定密钥：每次测量生成一个随机 2048 位密钥太慢） |
+| `rsa2048-oaep-decrypt-check` | 失败的 RSA-2048 OAEP 解密：另一标签的密文（标签摘要不同）对小于 `n` 的随机字节（开头字节非零）；秘密是哪一项检查失败（ADR-203） |
 | `aes128-gcm-open-tag` | AES-128-GCM 解密，256 字节：只有最后一字节错误的标签对随机标签（标签匹配了多少） |
 | `chacha20poly1305-open-tag` | ChaCha20-Poly1305，同上 |
 | `chacha20poly1305-open-tag-64` | 同上，64 字节：短消息的密钥流头（AVX-512 上一次行内核调用，并经寄存器交出 Poly1305 密钥，最长 192 字节） |
@@ -108,6 +109,7 @@ CI 中它是信息性任务 `ct-dudect`（`.github/workflows/ci.yml`，只在发
 | `ed25519-sign` | 秘密 | 3.25（2.8M） | 2.32（2.8M） |
 | `rsa2048-sign-msg` | 秘密 | 1.53（235k） | 2.04（74k） |
 | `rsa2048-sign-key` | 秘密 | 3.29（235k） | 1.42（74k） |
+| `rsa2048-oaep-decrypt-check` | 秘密 | 尚未在此主机上运行（2026-11-30 新增；Apple M 系列 Mac 上 60 秒 93k 次为 1.31） | — |
 | `aes128-gcm-open-tag` | 秘密 | 1.27（100M） | 2.40（56.5M） |
 | `chacha20poly1305-open-tag` | 秘密 | 2.19（100M） | 2.40（100M） |
 | `hmac-sha256-verify-tag` | 秘密 | 1.10（100M） | 0.93（37.4M） |
