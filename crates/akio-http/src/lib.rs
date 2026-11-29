@@ -72,6 +72,7 @@ mod local;
 mod router;
 mod session;
 mod tap;
+mod timed;
 mod timer;
 pub mod trace;
 // The seam between HTTP transports and services (akio-h3 dispatches through it):
@@ -94,3 +95,4 @@ pub use pool::Executor;
 pub use router::{RouteInfo, RouteMatch, Router};
 pub use session::{HttpAcceptor, HttpConfig, Session, serve, serve_with};
 pub use tap::{BodyTap, TapEnd};
+pub use timed::Deadline;

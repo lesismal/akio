@@ -1147,8 +1147,20 @@ impl !core::marker::Sync for akio_http::Context
 impl core::marker::Unpin for akio_http::Context
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_http::Context
 impl !core::panic::unwind_safe::UnwindSafe for akio_http::Context
+pub struct akio_http::Deadline<T: core::marker::Send + 'static>
+impl<T: core::marker::Send + 'static> akio_http::Deadline<T>
+pub fn akio_http::Deadline<T>::expired(&self) -> bool
+pub fn akio_http::Deadline<T>::take(self) -> core::option::Option<T>
+impl<T: core::marker::Send + 'static> core::fmt::Debug for akio_http::Deadline<T>
+pub fn akio_http::Deadline<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::marker::Send for akio_http::Deadline<T> where alloc::rcs::arc::Arc<std::sync::poison::mutex::Mutex<core::option::Option<T>>>: core::marker::Send
+impl<T> core::marker::Sync for akio_http::Deadline<T> where alloc::rcs::arc::Arc<std::sync::poison::mutex::Mutex<core::option::Option<T>>>: core::marker::Sync
+impl<T> core::marker::Unpin for akio_http::Deadline<T> where alloc::rcs::arc::Arc<std::sync::poison::mutex::Mutex<core::option::Option<T>>>: core::marker::Unpin
+impl<T> core::panic::unwind_safe::RefUnwindSafe for akio_http::Deadline<T> where alloc::rcs::arc::Arc<std::sync::poison::mutex::Mutex<core::option::Option<T>>>: core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for akio_http::Deadline<T> where alloc::rcs::arc::Arc<std::sync::poison::mutex::Mutex<core::option::Option<T>>>: core::panic::unwind_safe::UnwindSafe
 pub struct akio_http::Detached
 impl akio_http::Detached
+pub fn akio_http::Detached::deadline(self, core::time::Duration, impl core::ops::function::FnOnce(akio_http::Detached) + core::marker::Send + 'static) -> akio_http::Deadline<akio_http::Detached>
 pub fn akio_http::Detached::on_end(&mut self, impl core::ops::function::FnOnce(akio_http::End) + core::marker::Send + 'static)
 pub fn akio_http::Detached::on_gone(&mut self, impl core::ops::function::FnOnce() + core::marker::Send + 'static)
 pub fn akio_http::Detached::param(&self, &str) -> core::option::Option<&str>
@@ -1446,6 +1458,7 @@ impl<S> core::panic::unwind_safe::RefUnwindSafe for akio_http::Streaming<S> wher
 impl<S> core::panic::unwind_safe::UnwindSafe for akio_http::Streaming<S> where S: core::panic::unwind_safe::UnwindSafe
 pub struct akio_http::Suspended(_)
 impl akio_http::Suspended
+pub fn akio_http::Suspended::deadline(self, core::time::Duration, impl core::ops::function::FnOnce(akio_http::Suspended) + core::marker::Send + 'static) -> akio_http::Deadline<akio_http::Suspended>
 pub fn akio_http::Suspended::req(&self) -> &akio_http::message::Request
 pub fn akio_http::Suspended::resume(self, impl core::ops::function::FnOnce(&mut akio_http::Context))
 impl core::fmt::Debug for akio_http::Suspended

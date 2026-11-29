@@ -158,3 +158,4 @@
 - [ADR-192：监听在端口 0 上的 `RtcServer`](192-rtc-server-port-0.zh-CN.md)（2026-11-29 采纳；akit A268）
 - [ADR-193：客户端响应的对端证书链，以及客户端拒绝的证书](193-client-peer-certificates.zh-CN.md)（2026-11-29 采纳；akit A277）
 - [ADR-194：进程内发起、由 `Service` 应答的请求](194-serve-local.zh-CN.md)（2026-11-29 采纳；akit A306）
+- [ADR-195：挂起或分离请求上的超时](195-request-deadline.zh-CN.md)（2026-11-29 采纳；akit A296）

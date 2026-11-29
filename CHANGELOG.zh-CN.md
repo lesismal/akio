@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：挂起或分离请求上的超时（akio-http）
+
+akit 的 A296，ADR-195。`Suspended::deadline(after, on_expiry)` 与 `Detached::deadline(..)` 返回
+`Deadline<T>`：先到者得到请求，要么是完成工作的代码（`Deadline::take`，同时取消定时器），要么是 `after`
+过后的 `on_expiry`（此后 `take` 返回 `None`）。定时器是 akio-http 自己的定时器线程；其他计时需要，处理函数
+可用 `akio::timer::after`（所在 I/O 线程）与 `after_send`（任意线程，可取消）。
+
 ### 新增：进程内发起、由 `Service` 应答的请求（akio-http）
 
 akit 的 A306，ADR-194。`akio_http::serve_local(&service, req, reply)`（以及带 `LocalPool` 供

@@ -2252,6 +2252,33 @@ impl std::fmt::Debug for Suspended {
 }
 
 impl Suspended {
+    /// Puts the request under a deadline (akit A296, ADR-195): `on_expiry` gets it once
+    /// `after` has passed, unless the returned [`Deadline`](crate::Deadline) was
+    /// [`take`](crate::Deadline::take)n first, by the code that finishes it. `on_expiry` runs on
+    /// akio-http's timer thread and must be quick: answer, as `s.resume(|ctx| ctx.text(503,
+    /// "timed out"))` does (the response goes out on the connection's thread).
+    ///
+    /// ```no_run
+    /// # fn demo(ctx: &mut akio_http::Context) {
+    /// use std::time::Duration;
+    /// let Some(s) = ctx.suspend() else { return };
+    /// let d = s.deadline(Duration::from_secs(5), |s| s.resume(|ctx| ctx.text(503, "timed out")));
+    /// std::thread::spawn(move || {
+    ///     let page = "the slow work's result";
+    ///     if let Some(s) = d.take() {
+    ///         s.resume(|ctx| ctx.text(200, page));
+    ///     }
+    /// });
+    /// # }
+    /// ```
+    pub fn deadline(
+        self,
+        after: Duration,
+        on_expiry: impl FnOnce(Suspended) + Send + 'static,
+    ) -> crate::Deadline<Suspended> {
+        crate::Deadline::new(self, after, on_expiry)
+    }
+
     /// The request.
     pub fn req(&self) -> &Request {
         // Always set until resumed or dropped, which take `self`.
@@ -2318,6 +2345,18 @@ impl std::fmt::Debug for Detached {
 }
 
 impl Detached {
+    /// Puts the request under a deadline, as [`Suspended::deadline`] does (akit A296,
+    /// ADR-195): `on_expiry` gets it once `after` has passed, unless the returned
+    /// [`Deadline`](crate::Deadline) was [`take`](crate::Deadline::take)n first. `on_expiry`
+    /// runs on akio-http's timer thread and must be quick (`d.respond(..)`).
+    pub fn deadline(
+        self,
+        after: Duration,
+        on_expiry: impl FnOnce(Detached) + Send + 'static,
+    ) -> crate::Deadline<Detached> {
+        crate::Deadline::new(self, after, on_expiry)
+    }
+
     /// The request.
     pub fn req(&self) -> &Request {
         &self.req

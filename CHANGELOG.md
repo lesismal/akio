@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a deadline on a suspended or detached request (akio-http)
+
+akit's A296, ADR-195. `Suspended::deadline(after, on_expiry)` and `Detached::deadline(..)` return a
+`Deadline<T>`: whoever comes first gets the request, the code that finishes the work
+(`Deadline::take`, which cancels the timer) or `on_expiry` once `after` has passed (`take` then gives
+`None`). The timer is akio-http's own timer thread; for other timing needs a handler has
+`akio::timer::after` (its I/O thread) and `after_send` (any thread, cancellable).
+
 ### Added: a request made in process, answered by a `Service` (akio-http)
 
 akit's A306, ADR-194. `akio_http::serve_local(&service, req, reply)` (and `serve_local_with`, with
