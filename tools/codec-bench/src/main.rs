@@ -295,8 +295,51 @@ fn logregex() {
     }
 }
 
+/// ADR-115: `captures` and `replace_all` on path-sized texts, akio-regex against `regex`
+/// (`regex`'s `$name` templates take the same `$1`/`${name}` forms used here).
+fn captures() {
+    println!("Groups and templates (ADR-115, path-sized texts)");
+    let path = "/api/v2/users/48213/orders/2026-11-14/items";
+    let cases = [
+        (r"/users/(\d+)/orders/(\d{4}-\d{2}-\d{2})", "users, date"),
+        (r"/api/(?P<ver>v\d+)/(?P<res>[a-z]+)/(?P<id>\d+)", "named"),
+        (r"([a-z]+)/(\d+)", "pairs"),
+    ];
+    for (pattern, what) in cases {
+        let ours_re = akio_regex::Regex::new(pattern).unwrap();
+        let theirs_re = regex::Regex::new(pattern).unwrap();
+        let (o, t) = (ours_re.captures(path).unwrap(), theirs_re.captures(path).unwrap());
+        assert_eq!(o.get(1).map(|r| &path[r]), t.get(1).map(|m| m.as_str()));
+        let ours = ns(1_000_000, || {
+            black_box(ours_re.captures(black_box(path)));
+        });
+        let theirs = ns(1_000_000, || {
+            black_box(theirs_re.captures(black_box(path)));
+        });
+        row(&format!("captures {what}"), ours, theirs, "regex");
+    }
+    for (pattern, template, what) in [
+        (r"(\d+)", "<$1>", "digits"),
+        (r"([a-z]+)/(\d+)", "${2}:${1}", "pairs swapped"),
+    ] {
+        let ours_re = akio_regex::Regex::new(pattern).unwrap();
+        let theirs_re = regex::Regex::new(pattern).unwrap();
+        assert_eq!(
+            ours_re.replace_all(path, template),
+            theirs_re.replace_all(path, template)
+        );
+        let ours = ns(500_000, || {
+            black_box(ours_re.replace_all(black_box(path), template));
+        });
+        let theirs = ns(500_000, || {
+            black_box(theirs_re.replace_all(black_box(path), template));
+        });
+        row(&format!("replace_all {what}"), ours, theirs, "regex");
+    }
+}
+
 fn main() {
-    // Optional filter: `http1`, `hpack`, `regex`, `logregex`.
+    // Optional filter: `http1`, `hpack`, `regex`, `logregex`, `captures`.
     let only = std::env::args().nth(1).unwrap_or_default();
     let files: Vec<String> = std::env::args().skip(2).collect();
     if only == "brotli" {
@@ -316,5 +359,8 @@ fn main() {
     }
     if only.is_empty() || only == "logregex" {
         logregex();
+    }
+    if only.is_empty() || only == "captures" {
+        captures();
     }
 }
