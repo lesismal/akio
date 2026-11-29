@@ -1582,12 +1582,29 @@ impl Loop {
             }
             return;
         }
+        // The peer's end of stream came before this event (a half-open connection: no read
+        // interest). A hang-up or error now means it can take nothing more either, and a
+        // level-triggered poller would report it again and again: close.
+        let half_open = matches!(self.slots.get(&id), Some(Slot::Conn(lc)) if lc.eof);
         if ev.writable {
             self.on_wake(id);
         }
         if ev.readable {
             self.on_readable(id);
         }
+        if half_open && ev.hup {
+            self.hung_up(id);
+        }
+    }
+
+    /// A half-open connection ([`on_event`](Self::on_event)) hung up or errored.
+    #[cold]
+    fn hung_up(&mut self, id: u64) {
+        let Some(Slot::Conn(lc)) = self.slots.get(&id) else {
+            return;
+        };
+        let err = lc.inner.stream().take_error().ok().flatten().map(Error::Io);
+        self.finalize(id, err);
     }
 
     /// Flushes output, applies `close_after_send`, and refreshes interest.
@@ -1701,8 +1718,13 @@ impl Loop {
             }
             if matches!(done, Done::Eof) {
                 lc.eof = true;
-                // Peer is done sending: finish writing what we owe, then close.
-                lc.inner.close_after_responses();
+                // Peer is done sending: the handler decides what follows (by default: finish
+                // writing what we owe, then close; a relay passes the end of stream on).
+                lc.inner.note_peer_eof();
+                let (h, inner) = (&mut lc.handler, &lc.inner);
+                if catch_unwind(AssertUnwindSafe(|| h.on_eof(inner))).is_err() {
+                    done = Done::Panic;
+                }
             }
         }
         match done {

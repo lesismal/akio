@@ -491,6 +491,9 @@ struct WriteState {
     /// queue is empty) and done.
     shutdown_write: bool,
     write_shut: bool,
+    /// The peer finished sending ([`ConnInner::note_peer_eof`]): once the send direction is
+    /// shut as well, the connection closes.
+    peer_eof: bool,
     /// Called once the queue is empty again (see [`Conn::on_drain`]).
     drain: Option<Box<dyn FnOnce() + Send>>,
     /// [`ConnInner::on_queued_below`] waiters; `None` for almost every connection, so a flush
@@ -2002,6 +2005,37 @@ impl ConnInner {
         if let Sock::Tcp(s) = &self.sock {
             w.write_shut = true;
             let _ = s.shutdown(std::net::Shutdown::Write);
+            if w.peer_eof {
+                self.both_ended(w);
+            }
+        }
+    }
+
+    /// Both directions ended (the peer's end of stream came, and the send direction is shut
+    /// with nothing queued): nothing is left to do but close. The loop is woken to close it,
+    /// from [`run_drained`](Self::run_drained) once the write lock is released, since a send
+    /// on another thread may have written the last bytes.
+    #[cold]
+    fn both_ended(&self, w: &mut WriteState) {
+        w.close_after_send = true;
+        let (link, id) = (self.link.clone(), self.id);
+        let mut d = self.drained.lock().unwrap_or_else(|p| p.into_inner());
+        d.below
+            .get_or_insert_with(Default::default)
+            .push(Box::new(move || link.wake_conn(id)));
+        self.drain_pending.store(true, Ordering::Release);
+    }
+
+    /// Loop side: the peer finished sending (end of stream), before the handler's `on_eof`
+    /// runs. When the send direction is shut already, the connection closes once its queue is
+    /// written ([`close_after_send_requested`](Self::close_after_send_requested)): neither side
+    /// can send any more.
+    #[cold]
+    pub fn note_peer_eof(&self) {
+        let mut w = self.lock();
+        w.peer_eof = true;
+        if w.write_shut {
+            w.close_after_send = true;
         }
     }
 
@@ -2563,10 +2597,14 @@ impl ConnInner {
         };
         self.queue_raw(&mut w, bytes);
         w.close_after_send = true;
+        // After shutdown_write_after_send the transport's closing message is queued already.
+        let closed_already = w.shutdown_write;
         if let Some(t) = w.transport.as_mut() {
-            let mut out = Vec::new();
-            t.shutdown(&mut out);
-            self.queue_raw(&mut w, out);
+            if !closed_already {
+                let mut out = Vec::new();
+                t.shutdown(&mut out);
+                self.queue_raw(&mut w, out);
+            }
             #[cfg(target_os = "linux")]
             if w.kernel_tx {
                 self.take_transport_ops(&mut w);
@@ -2747,16 +2785,34 @@ impl ConnInner {
         self.link.wake_conn(self.id);
     }
 
+    /// Whether [`shutdown_write_after_send`](Self::shutdown_write_after_send) ends this
+    /// connection's send direction (a TCP or Unix stream socket whose sends kernel TLS did not
+    /// take over): a relay passes an end of stream on only to a side that can take it.
+    pub fn can_half_close(&self) -> bool {
+        if !matches!(self.sock, Sock::Tcp(_)) {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if self.lock().kernel_tx {
+            return false;
+        }
+        true
+    }
+
     pub fn close_after_send(&self) {
         let mut w = self.lock();
         if w.close_after_send {
             return;
         }
         w.close_after_send = true;
+        // After shutdown_write_after_send the transport's closing message is queued already.
+        let closed_already = w.shutdown_write;
         if let Some(t) = w.transport.as_mut() {
-            let mut out = Vec::new();
-            t.shutdown(&mut out);
-            self.queue_raw(&mut w, out);
+            if !closed_already {
+                let mut out = Vec::new();
+                t.shutdown(&mut out);
+                self.queue_raw(&mut w, out);
+            }
             #[cfg(target_os = "linux")]
             if w.kernel_tx {
                 self.take_transport_ops(&mut w);

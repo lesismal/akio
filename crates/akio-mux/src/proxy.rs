@@ -918,6 +918,13 @@ impl DynHandler for ProxyConn {
         }
     }
 
+    fn on_eof(&mut self, inner: &ConnInner) {
+        match &mut self.target {
+            Some(t) => t.on_eof(inner),
+            None => inner.close_after_responses(), // still undecided: nothing more will come
+        }
+    }
+
     fn on_batch_end(&mut self) {
         if let Some(t) = &mut self.target {
             t.on_batch_end();

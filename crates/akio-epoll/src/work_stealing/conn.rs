@@ -364,6 +364,15 @@ impl RConn {
         if bits & HUP != 0 {
             st.hup = true;
             st.read_ready = true;
+            // Half-open (the peer's end of stream came): a reset or error now means the peer
+            // takes nothing more either. Edge-triggered, so a plain hang-up mark that stays set
+            // (EPOLLRDHUP) comes back with later edges: only a socket error closes here.
+            if st.eof && !st.closed {
+                if let Ok(Some(e)) = self.inner.stream().take_error() {
+                    self.finalize(st, Some(Error::Io(e)), ctx);
+                    return false;
+                }
+            }
         }
         let mut more = false;
         let q = st.q;
@@ -523,8 +532,15 @@ impl RConn {
             Done::Eof => {
                 st.eof = true;
                 st.read_ready = false;
-                // Peer is done sending: finish writing what we owe, then close.
-                self.inner.close_after_responses();
+                // Peer is done sending: the handler decides what follows (by default: finish
+                // writing what we owe, then close; a relay passes the end of stream on).
+                self.inner.note_peer_eof();
+                if let Some(h) = st.handler.as_mut() {
+                    if catch_unwind(AssertUnwindSafe(|| h.on_eof(&self.inner))).is_err() {
+                        self.finalize(st, Some(panic_error()), ctx);
+                        return false;
+                    }
+                }
                 match self.inner.flush_queue() {
                     Err(e) => self.finalize(st, Some(Error::Io(e)), ctx),
                     Ok(true) => {

@@ -392,6 +392,13 @@ impl DynHandler for MuxConn {
             t.run_task(task);
         }
     }
+
+    fn on_eof(&mut self, inner: &ConnInner) {
+        match &mut self.target {
+            Some(t) => t.on_eof(inner),
+            None => inner.close_after_responses(), // still undecided: nothing more will come
+        }
+    }
 }
 
 #[cfg(test)]

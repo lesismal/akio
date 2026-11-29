@@ -323,6 +323,7 @@ impl akio_core::relay::Pending
 pub fn akio_core::relay::Pending::closed(&self)
 pub fn akio_core::relay::Pending::conn(&self) -> &alloc::rcs::arc::Arc<ConnInner>
 pub fn akio_core::relay::Pending::early(&self, &[u8]) -> bool
+pub fn akio_core::relay::Pending::eof(&self)
 pub fn akio_core::relay::Pending::fail(&self)
 pub fn akio_core::relay::Pending::forward(&self, &[u8])
 pub fn akio_core::relay::Pending::new(&alloc::rcs::arc::Arc<ConnInner>, akio_core::relay::RelayConfig) -> alloc::rcs::arc::Arc<akio_core::relay::Pending>
@@ -341,6 +342,7 @@ impl akio_core::relay::Relay
 pub fn akio_core::relay::Relay::bytes(&self, akio_core::relay::End) -> u64
 pub fn akio_core::relay::Relay::closed(&self, akio_core::relay::End, core::option::Option<&akio_core::Error>)
 pub fn akio_core::relay::Relay::conn(&self, akio_core::relay::End) -> &alloc::rcs::arc::Arc<ConnInner>
+pub fn akio_core::relay::Relay::eof(&self, akio_core::relay::End)
 pub fn akio_core::relay::Relay::forward(&alloc::rcs::arc::Arc<Self>, akio_core::relay::End, &[u8])
 pub fn akio_core::relay::Relay::forward_owned(&alloc::rcs::arc::Arc<Self>, akio_core::relay::End, alloc::vec::Vec<u8>)
 pub fn akio_core::relay::Relay::holding(&self, akio_core::relay::End) -> bool
@@ -354,11 +356,13 @@ impl core::marker::Unpin for akio_core::relay::Relay
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_core::relay::Relay
 impl !core::panic::unwind_safe::UnwindSafe for akio_core::relay::Relay
 #[non_exhaustive] pub struct akio_core::relay::RelayConfig
+pub akio_core::relay::RelayConfig::half_close: bool
 pub akio_core::relay::RelayConfig::high: usize
 pub akio_core::relay::RelayConfig::idle_timeout: core::option::Option<core::time::Duration>
 pub akio_core::relay::RelayConfig::low: usize
 impl akio_core::relay::RelayConfig
 pub const akio_core::relay::RelayConfig::HIGH: usize
+pub fn akio_core::relay::RelayConfig::half_close(self, bool) -> akio_core::relay::RelayConfig
 pub fn akio_core::relay::RelayConfig::idle_timeout(self, core::option::Option<core::time::Duration>) -> akio_core::relay::RelayConfig
 pub fn akio_core::relay::RelayConfig::low(self, usize) -> akio_core::relay::RelayConfig
 pub fn akio_core::relay::RelayConfig::watermark(self, usize) -> akio_core::relay::RelayConfig
@@ -1296,6 +1300,7 @@ pub fn akio_core::DatagramsHandler::on_shutdown(&mut self, &mut akio_core::Repli
 pub trait akio_core::Handler: core::marker::Send + core::marker::Sized + 'static
 pub fn akio_core::Handler::on_close(&mut self, &akio_core::Conn<Self>, core::option::Option<akio_core::Error>)
 pub fn akio_core::Handler::on_data(&mut self, &akio_core::Conn<Self>, &[u8])
+pub fn akio_core::Handler::on_eof(&mut self, &akio_core::Conn<Self>)
 pub trait akio_core::SocketOp: core::marker::Send + 'static
 pub fn akio_core::SocketOp::run(&mut self, std::os::fd::raw::RawFd) -> core::io::error::Result<bool>
 pub trait akio_core::Transport: core::marker::Send + 'static

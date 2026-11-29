@@ -2,8 +2,8 @@
 //! [`Pending`], with a ready handler for the dialed side ([`Peer`]) and [`dial`], which connects
 //! it.
 //!
-//! A TCP relay (a SOCKS or L4 proxy) then needs one line in its client handler's `on_data` and
-//! one in its `on_close`:
+//! A TCP relay (a SOCKS or L4 proxy) then needs one line in its client handler's `on_data`, one
+//! in its `on_eof` (to pass a half-close on, ADR-191 phase 3) and one in its `on_close`:
 //!
 //! ```no_run
 //! use std::sync::Arc;
@@ -17,6 +17,9 @@
 //! impl Handler for Client {
 //!     fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
 //!         self.pending.forward(data); // kept until the upstream opens, then relayed
+//!     }
+//!     fn on_eof(&mut self, _c: &Conn<Self>) {
+//!         self.pending.eof(); // the upstream's send direction is shut; its replies still come
 //!     }
 //!     fn on_close(&mut self, _c: &Conn<Self>, _err: Option<akio::Error>) {
 //!         self.pending.closed();
@@ -39,8 +42,10 @@ pub use akio_core::relay::{End, Pending, Relay, RelayConfig};
 
 use crate::{Acceptor, Conn, DialOptions, Engine, Error, Handler};
 
-/// The handler of a relay's dialed side (End::B): what it reads goes to the other side, and its
-/// close closes the other side once what it relayed there is written. Made by [`dial`].
+/// The handler of a relay's dialed side (End::B): what it reads goes to the other side, its end
+/// of stream is passed on to the other side ([`Relay::eof`], unless
+/// [`RelayConfig::half_close`] is off), and its close closes the other side once what it
+/// relayed there is written. Made by [`dial`].
 #[derive(Debug)]
 pub struct Peer {
     relay: Option<Arc<Relay>>,
@@ -57,6 +62,13 @@ impl Handler for Peer {
     fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
         if let Some(r) = &self.relay {
             r.forward(End::B, data);
+        }
+    }
+
+    fn on_eof(&mut self, c: &Conn<Self>) {
+        match &self.relay {
+            Some(r) => r.eof(End::B),
+            None => c.close_after_send(),
         }
     }
 

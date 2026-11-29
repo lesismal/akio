@@ -23,6 +23,22 @@ pub trait Handler: Send + Sized + 'static {
     /// for an orderly close (peer EOF after pending output drained, or a local close).
     fn on_close(&mut self, _c: &Conn<Self>, _err: Option<Error>) {}
 
+    /// The peer finished sending (a TCP FIN: end of stream), after every earlier `on_data`;
+    /// no more data arrives, but the connection is still open and can send. The default
+    /// closes once everything queued and every response reserved before now is written
+    /// ([`ConnInner::close_after_responses`](crate::ConnInner::close_after_responses)), which was the only behaviour before ADR-191's
+    /// phase 3.
+    ///
+    /// A handler that overrides it keeps the connection half-open: it may go on sending (a
+    /// reply to a client that shut its send direction, say, then
+    /// [`shutdown_write_after_send`](Conn::shutdown_write_after_send) or a close), and must
+    /// end the connection itself. A relay passes the end of stream on to its other side
+    /// ([`Relay::eof`](crate::relay::Relay::eof)). Called by the epoll and kqueue event
+    /// loops, work stealing and io_uring; the DPDK and TUN stacks still close at EOF.
+    fn on_eof(&mut self, c: &Conn<Self>) {
+        c.inner.close_after_responses();
+    }
+
     /// UDP (internal, outside the stability promise): the receive batch that delivered one or
     /// more `on_data` calls to this connection is over; what is sent from here leaves with the
     /// batch's other replies. Called once per batch, after its last `on_data`, by the UDP loops
@@ -140,6 +156,11 @@ impl std::fmt::Debug for AnyAcceptor {
 pub trait DynHandler: Send {
     fn on_data(&mut self, data: &[u8]);
     fn on_close(&mut self, err: Option<Error>);
+    /// The peer finished sending ([`Handler::on_eof`]). The default closes once what is owed
+    /// is written, as `Handler::on_eof`'s does.
+    fn on_eof(&mut self, inner: &ConnInner) {
+        inner.close_after_responses();
+    }
     /// Runs a `spawn_blocking` completion posted by [`Conn::spawn_blocking`].
     fn run_task(&mut self, task: Task);
     /// The receive batch that called `on_data` is over ([`Handler::on_batch_end`]).
@@ -195,6 +216,9 @@ impl<H: Handler> DynHandler for HandlerBox<H> {
     }
     fn on_close(&mut self, err: Option<Error>) {
         self.h.on_close(&self.conn, err);
+    }
+    fn on_eof(&mut self, _inner: &ConnInner) {
+        self.h.on_eof(&self.conn);
     }
     fn on_batch_end(&mut self) {
         self.h.on_batch_end(&self.conn);
@@ -359,6 +383,9 @@ impl DynHandler for HookedHandler {
     }
     fn run_task(&mut self, task: Task) {
         self.h.run_task(task);
+    }
+    fn on_eof(&mut self, inner: &ConnInner) {
+        self.h.on_eof(inner);
     }
     fn on_batch_end(&mut self) {
         self.h.on_batch_end();

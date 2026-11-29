@@ -12,6 +12,7 @@
 //! // The client's handler, once the upstream is connected:
 //! let relay = Relay::of(&client, &upstream, RelayConfig::default());
 //! // client on_data:   relay.forward(End::A, data);
+//! // client on_eof:    relay.eof(End::A);
 //! // client on_close:  relay.closed(End::A, err.as_ref());
 //! // upstream handler: the same with End::B (akio's `relay::Peer`).
 //! ```
@@ -19,7 +20,7 @@
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -39,6 +40,9 @@ pub struct RelayConfig {
     /// (`set_idle_counts_writes`), so a one-way transfer does not idle out its quiet side.
     /// `None` (the default): the connections keep the timeouts they have.
     pub idle_timeout: Option<Duration>,
+    /// Pass a side's end of stream on to the other ([`Relay::eof`]): `true` (the default).
+    /// `false`: a side's end of stream closes it, and the other side with it.
+    pub half_close: bool,
 }
 
 impl Default for RelayConfig {
@@ -47,6 +51,7 @@ impl Default for RelayConfig {
             high: RelayConfig::HIGH,
             low: RelayConfig::HIGH / 2,
             idle_timeout: None,
+            half_close: true,
         }
     }
 }
@@ -76,6 +81,13 @@ impl RelayConfig {
         self.idle_timeout = t;
         self
     }
+
+    /// Sets whether a side's end of stream is passed on to the other ([`Relay::eof`]).
+    #[must_use]
+    pub fn half_close(mut self, on: bool) -> RelayConfig {
+        self.half_close = on;
+        self
+    }
 }
 
 /// One side of a [`Relay`].
@@ -103,6 +115,10 @@ impl End {
             End::B => 1,
         }
     }
+
+    fn bit(self) -> u8 {
+        1 << self.index()
+    }
 }
 
 /// One direction: what one side reads, sent to the other. Not padded to a cache line of its own:
@@ -128,6 +144,9 @@ pub struct Relay {
     ends: [Arc<ConnInner>; 2],
     high: usize,
     low: usize,
+    half_close: bool,
+    /// The sides whose end of stream came ([`End::bit`]).
+    eofs: AtomicU8,
     dirs: [Dir; 2],
 }
 
@@ -158,6 +177,8 @@ impl Relay {
             ends: [a.clone(), b.clone()],
             high: cfg.high,
             low: cfg.low.min(cfg.high),
+            half_close: cfg.half_close,
+            eofs: AtomicU8::new(0),
             dirs: [Dir::default(), Dir::default()],
         })
     }
@@ -236,6 +257,32 @@ impl Relay {
         self.conn(from).hold_reads_for(HoldBy::Relay, false);
     }
 
+    /// `from`'s peer finished sending: call it from `from`'s `on_eof`. The other side's send
+    /// direction is shut once what `from` relayed to it is written
+    /// ([`shutdown_write_after_send`](ConnInner::shutdown_write_after_send)), and `from` stays
+    /// open, so the other side's replies still reach it. Once both sides' ends of stream came,
+    /// both close as soon as their queues are written.
+    ///
+    /// With [`RelayConfig::half_close`] off, or when the other side cannot shut its send
+    /// direction alone ([`ConnInner::can_half_close`]: a datagram or virtual connection, kernel
+    /// TLS), `from` closes once what it owes is written, as a handler without `on_eof` does,
+    /// and its close closes the other side ([`closed`](Self::closed)).
+    #[cold]
+    pub fn eof(&self, from: End) {
+        let to = self.conn(from.other());
+        if !self.half_close || !to.can_half_close() {
+            self.conn(from).close_after_responses();
+            return;
+        }
+        to.shutdown_write_after_send();
+        let both = End::A.bit() | End::B.bit();
+        if self.eofs.fetch_or(from.bit(), Ordering::AcqRel) | from.bit() == both {
+            for c in &self.ends {
+                c.close_after_send();
+            }
+        }
+    }
+
     /// `from` closed: call it from its `on_close`. The other side closes once what it has
     /// queued (what `from` sent last) is written.
     pub fn closed(&self, from: End, _err: Option<&Error>) {
@@ -277,6 +324,8 @@ struct Early {
     relay: Option<Arc<Relay>>,
     /// Opened or failed.
     settled: bool,
+    /// `a`'s end of stream came before the relay opened ([`Pending::eof`]).
+    eof: bool,
 }
 
 impl std::fmt::Debug for Pending {
@@ -365,7 +414,11 @@ impl Pending {
         if !early.is_empty() {
             relay.forward_owned(End::A, early);
         }
+        let eof = e.eof;
         drop(e);
+        if eof {
+            relay.eof(End::A);
+        }
         Some(relay)
     }
 
@@ -382,6 +435,28 @@ impl Pending {
         };
         drop(early);
         self.a.close_after_send();
+    }
+
+    /// `a`'s peer finished sending: call it from `a`'s `on_eof`. Once opened, the relay passes
+    /// it on ([`Relay::eof`]); before, it is passed on once the other side opens, after the
+    /// early data. After a failure `a` is closing already.
+    pub fn eof(&self) {
+        let relay = {
+            let mut e = self.lock();
+            if e.relay.is_none() {
+                if e.settled {
+                    drop(e);
+                    self.a.close_after_responses();
+                } else {
+                    e.eof = true;
+                }
+                return;
+            }
+            e.relay.clone()
+        };
+        if let Some(r) = relay {
+            r.eof(End::A);
+        }
     }
 
     /// `a` closed: call it from its `on_close`. Once opened, the other side closes once what

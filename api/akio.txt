@@ -226,6 +226,7 @@ pub fn akio::relay::Peer::relay(&self) -> core::option::Option<&alloc::rcs::arc:
 impl akio_core::handler::Handler for akio::relay::Peer
 pub fn akio::relay::Peer::on_close(&mut self, &akio_core::conn::Conn<Self>, core::option::Option<akio_core::error::Error>)
 pub fn akio::relay::Peer::on_data(&mut self, &akio_core::conn::Conn<Self>, &[u8])
+pub fn akio::relay::Peer::on_eof(&mut self, &akio_core::conn::Conn<Self>)
 impl core::fmt::Debug for akio::relay::Peer
 pub fn akio::relay::Peer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Send for akio::relay::Peer

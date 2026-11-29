@@ -1075,6 +1075,20 @@ fn feed(
     }
 }
 
+/// The peer finished sending: the handler decides what follows (by default: finish writing
+/// what we owe, then close; a relay passes the end of stream on). After it no recv is armed,
+/// so a half-open connection notices a peer that went when it next sends, or idles out.
+#[cold]
+fn peer_eof(lc: &mut LoopConn) -> Done {
+    lc.eof = true;
+    lc.inner.note_peer_eof();
+    let (h, inner) = (&mut lc.handler, &lc.inner);
+    if catch_unwind(AssertUnwindSafe(|| h.on_eof(inner))).is_err() {
+        return Done::Panic;
+    }
+    Done::Eof
+}
+
 /// The submission queue depth of a loop's ring.
 fn ring_entries(opts: &UringOptions) -> u32 {
     if opts.entries == 0 {
@@ -1694,10 +1708,7 @@ impl Loop {
             } else if res == 0 {
                 if !lc.eof && !lc.held_eof {
                     if lc.held_in.is_empty() {
-                        lc.eof = true;
-                        // Peer is done sending: finish writing what we owe, then close.
-                        lc.inner.close_after_responses();
-                        done = Done::Eof;
+                        done = peer_eof(lc);
                     } else {
                         lc.held_eof = true; // after the held input (`replay`)
                     }
@@ -1710,9 +1721,7 @@ impl Loop {
                     Ok(akio_core::KernelRead::Data(0)) => {
                         // close_notify: the end of the peer's stream.
                         if lc.held_in.is_empty() {
-                            lc.eof = true;
-                            lc.inner.close_after_responses();
-                            done = Done::Eof;
+                            done = peer_eof(lc);
                         } else {
                             lc.held_eof = true;
                         }
@@ -1802,9 +1811,7 @@ impl Loop {
             lc.held_in = data;
             if matches!(done, Done::No) && lc.held_in.is_empty() && lc.held_eof {
                 lc.held_eof = false;
-                lc.eof = true;
-                lc.inner.close_after_responses();
-                done = Done::Eof;
+                done = peer_eof(lc);
             }
         }
         self.submit_send(id);

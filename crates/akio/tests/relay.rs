@@ -59,6 +59,13 @@ impl Handler for Client {
         }
     }
 
+    fn on_eof(&mut self, c: &Conn<Self>) {
+        match &self.pending {
+            Some(p) => p.eof(),
+            None => c.close_after_send(),
+        }
+    }
+
     fn on_close(&mut self, _c: &Conn<Self>, _err: Option<akio::Error>) {
         if let Some(p) = &self.pending {
             p.closed();
@@ -162,7 +169,8 @@ fn relay_through_an_echo_upstream_does_not_deadlock() {
         got += n;
     }
     writer.join().unwrap();
-    // The client's FIN closes the upstream after what was relayed, then the echo ends.
+    // The client's FIN goes on to the upstream after what was relayed; the echo ends and
+    // closes, and that closes the client.
     client.shutdown(Shutdown::Write).unwrap();
     echo.join().unwrap();
     assert_eq!(common::read_retry(&mut client, &mut buf).unwrap(), 0);
@@ -484,4 +492,158 @@ fn read_holds_stack_by_reason() {
     );
     c.hold_reads_for(HoldBy::Relay, false);
     assert_eq!(drx.recv_timeout(T).unwrap(), b"x");
+}
+
+/// Reads until end of stream (`T` at most).
+fn read_all(s: &mut TcpStream) -> Vec<u8> {
+    let mut got = Vec::new();
+    let mut buf = vec![0u8; 64 << 10];
+    loop {
+        let n = common::read_retry(s, &mut buf).unwrap();
+        if n == 0 {
+            return got;
+        }
+        got.extend_from_slice(&buf[..n]);
+    }
+}
+
+fn body(len: usize) -> Vec<u8> {
+    (0..len).map(byte).collect()
+}
+
+/// Phase 3: the client shuts its send direction and waits for the reply (`nc -N`, an HTTP/1.0
+/// client, a CONNECT tunnel). The FIN goes on to the upstream after the request; the
+/// upstream's reply, larger than the watermarks (so it is paced while half-closed), arrives
+/// whole; the upstream's own FIN then closes both sides.
+#[test]
+fn a_half_close_lets_the_reply_through_whole_then_both_close() {
+    const REQ: usize = 1 << 20;
+    const REPLY: usize = 8 << 20;
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let upstream = thread::spawn(move || {
+        let (mut s, _) = up.accept().unwrap();
+        s.set_read_timeout(Some(T)).unwrap();
+        let req = read_all(&mut s);
+        s.write_all(&body(REPLY)).unwrap();
+        s.shutdown(Shutdown::Write).unwrap();
+        // Both ends of stream came: the relay closes this side too.
+        let mut b = [0u8; 16];
+        assert_eq!(common::read_retry(&mut s, &mut b).unwrap(), 0);
+        req
+    });
+    let (e, opened) = engine(RelayConfig::default().watermark(64 << 10), Arc::default());
+    let mut client = connect(&e);
+    client.write_all(b"HEAD").unwrap();
+    let (c, pending) = opened.recv_timeout(T).unwrap();
+    relay::dial(
+        &e,
+        up_addr,
+        DialOptions::default(),
+        pending.clone(),
+        |err| panic!("dial: {err}"),
+    );
+    client.write_all(&body(REQ)).unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    let reply = read_all(&mut client);
+    assert_eq!(reply.len(), REPLY, "the whole reply");
+    assert!(reply == body(REPLY), "the reply's bytes, in order");
+    let req = upstream.join().unwrap();
+    assert!(req == body(REQ), "the request, then its end");
+    let relay = pending.relay().unwrap();
+    wait(
+        || !c.is_open() && !relay.conn(End::B).is_open(),
+        "both sides closed",
+    );
+    assert_eq!(relay.bytes(End::A), REQ as u64);
+    assert_eq!(relay.bytes(End::B), REPLY as u64);
+}
+
+/// The upstream half-closes first (it answered and has nothing more to say): the client still
+/// gets the reply and may go on sending; its own FIN then ends both.
+#[test]
+fn the_upstream_half_closes_first() {
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let upstream = thread::spawn(move || {
+        let (mut s, _) = up.accept().unwrap();
+        s.set_read_timeout(Some(T)).unwrap();
+        s.write_all(b"banner").unwrap();
+        s.shutdown(Shutdown::Write).unwrap();
+        read_all(&mut s) // what the client sent after the banner, until its FIN
+    });
+    let (e, opened) = engine(RelayConfig::default(), Arc::default());
+    let mut client = connect(&e);
+    client.write_all(b"HEAD").unwrap();
+    let (c, pending) = opened.recv_timeout(T).unwrap();
+    relay::dial(
+        &e,
+        up_addr,
+        DialOptions::default(),
+        pending.clone(),
+        |err| panic!("dial: {err}"),
+    );
+    assert_eq!(read_all(&mut client), b"banner", "the reply, then its end");
+    assert!(c.is_open(), "the client stays open to send");
+    client.write_all(b"after-the-banner").unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(upstream.join().unwrap(), b"after-the-banner");
+    let relay = pending.relay().unwrap();
+    wait(
+        || !c.is_open() && !relay.conn(End::B).is_open(),
+        "both sides closed",
+    );
+}
+
+/// The client's FIN came while the upstream was being dialed: it goes on once the relay
+/// opens, after the early data.
+#[test]
+fn an_end_of_stream_while_dialing_follows_the_early_data() {
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let (e, opened) = engine(RelayConfig::default(), Arc::default());
+    let mut client = connect(&e);
+    client.write_all(b"HEADearly").unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    let (_c, pending) = opened.recv_timeout(T).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    relay::dial(&e, up_addr, DialOptions::default(), pending, |err| {
+        panic!("dial: {err}")
+    });
+    let (mut upstream, _) = up.accept().unwrap();
+    upstream.set_read_timeout(Some(T)).unwrap();
+    assert_eq!(read_all(&mut upstream), b"early");
+    upstream.write_all(b"reply").unwrap();
+    drop(upstream);
+    assert_eq!(read_all(&mut client), b"reply");
+}
+
+/// With `half_close` off, an end of stream closes that side, and its close the other: the
+/// upstream sees the request and its end, and the client gets no reply.
+#[test]
+fn without_half_close_an_end_of_stream_closes_both() {
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let (e, opened) = engine(RelayConfig::default().half_close(false), Arc::default());
+    let mut client = connect(&e);
+    client.write_all(b"HEAD").unwrap();
+    let (c, pending) = opened.recv_timeout(T).unwrap();
+    relay::dial(
+        &e,
+        up_addr,
+        DialOptions::default(),
+        pending.clone(),
+        |err| panic!("dial: {err}"),
+    );
+    let (mut upstream, _) = up.accept().unwrap();
+    upstream.set_read_timeout(Some(T)).unwrap();
+    wait(|| pending.relay().is_some(), "the relay");
+    client.write_all(b"request").unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(read_all(&mut upstream), b"request");
+    wait(|| !c.is_open(), "the client closed");
+    // Not kept: on macOS the client's FIN goes out only once its socket is dropped (its
+    // `shutdown(Both)` fails after the peer's FIN).
+    drop((c, pending));
+    assert_eq!(read_all(&mut client), b"", "closed, no reply");
 }
