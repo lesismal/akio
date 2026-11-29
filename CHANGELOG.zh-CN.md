@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：akio-bittorrent 的 tracker 与 web seed 状态、peer 来源、重新校验、按所选文件构建
+
+ADR-192，akit A288。`Torrent::trackers()`（`TrackerState`：上一次与下一次 announce、失败、peer、做种者、下载者）、
+`Torrent::web_seeds()`（`WebSeedState`）、`PeerInfo::source`（`PeerSource`）、`Torrent::reannounce` 和
+`Torrent::recheck`（就地、在磁盘池上）。`metainfo::Builder::build_path_files(root, files)` 用所选文件构建种子，
+`Builder::stop_flag` 让构建中途停止（`MetaError::Stopped`，新变体）。
+
 ### 新增：akio-bittorrent 的 `AddOptions::dir` 与 `storage_opener`
 
 ADR-192，akit A286。种子自己的存储目录（`dir`），或由 info 字典创建的存储（`storage_opener`），磁力链接在

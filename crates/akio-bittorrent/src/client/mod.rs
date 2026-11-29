@@ -262,6 +262,75 @@ pub struct PeerInfo {
     pub peer_choking: bool,
     /// Its handshake announced v2 support (BEP 52; libtorrent sets it only when it dials).
     pub v2: bool,
+    /// Where its address came from.
+    pub source: PeerSource,
+}
+
+/// Where a peer's address came from ([`PeerInfo::source`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PeerSource {
+    /// A tracker's answer.
+    Tracker,
+    /// The DHT.
+    Dht,
+    /// Peer exchange.
+    Pex,
+    /// Local Service Discovery.
+    Lsd,
+    /// It connected to us.
+    Incoming,
+    /// Given by the caller ([`AddOptions::peers`], [`Torrent::add_peers`], a magnet link's
+    /// `x.pe`, resume data).
+    Manual,
+}
+
+/// One tracker of a torrent ([`Torrent::trackers`]); a hybrid torrent has one per hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TrackerState {
+    /// Its URL.
+    pub url: String,
+    /// The hash announced.
+    pub info_hash: InfoHash,
+    /// When its last announce was answered or failed (`None`: none yet).
+    pub last: Option<Instant>,
+    /// When it is announced to next.
+    pub next: Instant,
+    /// The interval it asked for (30 min until it answers).
+    pub interval: Duration,
+    /// An announce is in flight.
+    pub updating: bool,
+    /// Announces answered.
+    pub announces: u64,
+    /// Announces failed in a row.
+    pub fails: u32,
+    /// The last failure, until an announce succeeds.
+    pub last_error: Option<String>,
+    /// Peers in its last answer.
+    pub peers: usize,
+    /// Seeders it counted in its last answer, if it said.
+    pub seeders: Option<u32>,
+    /// Leechers it counted in its last answer, if it said.
+    pub leechers: Option<u32>,
+}
+
+/// One web seed of a torrent ([`Torrent::web_seeds`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WebSeedState {
+    /// Its URL.
+    pub url: String,
+    /// The piece it is fetching.
+    pub piece: Option<u32>,
+    /// Payload bytes it gave this session.
+    pub downloaded: u64,
+    /// Failures in a row.
+    pub fails: u32,
+    /// The last failure, until a fetch succeeds.
+    pub last_error: Option<String>,
+    /// How long until it is tried again, while it backs off.
+    pub retry_in: Option<Duration>,
 }
 
 /// Callback for torrent events: `(info_hash, event)`, called in order after the torrent's
@@ -1254,7 +1323,8 @@ impl Torrent {
 
     /// Adds peers and dials them.
     pub fn add_peers(&self, peers: &[SocketAddr]) {
-        self.shared.with(|st, cx| st.add_peers(peers, cx));
+        self.shared
+            .with(|st, cx| st.add_peers(peers, PeerSource::Manual, cx));
     }
 
     /// Pauses: connections close, trackers hear `stopped`.
@@ -1268,6 +1338,34 @@ impl Torrent {
         if let Some(c) = self.shared.client.upgrade() {
             announce(&c, &self.shared, Event::Started, false);
         }
+    }
+
+    /// The trackers and their announces (a hybrid torrent has one entry per hash).
+    pub fn trackers(&self) -> Vec<TrackerState> {
+        self.shared.lock().tracker_states()
+    }
+
+    /// The web seeds and their state.
+    pub fn web_seeds(&self) -> Vec<WebSeedState> {
+        self.shared.lock().web_seed_states()
+    }
+
+    /// Announces to every tracker now (those not already announcing).
+    pub fn reannounce(&self) {
+        if let Some(c) = self.shared.client.upgrade() {
+            if self.shared.lock().running() {
+                announce(&c, &self.shared, Event::None, true);
+            }
+        }
+    }
+
+    /// Checks the torrent's data again in place, on the disk pool: its peers are dropped (and
+    /// dialed again after), every piece is read back and hash-checked, and it goes on paused
+    /// or not as it was, reporting [`TorrentEvent::Checked`]. Reads waiting go on waiting for
+    /// pieces the check does not find. `false` before the info dictionary or while a check
+    /// runs.
+    pub fn recheck(&self) -> bool {
+        self.shared.with(|st, cx| st.recheck(cx))
     }
 
     /// Whether every piece is had.
@@ -1497,16 +1595,20 @@ pub(crate) fn announce(
                     return;
                 };
                 slot.busy = false;
+                slot.last = Some(now);
                 match r {
                     Ok(resp) => {
                         slot.fails = 0;
                         slot.last_error = None;
+                        slot.announces += 1;
+                        slot.seeders = resp.seeders;
+                        slot.leechers = resp.leechers;
                         slot.interval =
                             Duration::from_secs(u64::from(resp.interval.clamp(30, 3600)));
                         slot.next = now + slot.interval;
                         slot.peers = resp.peers.len();
                         if ev != Event::Stopped {
-                            st.add_peers(&resp.peers, cx);
+                            st.add_peers(&resp.peers, PeerSource::Tracker, cx);
                         }
                     }
                     Err(e) => {
@@ -1559,7 +1661,7 @@ fn dht_flush(client: &Arc<ClientInner>, out: Vec<(SocketAddr, Vec<u8>)>, events:
         match e {
             DhtEvent::Peers { info_hash, peers } => {
                 if let Some(t) = client.torrent(&info_hash) {
-                    t.with(|st, cx| st.add_peers(&peers, cx));
+                    t.with(|st, cx| st.add_peers(&peers, PeerSource::Dht, cx));
                 }
             }
             DhtEvent::LookupDone { id, .. } => {

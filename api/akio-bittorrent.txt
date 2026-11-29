@@ -183,6 +183,29 @@ impl core::marker::Sync for akio_bittorrent::client::FilePriority
 impl core::marker::Unpin for akio_bittorrent::client::FilePriority
 impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::FilePriority
 impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::FilePriority
+#[non_exhaustive] pub enum akio_bittorrent::client::PeerSource
+pub akio_bittorrent::client::PeerSource::Dht
+pub akio_bittorrent::client::PeerSource::Incoming
+pub akio_bittorrent::client::PeerSource::Lsd
+pub akio_bittorrent::client::PeerSource::Manual
+pub akio_bittorrent::client::PeerSource::Pex
+pub akio_bittorrent::client::PeerSource::Tracker
+impl core::clone::Clone for akio_bittorrent::client::PeerSource
+pub fn akio_bittorrent::client::PeerSource::clone(&self) -> Self
+impl core::cmp::Eq for akio_bittorrent::client::PeerSource
+impl core::cmp::PartialEq for akio_bittorrent::client::PeerSource
+pub fn akio_bittorrent::client::PeerSource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_bittorrent::client::PeerSource
+pub fn akio_bittorrent::client::PeerSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for akio_bittorrent::client::PeerSource
+pub fn akio_bittorrent::client::PeerSource::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for akio_bittorrent::client::PeerSource
+impl core::marker::StructuralPartialEq for akio_bittorrent::client::PeerSource
+impl core::marker::Send for akio_bittorrent::client::PeerSource
+impl core::marker::Sync for akio_bittorrent::client::PeerSource
+impl core::marker::Unpin for akio_bittorrent::client::PeerSource
+impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::PeerSource
+impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::PeerSource
 #[non_exhaustive] pub enum akio_bittorrent::client::ResumeError
 pub akio_bittorrent::client::ResumeError::Checksum
 pub akio_bittorrent::client::ResumeError::Malformed(alloc::string::String)
@@ -442,6 +465,7 @@ pub akio_bittorrent::client::PeerInfo::id: akio_bittorrent::wire::PeerId
 pub akio_bittorrent::client::PeerInfo::outgoing: bool
 pub akio_bittorrent::client::PeerInfo::peer_choking: bool
 pub akio_bittorrent::client::PeerInfo::pieces: usize
+pub akio_bittorrent::client::PeerInfo::source: akio_bittorrent::client::PeerSource
 pub akio_bittorrent::client::PeerInfo::uploaded: u64
 pub akio_bittorrent::client::PeerInfo::utp: bool
 pub akio_bittorrent::client::PeerInfo::v2: bool
@@ -533,6 +557,8 @@ pub fn akio_bittorrent::client::Torrent::peers(&self) -> alloc::vec::Vec<akio_bi
 pub fn akio_bittorrent::client::Torrent::piece_layers(&self) -> akio_bittorrent::metainfo::PieceLayers
 pub fn akio_bittorrent::client::Torrent::rate_limits(&self) -> akio_bittorrent::client::RateLimits
 pub fn akio_bittorrent::client::Torrent::reader(&self, usize) -> core::option::Option<akio_bittorrent::client::Reader>
+pub fn akio_bittorrent::client::Torrent::reannounce(&self)
+pub fn akio_bittorrent::client::Torrent::recheck(&self) -> bool
 pub fn akio_bittorrent::client::Torrent::resume(&self)
 pub fn akio_bittorrent::client::Torrent::resume_data(&self) -> core::option::Option<alloc::vec::Vec<u8>>
 pub fn akio_bittorrent::client::Torrent::save_resume_data(&self) -> core::io::error::Result<bool>
@@ -542,8 +568,10 @@ pub fn akio_bittorrent::client::Torrent::set_limits(&self, akio_bittorrent::clie
 pub fn akio_bittorrent::client::Torrent::set_rate_limits(&self, akio_bittorrent::client::RateLimits)
 pub fn akio_bittorrent::client::Torrent::set_seed_limits(&self, akio_bittorrent::client::SeedLimits)
 pub fn akio_bittorrent::client::Torrent::stats(&self) -> akio_bittorrent::client::TorrentStats
+pub fn akio_bittorrent::client::Torrent::trackers(&self) -> alloc::vec::Vec<akio_bittorrent::client::TrackerState>
 pub fn akio_bittorrent::client::Torrent::wait_complete(&self, core::time::Duration) -> bool
 pub fn akio_bittorrent::client::Torrent::wait_metadata(&self, core::time::Duration) -> bool
+pub fn akio_bittorrent::client::Torrent::web_seeds(&self) -> alloc::vec::Vec<akio_bittorrent::client::WebSeedState>
 impl core::clone::Clone for akio_bittorrent::client::Torrent
 pub fn akio_bittorrent::client::Torrent::clone(&self) -> Self
 impl core::fmt::Debug for akio_bittorrent::client::Torrent
@@ -603,6 +631,52 @@ impl core::marker::Sync for akio_bittorrent::client::TorrentStats
 impl core::marker::Unpin for akio_bittorrent::client::TorrentStats
 impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::TorrentStats
 impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::TorrentStats
+#[non_exhaustive] pub struct akio_bittorrent::client::TrackerState
+pub akio_bittorrent::client::TrackerState::announces: u64
+pub akio_bittorrent::client::TrackerState::fails: u32
+pub akio_bittorrent::client::TrackerState::info_hash: akio_bittorrent::metainfo::InfoHash
+pub akio_bittorrent::client::TrackerState::interval: core::time::Duration
+pub akio_bittorrent::client::TrackerState::last: core::option::Option<std::time::Instant>
+pub akio_bittorrent::client::TrackerState::last_error: core::option::Option<alloc::string::String>
+pub akio_bittorrent::client::TrackerState::leechers: core::option::Option<u32>
+pub akio_bittorrent::client::TrackerState::next: std::time::Instant
+pub akio_bittorrent::client::TrackerState::peers: usize
+pub akio_bittorrent::client::TrackerState::seeders: core::option::Option<u32>
+pub akio_bittorrent::client::TrackerState::updating: bool
+pub akio_bittorrent::client::TrackerState::url: alloc::string::String
+impl core::clone::Clone for akio_bittorrent::client::TrackerState
+pub fn akio_bittorrent::client::TrackerState::clone(&self) -> Self
+impl core::cmp::Eq for akio_bittorrent::client::TrackerState
+impl core::cmp::PartialEq for akio_bittorrent::client::TrackerState
+pub fn akio_bittorrent::client::TrackerState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_bittorrent::client::TrackerState
+pub fn akio_bittorrent::client::TrackerState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_bittorrent::client::TrackerState
+impl core::marker::Send for akio_bittorrent::client::TrackerState
+impl core::marker::Sync for akio_bittorrent::client::TrackerState
+impl core::marker::Unpin for akio_bittorrent::client::TrackerState
+impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::TrackerState
+impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::TrackerState
+#[non_exhaustive] pub struct akio_bittorrent::client::WebSeedState
+pub akio_bittorrent::client::WebSeedState::downloaded: u64
+pub akio_bittorrent::client::WebSeedState::fails: u32
+pub akio_bittorrent::client::WebSeedState::last_error: core::option::Option<alloc::string::String>
+pub akio_bittorrent::client::WebSeedState::piece: core::option::Option<u32>
+pub akio_bittorrent::client::WebSeedState::retry_in: core::option::Option<core::time::Duration>
+pub akio_bittorrent::client::WebSeedState::url: alloc::string::String
+impl core::clone::Clone for akio_bittorrent::client::WebSeedState
+pub fn akio_bittorrent::client::WebSeedState::clone(&self) -> Self
+impl core::cmp::Eq for akio_bittorrent::client::WebSeedState
+impl core::cmp::PartialEq for akio_bittorrent::client::WebSeedState
+pub fn akio_bittorrent::client::WebSeedState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_bittorrent::client::WebSeedState
+pub fn akio_bittorrent::client::WebSeedState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_bittorrent::client::WebSeedState
+impl core::marker::Send for akio_bittorrent::client::WebSeedState
+impl core::marker::Sync for akio_bittorrent::client::WebSeedState
+impl core::marker::Unpin for akio_bittorrent::client::WebSeedState
+impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::WebSeedState
+impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::WebSeedState
 pub trait akio_bittorrent::client::Storage: core::marker::Send + core::marker::Sync + 'static
 pub fn akio_bittorrent::client::Storage::file_stamps(&self) -> core::option::Option<alloc::vec::Vec<core::option::Option<akio_bittorrent::client::storage::FileStamp>>>
 pub fn akio_bittorrent::client::Storage::may_have_data(&self) -> bool
@@ -863,6 +937,7 @@ pub mod akio_bittorrent::metainfo
 pub akio_bittorrent::metainfo::MetaError::Bencode(akio_bittorrent::bencode::Error)
 pub akio_bittorrent::metainfo::MetaError::Invalid(&'static str)
 pub akio_bittorrent::metainfo::MetaError::Io(core::io::error::Error)
+pub akio_bittorrent::metainfo::MetaError::Stopped
 pub akio_bittorrent::metainfo::MetaError::UnsafePath(alloc::string::String)
 pub akio_bittorrent::metainfo::MetaError::Unsupported(&'static str)
 impl core::convert::From<akio_bittorrent::bencode::Error> for akio_bittorrent::metainfo::MetaError
@@ -906,11 +981,13 @@ impl akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::build_bytes(&self, &[u8]) -> core::result::Result<akio_bittorrent::metainfo::MetaInfo, akio_bittorrent::metainfo::MetaError>
 pub fn akio_bittorrent::metainfo::Builder::build_files(&self, &[(alloc::vec::Vec<alloc::string::String>, alloc::vec::Vec<u8>)]) -> core::result::Result<akio_bittorrent::metainfo::MetaInfo, akio_bittorrent::metainfo::MetaError>
 pub fn akio_bittorrent::metainfo::Builder::build_path(&self, impl core::convert::AsRef<std::path::Path>) -> core::result::Result<akio_bittorrent::metainfo::MetaInfo, akio_bittorrent::metainfo::MetaError>
+pub fn akio_bittorrent::metainfo::Builder::build_path_files(&self, impl core::convert::AsRef<std::path::Path>, &[alloc::vec::Vec<alloc::string::String>]) -> core::result::Result<akio_bittorrent::metainfo::MetaInfo, akio_bittorrent::metainfo::MetaError>
 pub fn akio_bittorrent::metainfo::Builder::comment(self, impl core::convert::Into<alloc::string::String>) -> akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::new(impl core::convert::Into<alloc::string::String>) -> akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::node(self, impl core::convert::Into<alloc::string::String>, u16) -> akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::piece_length(self, u32) -> akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::private(self, bool) -> akio_bittorrent::metainfo::Builder
+pub fn akio_bittorrent::metainfo::Builder::stop_flag(self, alloc::rcs::arc::Arc<core::sync::atomic::AtomicBool>) -> akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::tracker(self, impl core::convert::Into<alloc::string::String>) -> akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::version(self, akio_bittorrent::metainfo::TorrentVersion) -> akio_bittorrent::metainfo::Builder
 pub fn akio_bittorrent::metainfo::Builder::web_seed(self, impl core::convert::Into<alloc::string::String>) -> akio_bittorrent::metainfo::Builder

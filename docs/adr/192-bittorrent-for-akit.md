@@ -101,3 +101,31 @@ called once, under the torrent's lock: it must not block nor call the torrent.
 
 akit's stopgap (remove a magnet torrent once its info comes and add it again into its category)
 goes. Tests: `tests/storage_dir.rs`.
+
+## A288: trackers, peer sources and web seeds as the caller sees them, a recheck, a build of chosen files
+
+### Decision
+
+- `Torrent::trackers() -> Vec<TrackerState>`: per tracker (a hybrid torrent's per hash) its last
+  announce (answered or failed), the next, the interval, whether one is in flight, announces
+  answered, failures in a row and the last error, peers, seeders and leechers of its last answer.
+  `Torrent::reannounce` announces now.
+- `PeerInfo::source: PeerSource` (`Tracker`, `Dht`, `Pex`, `Lsd`, `Incoming`, `Manual`): where
+  the address came from, recorded with it; a connection a peer made is `Incoming`.
+- `Torrent::web_seeds() -> Vec<WebSeedState>`: the piece being fetched, bytes given, failures in a
+  row, the last error and how long until the next try while it backs off.
+- `Torrent::recheck()`: in place, on the disk pool. The peers go (they were told what was had;
+  their addresses are dialed again at once after), pieces in progress are dropped, every piece is
+  read back and hash-checked whatever the storage claims (`start_check_with(full)`), and the
+  torrent goes on paused or not as it was; waiting reads are woken by the pieces it finds.
+  `false` before the info dictionary or while a check runs.
+- For akit's I156 (publishing a directory): `Builder::build_path_files(root, files)` builds a
+  torrent of the listed files below `root` (sorted, each a regular file at a safe path), so the
+  caller leaves out what it excludes; `Builder::stop_flag(Arc<AtomicBool>)` stops a build at its
+  next 64 KiB read with `MetaError::Stopped`.
+
+### Consequences
+
+Tests: `tests/state.rs` (a live tracker and a dead one, peer sources on both sides, a dead web
+seed backing off, a damaged piece found by a recheck and downloaded again, the file-list build
+and a stopped one).

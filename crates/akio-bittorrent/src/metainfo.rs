@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use akio_crypto::hash::Sha1;
 
@@ -166,6 +167,8 @@ pub enum MetaError {
     Unsupported(&'static str),
     /// Reading files for [`Builder`] failed.
     Io(std::io::Error),
+    /// [`Builder::stop_flag`] was set: the build stopped part way.
+    Stopped,
 }
 
 impl fmt::Display for MetaError {
@@ -176,6 +179,7 @@ impl fmt::Display for MetaError {
             MetaError::UnsafePath(p) => write!(f, "unsafe file path: {p}"),
             MetaError::Unsupported(m) => write!(f, "unsupported torrent: {m}"),
             MetaError::Io(e) => write!(f, "io: {e}"),
+            MetaError::Stopped => f.write_str("build stopped"),
         }
     }
 }
@@ -1071,6 +1075,7 @@ pub struct Builder {
     nodes: Vec<(String, u16)>,
     url_list: Vec<String>,
     version: TorrentVersion,
+    stop: Option<Arc<AtomicBool>>,
 }
 
 /// Where a file's bytes come from.
@@ -1161,7 +1166,22 @@ impl Builder {
             nodes: Vec::new(),
             url_list: Vec::new(),
             version: TorrentVersion::V1,
+            stop: None,
         }
+    }
+
+    /// A flag that stops a build part way once set (from another thread): the build returns
+    /// [`MetaError::Stopped`] at its next 64 KiB read.
+    #[must_use]
+    pub fn stop_flag(mut self, flag: Arc<AtomicBool>) -> Builder {
+        self.stop = Some(flag);
+        self
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     /// Bytes per piece (a power of two of at least 16 KiB is conventional, and required for
@@ -1257,6 +1277,36 @@ impl Builder {
         )
     }
 
+    /// A multi-file torrent of the files `files` below `root` (path components relative to
+    /// it, sorted by path), read from disk once, streaming: what [`build_path`](Self::build_path)
+    /// would take less what the caller leaves out (dotfiles, symbolic links, excluded names).
+    /// Each must be a regular file at a safe path; listing one twice is an error.
+    pub fn build_path_files(
+        &self,
+        root: impl AsRef<Path>,
+        files: &[Vec<String>],
+    ) -> Result<MetaInfo, MetaError> {
+        let root = root.as_ref();
+        let mut list: Vec<Vec<String>> = files.to_vec();
+        list.sort();
+        if list.windows(2).any(|w| w[0] == w[1]) {
+            return Err(MetaError::Invalid("a file listed twice"));
+        }
+        let mut out = Vec::with_capacity(list.len());
+        for comps in list {
+            if comps.is_empty() || !comps.iter().all(|c| safe_component(c)) {
+                return Err(MetaError::UnsafePath(comps.join("/")));
+            }
+            let mut p = root.to_path_buf();
+            p.extend(&comps);
+            if !std::fs::symlink_metadata(&p)?.is_file() {
+                return Err(MetaError::Invalid("not a regular file"));
+            }
+            out.push((comps, Source::Path(p)));
+        }
+        self.build(out, false)
+    }
+
     fn build(
         &self,
         mut files: Vec<(Vec<String>, Source<'_>)>,
@@ -1304,6 +1354,9 @@ impl Builder {
                     let mut f = std::fs::File::open(p)?;
                     let mut len = 0u64;
                     loop {
+                        if self.stopped() {
+                            return Err(MetaError::Stopped);
+                        }
                         let k = f.read(&mut buf)?;
                         if k == 0 {
                             break len;

@@ -84,3 +84,26 @@ engine 上运行客户端、按地址拒绝 peer 并限制连接数、运行时�
 ### 后果
 
 akit 的临时方案（磁力种子拿到 info 后移除，再按分类目录重新添加）可以去掉。测试：`tests/storage_dir.rs`。
+
+## A288：调用方看到的 tracker、peer 来源和 web seed，重新校验，按所选文件构建
+
+### 决定
+
+- `Torrent::trackers() -> Vec<TrackerState>`：每个 tracker（混合种子每个哈希各一个）的上一次 announce（成功或
+  失败）、下一次时间、间隔、是否正在进行、成功次数、连续失败次数与最后的错误，以及上一次应答中的 peer、做种者和
+  下载者数。`Torrent::reannounce` 立即 announce。
+- `PeerInfo::source: PeerSource`（`Tracker`、`Dht`、`Pex`、`Lsd`、`Incoming`、`Manual`）：地址的来源，与地址一起
+  记录；对方发起的连接为 `Incoming`。
+- `Torrent::web_seeds() -> Vec<WebSeedState>`：正在获取的分片、已提供的字节、连续失败次数、最后的错误，以及退避
+  期间距下次尝试的时间。
+- `Torrent::recheck()`：就地进行，在磁盘池上。断开 peer（它们被告知过已有哪些分片；之后立即重新拨号它们的地址），
+  丢弃正在下载的分片，不管存储声称有什么都逐个读回并做哈希校验（`start_check_with(full)`），之后按原先是否暂停
+  继续；等待中的读由校验找到的分片唤醒。info 字典之前或校验进行中返回 `false`。
+- 为 akit 的 I156（发布一个目录）：`Builder::build_path_files(root, files)` 用 `root` 下列出的文件构建种子（排序，
+  每个都须是安全路径上的普通文件），由调用方去掉它排除的文件；`Builder::stop_flag(Arc<AtomicBool>)` 让构建在下一次
+  64 KiB 读取时以 `MetaError::Stopped` 结束。
+
+### 后果
+
+测试：`tests/state.rs`（一个可用和一个不可用的 tracker、双方的 peer 来源、不可用的 web seed 退避、重新校验发现
+损坏的分片并重新下载、按文件列表构建与被停止的构建）。

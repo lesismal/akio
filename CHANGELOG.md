@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-bittorrent's tracker and web seed state, peer sources, recheck, a build of chosen files
+
+ADR-192, akit A288. `Torrent::trackers()` (`TrackerState`: last and next announce, failures,
+peers, seeders, leechers), `Torrent::web_seeds()` (`WebSeedState`), `PeerInfo::source`
+(`PeerSource`), `Torrent::reannounce` and `Torrent::recheck` (in place, on the disk pool).
+`metainfo::Builder::build_path_files(root, files)` builds a torrent of chosen files and
+`Builder::stop_flag` stops a build part way (`MetaError::Stopped`, a new variant).
+
 ### Added: akio-bittorrent's `AddOptions::dir` and `storage_opener`
 
 ADR-192, akit A286. A torrent's storage directory (`dir`) or a storage made from its info

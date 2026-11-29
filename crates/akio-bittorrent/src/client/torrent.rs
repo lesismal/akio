@@ -18,8 +18,8 @@ use super::resume::{self, ResumeData};
 use super::storage::Storage;
 use super::webseed::{self, Fetch, MAX_WEB_SEEDS};
 use super::{
-    ClientInner, FilePriority, PeerInfo, RateLimits, SeedLimits, TorrentEvent, TorrentLimits,
-    TorrentStats, TorrentStatus,
+    ClientInner, FilePriority, PeerInfo, PeerSource, RateLimits, SeedLimits, TorrentEvent,
+    TorrentLimits, TorrentStats, TorrentStatus, TrackerState, WebSeedState,
 };
 use crate::merkle::{self, Hash, MerkleTree};
 use crate::metainfo::{Info, InfoHash, InfoHashV2, MetaInfo, PieceLayers, sha1};
@@ -209,6 +209,21 @@ struct WebSeed {
     piece: Option<u32>,
     fails: u32,
     next_try: Instant,
+    last_error: Option<String>,
+    downloaded: u64,
+}
+
+impl WebSeed {
+    fn new(url: String, now: Instant) -> WebSeed {
+        WebSeed {
+            url,
+            piece: None,
+            fails: 0,
+            next_try: now,
+            last_error: None,
+            downloaded: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -220,6 +235,7 @@ struct Known {
     plaintext: bool,
     no_utp: bool,
     banned: bool,
+    source: PeerSource,
 }
 
 /// A dial the torrent asks for (done after its lock is released).
@@ -270,6 +286,31 @@ pub(crate) struct TrackerSlot {
     pub(crate) started: bool,
     pub(crate) last_error: Option<String>,
     pub(crate) peers: usize,
+    /// The last announce answered or failed.
+    pub(crate) last: Option<Instant>,
+    pub(crate) announces: u64,
+    pub(crate) seeders: Option<u32>,
+    pub(crate) leechers: Option<u32>,
+}
+
+impl TrackerSlot {
+    pub(crate) fn new(url: String, info_hash: InfoHash, now: Instant) -> TrackerSlot {
+        TrackerSlot {
+            url,
+            info_hash,
+            next: now,
+            interval: Duration::from_secs(1800),
+            fails: 0,
+            busy: false,
+            started: false,
+            last_error: None,
+            peers: 0,
+            last: None,
+            announces: 0,
+            seeders: None,
+            leechers: None,
+        }
+    }
 }
 
 pub(crate) struct TorrentState {
@@ -407,17 +448,10 @@ impl TorrentShared {
             hashes
                 .iter()
                 .flat_map(|h| {
-                    n.trackers.iter().flatten().map(|u| TrackerSlot {
-                        url: u.clone(),
-                        info_hash: *h,
-                        next: now,
-                        interval: Duration::from_secs(1800),
-                        fails: 0,
-                        busy: false,
-                        started: false,
-                        last_error: None,
-                        peers: 0,
-                    })
+                    n.trackers
+                        .iter()
+                        .flatten()
+                        .map(|u| TrackerSlot::new(u.clone(), *h, now))
                 })
                 .collect()
         };
@@ -425,12 +459,7 @@ impl TorrentShared {
         let mut web_seeds: Vec<WebSeed> = Vec::new();
         for u in &n.url_list {
             if web_seeds.len() < MAX_WEB_SEEDS && !web_seeds.iter().any(|w| w.url == *u) {
-                web_seeds.push(WebSeed {
-                    url: u.clone(),
-                    piece: None,
-                    fails: 0,
-                    next_try: now,
-                });
+                web_seeds.push(WebSeed::new(u.clone(), now));
             }
         }
         let ts = Arc::new_cyclic(|me| TorrentShared {
@@ -535,7 +564,7 @@ impl TorrentShared {
             }
             let now = Instant::now();
             for p in n.peers {
-                st.add_known(p, now);
+                st.add_known(p, now, PeerSource::Manual);
             }
         }
         ts.finish(cx);
@@ -730,12 +759,8 @@ impl TorrentState {
 
     pub(crate) fn add_web_seed(&mut self, url: &str) {
         if self.web_seeds.len() < MAX_WEB_SEEDS && !self.web_seeds.iter().any(|w| w.url == url) {
-            self.web_seeds.push(WebSeed {
-                url: url.to_owned(),
-                piece: None,
-                fails: 0,
-                next_try: Instant::now(),
-            });
+            self.web_seeds
+                .push(WebSeed::new(url.to_owned(), Instant::now()));
             self.url_list.push(url.to_owned());
             self.resume_gen += 1;
         }
@@ -783,6 +808,13 @@ impl TorrentState {
                 am_choking: p.am_choking,
                 peer_choking: p.peer_choking,
                 v2: p.v2,
+                source: if p.outgoing {
+                    self.known
+                        .get(&p.addr)
+                        .map_or(PeerSource::Manual, |k| k.source)
+                } else {
+                    PeerSource::Incoming
+                },
             })
             .collect()
     }
@@ -819,7 +851,7 @@ impl TorrentState {
         !matches!(self.status, TorrentStatus::Paused | TorrentStatus::Error)
     }
 
-    pub(crate) fn add_known(&mut self, addr: SocketAddr, now: Instant) {
+    pub(crate) fn add_known(&mut self, addr: SocketAddr, now: Instant, source: PeerSource) {
         if addr.port() == 0 || addr.ip().is_unspecified() {
             return;
         }
@@ -837,14 +869,15 @@ impl TorrentState {
             plaintext: false,
             no_utp: false,
             banned: false,
+            source,
         });
     }
 
     /// Adds peers from any source and dials them right away.
-    pub(crate) fn add_peers(&mut self, peers: &[SocketAddr], cx: &mut Cx) {
+    pub(crate) fn add_peers(&mut self, peers: &[SocketAddr], source: PeerSource, cx: &mut Cx) {
         let now = Instant::now();
         for &p in peers {
-            self.add_known(p, now);
+            self.add_known(p, now, source);
         }
         self.connect_more(now, cx);
     }
@@ -881,17 +914,7 @@ impl TorrentState {
                 .collect();
             let now = Instant::now();
             for url in urls {
-                self.trackers.push(TrackerSlot {
-                    url,
-                    info_hash: h,
-                    next: now,
-                    interval: Duration::from_secs(1800),
-                    fails: 0,
-                    busy: false,
-                    started: false,
-                    last_error: None,
-                    peers: 0,
-                });
+                self.trackers.push(TrackerSlot::new(url, h, now));
             }
         }
         // Layers that came with a .torrent of a different dictionary do not count.
@@ -958,16 +981,22 @@ impl TorrentState {
     }
 
     fn start_check(&mut self, cx: &mut Cx) {
+        self.start_check_with(false, cx);
+    }
+
+    /// Checks the storage: `full` reads every piece back whatever the storage says it holds
+    /// (a recheck).
+    fn start_check_with(&mut self, full: bool, cx: &mut Cx) {
         let (Some(info), Some(storage)) = (self.info.clone(), self.storage.clone()) else {
             return;
         };
         let resume = self.resume.take();
-        if self.seed_mode {
+        if self.seed_mode && !full {
             self.have = Bitfield::full(info.num_pieces());
             self.checked(cx);
             return;
         }
-        if !storage.may_have_data() {
+        if !full && !storage.may_have_data() {
             if resume.as_ref().is_some_and(|r| r.pieces.is_some()) {
                 cx.events.push(TorrentEvent::ResumeAccepted {
                     pieces: 0,
@@ -1052,6 +1081,7 @@ impl TorrentState {
         cx.events.push(TorrentEvent::Checked {
             pieces: self.have.count(),
         });
+        self.wake_readers(cx);
         // Tell the peers that connected meanwhile.
         let have: Vec<usize> = self.have.ones().collect();
         let keys: Vec<u64> = self.peers.keys().copied().collect();
@@ -2363,7 +2393,7 @@ impl TorrentState {
                     if let Some(port) = p.listen_port {
                         let a = SocketAddr::new(p.addr.ip(), port);
                         let now = Instant::now();
-                        self.add_known(a, now);
+                        self.add_known(a, now, PeerSource::Incoming);
                         if let Some(k) = self.known.get_mut(&a) {
                             k.connected = true;
                         }
@@ -2385,7 +2415,7 @@ impl TorrentState {
                 }
                 let Ok(px) = Pex::decode(payload) else { return };
                 let added: Vec<SocketAddr> = px.added.into_iter().take(50).collect();
-                self.add_peers(&added, cx);
+                self.add_peers(&added, PeerSource::Pex, cx);
             }
             _ => {}
         }
@@ -2957,6 +2987,8 @@ impl TorrentState {
         match res {
             Ok(buf) => {
                 ws.fails = 0;
+                ws.last_error = None;
+                ws.downloaded += buf.len() as u64;
                 self.downloaded += buf.len() as u64;
                 if self.running()
                     && !self.have.get(piece as usize)
@@ -2976,6 +3008,7 @@ impl TorrentState {
             return;
         };
         ws.fails += 1;
+        ws.last_error = Some(error.clone());
         let backoff = Duration::from_secs(5)
             .saturating_mul(1 << ws.fails.min(8))
             .min(WEB_SEED_BACKOFF_MAX);
@@ -3076,6 +3109,73 @@ impl TorrentState {
         self.save_now = Some(Instant::now());
         cx.events.push(TorrentEvent::StateChanged(self.status));
         self.connect_more(Instant::now(), cx);
+    }
+
+    // ---- state for the caller -------------------------------------------------------------
+
+    pub(crate) fn tracker_states(&self) -> Vec<TrackerState> {
+        self.trackers
+            .iter()
+            .map(|t| TrackerState {
+                url: t.url.clone(),
+                info_hash: t.info_hash,
+                last: t.last,
+                next: t.next,
+                interval: t.interval,
+                updating: t.busy,
+                announces: t.announces,
+                fails: t.fails,
+                last_error: t.last_error.clone(),
+                peers: t.peers,
+                seeders: t.seeders,
+                leechers: t.leechers,
+            })
+            .collect()
+    }
+
+    pub(crate) fn web_seed_states(&self) -> Vec<WebSeedState> {
+        let now = Instant::now();
+        self.web_seeds
+            .iter()
+            .map(|w| WebSeedState {
+                url: w.url.clone(),
+                piece: w.piece,
+                downloaded: w.downloaded,
+                fails: w.fails,
+                last_error: w.last_error.clone(),
+                retry_in: (w.next_try > now).then(|| w.next_try - now),
+            })
+            .collect()
+    }
+
+    /// Checks the data again in place: the peers go (they were told what was had), the pieces
+    /// had are read back and checked, then the torrent goes on as it was (paused or not).
+    /// `false` while a check runs or before the info dictionary.
+    pub(crate) fn recheck(&mut self, cx: &mut Cx) -> bool {
+        let Some(info) = self.info.clone() else {
+            return false;
+        };
+        if self.checking || self.storage.is_none() {
+            return false;
+        }
+        let keys: Vec<u64> = self.peers.keys().copied().collect();
+        for k in keys {
+            self.remove_peer(k, cx);
+        }
+        let now = Instant::now();
+        for k in self.known.values_mut() {
+            k.next_try = now;
+        }
+        self.downloading.clear();
+        self.upload_wait.clear();
+        for w in &mut self.web_seeds {
+            w.piece = None;
+        }
+        self.seed_mode = false;
+        self.resume = None;
+        self.have = Bitfield::new(info.num_pieces());
+        self.start_check_with(true, cx);
+        true
     }
 
     // ---- fast resume ----------------------------------------------------------------------

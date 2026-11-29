@@ -141,7 +141,7 @@ pub(crate) fn run(weak: &Weak<ClientInner>, socks: Vec<UdpSocket>) {
                         !st.private && st.running() && st.lsd_wanted
                     };
                     if public {
-                        t.with(|st, cx| st.add_peers(&[peer], cx));
+                        t.with(|st, cx| st.add_peers(&[peer], super::PeerSource::Lsd, cx));
                     }
                 }
             }
