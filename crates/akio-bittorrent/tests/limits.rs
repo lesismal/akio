@@ -235,3 +235,25 @@ fn pieces_waiting_for_the_disk_are_bounded() {
     client.close();
     seed.close();
 }
+
+#[test]
+fn dials_are_bounded_and_give_their_place_back() {
+    let (mi, _payload) = torrent(256 * 1024, 6);
+    // Listeners that never accept: the connections complete in their backlogs and the
+    // handshakes never come back, so the dials stay half open.
+    let mute: Vec<std::net::TcpListener> = (0..4)
+        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let addrs: Vec<SocketAddr> = mute.iter().map(|l| l.local_addr().unwrap()).collect();
+    let mut c = cfg();
+    c.max_half_open = 2;
+    let (client, _t) = leech(&mi, c, addrs);
+    until("two dials", || client.half_open() == 2);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(client.half_open(), 2, "past max_half_open");
+    // Gone: the connections are reset, the other dials refused; every place comes back.
+    drop(mute);
+    until("every dial over", || client.half_open() == 0);
+    assert_eq!(client.connections(), 0);
+    client.close();
+}
