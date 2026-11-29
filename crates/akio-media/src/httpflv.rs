@@ -6,7 +6,9 @@
 //! [`HttpFlv`] is a akio-http [`Service`]: mount it on a route with a wildcard
 //! (`router.get("/*path", flv)`), or call it from another service for requests ending in
 //! `.flv`. Players start from the GOP cache; a slow player has packets dropped ([`Dropper`]) and
-//! is cut off past [`HttpFlvConfig::max_write_queue`].
+//! is cut off past [`HttpFlvConfig::max_write_queue`]. With [`HttpFlvConfig::prefix`] the
+//! streams are served under a path prefix: with `/flv`, `GET /flv/live/s.flv` plays `live/s`
+//! and a request outside the prefix is 404.
 
 use std::{
     fmt,
@@ -40,6 +42,10 @@ pub struct HttpFlvConfig {
     pub encoder: EncoderConfig,
     /// The `Access-Control-Allow-Origin` value sent (`None`: no CORS header).
     pub cors_origin: Option<String>,
+    /// The part of the request path before the stream's: with `/flv`, `/flv/live/s.flv` plays
+    /// `live/s`, and a path not under `/flv/` is 404. Empty (the default) or `/`: the whole
+    /// path names the stream. A trailing `/` is ignored and a missing leading one implied.
+    pub prefix: String,
 }
 
 impl Default for HttpFlvConfig {
@@ -50,6 +56,7 @@ impl Default for HttpFlvConfig {
             play_wait: None,
             encoder: EncoderConfig::default(),
             cors_origin: Some("*".to_owned()),
+            prefix: String::new(),
         }
     }
 }
@@ -75,13 +82,31 @@ pub fn path_of(req_path: &str, ext: &str) -> Option<String> {
     (!p.is_empty() && !p.contains("..")).then(|| p.to_owned())
 }
 
+/// `prefix` normalised: no trailing `/`, a leading one when not empty (`""` for none).
+pub(crate) fn norm_prefix(prefix: &str) -> String {
+    let p = prefix.trim_matches('/');
+    if p.is_empty() {
+        String::new()
+    } else {
+        format!("/{p}")
+    }
+}
+
+/// The rest of `path` after `prefix` (normalised by [`norm_prefix`]), when `path` is under it:
+/// `/hls/live/s.flv` under `/hls` -> `/live/s.flv`; `/hlsx/s.flv` and `/s.flv` are not.
+pub(crate) fn under_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix(prefix)?;
+    (prefix.is_empty() || rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 impl HttpFlv {
     /// A service playing streams of `hub`.
-    pub fn new(hub: Hub, cfg: HttpFlvConfig) -> HttpFlv {
+    pub fn new(hub: Hub, mut cfg: HttpFlvConfig) -> HttpFlv {
+        cfg.prefix = norm_prefix(&cfg.prefix);
         HttpFlv {
             hub,
             cfg: Arc::new(cfg),
@@ -98,7 +123,8 @@ impl HttpFlv {
 
 impl Service for HttpFlv {
     fn call(&self, ctx: &mut Context) {
-        let Some(path) = path_of(ctx.path(), ".flv") else {
+        let path = under_prefix(ctx.path(), &self.cfg.prefix).and_then(|p| path_of(p, ".flv"));
+        let Some(path) = path else {
             return ctx.text(404, "not found");
         };
         if ctx
@@ -354,5 +380,21 @@ mod tests {
         assert_eq!(path_of("/.flv", ".flv"), None);
         assert_eq!(path_of("/live/s.ts", ".flv"), None);
         assert_eq!(path_of("/../x.flv", ".flv"), None);
+    }
+
+    #[test]
+    fn prefixes() {
+        assert_eq!(norm_prefix(""), "");
+        assert_eq!(norm_prefix("/"), "");
+        assert_eq!(norm_prefix("hls"), "/hls");
+        assert_eq!(norm_prefix("/hls/"), "/hls");
+        assert_eq!(norm_prefix("/a/b"), "/a/b");
+        assert_eq!(under_prefix("/live/s.flv", ""), Some("/live/s.flv"));
+        assert_eq!(under_prefix("/hls/live/s.flv", "/hls"), Some("/live/s.flv"));
+        assert_eq!(under_prefix("/hls", "/hls"), Some(""));
+        assert_eq!(under_prefix("/hlsx/s.flv", "/hls"), None);
+        assert_eq!(under_prefix("/live/s.flv", "/hls"), None);
+        assert_eq!(under_prefix("/a/b/s.flv", "/a/b"), Some("/s.flv"));
+        assert_eq!(under_prefix("/a/s.flv", "/a/b"), None);
     }
 }

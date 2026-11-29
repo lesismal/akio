@@ -21,7 +21,13 @@
 //! is a `styp` followed by the fragments of its parts (one fragment without parts). `<n>` of
 //! the init segment changes when the tracks do (a republish with other codecs or
 //! configuration), and a new `EXT-X-MAP` follows the `EXT-X-DISCONTINUITY`; the init segments
-//! the kept segments use stay available. Names of the other format answer 404.
+//! the kept segments use stay available. Names of the other format answer 404, unless
+//! [`HlsConfig::formats`] serves it too: a playlist request then picks it with `?format=fmp4`
+//! (or `ts`), and its segments, parts and init segments are told apart by their extension
+//! (each format a stream is played in runs a muxer of its own).
+//!
+//! With [`HlsConfig::prefix`] everything is served under a path prefix: with `/hls`,
+//! `/hls/live/cam/index.m3u8` plays `live/cam` and a path outside it is 404.
 //!
 //! Requests that must wait (the first playlist, a blocking reload `?_HLS_msn=&_HLS_part=`, the
 //! segment or part being written, a hinted part) are parked without holding a thread and
@@ -131,6 +137,23 @@ impl SegmentFormat {
         }
     }
 
+    /// The name a playlist request picks the format by (`?format=`): `"ts"`, `"fmp4"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            SegmentFormat::MpegTs => "ts",
+            SegmentFormat::Fmp4 => "fmp4",
+        }
+    }
+
+    /// The format of [`name`](SegmentFormat::name) `name`.
+    pub fn from_name(name: &str) -> Option<SegmentFormat> {
+        match name {
+            "ts" => Some(SegmentFormat::MpegTs),
+            "fmp4" => Some(SegmentFormat::Fmp4),
+            _ => None,
+        }
+    }
+
     /// The content type of media segments and parts.
     pub fn content_type(self) -> &'static str {
         match self {
@@ -163,8 +186,23 @@ pub struct HlsConfig {
     pub play_wait: Option<Duration>,
     /// The `Access-Control-Allow-Origin` value sent (`None`: no CORS header).
     pub cors_origin: Option<String>,
-    /// The segment container: MPEG-TS (the default) or fragmented MP4.
+    /// The segment container: MPEG-TS (the default) or fragmented MP4. The format of a
+    /// playlist request without `?format=`.
     pub format: SegmentFormat,
+    /// Further segment formats served by the same service: a playlist request picks one with
+    /// `?format=<name>` ([`SegmentFormat::name`]: `index.m3u8?format=fmp4`, also for
+    /// `iframes.m3u8`, a multivariant playlist and `key-<n>.key`), a segment, part, init
+    /// segment or I-frame by its extension. Each format a stream is played in runs a muxer of
+    /// its own, with its own segments, keys and [`max_bytes`](HlsConfig::max_bytes) (a stream
+    /// played in both formats holds up to twice it). A format neither here nor
+    /// [`format`](HlsConfig::format) is 404. Default empty: only `format`.
+    pub formats: Vec<SegmentFormat>,
+    /// The part of the request path before the stream's: with `/hls`,
+    /// `/hls/live/cam/index.m3u8` plays `live/cam` (multivariant playlists likewise:
+    /// `/hls/<name>.m3u8`), and a path not under `/hls/` is 404. Playlists name everything by
+    /// relative URIs, so they need no change. Empty (the default) or `/`: the whole path names
+    /// the stream. A trailing `/` is ignored and a missing leading one implied.
+    pub prefix: String,
     /// When set, segments and parts are encrypted (`EXT-X-KEY`): whole with AES-128, or
     /// sample by sample with SAMPLE-AES ([`HlsEncryption::method`]).
     pub encryption: Option<HlsEncryption>,
@@ -187,6 +225,8 @@ impl Default for HlsConfig {
             play_wait: None,
             cors_origin: Some("*".to_owned()),
             format: SegmentFormat::MpegTs,
+            formats: Vec::new(),
+            prefix: String::new(),
             encryption: None,
             iframe_playlist: false,
         }
@@ -584,10 +624,16 @@ fn dur_ns(d: Duration) -> Time {
 struct Inner {
     hub: Hub,
     cfg: HlsConfig,
-    muxers: Mutex<HashMap<String, Arc<Stream>>>,
+    /// The formats served: [`HlsConfig::format`], then the others of [`HlsConfig::formats`].
+    formats: Vec<SegmentFormat>,
+    /// The muxers by stream path and format.
+    muxers: Mutex<HashMap<MuxKey, Arc<Stream>>>,
     /// Multivariant playlists by name (served at `/<name>.m3u8`).
     masters: Mutex<HashMap<String, Arc<Multivariant>>>,
 }
+
+/// A muxer's key: the stream's path and its segment format.
+type MuxKey = (String, SegmentFormat);
 
 /// The HLS service. Cheap to clone.
 #[derive(Clone)]
@@ -880,7 +926,11 @@ const NO_PART: u64 = u64::MAX;
 /// One stream's muxer.
 struct Stream {
     path: String,
+    /// The service's configuration, `format` set to this muxer's.
     cfg: HlsConfig,
+    /// `?format=<name>` when the format is not the service's default, which the URIs of keys
+    /// served by the service carry (other names are told apart by their extension).
+    format_query: Option<&'static str>,
     cors: Option<String>,
     state: Mutex<State>,
     sub: Mutex<Option<Subscription>>,
@@ -893,9 +943,16 @@ struct Stream {
 }
 
 impl Stream {
-    fn new(path: &str, cfg: &HlsConfig, hls: Weak<Inner>) -> Stream {
+    fn new(path: &str, cfg: &HlsConfig, format: SegmentFormat, hls: Weak<Inner>) -> Stream {
+        let format_query = (format != cfg.format).then_some(match format {
+            SegmentFormat::MpegTs => "?format=ts",
+            SegmentFormat::Fmp4 => "?format=fmp4",
+        });
+        let mut cfg = cfg.clone();
+        cfg.format = format;
         Stream {
             path: path.to_owned(),
+            format_query,
             cfg: cfg.clone(),
             cors: cfg.cors_origin.clone(),
             state: Mutex::new(State {
@@ -907,6 +964,14 @@ impl Stream {
             hls,
             last: AtomicU64::new(NO_PART),
         }
+    }
+
+    /// The URI of key `k` relative to the media playlist: the provider's, else `key-<n>.key`
+    /// (with `?format=` when the format is not the default).
+    fn key_uri(&self, k: &Key) -> String {
+        k.uri
+            .clone()
+            .unwrap_or_else(|| format!("key-{}.key{}", k.n, self.format_query.unwrap_or_default()))
     }
 
     fn sample_aes(&self) -> bool {
@@ -940,10 +1005,18 @@ impl Stream {
 
 impl Hls {
     /// A service playing streams of `hub`.
-    pub fn new(hub: Hub, cfg: HlsConfig) -> Hls {
+    pub fn new(hub: Hub, mut cfg: HlsConfig) -> Hls {
+        cfg.prefix = crate::httpflv::norm_prefix(&cfg.prefix);
+        let mut formats = vec![cfg.format];
+        for f in &cfg.formats {
+            if !formats.contains(f) {
+                formats.push(*f);
+            }
+        }
         Hls(Arc::new(Inner {
             hub,
             cfg,
+            formats,
             muxers: Mutex::new(HashMap::new()),
             masters: Mutex::new(HashMap::new()),
         }))
@@ -964,10 +1037,10 @@ impl Hls {
             .is_some()
     }
 
-    /// The description and bitrates of the rendition at `path`, once its muxer knows its
-    /// tracks; `None` before (or when no muxer runs).
-    fn rendition(&self, path: &str) -> Option<Rendition> {
-        let st = lock(&self.0.muxers).get(path).cloned()?;
+    /// The description and bitrates of the rendition at `path` in `format`, once its muxer
+    /// knows its tracks; `None` before (or when no muxer runs).
+    fn rendition(&self, path: &str, format: SegmentFormat) -> Option<Rendition> {
+        let st = self.muxer(path, format)?;
         let g = lock(&st.state);
         let desc = (**g.desc.as_ref()?).clone();
         let (mut peak, mut bytes, mut dur) = (0u64, 0u128, 0u128);
@@ -1002,7 +1075,7 @@ impl Hls {
             })
             .flatten();
         let key = g.keys.back().map(|k| {
-            let uri = k.uri.clone().unwrap_or_else(|| format!("key-{}.key", k.n));
+            let uri = st.key_uri(k);
             let ts = st.cfg.format == SegmentFormat::MpegTs;
             (uri, (ts && st.sample_aes()).then_some(k.iv))
         });
@@ -1021,6 +1094,7 @@ impl Hls {
         &self,
         name: &str,
         m: &Multivariant,
+        format: SegmentFormat,
         query: &str,
         late: bool,
     ) -> Option<String> {
@@ -1033,12 +1107,12 @@ impl Hls {
         let audio: Vec<(&AudioRendition, Rendition)> = m
             .audio
             .iter()
-            .filter_map(|a| self.rendition(&a.path).map(|r| (a, r)))
+            .filter_map(|a| self.rendition(&a.path, format).map(|r| (a, r)))
             .collect();
         let variants: Vec<(&Variant, Rendition)> = m
             .variants
             .iter()
-            .filter_map(|v| self.rendition(&v.path).map(|r| (v, r)))
+            .filter_map(|v| self.rendition(&v.path, format).map(|r| (v, r)))
             .filter(|(v, r)| v.bandwidth.is_some() || r.peak > 0)
             .collect();
         let ready = variants.len() == m.variants.len()
@@ -1047,7 +1121,7 @@ impl Hls {
         if variants.is_empty() || !(ready || late) {
             return None;
         }
-        let fmp4 = self.0.cfg.format == SegmentFormat::Fmp4;
+        let fmp4 = format == SegmentFormat::Fmp4;
         let mut s = String::with_capacity(512);
         s.push_str("#EXTM3U\n");
         let iframes = variants.iter().any(|(_, r)| r.iframe_peak.is_some());
@@ -1160,14 +1234,14 @@ impl Hls {
 
     /// Answers a multivariant playlist request: starts the renditions' muxers, then answers
     /// at once if every rendition is ready, else parks the request (checked every 50 ms).
-    fn master(&self, name: &str, m: Arc<Multivariant>, ctx: &mut Context) {
+    fn master(&self, name: &str, m: Arc<Multivariant>, format: SegmentFormat, ctx: &mut Context) {
         for path in m.paths() {
-            if let Ok(st) = self.stream(path, ctx) {
+            if let Ok(st) = self.stream(path, format, ctx) {
                 lock(&st.state).last_access = Some(Instant::now());
             }
         }
         let query = ctx.req().query().unwrap_or("").to_owned();
-        if let Some(body) = self.master_playlist(name, &m, &query, false) {
+        if let Some(body) = self.master_playlist(name, &m, format, &query, false) {
             return ctx.respond(self.master_response(body));
         }
         let Some(d) = ctx.detach() else { return };
@@ -1177,6 +1251,7 @@ impl Hls {
             Arc::downgrade(&self.0),
             name.to_owned(),
             m,
+            format,
             query,
             d,
             deadline,
@@ -1192,41 +1267,76 @@ impl Hls {
         r
     }
 
-    /// Paths with a running muxer.
+    /// Paths with a running muxer (in any format).
     pub fn active(&self) -> Vec<String> {
-        let mut v: Vec<String> = lock(&self.0.muxers).keys().cloned().collect();
+        let mut v: Vec<String> = lock(&self.0.muxers)
+            .keys()
+            .map(|(p, _)| p.clone())
+            .collect();
         v.sort();
+        v.dedup();
         v
     }
 
-    fn stream(&self, path: &str, ctx: &Context) -> Result<Arc<Stream>, HubError> {
+    /// The running muxer of `path` in `format`.
+    fn muxer(&self, path: &str, format: SegmentFormat) -> Option<Arc<Stream>> {
+        lock(&self.0.muxers)
+            .get(&(path.to_owned(), format))
+            .cloned()
+    }
+
+    /// The format a playlist or key request asks for with `?format=` (the default without):
+    /// `None` for a format not served.
+    fn format_of(&self, ctx: &Context) -> Option<SegmentFormat> {
+        let q = ctx.req().query().unwrap_or("");
+        let Some(name) = q.split('&').find_map(|kv| kv.strip_prefix("format=")) else {
+            return Some(self.0.cfg.format);
+        };
+        SegmentFormat::from_name(name).filter(|f| self.0.formats.contains(f))
+    }
+
+    /// The served format whose media extension ends `file`, and `file` without it.
+    fn by_extension<'a>(&self, file: &'a str) -> Option<(&'a str, SegmentFormat)> {
+        self.0
+            .formats
+            .iter()
+            .find_map(|f| file.strip_suffix(f.extension()).map(|stem| (stem, *f)))
+    }
+
+    fn stream(
+        &self,
+        path: &str,
+        format: SegmentFormat,
+        ctx: &Context,
+    ) -> Result<Arc<Stream>, HubError> {
         // The map's lock is never held while a stream's is taken: a playlist built under a
         // stream's lock looks other streams up for its rendition reports.
-        let running = lock(&self.0.muxers).get(path).cloned();
+        let running = self.muxer(path, format);
         if let Some(s) = running {
             if !lock(&s.state).ended {
                 return Ok(s);
             }
         }
         let cfg = &self.0.cfg;
-        let st = Arc::new(Stream::new(path, cfg, Arc::downgrade(&self.0)));
+        let st = Arc::new(Stream::new(path, cfg, format, Arc::downgrade(&self.0)));
         let info = PeerInfo::new("hls", Some(ctx.peer()), ctx.req().query().unwrap_or(""));
         let mut opts = SubscribeOptions::new(info);
         opts.wait = cfg.play_wait;
         let sink = HlsSink::new(st.clone());
         let sub = self.0.hub.subscribe(path, sink, opts)?;
         *lock(&st.sub) = Some(sub);
-        lock(&self.0.muxers).insert(path.to_owned(), st.clone());
+        lock(&self.0.muxers).insert((path.to_owned(), format), st.clone());
         self.arm_idle(&st);
         Ok(st)
     }
 
-    /// Answers a request for key `n` of `path` (`key-<n>.key`).
+    /// Answers a request for key `n` of `path` (`key-<n>.key`, `?format=` naming the muxer
+    /// when it is not the default format's).
     fn serve_key(&self, path: &str, n: &str, ctx: &mut Context) {
         let (Some(enc), Ok(n)) = (&self.0.cfg.encryption, n.parse::<u64>()) else {
             return ctx.text(404, "not found");
         };
-        let Some(st) = lock(&self.0.muxers).get(path).cloned() else {
+        let Some(st) = self.format_of(ctx).and_then(|f| self.muxer(path, f)) else {
             return ctx.text(404, "not found");
         };
         let raw = {
@@ -1262,6 +1372,7 @@ fn master_wait(
     hls: Weak<Inner>,
     name: String,
     m: Arc<Multivariant>,
+    format: SegmentFormat,
     query: String,
     d: Detached,
     deadline: Instant,
@@ -1273,10 +1384,10 @@ fn master_wait(
         };
         let h = Hls(inner);
         let late = Instant::now() >= deadline;
-        match h.master_playlist(&name, &m, &query, late) {
+        match h.master_playlist(&name, &m, format, &query, late) {
             Some(body) => d.respond(h.master_response(body)),
             None if late => d.respond(Response::text(503, "no rendition is ready")),
-            None => master_wait(hls, name, m, query, d, deadline),
+            None => master_wait(hls, name, m, format, query, d, deadline),
         }
     });
 }
@@ -1295,8 +1406,9 @@ fn idle_check(hls: &Weak<Inner>, st: &Weak<Stream>) {
     if idle {
         st.stop();
         let mut m = lock(&hls.muxers);
-        if m.get(&st.path).is_some_and(|s| Arc::ptr_eq(s, &st)) {
-            m.remove(&st.path);
+        let key = (st.path.clone(), st.cfg.format);
+        if m.get(&key).is_some_and(|s| Arc::ptr_eq(s, &st)) {
+            m.remove(&key);
         }
         return;
     }
@@ -1334,11 +1446,17 @@ fn blocking_params(q: Option<&str>) -> (Option<u64>, Option<usize>) {
 
 impl Service for Hls {
     fn call(&self, ctx: &mut Context) {
-        let p = ctx.path().trim_start_matches('/').to_owned();
+        let Some(p) = crate::httpflv::under_prefix(ctx.path(), &self.0.cfg.prefix) else {
+            return ctx.text(404, "not found");
+        };
+        let p = p.trim_start_matches('/').to_owned();
         if let Some(name) = p.strip_suffix(".m3u8") {
             let m = lock(&self.0.masters).get(name).cloned();
             if let Some(m) = m {
-                return self.master(name, m, ctx);
+                let Some(format) = self.format_of(ctx) else {
+                    return ctx.text(404, "not found");
+                };
+                return self.master(name, m, format, ctx);
             }
         }
         let Some((path, file)) = p.rsplit_once('/') else {
@@ -1353,8 +1471,23 @@ impl Service for Hls {
         {
             return self.serve_key(path, n, ctx);
         }
-        let format = self.0.cfg.format;
-        let ext = format.extension();
+        let playlist = file == "index.m3u8" || file == "iframes.m3u8";
+        // A playlist's format is asked for with `?format=`; what it names, by the extension.
+        let is_init = file.ends_with(".mp4");
+        let (format, stem) = if playlist {
+            (self.format_of(ctx), "")
+        } else if let Some(stem) = file.strip_suffix(".mp4") {
+            let fmp4 = self.0.formats.contains(&SegmentFormat::Fmp4);
+            (fmp4.then_some(SegmentFormat::Fmp4), stem)
+        } else {
+            match self.by_extension(file) {
+                Some((stem, f)) => (Some(f), stem),
+                None => (None, ""),
+            }
+        };
+        let Some(format) = format else {
+            return ctx.text(404, "not found");
+        };
         let want = if file == "index.m3u8" {
             let q = ctx.req().query();
             let (msn, part) = blocking_params(q);
@@ -1368,10 +1501,7 @@ impl Service for Hls {
                 return ctx.text(404, "not found");
             }
             Want::IFrames
-        } else if let Some(n) = file
-            .strip_prefix("iframe-")
-            .and_then(|f| f.strip_suffix(ext))
-        {
+        } else if let Some(n) = stem.strip_prefix("iframe-").filter(|_| !is_init) {
             let aes128 = self.0.cfg.encryption.as_ref().map(|e| e.method);
             match n.parse() {
                 Ok(n) if self.0.cfg.iframe_playlist && aes128 == Some(EncryptionMethod::Aes128) => {
@@ -1379,23 +1509,19 @@ impl Service for Hls {
                 }
                 _ => return ctx.text(404, "not found"),
             }
-        } else if let Some(n) = file
-            .strip_prefix("init-")
-            .and_then(|f| f.strip_suffix(".mp4"))
-            .filter(|_| format == SegmentFormat::Fmp4)
-        {
+        } else if let Some(n) = stem.strip_prefix("init-").filter(|_| is_init) {
             match n.parse() {
                 Ok(n) => Want::Init(n),
                 Err(_) => return ctx.text(404, "not found"),
             }
-        } else if let Some(n) = file.strip_prefix("seg-").and_then(|f| f.strip_suffix(ext)) {
+        } else if let Some(n) = stem.strip_prefix("seg-").filter(|_| !is_init) {
             match n.parse() {
                 Ok(n) => Want::Segment(n),
                 Err(_) => return ctx.text(404, "not found"),
             }
-        } else if let Some((n, m)) = file
+        } else if let Some((n, m)) = stem
             .strip_prefix("part-")
-            .and_then(|f| f.strip_suffix(ext))
+            .filter(|_| !is_init)
             .and_then(|f| f.split_once('.'))
         {
             match (n.parse(), m.parse()) {
@@ -1406,14 +1532,14 @@ impl Service for Hls {
             return ctx.text(404, "not found");
         };
         let st = if matches!(want, Want::Playlist { .. } | Want::IFrames) {
-            match self.stream(path, ctx) {
+            match self.stream(path, format, ctx) {
                 Ok(s) => s,
                 Err(HubError::Denied(r)) => return ctx.text(403, r),
                 Err(e) => return ctx.text(404, e.to_string()),
             }
         } else {
-            match lock(&self.0.muxers).get(path) {
-                Some(s) => s.clone(),
+            match self.muxer(path, format) {
+                Some(s) => s,
                 None => return ctx.text(404, "not found"),
             }
         };
@@ -1622,7 +1748,10 @@ impl Stream {
         }
         let from = format!("{}/index.m3u8", self.path);
         for p in peers {
-            let Some(other) = lock(&hls.muxers).get(&p).cloned() else {
+            let key = (p, self.cfg.format);
+            let other = lock(&hls.muxers).get(&key).cloned();
+            let p = key.0;
+            let Some(other) = other else {
                 continue;
             };
             let Some((msn, part)) = other.last_part() else {
@@ -1720,10 +1849,8 @@ impl Stream {
         let sample_ts = self.sample_aes() && self.cfg.format == SegmentFormat::MpegTs;
         match k.and_then(|n| g.keys.iter().find(|x| x.n == n)) {
             Some(x) => {
-                let _ = match &x.uri {
-                    Some(u) => write!(s, "#EXT-X-KEY:METHOD={method},URI=\"{}\"", quoted(u)),
-                    None => write!(s, "#EXT-X-KEY:METHOD={method},URI=\"key-{}.key\"", x.n),
-                };
+                let uri = self.key_uri(x);
+                let _ = write!(s, "#EXT-X-KEY:METHOD={method},URI=\"{}\"", quoted(&uri));
                 if sample_ts {
                     s.push_str(",IV=0x");
                     for b in x.iv {
@@ -2349,6 +2476,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn format_names() {
+        for f in [SegmentFormat::MpegTs, SegmentFormat::Fmp4] {
+            assert_eq!(SegmentFormat::from_name(f.name()), Some(f));
+        }
+        assert_eq!(SegmentFormat::from_name("mp4"), None);
+        assert_eq!(SegmentFormat::from_name(""), None);
+        // The service's formats: the default first, duplicates dropped.
+        let cfg = HlsConfig {
+            formats: vec![
+                SegmentFormat::Fmp4,
+                SegmentFormat::MpegTs,
+                SegmentFormat::Fmp4,
+            ],
+            ..HlsConfig::default()
+        };
+        let hls = Hls::new(Hub::default(), cfg);
+        assert_eq!(hls.0.formats, [SegmentFormat::MpegTs, SegmentFormat::Fmp4]);
+        assert_eq!(hls.0.cfg.prefix, "");
+    }
+
+    #[test]
     fn query_params() {
         assert_eq!(
             blocking_params(Some("_HLS_msn=5&_HLS_part=2")),
@@ -2386,7 +2534,7 @@ mod tests {
     }
 
     fn sink_in(cfg: HlsConfig, path: &str, hls: Weak<Inner>) -> HlsSink {
-        HlsSink::new(Arc::new(Stream::new(path, &cfg, hls)))
+        HlsSink::new(Arc::new(Stream::new(path, &cfg, cfg.format, hls)))
     }
 
     /// A video stream with a single keyframe: before the fix the segment being written grew
@@ -2454,7 +2602,7 @@ mod tests {
             target_duration: Duration::from_secs(2),
             ..HlsConfig::default()
         };
-        let st = Arc::new(Stream::new("kf", &cfg, Weak::new()));
+        let st = Arc::new(Stream::new("kf", &cfg, cfg.format, Weak::new()));
         let sub = hub
             .subscribe("kf", HlsSink::new(st.clone()), SubscribeOptions::default())
             .unwrap();
@@ -2743,7 +2891,7 @@ mod tests {
         let mut s = sink_in(hls.0.cfg.clone(), path, Arc::downgrade(&hls.0));
         s.on_tracks(tracks);
         feed(&mut s, pkts, rounds, 2 * SECOND);
-        lock(&hls.0.muxers).insert(path.to_owned(), s.st.clone());
+        lock(&hls.0.muxers).insert((path.to_owned(), s.st.cfg.format), s.st.clone());
     }
 
     /// Only the audio track of the sample, as track 0.
@@ -2784,11 +2932,22 @@ mod tests {
             en.default = true;
             m.audio = vec![en];
             // Nothing published yet: not ready, and late with nothing is still nothing.
-            assert!(hls.master_playlist("live/cam", &m, "", false).is_none());
-            assert!(hls.master_playlist("live/cam", &m, "", true).is_none());
+            assert!(
+                hls.master_playlist("live/cam", &m, hls.0.cfg.format, "", false)
+                    .is_none()
+            );
+            assert!(
+                hls.master_playlist("live/cam", &m, hls.0.cfg.format, "", true)
+                    .is_none()
+            );
             rendition(&hls, "live/cam_hi", &htracks, &hpkts, 2);
-            assert!(hls.master_playlist("live/cam", &m, "", false).is_none());
-            let late = hls.master_playlist("live/cam", &m, "", true).expect("late");
+            assert!(
+                hls.master_playlist("live/cam", &m, hls.0.cfg.format, "", false)
+                    .is_none()
+            );
+            let late = hls
+                .master_playlist("live/cam", &m, hls.0.cfg.format, "", true)
+                .expect("late");
             assert_eq!(late.matches("#EXT-X-STREAM-INF").count(), 1, "{late}");
             assert!(
                 !late.contains("AUDIO=") && !late.contains("EXT-X-MEDIA"),
@@ -2797,7 +2956,7 @@ mod tests {
             rendition(&hls, "live/cam_lo", &tracks, &pkts, 2);
             rendition(&hls, "live/cam_en", &atracks, &apkts, 2);
             let pl = hls
-                .master_playlist("live/cam", &m, "token=1", false)
+                .master_playlist("live/cam", &m, hls.0.cfg.format, "token=1", false)
                 .expect("ready");
             let fmp4 = format == SegmentFormat::Fmp4;
             let version = if fmp4 { 7 } else { 3 };
@@ -2871,10 +3030,16 @@ mod tests {
             rendition(&hls, "v", &tracks, &pkts, 3);
             let mut m = Multivariant::new();
             m.variants.push(Variant::new("v"));
-            let pl = hls.master_playlist("m", &m, "", false).expect("ready");
+            let pl = hls
+                .master_playlist("m", &m, hls.0.cfg.format, "", false)
+                .expect("ready");
             assert!(pl.contains(want), "{format:?}: {pl}");
             // Audio-only TS segments are still cut (the uncarried VP9 does not hold them).
-            assert!(!lock(&lock(&hls.0.muxers)["v"].state).segments.is_empty());
+            assert!(
+                !lock(&hls.muxer("v", hls.0.cfg.format).expect("v").state)
+                    .segments
+                    .is_empty()
+            );
         }
     }
 
@@ -3440,7 +3605,10 @@ mod tests {
             m.variants = vec![Variant::new("live/cam_hi"), Variant::new("live/cam_lo")];
             m.audio = vec![AudioRendition::new("aud", "x", "live/cam_none")];
             hls.add_multivariant("live/cam", m);
-            let muxers = lock(&hls.0.muxers).clone();
+            let muxers: HashMap<String, Arc<Stream>> = lock(&hls.0.muxers)
+                .iter()
+                .map(|((p, _), s)| (p.clone(), s.clone()))
+                .collect();
             let pl = |p: &str| {
                 let st = &muxers[p];
                 let g = lock(&st.state);
@@ -3528,7 +3696,7 @@ mod tests {
             let mut m = Multivariant::new();
             m.variants = vec![Variant::new("live/cam_hi"), Variant::new("live/cam_lo")];
             let pl = hls
-                .master_playlist("live/cam", &m, "t=1", false)
+                .master_playlist("live/cam", &m, hls.0.cfg.format, "t=1", false)
                 .expect("ready");
             let name = if method == EncryptionMethod::Aes128 {
                 "AES-128"
@@ -3559,7 +3727,7 @@ mod tests {
             }
             if sample_ts {
                 // The same IV as the media playlist's key.
-                let st = lock(&hls.0.muxers)["live/cam_hi"].clone();
+                let st = hls.muxer("live/cam_hi", hls.0.cfg.format).expect("hi");
                 let g = lock(&st.state);
                 let media = st.playlist(&g, "");
                 let iv = keys[0].split(",IV=").nth(1).expect("iv");
@@ -3596,7 +3764,9 @@ mod tests {
         rendition(&hls, "a", &tracks, &pkts, 2);
         let mut m = Multivariant::new();
         m.variants = vec![Variant::new("a")];
-        let pl = hls.master_playlist("m", &m, "", false).expect("ready");
+        let pl = hls
+            .master_playlist("m", &m, hls.0.cfg.format, "", false)
+            .expect("ready");
         assert!(!pl.contains("SESSION-KEY"), "{pl}");
         assert!(pl.contains("#EXT-X-I-FRAME-STREAM-INF:"), "{pl}");
     }
