@@ -79,6 +79,11 @@ wasmi = { version = "2", features = ["portable-dispatch", "deterministic"] }
 # Differential oracles for the brotli and zstd targets only (Google's brotli in Rust, libzstd).
 brotli-decompressor = "5"
 zstd = { version = "0.13", default-features = false }
+akio-lz4 = { path = "../crates/akio-lz4", features = ["fuzzing"] }
+akio-snappy = { path = "../crates/akio-snappy", features = ["fuzzing"] }
+# Differential oracles for the lz4 and snappy targets only (pure Rust; lz4_flex's safe decoder).
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-decode", "safe-encode", "frame"] }
+snap = "1"
 
 [profile.release]
 debug = 1
@@ -975,6 +980,41 @@ bench = false
 [[bin]]
 name = "wasm_diff"
 path = "fuzz_targets/wasm_diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lz4_frame"
+path = "fuzz_targets/lz4_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lz4_block"
+path = "fuzz_targets/lz4_block.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lz4_roundtrip"
+path = "fuzz_targets/lz4_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snappy_decompress"
+path = "fuzz_targets/snappy_decompress.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snappy_roundtrip"
+path = "fuzz_targets/snappy_roundtrip.rs"
 test = false
 doc = false
 bench = false

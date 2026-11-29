@@ -16,6 +16,8 @@ members = [
     "crates/akio-deflate",
     "crates/akio-brotli",
     "crates/akio-zstd",
+    "crates/akio-lz4",
+    "crates/akio-snappy",
     "crates/akio-timer",
     "crates/akio-pool",
     "crates/akio-core",

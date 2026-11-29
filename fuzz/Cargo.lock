@@ -101,6 +101,7 @@ dependencies = [
  "akio-log",
  "akio-pool",
  "akio-sys",
+ "akio-timer",
  "loom",
 ]
 
@@ -185,6 +186,7 @@ dependencies = [
  "akio-ice",
  "akio-kcp",
  "akio-log",
+ "akio-lz4",
  "akio-media",
  "akio-mux",
  "akio-protobuf",
@@ -192,6 +194,7 @@ dependencies = [
  "akio-regex",
  "akio-rtp",
  "akio-sctp",
+ "akio-snappy",
  "akio-socks",
  "akio-srtp",
  "akio-sys",
@@ -212,6 +215,7 @@ dependencies = [
  "httparse",
  "libfuzzer-sys",
  "loona-hpack",
+ "lz4_flex",
  "md-5",
  "prost",
  "protobuf-test",
@@ -220,6 +224,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "snap",
  "wasm-smith",
  "wasmi",
  "zstd",
@@ -289,6 +294,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "akio-lz4"
+version = "1.0.0-rc.1"
+
+[[package]]
 name = "akio-media"
 version = "1.0.0-rc.1"
 dependencies = [
@@ -309,6 +318,9 @@ dependencies = [
 [[package]]
 name = "akio-pool"
 version = "1.0.0-rc.1"
+dependencies = [
+ "akio-log",
+]
 
 [[package]]
 name = "akio-protobuf"
@@ -347,6 +359,10 @@ version = "1.0.0-rc.1"
 dependencies = [
  "akio-crypto",
 ]
+
+[[package]]
+name = "akio-snappy"
+version = "1.0.0-rc.1"
 
 [[package]]
 name = "akio-socks"
@@ -877,6 +893,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1165,6 +1190,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1297,6 +1328,12 @@ dependencies = [
  "tracing-core",
  "tracing-log",
 ]
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "typenum"

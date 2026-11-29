@@ -1,0 +1,22 @@
+[package]
+name = "akio-lz4"
+description = "akio internals: LZ4 (the frame and block formats, xxHash32) compression and decompression in pure safe Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+homepage.workspace = true
+documentation = "https://docs.rs/akio-lz4"
+keywords = ["lz4", "compression", "decompression", "kafka"]
+categories = ["compression"]
+
+[dependencies]
+
+[features]
+# Fuzz entry points for `fuzz/` (`akio_lz4::fuzzing`); not a public API.
+fuzzing = []
+
+[lints]
+workspace = true

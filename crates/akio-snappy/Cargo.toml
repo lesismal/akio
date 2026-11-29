@@ -1,0 +1,22 @@
+[package]
+name = "akio-snappy"
+description = "akio internals: Snappy (raw and xerial-framed) compression and decompression in pure safe Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+homepage.workspace = true
+documentation = "https://docs.rs/akio-snappy"
+keywords = ["snappy", "compression", "decompression", "kafka"]
+categories = ["compression"]
+
+[dependencies]
+
+[features]
+# Fuzz entry points for `fuzz/` (`akio_snappy::fuzzing`); not a public API.
+fuzzing = []
+
+[lints]
+workspace = true

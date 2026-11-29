@@ -275,6 +275,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "akio-lz4"
+version = "1.0.0-rc.1"
+
+[[package]]
 name = "akio-media"
 version = "1.0.0-rc.1"
 dependencies = [
@@ -345,6 +349,10 @@ dependencies = [
  "akio-core",
  "akio-crypto",
 ]
+
+[[package]]
+name = "akio-snappy"
+version = "1.0.0-rc.1"
 
 [[package]]
 name = "akio-socks"
