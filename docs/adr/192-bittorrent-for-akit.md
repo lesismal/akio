@@ -129,3 +129,42 @@ goes. Tests: `tests/storage_dir.rs`.
 Tests: `tests/state.rs` (a live tracker and a dead one, peer sources on both sides, a dead web
 seed backing off, a damaged piece found by a recheck and downloaded again, the file-list build
 and a stopped one).
+
+## A285: the tracker store's bound of all its peers, settings in place, its torrents listed
+
+### Decision
+
+- `TrackerConfig::max_total_peers` (500,000, fib's `max_peers`; about 80 MiB): every swarm's
+  peers together, counted by an atomic the store moves as peers come, leave and expire; a new
+  peer past it still gets peers, as one past `max_peers_per_swarm`. akio's `max_peers` already
+  meant the peers an answer gives (fib's `MaxNumWant`), so the bound takes another name;
+  akit maps its `max_peers` to it.
+- The settings sit behind `RwLock<Arc<TrackerConfig>>`, read once per request:
+  `TrackerServer::set_config` swaps them keeping the swarms (lowered bounds refuse newcomers
+  until enough leave; nothing recorded is dropped for them; a new TTL applies at the next
+  expiry), `config()` reads them. `peers()` counts the peers; `range(f)` walks the swarms a shard
+  at a time, the shard's lock not held while `f` runs.
+- So that akit can serve `http()` and `udp()` as they are, the answers follow fib's tracker:
+  `compact` unless `compact=0`, a missing `left` a leecher, `default_num_want` (50) peers when
+  `numwant` is missing or -1, `min interval` (`TrackerConfig::min_interval`) and `external ip` in
+  HTTP answers, `tracker is full` and `unregistered torrent`, fib's reasons for a bad query
+  (`invalid info_hash`, `invalid peer_id`, `invalid port`, `invalid number`, `invalid event`,
+  `invalid query string`), an HTTP scrape bounded by `max_scrape` (64), a UDP answer within
+  1,400 bytes (230 IPv4 or 76 IPv6 peers), and a UDP request whose connection ID is not the
+  client's dropped instead of answered (its address may be forged).
+- Hooks: `TrackerConfig::allow_fn` (with the `allow` list: both must allow) and `authorize`
+  (`TrackerAuth`: remote, UDP or not, scrape or announce, the hashes, the peer ID, the URL and
+  its passkey, the `passkey` parameter or the path segment before the last), whose error is the
+  failure reason. `TrackerServer::announce`, the in-process call, checks the allow hooks but not
+  `authorize`, which needs a request's URL. UDP requests carry no URL here (BEP 41's URL data
+  is not read): `authorize` sees an empty one.
+
+### Consequences
+
+- A behaviour change: a UDP request with a stale connection ID gets no answer (it got an error
+  before); an HTTP announce without `compact` now gets compact peers, and one without `left` is
+  a leecher (it was a seeder).
+- `TrackerConfig` holds closures now and is no longer `UnwindSafe`, as `ClientConfig` (with
+  `on_event`) already was; akio-bittorrent is in no covered tier of docs/api-stability.md.
+- Tests: the tracker's unit tests (`total_peers_set_config_range`, `http_answers_like_fib`,
+  `allow_fn_authorize_and_udp_size`).

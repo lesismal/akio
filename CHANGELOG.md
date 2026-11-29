@@ -10,6 +10,22 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-bittorrent's tracker store bounded in all, settings in place, hooks
+
+ADR-192, akit A285. `TrackerConfig::max_total_peers` (500 000) bounds every swarm's peers
+together; `TrackerServer::set_config`/`config` change the settings in place keeping the swarms,
+`peers()` counts the peers and `range` walks the swarms. `TrackerConfig::allow_fn` and
+`authorize` (`TrackerAuth`, with the request's passkey) refuse announces and scrapes;
+`default_num_want`, `min_interval` and `max_scrape` are new settings.
+
+### Changed: akio-bittorrent's tracker server answers as fib's
+
+An HTTP announce is compact unless `compact=0`, one without `left` is a leecher, HTTP answers
+carry `external ip`, a full store answers `tracker is full` (was `tracker full`), a torrent not
+allowed `unregistered torrent` (was `torrent not tracked`), a bad query fib's reasons, a UDP
+answer stays within 1,400 bytes, and a UDP request with a connection ID that is not the
+client's is dropped instead of answered.
+
 ### Added: akio-bittorrent's tracker and web seed state, peer sources, recheck, a build of chosen files
 
 ADR-192, akit A288. `Torrent::trackers()` (`TrackerState`: last and next announce, failures,

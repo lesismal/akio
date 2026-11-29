@@ -1559,6 +1559,27 @@ impl core::marker::Sync for akio_bittorrent::tracker::ScrapeStats
 impl core::marker::Unpin for akio_bittorrent::tracker::ScrapeStats
 impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::tracker::ScrapeStats
 impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::tracker::ScrapeStats
+#[non_exhaustive] pub struct akio_bittorrent::tracker::TrackerAuth
+pub akio_bittorrent::tracker::TrackerAuth::info_hashes: alloc::vec::Vec<akio_bittorrent::metainfo::InfoHash>
+pub akio_bittorrent::tracker::TrackerAuth::passkey: core::option::Option<alloc::string::String>
+pub akio_bittorrent::tracker::TrackerAuth::peer_id: core::option::Option<akio_bittorrent::wire::PeerId>
+pub akio_bittorrent::tracker::TrackerAuth::remote: core::net::socket_addr::SocketAddr
+pub akio_bittorrent::tracker::TrackerAuth::scrape: bool
+pub akio_bittorrent::tracker::TrackerAuth::udp: bool
+pub akio_bittorrent::tracker::TrackerAuth::url: alloc::string::String
+impl core::clone::Clone for akio_bittorrent::tracker::TrackerAuth
+pub fn akio_bittorrent::tracker::TrackerAuth::clone(&self) -> Self
+impl core::cmp::Eq for akio_bittorrent::tracker::TrackerAuth
+impl core::cmp::PartialEq for akio_bittorrent::tracker::TrackerAuth
+pub fn akio_bittorrent::tracker::TrackerAuth::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_bittorrent::tracker::TrackerAuth
+pub fn akio_bittorrent::tracker::TrackerAuth::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_bittorrent::tracker::TrackerAuth
+impl core::marker::Send for akio_bittorrent::tracker::TrackerAuth
+impl core::marker::Sync for akio_bittorrent::tracker::TrackerAuth
+impl core::marker::Unpin for akio_bittorrent::tracker::TrackerAuth
+impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::tracker::TrackerAuth
+impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::tracker::TrackerAuth
 pub struct akio_bittorrent::tracker::TrackerClient
 impl akio_bittorrent::tracker::TrackerClient
 pub fn akio_bittorrent::tracker::TrackerClient::announce(&self, &str, &akio_bittorrent::tracker::AnnounceRequest, impl core::ops::function::FnOnce(core::result::Result<akio_bittorrent::tracker::AnnounceResponse, akio_bittorrent::tracker::TrackerError>) + core::marker::Send + 'static)
@@ -1575,10 +1596,16 @@ impl !core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::tracker::Trac
 impl !core::panic::unwind_safe::UnwindSafe for akio_bittorrent::tracker::TrackerClient
 #[non_exhaustive] pub struct akio_bittorrent::tracker::TrackerConfig
 pub akio_bittorrent::tracker::TrackerConfig::allow: core::option::Option<alloc::vec::Vec<akio_bittorrent::metainfo::InfoHash>>
+pub akio_bittorrent::tracker::TrackerConfig::allow_fn: core::option::Option<akio_bittorrent::tracker::AllowFn>
+pub akio_bittorrent::tracker::TrackerConfig::authorize: core::option::Option<akio_bittorrent::tracker::AuthorizeFn>
+pub akio_bittorrent::tracker::TrackerConfig::default_num_want: usize
 pub akio_bittorrent::tracker::TrackerConfig::interval: u32
 pub akio_bittorrent::tracker::TrackerConfig::max_peers: usize
 pub akio_bittorrent::tracker::TrackerConfig::max_peers_per_swarm: usize
+pub akio_bittorrent::tracker::TrackerConfig::max_scrape: usize
 pub akio_bittorrent::tracker::TrackerConfig::max_swarms: usize
+pub akio_bittorrent::tracker::TrackerConfig::max_total_peers: usize
+pub akio_bittorrent::tracker::TrackerConfig::min_interval: core::option::Option<u32>
 pub akio_bittorrent::tracker::TrackerConfig::peer_ttl: core::time::Duration
 impl core::clone::Clone for akio_bittorrent::tracker::TrackerConfig
 pub fn akio_bittorrent::tracker::TrackerConfig::clone(&self) -> Self
@@ -1589,15 +1616,19 @@ pub fn akio_bittorrent::tracker::TrackerConfig::fmt(&self, &mut core::fmt::Forma
 impl core::marker::Send for akio_bittorrent::tracker::TrackerConfig
 impl core::marker::Sync for akio_bittorrent::tracker::TrackerConfig
 impl core::marker::Unpin for akio_bittorrent::tracker::TrackerConfig
-impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::tracker::TrackerConfig
-impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::tracker::TrackerConfig
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::tracker::TrackerConfig
+impl !core::panic::unwind_safe::UnwindSafe for akio_bittorrent::tracker::TrackerConfig
 pub struct akio_bittorrent::tracker::TrackerServer
 impl akio_bittorrent::tracker::TrackerServer
 pub fn akio_bittorrent::tracker::TrackerServer::announce(&self, core::net::ip_addr::IpAddr, &akio_bittorrent::tracker::AnnounceRequest) -> core::result::Result<akio_bittorrent::tracker::AnnounceResponse, akio_bittorrent::tracker::TrackerError>
+pub fn akio_bittorrent::tracker::TrackerServer::config(&self) -> akio_bittorrent::tracker::TrackerConfig
 pub fn akio_bittorrent::tracker::TrackerServer::handle_http(&self, core::net::ip_addr::IpAddr, &str) -> (u16, alloc::vec::Vec<u8>)
 pub fn akio_bittorrent::tracker::TrackerServer::handle_udp(&self, core::net::socket_addr::SocketAddr, &[u8]) -> core::option::Option<alloc::vec::Vec<u8>>
 pub fn akio_bittorrent::tracker::TrackerServer::http(&self) -> akio_bittorrent::tracker::HttpTracker
 pub fn akio_bittorrent::tracker::TrackerServer::new(akio_bittorrent::tracker::TrackerConfig) -> akio_bittorrent::tracker::TrackerServer
+pub fn akio_bittorrent::tracker::TrackerServer::peers(&self) -> usize
+pub fn akio_bittorrent::tracker::TrackerServer::range(&self, impl core::ops::function::FnMut(&akio_bittorrent::metainfo::InfoHash, akio_bittorrent::tracker::ScrapeStats) -> bool)
+pub fn akio_bittorrent::tracker::TrackerServer::set_config(&self, akio_bittorrent::tracker::TrackerConfig)
 pub fn akio_bittorrent::tracker::TrackerServer::stats(&self, &akio_bittorrent::metainfo::InfoHash) -> akio_bittorrent::tracker::ScrapeStats
 pub fn akio_bittorrent::tracker::TrackerServer::swarms(&self) -> usize
 pub fn akio_bittorrent::tracker::TrackerServer::udp(&self) -> akio_bittorrent::tracker::UdpTracker
@@ -1635,6 +1666,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::tracker::UdpTr
 impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::tracker::UdpTrackerConn
 pub const akio_bittorrent::tracker::DEFAULT_MAX_PEERS_PER_SWARM: usize
 pub const akio_bittorrent::tracker::DEFAULT_MAX_SWARMS: usize
+pub const akio_bittorrent::tracker::DEFAULT_MAX_TOTAL_PEERS: usize
+pub type akio_bittorrent::tracker::AllowFn = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&akio_bittorrent::metainfo::InfoHash) -> bool + core::marker::Send + core::marker::Sync)>
+pub type akio_bittorrent::tracker::AuthorizeFn = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&akio_bittorrent::tracker::TrackerAuth) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync)>
 pub mod akio_bittorrent::utp
 #[non_exhaustive] pub enum akio_bittorrent::utp::Event
 pub akio_bittorrent::utp::Event::Closed(core::option::Option<core::io::error::ErrorKind>)

@@ -437,6 +437,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | BitTorrent 种子数据读取器、文件优先级 | akio-bittorrent（ADR-192，akit A287） | 否 | 否 | 与 main 的 `bt-bench` A/B（无读取器、无优先级）：选片时每个候选分片多读一个 map 和一个 `Vec`。有读取器时，对限速的 seeder 流式读一个文件，测首字节和每个范围的时间。 |
 | 种子自己的存储目录或 opener | akio-bittorrent（ADR-192，akit A286） | 否 | 否 | 无需测量：每个种子只选一次。 |
 | 种子的 tracker、peer 来源、web seed、重新校验；按所选文件构建 | akio-bittorrent（ADR-192，akit A288） | 否 | 否 | 无需测量：状态按需读取；peer 来源只是地址条目多一个字节；构建每读 64 KiB 检查一次停止标志。 |
+| tracker 存储：peer 总上限、就地修改设置、钩子、与 fib 一致的应答 | akio-bittorrent（ADR-192，akit A285） | 否 | 否 | 与 main 同次运行 A/B：经 `handle_udp` 和 `handle_http` 每秒 announce 数（每个请求一次 `RwLock` 读和 `Arc` 克隆，每个新来或离开的 peer 一次原子操作，未设钩子）。 |
 | QUIC 服务端的握手限制 | akio-quic（ADR-185，akit A245） | 否 | 否 | 与 main 同次 A/B：QUIC 握手速率（每秒新连接数，`quic-bench` 每个请求一个连接），以及来自大量地址的 Initial 洪泛下服务端的内存（从 `max_handshakes` 的一半起发 Retry，超过上限丢弃）；大块传输与 echo 不变（握手确认后每个包没有额外开销）。 |
 | 立即结束 WebSocket | akio-ws、akio-http、akio-h3、akio-quic（ADR-184，akit A238） | 否 | 否 | 与 main 同次 A/B、交替轮次：HTTP/1.1、HTTP/2 与 HTTP/3 WebSocket echo（会话每次读取和每条消息多读一个原子标志），以及 QUIC echo 与大块传输（投递循环每轮多读一个标志）。预计不变。 |
 | WebSocket 的读取暂停、排空通知与对端地址 | akio-ws、akio-http、akio-h3（ADR-183，akit A236） | 否 | 否 | 与 main 同次 A/B、交替轮次：HTTP/2 客户端 WebSocket echo 吞吐（每个 DATA 读一次链路的暂停标志），以及 HTTP/1.1 与 HTTP/3 WebSocket echo（预计不变：数据路径上没有别的变化）；用 `hold_reads` / `on_drain` 调速的 WebSocket 到 WebSocket 中继，对比丢弃式中继的吞吐与内存峰值。 |

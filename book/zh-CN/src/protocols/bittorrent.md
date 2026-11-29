@@ -20,9 +20,12 @@ UDP listener 的 acceptor（BEP 15；连接 ID 是密钥、当前分钟和客户
 客户端保存状态）。
 
 该存储是有界的：`TrackerConfig::max_swarms`（100 000）限制同时跟踪的种子数，超过后新种子的
-announce 得到失败原因 `tracker full`；`max_peers_per_swarm`（1000）限制每个种子的 peer 数，
+announce 得到失败原因 `tracker is full`；`max_peers_per_swarm`（1000）限制每个种子的 peer 数，
 超过后新来者仍能拿到 peer 列表但不会被记录。种子的最后一个 peer 离开或过期（`peer_ttl`，1 小时）
 时该 swarm 被删除；过期处理每次 announce 只需 O(1)，不再扫描整个 swarm，存储分为 16 个各自加锁的分片。
+`max_total_peers`（500 000，约 80 MiB）以同样方式限制所有 swarm 的 peer 总数。
+`TrackerServer::set_config` 就地修改设置并保留 swarm；`peers()` 统计 peer 数，`range` 遍历 swarm。
+`allow_fn` 和 `authorize`（可看到请求的 passkey）以各自的原因拒绝 announce 和 scrape，与 fib 的 tracker 一致。
 
 ```rust,ignore
 {{#include ../../../../crates/akio-bittorrent/examples/guide-bittorrent.rs:torrent}}

@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use akio::Engine;
@@ -325,6 +325,65 @@ pub mod http {
             );
         }
         Ok(out)
+    }
+
+    /// Reads an announce as a tracker server does (fib's): `compact` unless `compact=0`, a
+    /// missing `left` a leecher (`u64::MAX`), a missing `numwant` -1 (the tracker's default);
+    /// the error is the failure reason for the client.
+    pub(crate) fn parse_announce_strict(
+        query: &str,
+    ) -> Result<(AnnounceRequest, bool), &'static str> {
+        let mut ih = None;
+        let mut pid = None;
+        let mut req = AnnounceRequest::new(InfoHash::default(), [0; 20], 0, u64::MAX);
+        req.event = Event::None;
+        req.num_want = -1;
+        let mut compact = true;
+        let mut port: Option<u16> = None;
+        let num = |t: &str| t.parse::<u64>().map_err(|_| "invalid number");
+        for kv in query.split('&').filter(|kv| !kv.is_empty()) {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            let raw = unpercent(v).ok_or("invalid query string")?;
+            let txt = String::from_utf8_lossy(&raw);
+            match k {
+                "info_hash" => {
+                    let h =
+                        <[u8; 20]>::try_from(raw.as_slice()).map_err(|_| "invalid info_hash")?;
+                    if ih.replace(InfoHash(h)).is_some() {
+                        return Err("invalid info_hash");
+                    }
+                }
+                "peer_id" => {
+                    let id = <[u8; 20]>::try_from(raw.as_slice()).map_err(|_| "invalid peer_id")?;
+                    if pid.replace(id).is_some() {
+                        return Err("invalid peer_id");
+                    }
+                }
+                "port" => port = Some(txt.parse().map_err(|_| "invalid port")?),
+                "uploaded" if !txt.is_empty() => req.uploaded = num(&txt)?,
+                "downloaded" if !txt.is_empty() => req.downloaded = num(&txt)?,
+                "left" if !txt.is_empty() => req.left = num(&txt)?,
+                "event" => {
+                    req.event = match &*txt {
+                        "" | "empty" | "paused" => Event::None,
+                        "completed" => Event::Completed,
+                        "started" => Event::Started,
+                        "stopped" => Event::Stopped,
+                        _ => return Err("invalid event"),
+                    }
+                }
+                "numwant" if !txt.is_empty() => {
+                    let n: i64 = txt.parse().map_err(|_| "invalid number")?;
+                    req.num_want = n.clamp(-1, i64::from(i32::MAX)) as i32;
+                }
+                "compact" => compact = txt != "0",
+                _ => {}
+            }
+        }
+        req.info_hash = ih.ok_or("invalid info_hash")?;
+        req.peer_id = pid.ok_or("invalid peer_id")?;
+        req.port = port.ok_or("invalid port")?;
+        Ok((req, compact))
     }
 
     /// Parses the query of an announce (server side): `None` if a required field is missing.
@@ -948,28 +1007,37 @@ struct Swarm {
 
 impl Swarm {
     /// Drops peers not heard from for `ttl`: amortized O(1) per announce.
-    fn expire(&mut self, now: Instant, ttl: Duration) {
+    fn expire(&mut self, now: Instant, ttl: Duration, count: &AtomicUsize) {
         while let Some(&(seen, id)) = self.order.front() {
             if now.duration_since(seen) < ttl {
                 break;
             }
             self.order.pop_front();
             if self.peers.get(&id).is_some_and(|p| p.seen == seen) {
-                self.remove(&id);
+                self.remove(&id, count);
             }
         }
     }
 
-    fn remove(&mut self, id: &PeerId) {
+    fn remove(&mut self, id: &PeerId, count: &AtomicUsize) {
         if let Some(p) = self.peers.remove(id) {
+            count.fetch_sub(1, Ordering::Relaxed);
             if p.seeder {
                 self.seeders -= 1;
             }
         }
     }
 
-    /// Records `p` for `id`; `false` (nothing recorded) when it is new and the swarm is full.
-    fn upsert(&mut self, id: PeerId, p: PeerEntry, max: usize) -> bool {
+    /// Records `p` for `id`; `false` (nothing recorded) when it is new and the swarm, or every
+    /// swarm together (`count` of `total`), is full.
+    fn upsert(
+        &mut self,
+        id: PeerId,
+        p: PeerEntry,
+        max: usize,
+        count: &AtomicUsize,
+        total: usize,
+    ) -> bool {
         let seen = p.seen;
         match self.peers.get_mut(&id) {
             Some(old) => {
@@ -984,6 +1052,10 @@ impl Swarm {
             }
             None => {
                 if self.peers.len() >= max {
+                    return false;
+                }
+                if count.fetch_add(1, Ordering::Relaxed) >= total {
+                    count.fetch_sub(1, Ordering::Relaxed);
                     return false;
                 }
                 if p.seeder {
@@ -1017,20 +1089,70 @@ struct SwarmShard {
     next_sweep: Instant,
 }
 
-/// Tracker server settings.
-#[derive(Clone, Debug)]
+/// Default [`TrackerConfig::max_total_peers`]: about 80 MiB of peers.
+pub const DEFAULT_MAX_TOTAL_PEERS: usize = 500_000;
+
+/// Decides whether a torrent is tracked ([`TrackerConfig::allow_fn`]).
+pub type AllowFn = Arc<dyn Fn(&InfoHash) -> bool + Send + Sync>;
+
+/// Asked about every announce and scrape that comes over HTTP or UDP
+/// ([`TrackerConfig::authorize`]): an error refuses it, its text the failure reason.
+pub type AuthorizeFn = Arc<dyn Fn(&TrackerAuth) -> Result<(), String> + Send + Sync>;
+
+/// An announce or a scrape, as [`TrackerConfig::authorize`] is asked about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TrackerAuth {
+    /// Where it came from (port 0 through [`TrackerServer::handle_http`], which is given the
+    /// address alone).
+    pub remote: SocketAddr,
+    /// It came over UDP.
+    pub udp: bool,
+    /// A scrape (else an announce).
+    pub scrape: bool,
+    /// The torrents: an announce's one, a scrape's.
+    pub info_hashes: Vec<InfoHash>,
+    /// An announce's peer ID.
+    pub peer_id: Option<PeerId>,
+    /// An HTTP request's target (path and query); empty over UDP.
+    pub url: String,
+    /// The URL's `passkey` parameter, else the path segment before its last one (as in
+    /// `/0123abcd/announce`), where private trackers put their users' passkeys.
+    pub passkey: Option<String>,
+}
+
+/// Tracker server settings. [`TrackerServer::set_config`] changes them in place.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct TrackerConfig {
     /// `interval` handed out.
     pub interval: u32,
     /// Peers not heard from for this long are dropped.
     pub peer_ttl: Duration,
-    /// Most peers returned per announce.
+    /// Most peers returned per announce (default 50). A UDP answer is also kept within 1,400
+    /// bytes: 230 IPv4 peers or 76 IPv6 ones.
     pub max_peers: usize,
+    /// Peers returned to an announce that does not say (`numwant` missing or -1; default 50).
+    pub default_num_want: usize,
+    /// The `min interval` of HTTP answers (default: none).
+    pub min_interval: Option<u32>,
     /// If set, only these torrents are tracked.
     pub allow: Option<Vec<InfoHash>>,
+    /// If set, only the torrents it allows are tracked (with [`allow`](Self::allow), both
+    /// must). Others' announces are refused (`unregistered torrent`), their scrapes get
+    /// nothing.
+    pub allow_fn: Option<AllowFn>,
+    /// Asked about every announce and scrape over HTTP and UDP before it is served (default:
+    /// none): where passkeys are checked.
+    pub authorize: Option<AuthorizeFn>,
+    /// Peers recorded in all swarms together (default [`DEFAULT_MAX_TOTAL_PEERS`]); a new peer
+    /// beyond it still gets peers, as one past [`max_peers_per_swarm`](Self::max_peers_per_swarm).
+    pub max_total_peers: usize,
+    /// Torrents an HTTP scrape answers about at most (default 64; a UDP scrape is bounded to
+    /// 74 by its packet).
+    pub max_scrape: usize,
     /// Swarms (torrents) tracked at once; an announce for a new one beyond it gets a failure
-    /// reason (`tracker full`). Empty swarms are dropped. Default 100 000.
+    /// reason (`tracker is full`). Empty swarms are dropped. Default 100 000.
     pub max_swarms: usize,
     /// Peers recorded per swarm; a new peer beyond it still gets a peer list but is not
     /// recorded until others leave or expire. Default 1000.
@@ -1043,22 +1165,61 @@ impl Default for TrackerConfig {
             interval: 1800,
             peer_ttl: Duration::from_secs(3600),
             max_peers: 50,
+            default_num_want: 50,
+            min_interval: None,
             allow: None,
+            allow_fn: None,
+            authorize: None,
+            max_total_peers: DEFAULT_MAX_TOTAL_PEERS,
+            max_scrape: 64,
             max_swarms: DEFAULT_MAX_SWARMS,
             max_peers_per_swarm: DEFAULT_MAX_PEERS_PER_SWARM,
         }
     }
 }
 
+impl fmt::Debug for TrackerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TrackerConfig")
+            .field("interval", &self.interval)
+            .field("min_interval", &self.min_interval)
+            .field("peer_ttl", &self.peer_ttl)
+            .field("max_peers", &self.max_peers)
+            .field("default_num_want", &self.default_num_want)
+            .field("allow", &self.allow.as_ref().map(Vec::len))
+            .field("allow_fn", &self.allow_fn.is_some())
+            .field("authorize", &self.authorize.is_some())
+            .field("max_total_peers", &self.max_total_peers)
+            .field("max_scrape", &self.max_scrape)
+            .field("max_swarms", &self.max_swarms)
+            .field("max_peers_per_swarm", &self.max_peers_per_swarm)
+            .finish()
+    }
+}
+
+impl TrackerConfig {
+    /// Whether the torrent is tracked.
+    fn allows(&self, ih: &InfoHash) -> bool {
+        self.allow.as_ref().is_none_or(|a| a.contains(ih))
+            && self.allow_fn.as_ref().is_none_or(|f| f(ih))
+    }
+}
+
 struct ServerInner {
-    cfg: TrackerConfig,
+    cfg: RwLock<Arc<TrackerConfig>>,
     shards: Box<[Mutex<SwarmShard>]>,
     /// Swarms in all shards.
     swarm_count: AtomicUsize,
+    /// Peers in all swarms.
+    peer_count: AtomicUsize,
     secret: [u8; 16],
 }
 
 impl ServerInner {
+    fn cfg(&self) -> Arc<TrackerConfig> {
+        self.cfg.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     fn shard(&self, ih: &InfoHash) -> std::sync::MutexGuard<'_, SwarmShard> {
         let i = usize::from(ih.0[0]) % self.shards.len();
         self.shards[i].lock().unwrap_or_else(|p| p.into_inner())
@@ -1113,7 +1274,7 @@ impl TrackerServer {
         crate::rand_fill(&mut secret);
         TrackerServer {
             inner: Arc::new(ServerInner {
-                cfg,
+                cfg: RwLock::new(Arc::new(cfg)),
                 shards: (0..SWARM_SHARDS)
                     .map(|_| {
                         Mutex::new(SwarmShard {
@@ -1123,6 +1284,7 @@ impl TrackerServer {
                     })
                     .collect(),
                 swarm_count: AtomicUsize::new(0),
+                peer_count: AtomicUsize::new(0),
                 secret,
             }),
         }
@@ -1152,19 +1314,71 @@ impl TrackerServer {
         self.inner.swarm_count.load(Ordering::Relaxed)
     }
 
+    /// Peers recorded now, in all swarms.
+    pub fn peers(&self) -> usize {
+        self.inner.peer_count.load(Ordering::Relaxed)
+    }
+
+    /// The settings in force.
+    pub fn config(&self) -> TrackerConfig {
+        (*self.inner.cfg()).clone()
+    }
+
+    /// Changes the settings in place, keeping the swarms: lowered bounds refuse new swarms and
+    /// peers until enough leave or expire (nothing recorded is dropped for them), a new
+    /// `peer_ttl` applies from the next expiry, and the allow list and hooks to the next
+    /// request.
+    pub fn set_config(&self, cfg: TrackerConfig) {
+        *self.inner.cfg.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(cfg);
+    }
+
+    /// Calls `f` with every swarm's info hash and statistics, a shard at a time (its lock is
+    /// not held while `f` runs), until `f` returns `false`. Swarms that come or go meanwhile
+    /// may be seen or not.
+    pub fn range(&self, mut f: impl FnMut(&InfoHash, ScrapeStats) -> bool) {
+        for sh in &self.inner.shards {
+            let snap: Vec<(InfoHash, ScrapeStats)> = sh
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .swarms
+                .iter()
+                .map(|(h, s)| (*h, stats_of(s)))
+                .collect();
+            for (h, st) in snap {
+                if !f(&h, st) {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Handles an announce from `from`: records the peer and returns the answer.
     pub fn announce(
         &self,
         from: IpAddr,
         req: &AnnounceRequest,
     ) -> Result<AnnounceResponse, TrackerError> {
-        if let Some(allow) = &self.inner.cfg.allow {
-            if !allow.contains(&req.info_hash) {
-                return Err(TrackerError::Failure("torrent not tracked".into()));
-            }
+        let cfg = self.inner.cfg();
+        if !cfg.allows(&req.info_hash) {
+            return Err(TrackerError::Failure("unregistered torrent".into()));
         }
+        let want = if req.num_want < 0 {
+            cfg.default_num_want
+        } else {
+            req.num_want as usize
+        };
+        self.announce_with(&cfg, from, req, want.min(cfg.max_peers))
+    }
+
+    fn announce_with(
+        &self,
+        cfg: &TrackerConfig,
+        from: IpAddr,
+        req: &AnnounceRequest,
+        want: usize,
+    ) -> Result<AnnounceResponse, TrackerError> {
         let now = Instant::now();
-        let cfg = &self.inner.cfg;
+        let count = &self.inner.peer_count;
         let ttl = cfg.peer_ttl;
         let mut sh = self.inner.shard(&req.info_hash);
         if now >= sh.next_sweep {
@@ -1172,7 +1386,7 @@ impl TrackerServer {
             sh.next_sweep = now + ttl.min(Duration::from_secs(60));
             let before = sh.swarms.len();
             sh.swarms.retain(|_, s| {
-                s.expire(now, ttl);
+                s.expire(now, ttl, count);
                 !s.peers.is_empty()
             });
             let gone = before - sh.swarms.len();
@@ -1185,7 +1399,7 @@ impl TrackerServer {
                     // Nothing to forget, and no empty swarm to create.
                     return Ok(AnnounceResponse {
                         interval: cfg.interval,
-                        min_interval: None,
+                        min_interval: cfg.min_interval,
                         peers: Vec::new(),
                         seeders: Some(0),
                         leechers: Some(0),
@@ -1194,15 +1408,15 @@ impl TrackerServer {
                 }
                 if self.inner.swarm_count.fetch_add(1, Ordering::Relaxed) >= cfg.max_swarms {
                     self.inner.swarm_count.fetch_sub(1, Ordering::Relaxed);
-                    return Err(TrackerError::Failure("tracker full".into()));
+                    return Err(TrackerError::Failure("tracker is full".into()));
                 }
                 v.insert(Swarm::default())
             }
         };
-        s.expire(now, ttl);
+        s.expire(now, ttl, count);
         let seeder = req.left == 0;
         if req.event == Event::Stopped {
-            s.remove(&req.peer_id);
+            s.remove(&req.peer_id, count);
         } else {
             if req.event == Event::Completed {
                 s.downloaded = s.downloaded.saturating_add(1);
@@ -1212,11 +1426,14 @@ impl TrackerServer {
                 seeder,
                 seen: now,
             };
-            s.upsert(req.peer_id, entry, cfg.max_peers_per_swarm);
+            s.upsert(
+                req.peer_id,
+                entry,
+                cfg.max_peers_per_swarm,
+                count,
+                cfg.max_total_peers,
+            );
         }
-        let want = usize::try_from(req.num_want)
-            .unwrap_or(cfg.max_peers)
-            .min(cfg.max_peers);
         let peers = s
             .peers
             .iter()
@@ -1231,8 +1448,8 @@ impl TrackerServer {
             self.inner.swarm_count.fetch_sub(1, Ordering::Relaxed);
         }
         Ok(AnnounceResponse {
-            interval: self.inner.cfg.interval,
-            min_interval: None,
+            interval: cfg.interval,
+            min_interval: cfg.min_interval,
             peers,
             seeders: Some(st.complete),
             leechers: Some(st.incomplete),
@@ -1255,7 +1472,29 @@ impl TrackerServer {
         id == self.conn_id(addr, m) || id == self.conn_id(addr, m.wrapping_sub(1))
     }
 
-    /// Answers one UDP datagram from `from`; `None` when it gets no answer.
+    /// Asks [`TrackerConfig::authorize`] about a request.
+    fn authorize(
+        cfg: &TrackerConfig,
+        mut auth: TrackerAuth,
+        query: Option<(&str, &str)>,
+    ) -> Result<(), String> {
+        let Some(f) = &cfg.authorize else {
+            return Ok(());
+        };
+        if let Some((path, query)) = query {
+            auth.url = if query.is_empty() {
+                path.to_owned()
+            } else {
+                format!("{path}?{query}")
+            };
+            auth.passkey = passkey_of(path, query);
+        }
+        f(&auth)
+    }
+
+    /// Answers one UDP datagram from `from`; `None` when it gets no answer: one it cannot
+    /// read, or one with a connection ID that is not the client's, which is dropped rather
+    /// than answered (the address may be forged).
     pub fn handle_udp(&self, from: SocketAddr, data: &[u8]) -> Option<Vec<u8>> {
         let err = |tid: u32, m: &str| {
             let mut b = udp::ERROR.to_be_bytes().to_vec();
@@ -1272,9 +1511,36 @@ impl TrackerServer {
             }
             udp::Request::Announce { conn_id, tid, req } => {
                 if !self.conn_id_valid(from, conn_id) {
-                    return Some(err(tid, "bad connection id"));
+                    return None;
                 }
-                match self.announce(from.ip(), &req) {
+                let cfg = self.inner.cfg();
+                if !cfg.allows(&req.info_hash) {
+                    return Some(err(tid, "unregistered torrent"));
+                }
+                let auth = TrackerAuth {
+                    remote: from,
+                    udp: true,
+                    scrape: false,
+                    info_hashes: vec![req.info_hash],
+                    peer_id: Some(req.peer_id),
+                    url: String::new(),
+                    passkey: None,
+                };
+                if let Err(e) = Self::authorize(&cfg, auth, None) {
+                    return Some(err(tid, &e));
+                }
+                // Within 1,400 bytes: 20 of header, 6 or 18 a peer.
+                let room = if from.ip().to_canonical().is_ipv6() {
+                    (UDP_REPLY_MAX - 20) / 18
+                } else {
+                    (UDP_REPLY_MAX - 20) / 6
+                };
+                let want = if req.num_want < 0 {
+                    cfg.default_num_want
+                } else {
+                    req.num_want as usize
+                };
+                match self.announce_with(&cfg, from.ip(), &req, want.min(cfg.max_peers).min(room)) {
                     Ok(r) => {
                         let mut b = udp::ANNOUNCE.to_be_bytes().to_vec();
                         b.extend_from_slice(&tid.to_be_bytes());
@@ -1282,9 +1548,10 @@ impl TrackerServer {
                         b.extend_from_slice(&r.leechers.unwrap_or(0).to_be_bytes());
                         b.extend_from_slice(&r.seeders.unwrap_or(0).to_be_bytes());
                         b.extend_from_slice(&compact_peers(&r.peers, from.is_ipv6()));
+                        b.truncate(UDP_REPLY_MAX);
                         Some(b)
                     }
-                    Err(e) => Some(err(tid, &e.to_string())),
+                    Err(e) => Some(err(tid, &failure_reason(&e))),
                 }
             }
             udp::Request::Scrape {
@@ -1293,12 +1560,29 @@ impl TrackerServer {
                 hashes,
             } => {
                 if !self.conn_id_valid(from, conn_id) {
-                    return Some(err(tid, "bad connection id"));
+                    return None;
+                }
+                let cfg = self.inner.cfg();
+                let auth = TrackerAuth {
+                    remote: from,
+                    udp: true,
+                    scrape: true,
+                    info_hashes: hashes.clone(),
+                    peer_id: None,
+                    url: String::new(),
+                    passkey: None,
+                };
+                if let Err(e) = Self::authorize(&cfg, auth, None) {
+                    return Some(err(tid, &e));
                 }
                 let mut b = udp::SCRAPE.to_be_bytes().to_vec();
                 b.extend_from_slice(&tid.to_be_bytes());
                 for h in hashes {
-                    let s = self.stats(&h);
+                    let s = if cfg.allows(&h) {
+                        self.stats(&h)
+                    } else {
+                        ScrapeStats::default()
+                    };
                     b.extend_from_slice(&s.complete.to_be_bytes());
                     b.extend_from_slice(&s.downloaded.to_be_bytes());
                     b.extend_from_slice(&s.incomplete.to_be_bytes());
@@ -1309,26 +1593,64 @@ impl TrackerServer {
     }
 
     /// Answers an HTTP request target (`/announce?...` or `/scrape?...`) from `from`:
-    /// the status and bencoded body.
+    /// the status and bencoded body. [`TrackerConfig::authorize`] sees port 0 as the remote's
+    /// port; the service ([`http`](Self::http)) gives it the whole address.
     pub fn handle_http(&self, from: IpAddr, target: &str) -> (u16, Vec<u8>) {
+        self.serve_http(SocketAddr::new(from, 0), target)
+    }
+
+    fn serve_http(&self, remote: SocketAddr, target: &str) -> (u16, Vec<u8>) {
         let failure = |m: &str| {
             (
                 200,
                 bencode::encode(&Value::dict().with("failure reason", m)),
             )
         };
+        let from = remote.ip().to_canonical();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let last = path.rsplit('/').next().unwrap_or("");
+        let cfg = self.inner.cfg();
         if last.starts_with("announce") {
-            let Some((req, compact)) = http::parse_announce_query(query) else {
-                return failure("bad announce");
+            let (req, compact) = match http::parse_announce_strict(query) {
+                Ok(r) => r,
+                Err(e) => return failure(e),
             };
-            match self.announce(from, &req) {
+            if !cfg.allows(&req.info_hash) {
+                return failure("unregistered torrent");
+            }
+            let auth = TrackerAuth {
+                remote,
+                udp: false,
+                scrape: false,
+                info_hashes: vec![req.info_hash],
+                peer_id: Some(req.peer_id),
+                url: String::new(),
+                passkey: None,
+            };
+            if let Err(e) = Self::authorize(&cfg, auth, Some((path, query))) {
+                return failure(&e);
+            }
+            let want = if req.num_want < 0 {
+                cfg.default_num_want
+            } else {
+                req.num_want as usize
+            };
+            match self.announce_with(&cfg, from, &req, want.min(cfg.max_peers)) {
                 Ok(r) => {
                     let mut d = Value::dict()
                         .with("interval", i64::from(r.interval))
                         .with("complete", i64::from(r.seeders.unwrap_or(0)))
                         .with("incomplete", i64::from(r.leechers.unwrap_or(0)));
+                    if let Some(m) = r.min_interval {
+                        d.insert("min interval", i64::from(m));
+                    }
+                    d.insert(
+                        "external ip",
+                        match from {
+                            IpAddr::V4(a) => a.octets().to_vec(),
+                            IpAddr::V6(a) => a.octets().to_vec(),
+                        },
+                    );
                     if compact {
                         d.insert("peers", compact_peers(&r.peers, false));
                         let p6 = compact_peers(&r.peers, true);
@@ -1342,7 +1664,7 @@ impl TrackerServer {
                                 .iter()
                                 .map(|p| {
                                     Value::dict()
-                                        .with("ip", p.ip().to_string())
+                                        .with("ip", p.ip().to_canonical().to_string())
                                         .with("port", i64::from(p.port()))
                                 })
                                 .collect::<Vec<_>>(),
@@ -1350,26 +1672,45 @@ impl TrackerServer {
                     }
                     (200, bencode::encode(&d))
                 }
-                Err(e) => failure(&e.to_string()),
+                Err(e) => failure(&failure_reason(&e)),
             }
         } else if last.starts_with("scrape") {
-            let mut files = Value::dict();
+            let mut hashes = Vec::new();
             for kv in query.split('&') {
                 if let Some(v) = kv.strip_prefix("info_hash=") {
-                    if let Some(h) =
-                        unpercent(v).and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok())
-                    {
-                        let s = self.stats(&InfoHash(h));
-                        if let Value::Dict(d) = &mut files {
-                            d.insert(
-                                h.to_vec(),
-                                Value::dict()
-                                    .with("complete", i64::from(s.complete))
-                                    .with("downloaded", i64::from(s.downloaded))
-                                    .with("incomplete", i64::from(s.incomplete)),
-                            );
+                    let Some(raw) = unpercent(v) else {
+                        return failure("invalid query string");
+                    };
+                    if let Ok(h) = <[u8; 20]>::try_from(raw.as_slice()) {
+                        if hashes.len() < cfg.max_scrape && !hashes.contains(&InfoHash(h)) {
+                            hashes.push(InfoHash(h));
                         }
                     }
+                }
+            }
+            let auth = TrackerAuth {
+                remote,
+                udp: false,
+                scrape: true,
+                info_hashes: hashes.clone(),
+                peer_id: None,
+                url: String::new(),
+                passkey: None,
+            };
+            if let Err(e) = Self::authorize(&cfg, auth, Some((path, query))) {
+                return failure(&e);
+            }
+            let mut files = Value::dict();
+            for h in hashes.into_iter().filter(|h| cfg.allows(h)) {
+                let s = self.stats(&h);
+                if let Value::Dict(d) = &mut files {
+                    d.insert(
+                        h.0.to_vec(),
+                        Value::dict()
+                            .with("complete", i64::from(s.complete))
+                            .with("downloaded", i64::from(s.downloaded))
+                            .with("incomplete", i64::from(s.incomplete)),
+                    );
                 }
             }
             (200, bencode::encode(&Value::dict().with("files", files)))
@@ -1377,6 +1718,29 @@ impl TrackerServer {
             (404, b"not found".to_vec())
         }
     }
+}
+
+/// A UDP tracker answer's bound, clear of fragmentation on common paths.
+const UDP_REPLY_MAX: usize = 1400;
+
+/// The text a client is given for a refusal.
+fn failure_reason(e: &TrackerError) -> String {
+    match e {
+        TrackerError::Failure(m) => m.clone(),
+        e => e.to_string(),
+    }
+}
+
+/// A request's passkey: its `passkey` parameter, else the path segment before the last.
+fn passkey_of(path: &str, query: &str) -> Option<String> {
+    for kv in query.split('&') {
+        if let Some(v) = kv.strip_prefix("passkey=") {
+            return unpercent(v).map(|b| String::from_utf8_lossy(&b).into_owned());
+        }
+    }
+    let mut segs = path.trim_end_matches('/').rsplit('/');
+    segs.next()?;
+    segs.next().filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 fn stats_of(s: &Swarm) -> ScrapeStats {
@@ -1395,7 +1759,7 @@ fn minute() -> u64 {
 
 impl akio_http::Service for HttpTracker {
     fn call(&self, ctx: &mut akio_http::Context) {
-        let (status, body) = self.0.handle_http(ctx.peer().ip(), &ctx.req().target);
+        let (status, body) = self.0.serve_http(ctx.peer(), &ctx.req().target);
         ctx.bytes(status, "text/plain", body);
     }
 }
@@ -1473,7 +1837,7 @@ mod tests {
         assert_eq!(s.swarms(), 3);
         assert_eq!(
             announce_as(&s, 4, 1, Event::Started).unwrap_err(),
-            TrackerError::Failure("tracker full".into())
+            TrackerError::Failure("tracker is full".into())
         );
         // Known swarms still work at the cap.
         assert!(announce_as(&s, 2, 9, Event::None).is_ok());
@@ -1578,14 +1942,11 @@ mod tests {
         };
         assert_eq!(resp.peers, vec!["10.0.0.1:6881".parse().unwrap()]);
         assert_eq!((resp.seeders, resp.leechers), (Some(1), Some(1)));
-        // A bad connection ID is refused.
-        let r = s
-            .handle_udp(a, &udp::announce_request(conn_id ^ 1, 11, &leech))
-            .unwrap();
-        assert!(matches!(
-            udp::parse_reply(&r, false).unwrap(),
-            udp::Reply::Error { tid: 11, .. }
-        ));
+        // A bad connection ID is dropped, not answered (the address may be forged).
+        assert!(
+            s.handle_udp(a, &udp::announce_request(conn_id ^ 1, 11, &leech))
+                .is_none()
+        );
         // Scrape, both ways.
         let r = s
             .handle_udp(a, &udp::scrape_request(conn_id, 12, &[ih]))
@@ -1596,5 +1957,195 @@ mod tests {
         assert_eq!(stats[0].complete, 1);
         let (_, body) = s.handle_http(a.ip(), &http::scrape_url("/announce", &[ih]).unwrap());
         assert_eq!(http::parse_scrape(&body).unwrap()[&ih].incomplete, 1);
+    }
+
+    fn bdict(b: &[u8]) -> Value {
+        bencode::decode(b).unwrap()
+    }
+
+    /// Every swarm's peers together are bounded; bounds and the TTL change in place, keeping
+    /// the swarms; swarms are walked and peers counted.
+    #[test]
+    fn total_peers_set_config_range() {
+        let s = TrackerServer::new(TrackerConfig {
+            max_total_peers: 3,
+            ..Default::default()
+        });
+        announce_as(&s, 1, 1, Event::Started).unwrap();
+        announce_as(&s, 1, 2, Event::Started).unwrap();
+        announce_as(&s, 2, 3, Event::Started).unwrap();
+        assert_eq!(s.peers(), 3);
+        // Past the bound a newcomer still gets peers, unrecorded.
+        let r = announce_as(&s, 1, 4, Event::Started).unwrap();
+        assert_eq!(r.peers.len(), 2);
+        assert_eq!(s.peers(), 3);
+        // Raised in place: recorded now, the swarms kept.
+        let mut c = s.config();
+        c.max_total_peers = 10;
+        c.interval = 77;
+        s.set_config(c);
+        assert_eq!(announce_as(&s, 1, 4, Event::None).unwrap().interval, 77);
+        assert_eq!(s.peers(), 4);
+        assert_eq!(s.swarms(), 2);
+        // Leaving counts down.
+        announce_as(&s, 2, 3, Event::Stopped).unwrap();
+        assert_eq!(s.peers(), 3);
+        let mut seen = Vec::new();
+        s.range(|h, st| {
+            seen.push((*h, st.incomplete));
+            true
+        });
+        assert_eq!(seen, vec![(InfoHash([1; 20]), 3)]);
+        // `range` stops when told to.
+        announce_as(&s, 3, 1, Event::Started).unwrap();
+        let mut n = 0;
+        s.range(|_, _| {
+            n += 1;
+            false
+        });
+        assert_eq!(n, 1);
+        // Expiry counts down too, with a TTL lowered in place.
+        let mut c = s.config();
+        c.peer_ttl = Duration::from_millis(1);
+        s.set_config(c);
+        std::thread::sleep(Duration::from_millis(5));
+        announce_as(&s, 1, 9, Event::Started).unwrap();
+        assert_eq!(s.stats(&InfoHash([1; 20])).incomplete, 1);
+    }
+
+    /// HTTP answers as fib's: compact unless `compact=0`, a missing `left` a leecher, the
+    /// default number of peers, `min interval`, `external ip`, and fib's failure reasons.
+    #[test]
+    fn http_answers_like_fib() {
+        let s = TrackerServer::new(TrackerConfig {
+            min_interval: Some(60),
+            default_num_want: 2,
+            ..Default::default()
+        });
+        let from: IpAddr = "10.0.0.9".parse().unwrap();
+        let ih = "%07".repeat(20);
+        for p in 1..=4u8 {
+            let mut r = AnnounceRequest::new(InfoHash([7; 20]), [p; 20], 6000 + u16::from(p), 0);
+            r.event = Event::Started;
+            s.announce(from, &r).unwrap();
+        }
+        // No left, no compact, no numwant: a compact answer of 2 peers, the client a leecher.
+        let q = format!(
+            "/announce?info_hash={ih}&peer_id={}&port=7000",
+            "%09".repeat(20)
+        );
+        let (st, body) = s.handle_http(from, &q);
+        assert_eq!(st, 200);
+        let d = bdict(&body);
+        assert_eq!(d.int("min interval"), Some(60));
+        assert_eq!(d.bytes_at("external ip"), Some(&[10, 0, 0, 9][..]));
+        assert_eq!(d.bytes_at("peers").map(<[u8]>::len), Some(12));
+        assert_eq!(s.stats(&InfoHash([7; 20])).incomplete, 1);
+        let (_, body) = s.handle_http(from, &format!("{q}&compact=0&numwant=1"));
+        assert!(
+            bdict(&body)
+                .get("peers")
+                .is_some_and(|p| p.as_list().is_some_and(|l| l.len() == 1))
+        );
+        for (bad, why) in [
+            (
+                format!(
+                    "/announce?info_hash=%01&peer_id={}&port=1",
+                    "%09".repeat(20)
+                ),
+                "invalid info_hash",
+            ),
+            (
+                format!("/announce?info_hash={ih}&port=1"),
+                "invalid peer_id",
+            ),
+            (
+                format!(
+                    "/announce?info_hash={ih}&peer_id={}&port=x",
+                    "%09".repeat(20)
+                ),
+                "invalid port",
+            ),
+            (format!("{q}&left=x"), "invalid number"),
+            (format!("{q}&event=nope"), "invalid event"),
+        ] {
+            let (_, body) = s.handle_http(from, &bad);
+            assert_eq!(
+                bdict(&body).bytes_at("failure reason"),
+                Some(why.as_bytes()),
+                "{bad}"
+            );
+        }
+    }
+
+    /// Torrents allowed by a function; requests authorized with their passkey, over both
+    /// protocols; a UDP answer within 1,400 bytes.
+    #[test]
+    fn allow_fn_authorize_and_udp_size() {
+        let s = TrackerServer::new(TrackerConfig {
+            allow_fn: Some(Arc::new(|h: &InfoHash| h.0[0] != 6)),
+            authorize: Some(Arc::new(|a: &TrackerAuth| {
+                if a.udp || a.passkey.as_deref() == Some("k1") {
+                    Ok(())
+                } else {
+                    Err(format!("bad passkey {:?}", a.passkey))
+                }
+            })),
+            max_peers: 1000,
+            ..Default::default()
+        });
+        let from: IpAddr = "10.0.0.1".parse().unwrap();
+        let q = |ih: u8, pre: &str| {
+            format!(
+                "{pre}/announce?info_hash={}&peer_id={}&port=7000",
+                format!("%{ih:02X}").repeat(20),
+                "%09".repeat(20)
+            )
+        };
+        let reason = |t: String| {
+            let (_, b) = s.handle_http(from, &t);
+            bdict(&b).bytes_at("failure reason").map(<[u8]>::to_vec)
+        };
+        assert_eq!(reason(q(6, "/k1")), Some(b"unregistered torrent".to_vec()));
+        assert_eq!(
+            reason(q(5, "/k2")),
+            Some(b"bad passkey Some(\"k2\")".to_vec())
+        );
+        assert_eq!(reason(q(5, "/k1")), None);
+        assert_eq!(reason(format!("{}&passkey=k1", q(5, ""))), None);
+        // A scrape of a torrent not allowed gets nothing.
+        let (_, b) = s.handle_http(from, &format!("/k1/scrape?info_hash={}", "%06".repeat(20)));
+        assert!(
+            bdict(&b)
+                .get("files")
+                .is_some_and(|f| f.as_dict().is_some_and(|d| d.is_empty()))
+        );
+        // UDP: 300 peers in the swarm, an answer of at most 1,400 bytes (230 IPv4 peers).
+        for p in 0..300u16 {
+            let mut id = [0u8; 20];
+            id[..2].copy_from_slice(&p.to_be_bytes());
+            let r = AnnounceRequest::new(InfoHash([5; 20]), id, 1000 + p, 1);
+            s.announce(from, &r).unwrap();
+        }
+        let a: SocketAddr = "10.0.0.2:5000".parse().unwrap();
+        let r = s.handle_udp(a, &udp::connect_request(1)).unwrap();
+        let udp::Reply::Connect { conn_id, .. } = udp::parse_reply(&r, false).unwrap() else {
+            panic!()
+        };
+        let mut req = AnnounceRequest::new(InfoHash([5; 20]), [0xEE; 20], 9, 1);
+        req.num_want = -1;
+        let r = s
+            .handle_udp(a, &udp::announce_request(conn_id, 2, &req))
+            .unwrap();
+        assert!(r.len() <= 1400, "{}", r.len());
+        let udp::Reply::Announce { resp, .. } = udp::parse_reply(&r, false).unwrap() else {
+            panic!()
+        };
+        assert_eq!(resp.peers.len(), 50, "the default number");
+        req.num_want = 1000;
+        let r = s
+            .handle_udp(a, &udp::announce_request(conn_id, 3, &req))
+            .unwrap();
+        assert_eq!(r.len(), 20 + 230 * 6);
     }
 }

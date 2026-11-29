@@ -22,10 +22,14 @@ service (paths ending in `announce` and `scrape`, compact and dictionary peer li
 minute and the client address, so nothing is kept per client).
 
 The store is bounded: `TrackerConfig::max_swarms` (100 000) torrents at once, beyond which an
-announce for a new one gets the failure reason `tracker full`, and `max_peers_per_swarm`
+announce for a new one gets the failure reason `tracker is full`, and `max_peers_per_swarm`
 (1000) peers per torrent, beyond which a newcomer still gets a peer list but is not recorded.
 A swarm is dropped when its last peer leaves or expires (`peer_ttl`, 1 h); expiry costs O(1)
 per announce instead of a scan of the swarm, and the store is split into 16 locked shards.
+`max_total_peers` (500 000, about 80 MiB) bounds every swarm's peers together the same way.
+`TrackerServer::set_config` changes the settings in place, keeping the swarms; `peers()` counts
+the peers and `range` walks the swarms. `allow_fn` and `authorize` (with the request's passkey)
+refuse announces and scrapes with their reasons, as fib's tracker does.
 
 ```rust,ignore
 {{#include ../../../../crates/akio-bittorrent/examples/guide-bittorrent.rs:torrent}}

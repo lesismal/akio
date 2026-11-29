@@ -107,3 +107,34 @@ akit 的临时方案（磁力种子拿到 info 后移除，再按分类目录重
 
 测试：`tests/state.rs`（一个可用和一个不可用的 tracker、双方的 peer 来源、不可用的 web seed 退避、重新校验发现
 损坏的分片并重新下载、按文件列表构建与被停止的构建）。
+
+## A285：tracker 存储的 peer 总上限、就地修改设置、列出其种子
+
+### 决定
+
+- `TrackerConfig::max_total_peers`（500,000，即 fib 的 `max_peers`；约 80 MiB）：所有 swarm 的 peer 总数，
+  由一个原子计数记录，peer 到来、离开和过期时增减；超过后新 peer 仍能拿到 peer 列表，与超过
+  `max_peers_per_swarm` 时一样。akio 的 `max_peers` 已表示一次应答给出的 peer 数（fib 的 `MaxNumWant`），
+  所以这个上限换了名字；akit 把它的 `max_peers` 映射到这里。
+- 设置放在 `RwLock<Arc<TrackerConfig>>` 后面，每个请求读一次：`TrackerServer::set_config` 替换设置并保留
+  swarm（调低上限后，在足够多的 peer 离开前拒绝新来者，不会为此删除已记录的；新的 TTL 在下次过期处理时生效），
+  `config()` 读取设置。`peers()` 统计 peer 数；`range(f)` 按分片遍历 swarm，`f` 运行时不持有分片的锁。
+- 为了让 akit 直接使用 `http()` 和 `udp()`，应答与 fib 的 tracker 一致：除非 `compact=0` 否则紧凑格式；缺少
+  `left` 视为下载者；缺少 `numwant` 或为 -1 时给 `default_num_want`（50）个 peer；HTTP 应答带 `min interval`
+  （`TrackerConfig::min_interval`）和 `external ip`；`tracker is full` 和 `unregistered torrent`；错误查询用 fib 的
+  原因（`invalid info_hash`、`invalid peer_id`、`invalid port`、`invalid number`、`invalid event`、
+  `invalid query string`）；HTTP scrape 以 `max_scrape`（64）为限；UDP 应答不超过 1,400 字节（230 个 IPv4 或
+  76 个 IPv6 peer）；连接 ID 不属于该客户端的 UDP 请求被丢弃而不应答（其地址可能是伪造的）。
+- 钩子：`TrackerConfig::allow_fn`（与 `allow` 列表同时存在时两者都须允许）和 `authorize`（`TrackerAuth`：远端地址、
+  是否 UDP、scrape 还是 announce、哈希、peer ID、URL 及其 passkey，即 `passkey` 参数或倒数第二个路径段），
+  其错误即失败原因。进程内调用 `TrackerServer::announce` 检查 allow 钩子但不检查 `authorize`（后者需要请求的
+  URL）。这里的 UDP 请求不带 URL（不读取 BEP 41 的 URL 数据）：`authorize` 看到的是空 URL。
+
+### 后果
+
+- 行为变化：连接 ID 过期的 UDP 请求不再得到应答（以前得到错误）；不带 `compact` 的 HTTP announce 现在得到
+  紧凑格式的 peer，不带 `left` 的视为下载者（以前视为做种者）。
+- `TrackerConfig` 现在含有闭包，不再是 `UnwindSafe`，与已有 `on_event` 的 `ClientConfig` 一样；
+  akio-bittorrent 不在 docs/api-stability.md 的任何受保障层级中。
+- 测试：tracker 的单元测试（`total_peers_set_config_range`、`http_answers_like_fib`、
+  `allow_fn_authorize_and_udp_size`）。

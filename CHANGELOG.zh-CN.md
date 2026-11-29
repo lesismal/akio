@@ -10,6 +10,20 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：akio-bittorrent 的 tracker 存储总上限、就地修改设置、钩子
+
+ADR-192，akit A285。`TrackerConfig::max_total_peers`（500 000）限制所有 swarm 的 peer 总数；
+`TrackerServer::set_config`/`config` 就地修改设置并保留 swarm，`peers()` 统计 peer 数，`range` 遍历 swarm。
+`TrackerConfig::allow_fn` 和 `authorize`（`TrackerAuth`，含请求的 passkey）拒绝 announce 和 scrape；
+新增设置 `default_num_want`、`min_interval` 和 `max_scrape`。
+
+### 变更：akio-bittorrent 的 tracker 服务端按 fib 的方式应答
+
+HTTP announce 除非 `compact=0` 否则为紧凑格式，不带 `left` 视为下载者，HTTP 应答带 `external ip`，存储满时
+回答 `tracker is full`（原为 `tracker full`），不允许的种子回答 `unregistered torrent`（原为
+`torrent not tracked`），错误查询用 fib 的原因，UDP 应答不超过 1,400 字节，连接 ID 不属于该客户端的 UDP 请求
+被丢弃而不应答。
+
 ### 新增：akio-bittorrent 的 tracker 与 web seed 状态、peer 来源、重新校验、按所选文件构建
 
 ADR-192，akit A288。`Torrent::trackers()`（`TrackerState`：上一次与下一次 announce、失败、peer、做种者、下载者）、
