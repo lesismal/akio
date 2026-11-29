@@ -520,7 +520,8 @@ impl Handler for TcpPeer {
             p.data.clone()
         };
         if let Some(d) = data {
-            d.close(); // RFC 6062 section 5.5
+            // RFC 6062 section 5.5, once what the peer sent last is written.
+            d.close_after_send();
         }
         let Some(inner) = self.inner.upgrade() else {
             return;

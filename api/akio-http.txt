@@ -94,6 +94,7 @@ pub struct akio_http::client::ClientConn
 impl akio_core::handler::Handler for akio_http::client::ClientConn
 pub fn akio_http::client::ClientConn::on_close(&mut self, &akio_core::conn::Conn<Self>, core::option::Option<akio_core::error::Error>)
 pub fn akio_http::client::ClientConn::on_data(&mut self, &akio_core::conn::Conn<Self>, &[u8])
+pub fn akio_http::client::ClientConn::on_eof(&mut self, &akio_core::conn::Conn<Self>)
 impl core::fmt::Debug for akio_http::client::ClientConn
 pub fn akio_http::client::ClientConn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for akio_http::client::ClientConn
@@ -905,6 +906,7 @@ pub fn akio_http::raw::RawConn::queued_bytes(&self) -> usize
 pub fn akio_http::raw::RawConn::send(&self, &[u8]) -> akio_core::error::Result<()>
 pub fn akio_http::raw::RawConn::send_owned(&self, alloc::vec::Vec<u8>) -> akio_core::error::Result<()>
 pub fn akio_http::raw::RawConn::set_relayed(&self, bool)
+pub fn akio_http::raw::RawConn::shutdown_write_after_send(&self)
 impl core::clone::Clone for akio_http::raw::RawConn
 pub fn akio_http::raw::RawConn::clone(&self) -> Self
 impl core::fmt::Debug for akio_http::raw::RawConn
@@ -917,6 +919,7 @@ impl !core::panic::unwind_safe::UnwindSafe for akio_http::raw::RawConn
 pub trait akio_http::raw::RawHandler: core::marker::Send + 'static
 pub fn akio_http::raw::RawHandler::on_close(&mut self)
 pub fn akio_http::raw::RawHandler::on_data(&mut self, &akio_http::raw::RawConn, &[u8])
+pub fn akio_http::raw::RawHandler::on_eof(&mut self, &akio_http::raw::RawConn)
 pub fn akio_http::raw::RawHandler::on_open(&mut self, &akio_http::raw::RawConn)
 pub mod akio_http::trace
 pub const akio_http::trace::CONNECTION_TARGET: &str
@@ -1435,6 +1438,7 @@ pub struct akio_http::Session<S>
 impl<S: akio_http::Service> akio_core::handler::Handler for akio_http::Session<S>
 pub fn akio_http::Session<S>::on_close(&mut self, &akio_core::conn::Conn<Self>, core::option::Option<akio_core::error::Error>)
 pub fn akio_http::Session<S>::on_data(&mut self, &akio_core::conn::Conn<Self>, &[u8])
+pub fn akio_http::Session<S>::on_eof(&mut self, &akio_core::conn::Conn<Self>)
 impl<S> core::fmt::Debug for akio_http::Session<S>
 pub fn akio_http::Session<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<S> core::ops::drop::Drop for akio_http::Session<S>

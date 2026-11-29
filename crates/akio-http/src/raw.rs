@@ -31,6 +31,12 @@ impl RawConn {
         self.0.close_after_send();
     }
 
+    /// Shuts the send direction down (a FIN) once everything queued is written; reads go on.
+    /// Once the peer's end of stream came too, the connection closes by itself.
+    pub fn shutdown_write_after_send(&self) {
+        self.0.shutdown_write_after_send();
+    }
+
     /// Pauses or resumes reading.
     pub fn hold_reads(&self, hold: bool) {
         self.0.hold_reads(hold);
@@ -75,6 +81,14 @@ pub trait RawHandler: Send + 'static {
     fn on_open(&mut self, _conn: &RawConn) {}
     /// Bytes arrived.
     fn on_data(&mut self, conn: &RawConn, data: &[u8]);
+    /// The peer's end of stream (it shut its send direction; ADR-191 phase 3): nothing more
+    /// will be read, but the connection can still send. The default closes once what is
+    /// queued is written, as before; a relay passes the end of stream on instead (shutting the
+    /// other side's send direction) and keeps sending what comes back, then closes the
+    /// connection (or shuts its send direction with [`RawConn::shutdown_write_after_send`]).
+    fn on_eof(&mut self, conn: &RawConn) {
+        conn.0.close_after_responses();
+    }
     /// The connection closed.
     fn on_close(&mut self) {}
 }

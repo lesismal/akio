@@ -2,7 +2,7 @@
 
 [English](191-relay-pacing.md) | 简体中文
 
-状态：第一、二阶段已实现（2026-11-29）；第三阶段已实现（2026-11-29）
+状态：第一、二阶段已实现（2026-11-29）；第三阶段已实现（2026-11-29）；akio-socks 的隧道采用（akit A312，2026-11-29）
 
 ## 背景
 
@@ -257,3 +257,37 @@ akio-uring、akio-http、akio-ws 的测试一起通过。
 SOCKS 大块上传与 64 B echo（`relay-bench`），每个连接都以客户端 EOF 结束的连接周转，以及 64 B echo
 （`crates/akio/examples/eof-bench.rs`），在工作窃取、事件循环和 io_uring 下为 −1.4% 到 +0.9%，单位 CPU
 在 ±1.6% 以内，每一项都在各轮的波动范围内：没有退化。
+
+## 隧道把半关闭传下去（akit A312，2026-11-29）
+
+第三阶段之后，akio-socks 和 akio-turn 的隧道仍在流结束时关闭。akit 的正向代理请求 akio-socks 支持半关闭（其需求
+A312）：客户端在 HTTP/1 `CONNECT` 或 SOCKS 隧道后发送请求并关闭自己的发送方向，之后收不到任何回复。
+
+- **akio-http：`RawHandler::on_eof(&mut self, &RawConn)`**，默认 `close_after_responses`（与之前相同）。连接被
+  接管为原始字节流后，服务端会话和客户端的隧道状态把 EOF 交给原始 handler；接管之前，以及 WebSocket、
+  HTTP/2 和普通 HTTP/1 都不变。同时新增 `RawConn::shutdown_write_after_send`，供回复后关闭自己发送方向的原始
+  handler 使用。
+- **akio-socks：HTTP/1 `CONNECT` 隧道（`Tunnel`）、SOCKS 会话和上游覆盖 `on_eof`**，对自己一侧调用
+  `Relay::eof`：已中继到另一侧的数据写完后关闭另一侧的发送方向，回复继续送回；两个方向都结束后两侧都关闭（与
+  `relay::Peer` 相同）。`ProxyConfig::half_close`（以及 `Socks::half_close`）默认 `true`，决定中继的
+  `RelayConfig::half_close`；`false` 时在第一个 EOF 处关闭两侧，与之前相同。RFC 9110 §9.3.6 规定任一侧"关闭了
+  连接"时关闭隧道，而代理无法区分 FIN 表示的关闭与半关闭；把 FIN 传下去是 RFC 9113 §8.5 在 HTTP/2 上的做法，
+  也是 `nc -N` 和 HTTP/1.0 客户端需要的，所以作为默认。客户端如果是关闭而不是半关闭，会在第一次向它发送数据时
+  （收到 RST）被发现；上游什么也不发也不关闭时，由隧道的空闲超时（默认 5 分钟）兜底。
+- **不传递的情况**：SOCKS 握手期间、UDP 关联的控制连接、还没有对端的 BIND（都与之前一样关闭），以及拼接
+  （splice）的隧道（`ProxyConfig::sockmap`：内核 sockmap 重定向不能单独关闭一个方向；拨号期间到达的 EOF 会让
+  隧道留在用户态，与早到数据一样）。HTTP/2 和 HTTP/3 的 `CONNECT` 流原本就把 END_STREAM 作为 FIN 传下去（A134）。
+- **早到数据移到隧道的 slot 中。** 上游连上之前客户端在请求后面发送的数据，原来由客户端的 handler 保存，只在
+  它下一次读到数据时才发出，所以客户端把请求与 `CONNECT`（或 SOCKS 请求）放在同一次写里发送然后等待（无论是否
+  半关闭）时，这些数据永远不会送达。现在由 slot 保存它，以及先于上游到达的 EOF，上游的 `on_open` 在 slot 的锁内
+  把两者传下去，早于客户端之后的任何读取。客户端已经离开后才连上的上游会立即关闭。
+- **akio-turn 的 TCP 中继（RFC 6062）仍在流结束时关闭。** RFC 6062 第 5.5 节规定一条连接关闭时关闭另一条，而
+  客户端或对端的数据连接没有自己的空闲超时（与分配同生命周期），半开的连接可能一直留着。改变的是关闭本身：
+  原来立即关闭另一侧（`close`），丢掉为它排队的数据；现在在这些数据写完后关闭（`close_after_send`，与
+  `Relay::closed` 相同），所以对端（或客户端）发送后关闭时，数据会完整送达。
+
+测试：`crates/akio-socks/tests/proxy.rs`（HTTP `CONNECT` 和 SOCKS5 各一遍）：客户端发送 1 MiB 后半关闭，完整
+收到 4 MiB 回复和 EOF，上游看到代理关闭；请求和 EOF 与 `CONNECT` 在同一次写中、上游连上之前发送；上游先半关闭，
+客户端继续发送；`half_close(false)` 时客户端 EOF 关闭隧道且没有回复。`crates/akio-turn/tests/tcp.rs`：对端和客户端
+数据连接各自发送 8 MiB 后在另一侧读取之前关闭，另一侧完整收到（之前收到的更少）。中继中隧道的数据路径不变（每次
+客户端读取锁一次 slot，与之前相同），所以没有做 A/B（规则 16、20）；slot 增加了早到数据缓冲的互斥锁和一个标志（HTTP 隧道自己的缓冲去掉了）。

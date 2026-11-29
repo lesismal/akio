@@ -532,3 +532,50 @@ fn backpressure_from_a_slow_data_connection() {
     );
     drop(peer);
 }
+
+/// One side's close closes the other once what it sent last is written (RFC 6062 section 5.5):
+/// a peer that sends more than the kernel buffers and closes before the client reads anything,
+/// and a client that does the same, each have their bytes arrive whole before the end of
+/// stream (the relay's buffer is large enough to take them all, so they wait in the other
+/// side's queue when the close comes).
+#[test]
+fn a_close_delivers_what_was_relayed_first() {
+    const N: usize = 8 << 20;
+    let big: Vec<u8> = (0..N).map(|i| (i * 7 + i / 251) as u8).collect();
+    let read_to_close = |s: &mut dyn Read| {
+        let mut out = Vec::new();
+        let mut buf = vec![0u8; 65536];
+        let end = Instant::now() + WAIT;
+        loop {
+            assert!(Instant::now() < end, "read {} bytes, no end", out.len());
+            match read_some(s, &mut buf) {
+                Some(0) => return out,
+                Some(k) => out.extend_from_slice(&buf[..k]),
+                None => {}
+            }
+        }
+    };
+    let srv = server(|c| c.tcp_relay_buffer = 2 * N);
+    let mut ctl = Control::new(Box::new(tcp(srv.tcp)), srv.tcp, ("alice", "wonderland"));
+    ctl.allocate();
+    for peer_sends in [true, false] {
+        let (l, pa) = peer_listener();
+        let id = ctl.connect(pa);
+        let peer = accept(&l);
+        let mut data = tcp(srv.tcp);
+        assert!(bind_data(&ctl, &mut data, id).unwrap().is_empty());
+        let (from, mut to) = if peer_sends {
+            (peer, data)
+        } else {
+            (data, peer)
+        };
+        let mut w = from;
+        w.set_write_timeout(Some(WAIT)).unwrap();
+        w.write_all(&big).unwrap();
+        drop(w);
+        let got = read_to_close(&mut to);
+        assert_eq!(got.len(), N, "peer_sends {peer_sends}: the whole stream");
+        assert!(got == big, "peer_sends {peer_sends}: the bytes, in order");
+        wait_stats(&srv.turn, 0);
+    }
+}

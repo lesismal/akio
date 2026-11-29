@@ -341,6 +341,15 @@ impl<S: Service> Handler for Session<S> {
         }
     }
 
+    // A connection taken over as raw bytes hands the end of stream to its handler (a tunnel
+    // passes it on); otherwise the connection closes once its responses are written, as before.
+    fn on_eof(&mut self, c: &Conn<Self>) {
+        match &mut self.raw {
+            Some((rc, h)) => h.on_eof(rc),
+            None => c.inner().close_after_responses(),
+        }
+    }
+
     fn on_close(&mut self, _c: &Conn<Self>, err: Option<Error>) {
         if let Some(w) = &self.watch {
             w.release();

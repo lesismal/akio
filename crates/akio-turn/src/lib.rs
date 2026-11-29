@@ -1028,7 +1028,10 @@ impl Handler for TurnStreamClient {
 
     fn on_close(&mut self, c: &Conn<Self>, _err: Option<akio::Error>) {
         if let Some(r) = &self.peer {
-            r.conn(End::B).close(); // RFC 6062 section 5.5: the peer's connection goes with it
+            // RFC 6062 section 5.5: the peer's connection goes with it, once what this
+            // connection sent last is written (as `Relay::closed` does; an end of stream is a
+            // close here, so a client's FIN closes both).
+            r.closed(End::A, None);
             return;
         }
         let client = c.peer_addr();

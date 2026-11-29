@@ -199,6 +199,17 @@ pub struct ProxyConfig {
     /// reply is sent. Default `None`: only [`handshake_timeout`](Self::handshake_timeout), which
     /// still runs, bounds it.
     pub connect_timeout: Option<Duration>,
+    /// Pass a side's end of stream on (ADR-191 phase 3): when the client of an HTTP/1
+    /// `CONNECT` or SOCKS `CONNECT`/`BIND` tunnel shuts its send direction (`nc -N`, an
+    /// HTTP/1.0 client), the upstream's is shut once what was relayed to it is written, and
+    /// the upstream's reply still comes back; the same the other way. The tunnel closes once
+    /// both directions ended, or either side closed or reset. Default `true`; `false` closes
+    /// both sides at the first end of stream, as before. A spliced tunnel
+    /// ([`sockmap`](Self::sockmap)) and a client that sent its end of stream before a SOCKS
+    /// request completed close as before. A client that closed rather than half-closed looks
+    /// the same until something is sent to it: an upstream that sends nothing and never closes
+    /// is bounded by [`idle_timeout`](Self::idle_timeout).
+    pub half_close: bool,
 }
 
 /// A check of a `CONNECT` tunnel's upstream connection once it is open
@@ -222,6 +233,7 @@ impl Default for ProxyConfig {
             sockmap: None,
             connected: None,
             connect_timeout: None,
+            half_close: true,
         }
     }
 }
@@ -235,6 +247,7 @@ impl std::fmt::Debug for ProxyConfig {
             .field("sockmap", &self.sockmap)
             .field("connected", &self.connected.as_ref().map(|_| ".."))
             .field("connect_timeout", &self.connect_timeout)
+            .field("half_close", &self.half_close)
             .finish()
     }
 }
@@ -251,6 +264,115 @@ struct Slot {
     /// it; an upstream that only reads once its writes go through (an echo server) would then
     /// wait on us while we wait on it, and the tunnel hang.
     relay: OnceLock<Arc<Relay>>,
+    /// What the client sent while the upstream connects (its early data, up to [`HIGH_WATER`]
+    /// bytes) and whether its end of stream came meanwhile: passed on by the upstream's
+    /// `on_open`, under `conn`'s lock (always taken first), so that it goes out before any
+    /// later read of the client's.
+    early: Mutex<Early>,
+    /// [`ProxyConfig::half_close`] ([`RelayConfig::half_close`] of the relay).
+    half_close: bool,
+}
+
+#[derive(Default)]
+struct Early {
+    buf: Vec<u8>,
+    eof: bool,
+}
+
+/// What became of bytes the client read ([`Slot::client_data`]).
+enum ClientData {
+    /// The upstream is open: forward them through the relay.
+    Up(Arc<ConnInner>),
+    /// Kept for the upstream being dialed.
+    Kept,
+    /// Past [`HIGH_WATER`] while dialing: the client is cut off.
+    Overrun,
+    /// No upstream, and none is being dialed for them.
+    Dropped,
+}
+
+impl Slot {
+    fn new(cfg: &ProxyConfig) -> UpstreamSlot {
+        Arc::new(Slot {
+            half_close: cfg.half_close,
+            ..Slot::default()
+        })
+    }
+
+    /// The client read `data`: forward it to the open upstream, or keep it while `dialing`.
+    fn client_data(&self, splice: Option<&SpliceCtl>, data: &[u8], dialing: bool) -> ClientData {
+        let g = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(up) = g.as_ref() {
+            return ClientData::Up(up.clone());
+        }
+        if !dialing {
+            return ClientData::Dropped;
+        }
+        if let Some(s) = splice {
+            s.mark_early(); // held for the upstream: no splicing
+        }
+        let mut e = self.early();
+        if e.buf.len() + data.len() > HIGH_WATER {
+            e.buf = Vec::new();
+            return ClientData::Overrun;
+        }
+        e.buf.extend_from_slice(data);
+        ClientData::Kept
+    }
+
+    /// The client's end of stream (ADR-191 phase 3): the upstream's send direction is shut
+    /// after what was relayed to it, its replies still coming back. While `dialing` it is kept
+    /// and passed on once the upstream opens, after the early data. `false` when there is
+    /// nothing to pass it to (the caller closes the client as before).
+    fn client_eof(&self, splice: Option<&SpliceCtl>, dialing: bool) -> bool {
+        if !self.half_close {
+            return false;
+        }
+        let g = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        if g.is_none() {
+            if !dialing {
+                return false;
+            }
+            if let Some(s) = splice {
+                s.mark_early(); // the kernel's splice cannot half-close
+            }
+            self.early().eof = true;
+            return true;
+        }
+        drop(g);
+        match self.relay.get() {
+            Some(r) => {
+                r.eof(End::A);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The upstream `up` opened: opens the tunnel's relay, sets the slot and passes on what
+    /// the client sent meanwhile.
+    fn open(&self, client: &Arc<ConnInner>, up: &Arc<ConnInner>) -> Arc<Relay> {
+        let cfg = RelayConfig::default()
+            .watermark(HIGH_WATER)
+            .half_close(self.half_close);
+        let r = Relay::new(client, up, cfg);
+        let _ = self.relay.set(r.clone());
+        let mut g = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        *g = Some(up.clone());
+        let e = std::mem::take(&mut *self.early());
+        if !e.buf.is_empty() {
+            r.forward(End::A, &e.buf);
+        }
+        if e.eof {
+            r.eof(End::A);
+        }
+        drop(g);
+        r
+    }
+
+    fn early(&self) -> std::sync::MutexGuard<'_, Early> {
+        self.early.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 impl std::ops::Deref for Slot {
@@ -258,13 +380,6 @@ impl std::ops::Deref for Slot {
     fn deref(&self) -> &Self::Target {
         &self.conn
     }
-}
-
-/// Opens the relay of a tunnel whose upstream `up` connected.
-fn open_relay(slot: &Slot, client: &Arc<ConnInner>, up: &Arc<ConnInner>) -> Arc<Relay> {
-    let r = Relay::new(client, up, RelayConfig::default().watermark(HIGH_WATER));
-    let _ = slot.relay.set(r.clone());
-    r
 }
 
 /// Forwards what the client read through the tunnel's relay (set before the upstream that the
@@ -339,6 +454,16 @@ impl Handler for Upstream {
         }
         if let Some(r) = &self.relay {
             r.forward(End::B, data);
+        }
+    }
+    // The upstream's end of stream goes on to the client after what it relayed (ADR-191
+    // phase 3); the client may go on sending. A spliced tunnel closes as before.
+    fn on_eof(&mut self, c: &Conn<Self>) {
+        match &self.relay {
+            Some(r) if !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced) => {
+                r.eof(End::B);
+            }
+            _ => c.inner().close_after_responses(),
         }
     }
     fn on_close(&mut self, _c: &Conn<Self>, _err: Option<akio::Error>) {
@@ -432,8 +557,11 @@ impl Acceptor for UpstreamAcceptor {
             c.close();
             return handler;
         };
-        handler.relay = Some(open_relay(&self.slot, &self.client, c.inner()));
-        *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(c.inner().clone());
+        if !self.client.is_open() {
+            c.close(); // the client went while we dialed
+            return handler;
+        }
+        handler.relay = Some(self.slot.open(&self.client, c.inner()));
         if let Some(w) = &self.watch {
             w.established();
         }
@@ -687,6 +815,13 @@ impl Socks {
         self
     }
 
+    /// Sets [`ProxyConfig::half_close`]: whether a side's end of stream is passed on.
+    #[must_use]
+    pub fn half_close(mut self, on: bool) -> Socks {
+        Arc::make_mut(&mut self.cfg).half_close = on;
+        self
+    }
+
     /// Sets [`ProxyConfig::sockmap`]: splice `CONNECT` tunnels in the kernel with `relay`.
     #[must_use]
     pub fn sockmap(mut self, relay: akio::ebpf::Relay) -> Socks {
@@ -866,7 +1001,7 @@ impl std::fmt::Debug for SocksSession {
 impl Acceptor for Socks {
     type Handler = SocksSession;
     fn on_open(&self, c: &Conn<SocksSession>) -> SocksSession {
-        let upstream: UpstreamSlot = UpstreamSlot::default();
+        let upstream = Slot::new(&self.cfg);
         let watch = Watch::start(
             c.inner(),
             &upstream,
@@ -1037,10 +1172,12 @@ impl SocksSession {
         c.inner().set_relayed(true);
         c.hold_reads(true);
         let engine = self.engine.clone();
-        if let Some(s) = &self.splice
-            && !self.buf.is_empty()
-        {
-            s.mark_early(); // bytes behind the request go through userspace
+        if !self.buf.is_empty() {
+            // Bytes behind the request go first, through userspace, once the upstream opens.
+            let early = std::mem::take(&mut self.buf);
+            let _ = self
+                .upstream
+                .client_data(self.splice.as_deref(), &early, true);
         }
         let ctx = DialCtx {
             client: c.inner().clone(),
@@ -1572,50 +1709,36 @@ impl Handler for SocksSession {
             return;
         }
         if let St::Relaying | St::Connecting | St::Binding = self.st {
-            let up = {
-                let g = self.upstream.lock().unwrap_or_else(|p| p.into_inner());
-                if g.is_none()
-                    && let Some(s) = &self.splice
-                {
-                    s.mark_early(); // held for the upstream: no splicing
-                }
-                g.clone()
-            };
-            match up {
-                Some(up) => {
+            // Early data while the upstream connects is kept for it, up to the relay's high
+            // water mark (reads are held meanwhile, so only a client that pushed past what was
+            // already read gets here), and goes out first once it opens; after a failure (the
+            // session is closing) there is nobody to give it to.
+            let dialing = matches!(self.st, St::Connecting);
+            match self
+                .upstream
+                .client_data(self.splice.as_deref(), data, dialing)
+            {
+                ClientData::Up(up) => {
                     if spliced_payload(self.splice.as_deref(), c.inner(), &up) {
                         return;
                     }
                     if let Some(w) = &self.watch {
                         w.touch();
                     }
-                    // Bytes buffered behind the request go first.
-                    if !self.buf.is_empty() {
-                        let pending = std::mem::take(&mut self.buf);
-                        forward_up(&self.upstream, &pending);
-                    }
                     forward_up(&self.upstream, data);
                     self.st = St::Relaying;
                 }
-                // Early data while the upstream connects is kept for it, up to the relay's high
-                // water mark (reads are held meanwhile, so only a client that pushed past what
-                // was already read gets here); after a failure (the session is closing) there is
-                // nobody to give it to.
-                None if matches!(self.st, St::Connecting) => {
-                    if self.buf.len() + data.len() > HIGH_WATER {
-                        self.buf = Vec::new();
-                        self.st = St::Relaying;
-                        c.close();
-                        return;
-                    }
-                    self.buf.extend_from_slice(data);
-                }
-                // A BIND client must wait for the second reply.
-                None if matches!(self.st, St::Binding) => {
+                ClientData::Overrun => {
                     self.st = St::Relaying;
                     c.close();
                 }
-                None => {}
+                ClientData::Kept => {}
+                // A BIND client must wait for the second reply.
+                ClientData::Dropped if matches!(self.st, St::Binding) => {
+                    self.st = St::Relaying;
+                    c.close();
+                }
+                ClientData::Dropped => {}
             }
             return;
         }
@@ -1640,6 +1763,21 @@ impl Handler for SocksSession {
             self.buf = Vec::new();
             self.st = St::Relaying; // ignore anything else
             c.close();
+        }
+    }
+
+    // The client's end of stream, once relaying (or while dialing): passed on to the upstream
+    // after what was relayed to it, its reply still coming back (ADR-191 phase 3). During the
+    // handshake, a UDP association's control connection, a BIND that has no peer yet, or a
+    // spliced tunnel, the client closes as before.
+    fn on_eof(&mut self, c: &Conn<Self>) {
+        let passed = matches!(self.st, St::Relaying | St::Connecting | St::Binding)
+            && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced)
+            && self
+                .upstream
+                .client_eof(self.splice.as_deref(), matches!(self.st, St::Connecting));
+        if !passed {
+            c.inner().close_after_responses();
         }
     }
 
@@ -1718,8 +1856,7 @@ pub fn connect_proxy_with(engine: EngineRef, cfg: ProxyConfig) -> impl Service {
         ctx.upgrade_raw(Tunnel {
             engine: engine.clone(),
             host: Some((host, port)),
-            upstream: UpstreamSlot::default(),
-            pending: Vec::new(),
+            upstream: Slot::new(&cfg),
             splice: SpliceCtl::new(cfg.sockmap.as_ref()),
             cfg: cfg.clone(),
             watch: None,
@@ -2124,7 +2261,6 @@ struct Tunnel {
     engine: EngineRef,
     host: Option<(String, u16)>,
     upstream: UpstreamSlot,
-    pending: Vec<u8>,
     cfg: Arc<ProxyConfig>,
     watch: Option<Arc<Watch>>,
     splice: Option<Arc<SpliceCtl>>,
@@ -2222,35 +2358,33 @@ impl RawHandler for Tunnel {
     }
 
     fn on_data(&mut self, conn: &RawConn, data: &[u8]) {
-        let up = {
-            let g = self.upstream.lock().unwrap_or_else(|p| p.into_inner());
-            if g.is_none()
-                && let Some(s) = &self.splice
-            {
-                s.mark_early();
-            }
-            g.clone()
-        };
-        match up {
-            Some(up) => {
+        // Early data is kept in the slot, bounded like the SOCKS session's (after a failure the
+        // client is closing and nothing is dialed: kept for nobody).
+        match self
+            .upstream
+            .client_data(self.splice.as_deref(), data, true)
+        {
+            ClientData::Up(up) => {
                 if spliced_payload(self.splice.as_deref(), conn.inner(), &up) {
                     return;
                 }
                 if let Some(w) = &self.watch {
                     w.touch();
                 }
-                if !self.pending.is_empty() {
-                    let p = std::mem::take(&mut self.pending);
-                    forward_up(&self.upstream, &p);
-                }
                 forward_up(&self.upstream, data);
             }
-            // Early data, bounded like the SOCKS session's.
-            None if self.pending.len() + data.len() > HIGH_WATER => {
-                self.pending = Vec::new();
-                conn.close();
-            }
-            None => self.pending.extend_from_slice(data),
+            ClientData::Overrun => conn.close(),
+            ClientData::Kept | ClientData::Dropped => {}
+        }
+    }
+
+    // The client's end of stream goes on to the upstream after what was relayed to it, kept
+    // until the upstream opens while it is dialed; its reply still comes back (ADR-191
+    // phase 3, RFC 9110 §9.3.6). A spliced tunnel closes as before.
+    fn on_eof(&mut self, conn: &RawConn) {
+        let spliced = self.splice.as_deref().is_some_and(SpliceCtl::is_spliced);
+        if spliced || !self.upstream.client_eof(self.splice.as_deref(), true) {
+            conn.inner().close_after_responses();
         }
     }
 
@@ -2298,10 +2432,10 @@ mod tests {
         s.on_data(&c, &vec![1; HIGH_WATER - 10]);
         s.on_data(&c, &[2; 10]); // at the limit: kept
         assert!(c.is_open());
-        assert_eq!(s.buf.len(), HIGH_WATER);
+        assert_eq!(s.upstream.early().buf.len(), HIGH_WATER);
         s.on_data(&c, &[3]); // over
         assert!(!c.is_open());
-        assert!(s.buf.is_empty());
+        assert!(s.upstream.early().buf.is_empty());
     }
 
     #[test]

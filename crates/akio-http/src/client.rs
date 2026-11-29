@@ -2777,6 +2777,18 @@ impl Handler for ClientConn {
         }
     }
 
+    // A tunnel's raw handler gets the server's end of stream; otherwise the connection closes
+    // once what is queued is written, as before.
+    fn on_eof(&mut self, c: &Conn<Self>) {
+        match &mut self.state {
+            RState::Tunnel(t) => {
+                let (raw, h) = &mut **t;
+                h.on_eof(raw);
+            }
+            _ => c.inner().close_after_responses(),
+        }
+    }
+
     fn on_close(&mut self, c: &Conn<Self>, _err: Option<akio::Error>) {
         if let Some(t) = &self.timer {
             t.watch.release();

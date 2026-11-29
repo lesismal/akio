@@ -1221,3 +1221,177 @@ fn access_hook_sees_the_proxy_headers_client() {
     e.shutdown();
     e.wait();
 }
+
+// ---- Half-close (ADR-191 phase 3, akit A312) ------------------------------------------------
+
+/// An upstream that reads the request until the client's end of stream, then answers with
+/// `reply` bytes of the test stream and shuts its send direction. Its thread returns the
+/// request once the proxy closed this side too (both directions ended).
+fn answer_after_eof(reply: usize) -> (SocketAddr, thread::JoinHandle<Vec<u8>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let a = l.local_addr().unwrap();
+    let t = thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut req = Vec::new();
+        s.read_to_end(&mut req).unwrap();
+        write_pattern(&mut s, reply).unwrap();
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut b = [0u8; 16];
+        assert_eq!(s.read(&mut b).unwrap(), 0, "the proxy closed the upstream");
+        req
+    });
+    (a, t)
+}
+
+/// Reads the test stream until the end of stream, which must come after exactly `n` bytes.
+fn read_pattern_to_end(s: &mut TcpStream, n: usize) {
+    read_pattern(s, n);
+    let mut b = [0u8; 16];
+    assert_eq!(
+        s.read(&mut b).unwrap(),
+        0,
+        "the end of stream after the reply"
+    );
+}
+
+/// A tunnel to `up` through the proxy at `proxy` (SOCKS5 with `socks`, else HTTP CONNECT),
+/// with `early` sent in the same write as the request (before the reply, so it is held while
+/// the upstream is dialed).
+fn tunnel(proxy: SocketAddr, up: SocketAddr, socks: bool, early: &[u8]) -> TcpStream {
+    let mut s = connect(proxy);
+    let mut req = if socks {
+        let mut r = vec![5, 1, 0, 5, 1, 0];
+        r.extend(ipv4(up));
+        r
+    } else {
+        format!("CONNECT {up} HTTP/1.1\r\nHost: {up}\r\n\r\n").into_bytes()
+    };
+    req.extend_from_slice(early);
+    s.write_all(&req).unwrap();
+    s
+}
+
+/// Reads the proxy's success reply.
+fn tunnel_reply(s: &mut TcpStream, socks: bool) {
+    if socks {
+        assert_eq!(read_n(s, 2), [5, 0]);
+        assert_eq!(read_n(s, 10)[1], 0, "SOCKS5 success");
+    } else {
+        assert!(read_head(s).starts_with("HTTP/1.1 200"));
+    }
+}
+
+fn half_close_proxy(socks: bool, half_close: bool) -> (Arc<Engine>, SocketAddr) {
+    let er = EngineRef::new();
+    let e = if socks {
+        let s = Socks::new(er.clone()).half_close(half_close);
+        start(Some(s), false, &er)
+    } else {
+        let mut c = loopback_ok();
+        c.half_close = half_close;
+        start_with(None, Some(c), &er)
+    };
+    let a = e.local_addrs()[0];
+    (e, a)
+}
+
+/// A client that sends its request and shuts its send direction (`nc -N`, an HTTP/1.0 client)
+/// gets the upstream's whole reply (larger than the relay's watermark and the kernel's
+/// buffers, so it is paced while half-closed), then the end of stream; the upstream sees the
+/// request, its end, and the proxy's close. HTTP CONNECT and SOCKS5.
+#[test]
+fn a_half_closing_client_gets_the_whole_reply() {
+    const REQ: usize = 1 << 20;
+    const REPLY: usize = 4 << 20;
+    for socks in [false, true] {
+        let (e, proxy) = half_close_proxy(socks, true);
+        let (up, upstream) = answer_after_eof(REPLY);
+        let mut s = tunnel(proxy, up, socks, b"");
+        tunnel_reply(&mut s, socks);
+        write_pattern(&mut s, REQ).unwrap();
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        read_pattern_to_end(&mut s, REPLY);
+        let req = upstream.join().unwrap();
+        assert_eq!(req.len(), REQ, "socks {socks}: the whole request");
+        assert!(req.iter().enumerate().all(|(i, &b)| b == pattern_byte(i)));
+        e.shutdown();
+        e.wait();
+    }
+}
+
+/// The client's request and end of stream come before the upstream is connected (in the same
+/// write as the CONNECT): both are kept and passed on once it opens, the request first, and
+/// the reply comes back.
+#[test]
+fn early_data_and_end_of_stream_while_dialing() {
+    for socks in [false, true] {
+        let (e, proxy) = half_close_proxy(socks, true);
+        let (up, upstream) = answer_after_eof(100 << 10);
+        let mut s = tunnel(proxy, up, socks, b"early request");
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        tunnel_reply(&mut s, socks);
+        read_pattern_to_end(&mut s, 100 << 10);
+        assert_eq!(upstream.join().unwrap(), b"early request", "socks {socks}");
+        e.shutdown();
+        e.wait();
+    }
+}
+
+/// The upstream half-closes first (it said what it had to): the client gets it and its end
+/// of stream, may go on sending, and its own end of stream then closes the tunnel.
+#[test]
+fn the_upstream_half_closes_first() {
+    for socks in [false, true] {
+        let (e, proxy) = half_close_proxy(socks, true);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up = l.local_addr().unwrap();
+        let upstream = thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            s.write_all(b"banner").unwrap();
+            s.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut got = Vec::new();
+            s.read_to_end(&mut got).unwrap(); // until the client's end of stream
+            got
+        });
+        let mut s = tunnel(proxy, up, socks, b"");
+        tunnel_reply(&mut s, socks);
+        let mut got = Vec::new();
+        s.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"banner", "socks {socks}");
+        s.write_all(b"after the banner").unwrap();
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(upstream.join().unwrap(), b"after the banner");
+        e.shutdown();
+        e.wait();
+    }
+}
+
+/// With `half_close` off, the client's end of stream closes the tunnel, as before: the
+/// upstream sees the request and its end, and the client gets nothing back.
+#[test]
+fn without_half_close_an_end_of_stream_closes_the_tunnel() {
+    for socks in [false, true] {
+        let (e, proxy) = half_close_proxy(socks, false);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up = l.local_addr().unwrap();
+        let upstream = thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut got = Vec::new();
+            let _ = s.read_to_end(&mut got);
+            got
+        });
+        let mut s = tunnel(proxy, up, socks, b"");
+        tunnel_reply(&mut s, socks);
+        s.write_all(b"request").unwrap();
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(upstream.join().unwrap(), b"request", "socks {socks}");
+        let mut got = Vec::new();
+        let _ = s.read_to_end(&mut got);
+        assert!(got.is_empty(), "socks {socks}: no reply");
+        e.shutdown();
+        e.wait();
+    }
+}

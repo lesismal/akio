@@ -10,6 +10,23 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：akio-socks 的隧道传递半关闭（akio-socks、akio-http）
+
+ADR-191，akit A312。客户端在 HTTP/1 `CONNECT` 或 SOCKS 隧道后发送请求并关闭自己的发送方向（`nc -N`、HTTP/1.0
+客户端）时，现在能收到上游的完整回复：隧道把每一侧的 EOF 在已中继的数据之后作为 FIN 传给另一侧，两个方向都结束后
+关闭。`ProxyConfig::half_close` / `Socks::half_close`（默认 `true`；`false` 时在第一个 EOF 处关闭两侧，与之前
+相同）。akio-http 的 `RawHandler` 新增 `on_eof`（默认关闭，与之前相同）和 `RawConn::shutdown_write_after_send`。
+
+### 修复：上游连上之前在 `CONNECT` 或 SOCKS 请求后发送的数据（akio-socks）
+
+这些数据只在客户端下一次读到数据时才发出，所以客户端在同一次写中发送请求然后等待时，它们永远不会送达。现在在上游
+连上时发出。
+
+### 修复：TCP TURN 中继关闭时不再丢弃已排队的数据（akio-turn）
+
+对端或客户端数据连接关闭时（RFC 6062 第 5.5 节），另一条连接被立即关闭，丢掉仍在为它排队的数据；现在在这些数据
+写完后关闭。
+
 ### 新增：在调用方 engine 上运行的 akio-bittorrent 客户端
 
 ADR-196，akit A283。`ClientConfig::engine`：客户端在这个已启动的 engine 上添加 TCP listener 并绑定 UDP socket，

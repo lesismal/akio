@@ -448,12 +448,13 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 绝对形式的 HTTP/1 请求目标；`:path` 形式检查 | akio-http、akio-h3（ADR-177，akit A200） | 否 | 否 | 与 main 同次 A/B、交替轮次：HTTP/1.1 pipelined 与 keep-alive plaintext（origin 形式：每个目标多一次字节判断，每个 `Request` 多 16 字节），h2c 和 HTTP/3 请求（`:path` 多一次字节判断）。预计没有变化；绝对形式的请求（一次拆分和一次分配）很少见。 |
 | 端口 0 的监听器绑定后再设 host 候选 | akio-webrtc（ADR-192，akit A268） | 否 | 否 | 无需测量：一次替换新 peer 初始候选的调用。 |
 | 转发节流辅助、按原因叠加的读暂停、发送队列阈值通知 | akio-core、akio、akio-socks、akio-turn（ADR-191 第一、二阶段） | 是（BENCHMARKS"转发节流辅助"：SOCKS 的 bulk 与 64 B echo 在工作窃取、事件循环、io_uring 上为 `main` 的 0.99–1.05 倍，CPU 不变；每条隧道内存 +155 B，+4%） | 是（第一版每条隧道 +500 B：等待者改为装箱、去掉缓存行填充、转发放进 akio-socks 的上游槽位） | 在回环上，降到水位一半时恢复相对清空才恢复没有收益（内核缓冲盖住了空档）；需要在带宽时延积大的链路上测（veth 对加 netem 延迟）。第三阶段（半关闭）见下一行。 |
-| 半关闭：`Handler::on_eof`、`Relay::eof` | akio-core、akio、akio-epoll、akio-uring、akio-mux（ADR-191 第三阶段） | 是（BENCHMARKS"半关闭"：SOCKS 大块与 echo、以客户端 EOF 结束的连接周转、64 B echo 在工作窃取、事件循环、io_uring 上为 `main` 的 −1.4% 到 +0.9%，CPU 在 ±1.6% 以内） | 不适用（无退化） | akio-socks 和 akio-turn 的隧道还不传递半关闭（后续工作）；在 io_uring 和 kqueue 上，半开连接被对端重置要到下次发送或空闲超时才发现。 |
+| 半关闭：`Handler::on_eof`、`Relay::eof` | akio-core、akio、akio-epoll、akio-uring、akio-mux（ADR-191 第三阶段） | 是（BENCHMARKS"半关闭"：SOCKS 大块与 echo、以客户端 EOF 结束的连接周转、64 B echo 在工作窃取、事件循环、io_uring 上为 `main` 的 −1.4% 到 +0.9%，CPU 在 ±1.6% 以内） | 不适用（无退化） | akio-socks 的隧道自 akit A312 起传递半关闭（见单独一行）；akio-turn 的 TCP 中继仍在流结束时关闭（RFC 6062 第 5.5 节）；在 io_uring 和 kqueue 上，半开连接被对端重置要到下次发送或空闲超时才发现。 |
 | 客户端响应的服务器证书链；客户端拒绝的证书 | akio-tls、akio-http `client`、`h2client`（ADR-193，akit A277） | 是（BENCHMARKS"携带服务器证书链的客户端响应"：`client-bench` h1 与 h2、epoll 与 io_uring，为 `main` 的 0.998–1.005 倍） | 否 | A/B 是明文的，响应只克隆一个 `Option`；TLS 上每个响应克隆一个 `Arc`，未单独测量。 |
 | 进程内发起、由 `Service` 应答的请求 | akio-http `local`（ADR-194，akit A306） | 否 | 否 | 无需测量：连接路径之外的独立 sink，连接路径不变。 |
 | 挂起或分离请求上的超时 | akio-http `timed`、`context`（ADR-195，akit A296） | 否 | 否 | 无需测量：`Suspended` 与 `Detached` 不变；只有使用时才花费一个 `Arc<Mutex>`、一个装箱任务和发往定时器线程本线程分片的两条消息。 |
 | akio-media 支撑 akit 流媒体角色：RTMP 开始期限与前导、RTMP 客户端计数与状态钩子、SRT push 钩子、两种格式的 HLS、WHEP 播放等待 | akio-media（ADR-197，akit A263-A267、A295、A297、A298） | 否 | 否 | 同次 A/B 对比 main：RTMP 向 100 个播放者扇出（每秒包数、每包 CPU；出口现在每包检查一次前导 `Option`）、RTMP push 的发送速率（每条消息一次 relaxed `fetch_add`）、SRT push 每秒包数（每个事件一次 `Option` 检查）、带前缀与 `formats` 的 HLS 播放列表与分片每秒请求数（每个请求要匹配前缀并查找格式）。 |
 | hub 告知流的名额已空出 | akio-media `hub`（ADR-198，akit A312） | 否 | 否 | 无需测量：移除流时多返回一个 `bool`；只有设置钩子时才调用，且在 hub 的锁之外。 |
+| akio-socks 的隧道传递半关闭；上游连上时发出早到数据 | akio-socks、akio-http（ADR-191，akit A312） | 否 | 否 | 与 main 的同次 A/B：SOCKS 和 HTTP `CONNECT` 隧道的大块传输与 64 B echo（`relay-bench`），在工作窃取、事件循环和 io_uring 上，以及每条隧道的内存（slot 增加了早到数据缓冲的互斥锁和一个标志）；中继路径每次客户端读取锁一次 slot，与之前相同。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 和 protobuf（什么都没测）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和

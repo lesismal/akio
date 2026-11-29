@@ -117,6 +117,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_socks::BlockingUdp
 pub akio_socks::ProxyConfig::connect_timeout: core::option::Option<core::time::Duration>
 pub akio_socks::ProxyConfig::connected: core::option::Option<akio_socks::Connected>
 pub akio_socks::ProxyConfig::destinations: akio_socks::Destinations
+pub akio_socks::ProxyConfig::half_close: bool
 pub akio_socks::ProxyConfig::handshake_timeout: core::option::Option<core::time::Duration>
 pub akio_socks::ProxyConfig::idle_timeout: core::option::Option<core::time::Duration>
 pub akio_socks::ProxyConfig::sockmap: core::option::Option<akio_ebpf::relay::Relay>
@@ -157,6 +158,7 @@ pub fn akio_socks::Socks::bind_timeout(self, core::time::Duration) -> akio_socks
 pub fn akio_socks::Socks::config(self, akio_socks::ProxyConfig) -> akio_socks::Socks
 pub fn akio_socks::Socks::destinations(self, akio_socks::Destinations) -> akio_socks::Socks
 pub fn akio_socks::Socks::gssapi(self, impl core::ops::function::Fn() -> core::io::error::Result<alloc::boxed::Box<dyn akio_ws::gss::GssContext>> + core::marker::Send + core::marker::Sync + 'static, core::ops::range::RangeInclusive<akio_ws::gss::Protection>) -> akio_socks::Socks
+pub fn akio_socks::Socks::half_close(self, bool) -> akio_socks::Socks
 pub fn akio_socks::Socks::new(akio::EngineRef) -> akio_socks::Socks
 pub fn akio_socks::Socks::sockmap(self, akio_ebpf::relay::Relay) -> akio_socks::Socks
 pub fn akio_socks::Socks::udp_associate(self, bool) -> akio_socks::Socks
@@ -204,6 +206,7 @@ pub struct akio_socks::SocksSession
 impl akio_core::handler::Handler for akio_socks::SocksSession
 pub fn akio_socks::SocksSession::on_close(&mut self, &akio_core::conn::Conn<Self>, core::option::Option<akio_core::error::Error>)
 pub fn akio_socks::SocksSession::on_data(&mut self, &akio_core::conn::Conn<Self>, &[u8])
+pub fn akio_socks::SocksSession::on_eof(&mut self, &akio_core::conn::Conn<Self>)
 impl core::fmt::Debug for akio_socks::SocksSession
 pub fn akio_socks::SocksSession::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Send for akio_socks::SocksSession

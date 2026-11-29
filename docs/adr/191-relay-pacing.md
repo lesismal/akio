@@ -2,7 +2,8 @@
 
 English | [简体中文](191-relay-pacing.zh-CN.md)
 
-Status: phases 1 and 2 implemented (2026-11-29); phase 3 implemented (2026-11-29)
+Status: phases 1 and 2 implemented (2026-11-29); phase 3 implemented (2026-11-29); akio-socks's
+tunnels take it up (akit A312, 2026-11-29)
 
 ## Context
 
@@ -307,3 +308,55 @@ Same-run A/B against `main` (`1e31d4fa`), 5 alternating rounds under `quiet.sh`,
 in which every connection ends at the client's end of stream, and a 64 B echo
 (`crates/akio/examples/eof-bench.rs`), on work stealing, event loops and io_uring: −1.4% to +0.9%,
 CPU per unit within ±1.6%, every case inside the spread of its rounds: no regression.
+
+## Tunnels pass the half-close on (akit A312, 2026-11-29)
+
+Phase 3 left akio-socks's and akio-turn's tunnels closing at the end of stream. akit's forward
+proxy asked for the half-close in akio-socks (its request A312): a client that sends its request
+and shuts its send direction behind an HTTP/1 `CONNECT` or SOCKS tunnel got nothing back.
+
+- **akio-http: `RawHandler::on_eof(&mut self, &RawConn)`**, default
+  `close_after_responses` (as before). The server session and the client's tunnel state hand
+  the end of stream to the raw handler once the connection is taken over; before that, and for
+  WebSocket, HTTP/2 and plain HTTP/1, nothing changes. `RawConn::shutdown_write_after_send`
+  joins it for raw handlers that answer and shut their own direction.
+- **akio-socks: the HTTP/1 `CONNECT` tunnel (`Tunnel`), the SOCKS session and the upstream
+  override `on_eof`** and call `Relay::eof` on their side: the other side's send direction is
+  shut once what was relayed to it is written, and the reply keeps coming back; after both ends
+  of stream both close (as `relay::Peer`). `ProxyConfig::half_close` (and
+  `Socks::half_close`), default `true`, sets the relay's `RelayConfig::half_close`; `false`
+  closes both sides at the first end of stream, as before. RFC 9110 §9.3.6 has a tunnel closed
+  when either side "has closed its connection", which a proxy cannot tell from a half-close by
+  a FIN; passing the FIN on is what RFC 9113 §8.5 does on HTTP/2 and what `nc -N` and HTTP/1.0
+  clients need, so it is the default. A client that closed rather than half-closed is noticed
+  at the first byte sent to it (a reset), or by the tunnel's idle timeout (5 minutes by
+  default) when the upstream sends nothing and never closes.
+- **Not passed on**: during the SOCKS handshake, on a UDP association's control connection, by
+  a BIND that has no peer yet (all close as before), and on a spliced tunnel
+  (`ProxyConfig::sockmap`: the kernel's sockmap redirect cannot shut one direction; an end of
+  stream that comes while dialing keeps the tunnel in userspace, like early data). The HTTP/2
+  and HTTP/3 `CONNECT` streams already passed END_STREAM on as a FIN (A134).
+- **The early data moved into the tunnel's slot.** What the client sent behind its request
+  before the upstream connected was kept by the client's handler and sent only with its next
+  read, so a client that sent its request in the same write as the `CONNECT` (or the SOCKS
+  request) and then waited, half-closed or not, never had it delivered. The slot now keeps it,
+  with the end of stream when that came first, and the upstream's `on_open` passes both on
+  under the slot's lock, before any later read of the client's. An upstream that opens after
+  its client went is closed at once.
+- **akio-turn's TCP relay (RFC 6062) keeps closing at the end of stream.** RFC 6062 section 5.5
+  closes the other connection when one is closed, and a client or peer data connection has no
+  idle timeout of its own (it lives as long as its allocation), so a half-open one could stay
+  forever. What changed is the close itself: it closed the other side at once (`close`),
+  dropping what was queued for it; it now closes it once that is written (`close_after_send`, as
+  `Relay::closed`), so a peer (or client) that sends and closes has its bytes delivered whole.
+
+Tests: `crates/akio-socks/tests/proxy.rs` (HTTP `CONNECT` and SOCKS5 each): a client that sends
+1 MiB and half-closes gets a 4 MiB reply whole, then its end of stream, and the upstream sees the
+proxy close; a request and end of stream sent in the same write as the `CONNECT`, before the
+upstream connects; an upstream that half-closes first while the client goes on sending; and
+`half_close(false)` closing the tunnel at the client's end of stream with no reply.
+`crates/akio-turn/tests/tcp.rs`: a peer and a client data connection each send 8 MiB and close
+before the other side reads, and the other side gets all of it (it got less before). The data
+path of a relaying tunnel is unchanged (one lock of the slot per client read, as before), so no
+A/B was run (rules 16 and 20); the slot gains the early buffer's mutex and a flag (the HTTP
+tunnel's own buffer went).

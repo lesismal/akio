@@ -10,6 +10,25 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-socks's tunnels pass a half-close on (akio-socks, akio-http)
+
+ADR-191, akit A312. A client that sends its request and shuts its send direction behind an
+HTTP/1 `CONNECT` or SOCKS tunnel (`nc -N`, an HTTP/1.0 client) now gets the upstream's whole
+reply: the tunnel passes each side's end of stream on as a FIN after what it relayed, and closes
+once both directions ended. `ProxyConfig::half_close` / `Socks::half_close` (default `true`;
+`false` closes both sides at the first end of stream, as before). akio-http's `RawHandler` gains
+`on_eof` (default: close, as before) and `RawConn::shutdown_write_after_send`.
+
+### Fixed: data sent behind a `CONNECT` or SOCKS request before the upstream connected (akio-socks)
+
+It went out only with the client's next read, so a client that sent its request in the same
+write and then waited never had it delivered. It is now passed on when the upstream opens.
+
+### Fixed: a TCP TURN relay's close drops nothing queued (akio-turn)
+
+When a peer or client data connection closed (RFC 6062 section 5.5), the other one was closed at
+once, dropping what was still queued for it; it now closes once that is written.
+
 ### Added: an akio-bittorrent client on the caller's engine
 
 ADR-196, akit A283. `ClientConfig::engine`: the client adds its TCP listener and binds its UDP
