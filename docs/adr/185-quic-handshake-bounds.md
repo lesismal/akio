@@ -81,3 +81,19 @@ handshake rate rose from 9,400 to 10,400 a second. Test: `tests/limits.rs`
 `a_drained_connection_takes_its_peer_socket_with_it`. It runs 200 short connections from new
 ports, then checks that the server engine's open connections return to 0. Without this change it
 times out waiting for that.
+
+## Update (2026-11-29): a connection closed before its confirmation frees its handshake slot
+
+A client that closes right after its Finished (inside `on_connected`, as `quic-bench handshakes`
+did) ends its connection on the server before the server confirmed the handshake. That
+connection then drained for three PTOs at the initial RTT, about 3 s, and stayed in the
+endpoint's handshake count all the while. A few thousand such clients a second filled
+`max_handshakes`, and later Initials got a Retry or were dropped. A connection that closes or
+drains before its confirmation now leaves the count at once (`EndpointEvent::Closing`): what it
+holds while draining is its connection IDs, not a handshake's state. Test: `tests/limits.rs`
+`closed_handshakes_free_their_slot`. With `max_handshakes(2)`, twenty such clients in a row are
+all served and none is refused; before, the third was dropped.
+
+`quic-bench handshakes` now ends each handshake with a one-byte request and the server's answer,
+so the server has confirmed it before the close and the run measures handshakes. Before, it
+measured how fast the server's tables filled.

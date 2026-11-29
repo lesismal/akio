@@ -515,6 +515,10 @@ impl Endpoint {
                     v.retain(|x| x != c);
                 }
             }
+            EndpointEvent::Closing => {
+                // Closing or draining: its handshake slot is free again.
+                self.handshaking.remove(&h);
+            }
             EndpointEvent::HandshakeDone => {
                 // The client's original destination ID stays routed until the connection is
                 // gone: a late retransmitted Initial must not start a second connection.

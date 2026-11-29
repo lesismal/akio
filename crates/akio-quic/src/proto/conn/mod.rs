@@ -319,6 +319,9 @@ pub enum EndpointEvent {
     /// The probed path did not answer: the connection stays where it was (close the probe's
     /// socket).
     MigrationFailed,
+    /// The connection closes or drains before its handshake was confirmed: it is no longer a
+    /// handshake in progress (it waits out its closing period holding no stream state).
+    Closing,
     /// The connection is gone.
     Drained,
 }
@@ -467,6 +470,8 @@ pub struct Connection {
     tls_waker: Option<Arc<dyn Fn() + Send + Sync>>,
     tls_done: bool,
     confirmed: bool,
+    /// `EndpointEvent::Closing` was pushed (closed or draining before the confirmation).
+    closing_told: bool,
     params_done: bool,
     peer: TransportParams,
     pending_hs_keys: (Option<TlsKeys>, Option<TlsKeys>),
@@ -650,6 +655,7 @@ impl Connection {
             tls_waker: None,
             tls_done: false,
             confirmed: false,
+            closing_told: false,
             params_done: false,
             peer: TransportParams::default(),
             pending_hs_keys: (None, None),
@@ -1578,6 +1584,10 @@ impl Connection {
     }
 
     fn drop_all_state(&mut self) {
+        if !self.confirmed && !self.closing_told {
+            self.closing_told = true;
+            self.ep_events.push_back(EndpointEvent::Closing);
+        }
         self.streams.clear();
         self.send_queue.clear();
         self.dgram_queue.clear();

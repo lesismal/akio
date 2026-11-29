@@ -151,6 +151,41 @@ fn a_drained_connection_takes_its_peer_socket_with_it() {
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
 }
 
+/// Clients that close inside `on_connected`, right after their Finished: their connections
+/// close on the server before it confirmed the handshake and wait out three PTOs draining. They
+/// no longer hold handshake slots meanwhile: with `max_handshakes(2)`, twenty such clients in a
+/// row are all served, none refused. (Before, the draining connections filled both slots and
+/// the next Initials were dropped until they drained.)
+#[test]
+fn closed_handshakes_free_their_slot() {
+    struct CloseAtOnce(mpsc::Sender<()>);
+    impl QuicHandler for CloseAtOnce {
+        fn on_connected(&mut self, c: &Connection) {
+            c.close(0, b"");
+            let _ = self.0.send(());
+        }
+        fn on_stream_data(&mut self, _c: &Connection, _id: StreamId, _d: Bytes, _fin: bool) {}
+    }
+    let (certs, key) = tls();
+    let cfg = akio_quic::server_config(certs, key, &[b"lim"])
+        .unwrap()
+        .max_handshakes(2);
+    let server = QuicServer::new(cfg, |_c: &Connection| Quiet);
+    let (_s, addr) = serve(server.clone());
+    let e = client_engine();
+    let ccfg = akio_quic::client_config_insecure(&[b"lim"]).unwrap();
+    for i in 0..20 {
+        let (tx, rx) = mpsc::channel();
+        let _c = akio_quic::dial(&e, addr, "localhost", ccfg.clone(), CloseAtOnce(tx)).unwrap();
+        rx.recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("client {i} not connected"));
+    }
+    assert_eq!(server.refused_connections(), 0);
+    wait_for("the server to hear every close", || {
+        server.connections() == 0
+    });
+}
+
 /// What a [`Relay`] passes from the server back to the client.
 #[derive(Clone, Copy, PartialEq)]
 enum Down {

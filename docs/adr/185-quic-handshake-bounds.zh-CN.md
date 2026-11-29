@@ -67,3 +67,15 @@
 同一负载只运行客户端时：之前 10 秒涨 1.36 GB；之后 89 MB，保持平稳；握手速率从每秒 9,400 升到
 10,400。测试：`tests/limits.rs` 的 `a_drained_connection_takes_its_peer_socket_with_it`。它从新
 端口建立 200 个短连接，然后检查服务端引擎的打开连接数回到 0。没有本改动时，等待会超时。
+
+## 更新（2026-11-29）：确认前就关闭的连接释放其握手名额
+
+客户端在发出 Finished 后立即关闭（在 `on_connected` 里，`quic-bench handshakes` 以前就这样做），
+会让服务端的连接在服务端确认握手之前结束。该连接随后按初始 RTT 排空三个 PTO，约 3 秒，期间一直
+计入端点的握手数。每秒几千个这样的客户端就会填满 `max_handshakes`，之后的 Initial 会收到 Retry
+或被丢弃。现在，在确认前关闭或排空的连接会立即离开计数（`EndpointEvent::Closing`）：它排空期间
+持有的只是连接 ID，而不是握手状态。测试：`tests/limits.rs` 的 `closed_handshakes_free_their_slot`。
+设 `max_handshakes(2)` 时，连续 20 个这样的客户端都得到服务、无一被拒；之前第三个就会被丢弃。
+
+`quic-bench handshakes` 现在用一个一字节请求及服务端的应答结束每次握手，这样关闭前服务端已确认
+握手，测到的就是握手本身。之前测到的是服务端连接表填满的速度。

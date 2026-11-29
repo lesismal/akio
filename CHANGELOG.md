@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a QUIC connection closed before its confirmation no longer holds a handshake slot (akio-quic)
+
+ADR-185 update. Clients closing right after their Finished left their server connections counted as
+handshakes for the whole draining period (about 3 s), so a few thousand a second filled
+`max_handshakes` and later Initials got a Retry or were dropped. Such a connection now leaves the
+count when it starts closing.
+
 ### Fixed: a QUIC server closes a peer's UDP socket with its last connection (akio-quic)
 
 ADR-185 update. Every client address a `QuicServer` heard from kept a UDP peer (about 10 KiB) until

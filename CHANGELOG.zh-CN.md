@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：确认前关闭的 QUIC 连接不再占用握手名额（akio-quic）
+
+ADR-185 更新。客户端在发出 Finished 后立即关闭时，服务端的连接在整个排空期间（约 3 秒）都计为
+握手，每秒几千个就会填满 `max_handshakes`，之后的 Initial 收到 Retry 或被丢弃。现在这样的连接在
+开始关闭时即离开计数。
+
 ### 修复：QUIC 服务端在对端最后一个连接结束时关闭其 UDP 套接字（akio-quic）
 
 ADR-185 更新。`QuicServer` 收到过的每个客户端地址都保留一个 UDP 对端（约 10 KiB），直到
