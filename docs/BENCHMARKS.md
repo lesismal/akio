@@ -3356,6 +3356,24 @@ No case moves beyond the spread of its rounds (the largest, SOCKS bulk on event 
 one more lock of the write state (`note_peer_eof`) and a virtual call, which the churn rate does
 not show.
 
+### Client responses with the server's chain (akit A277, ADR-193, same-run A/B, 2026-11-29)
+
+Measured on gpu51 under `quiet.sh`. ADR-193 adds one `Arc` clone per response on a TLS connection
+(the `Option` of a plain one after its first response) and 16 bytes to `ClientResponse` and
+`ResponseHead`. `A` is `main` at `da1bb10a`, `B` the branch at `a690669a` (the same client code as
+landed); `crates/akio-http/examples/client-bench.rs 5 64 2 <backend> <h1|h2>` on CPUs 2–9
+(64 request loops, 2 client and 2 server threads, plaintext over loopback, no timeout), 9 rounds,
+the order within a round reversed every other round. Medians; `per round` is the median of the
+per-round B/A ratios, with their range.
+
+| Load | backend | A, req/s | B / A | per round |
+|---|---|---:|---:|---|
+| client HTTP/1.1 | epoll | 304,637 | 0.998 | 0.994 (0.981–1.009) |
+| client HTTP/1.1 | io_uring | 327,232 | 1.005 | 1.014 (0.986–1.042) |
+| client h2 | epoll | 326,610 | 0.998 | 1.000 (0.988–1.007) |
+
+No change outside the rounds' spread.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
