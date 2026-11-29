@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: an `RtcServer` on a listener bound to port 0 (akio-webrtc)
+
+akit's A268, ADR-192. `RtcServer::set_host_candidates(&self, addrs)` replaces the server's UDP host
+candidates for the peers made from then on, so a server can be made before its listener is bound to
+port 0 and given the port the engine bound (`Engine::local_addrs`, `Engine::listeners`); no probe
+socket. TCP, RTCP, server-reflexive and relayed candidates are kept.
+
 ### Added: half-close, `Handler::on_eof` and `Relay::eof` (akio-core, akio)
 
 ADR-191, phase 3. A connection closed as a whole at the peer's end of stream, so a relay could not
@@ -5048,7 +5055,6 @@ The crates.io name `flash` is taken, so the project was renamed from **flash** t
 (DEV-PLAN "1.0.0 release decisions"). Every crate, path, identifier and name changed with it;
 the entries below already use the new names.
 
-| Before | After |
 |---|---|
 | crate `flash` (`use flash::...`) | `only` (`use only::...`) |
 | crates `flash-*` (`flash_*` in code), directories `crates/flash-*` | `only-*` (`only_*`), `crates/only-*`: `flash-sys` → `only-sys`, `flash-buf` → `only-buf`, `flash-timer` → `only-timer`, `flash-pool` → `only-pool`, `flash-core` → `only-core`, `flash-epoll` → `only-epoll`, `flash-uring` → `only-uring`, `flash-tls` → `only-tls`, `flash-http` → `only-http`, `flash-ws` → `only-ws`, `flash-mux` → `only-mux`, `flash-socks` → `only-socks`, `flash-arpc` → `only-arpc`, `flash-grpc` → `only-grpc`, `flash-kcp` → `only-kcp`, `flash-quic` → `only-quic`, `flash-h3` → `only-h3`, `flash-ebpf` → `only-ebpf`, `flash-prefork` → `only-prefork`, `flash-dpdk` → `only-dpdk`, `flash-turn` → `only-turn`, `flash-webrtc` → `only-webrtc`, `flash-media` → `only-media`, `flash-bittorrent` → `only-bittorrent` |
@@ -5625,7 +5631,6 @@ Raw access moved behind new `unstable` cargo features (`akio`, `akio-tls`, `akio
 `akio-webrtc`), outside the semver promise like the `prost` feature of `akio-grpc`
 (docs/api-stability.md, "Public dependencies").
 
-| Before | After |
 |---|---|
 | `akio::tls::rustls` (re-export) | `unstable` feature only |
 | `rustls::ServerConfig::builder()...with_single_cert(chain, key)` + `alpn_protocols` | `akio::tls::ServerConfig::builder(chain, key).alpn([..]).build()?` (also `sni_cert`, `client_auth_required` / `_optional`, `session_cache`, `session_tickets`, `tls13_only`) |
@@ -5665,7 +5670,6 @@ go to `log`'s logger while no akio-log logger is installed (and `Config::log_lev
 
 Migration:
 
-| Before | After |
 |---|---|
 | `env_logger::init()` (or any `log` logger) | unchanged, with `features = ["log"]` on `akio`; or drop it for `akio::log::init(akio::log::LevelFilter::Info)` |
 | `cfg.log_level = Some(log::LevelFilter::Info)` | `Some(akio::log::LevelFilter::Info)` (with the `log` feature, `Some(log::LevelFilter::Info.into())` also works) |

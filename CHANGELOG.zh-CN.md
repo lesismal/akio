@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：监听在端口 0 上的 `RtcServer`（akio-webrtc）
+
+akit 的 A268，ADR-192。`RtcServer::set_host_candidates(&self, addrs)` 为此后创建的 peer 替换服务器的 UDP
+host 候选，于是可以先创建服务器、再把监听器绑定到端口 0，然后交给它引擎绑定所得的端口
+（`Engine::local_addrs`、`Engine::listeners`），不再需要探测 socket。TCP、RTCP、server-reflexive 与
+relayed 候选保留。
+
 ### 新增：半关闭，`Handler::on_eof` 与 `Relay::eof`（akio-core、akio）
 
 ADR-191 第三阶段。以前对端 EOF 时整个连接关闭，转发无法在另一侧的回复还没到时把 FIN 传过去：关闭发送方向后
@@ -4098,7 +4105,6 @@ A/B）：AES-128-GCM +6.9–8.3%，AES-256-GCM +7.4–8.7%，ChaCha20-Poly1305 +
 crates.io 上的 `flash` 名称已被占用，因此项目从 **flash** 更名为 **only**（DEV-PLAN“1.0.0 发布决定”）。
 所有 crate、路径、标识符与名称随之改变；下面的条目已经使用新名称。
 
-| 之前 | 之后 |
 |---|---|
 | crate `flash`（`use flash::...`） | `only`（`use only::...`） |
 | crate `flash-*`（代码中为 `flash_*`），目录 `crates/flash-*` | `only-*`（`only_*`）、`crates/only-*`：`flash-sys` → `only-sys`、`flash-buf` → `only-buf`、`flash-timer` → `only-timer`、`flash-pool` → `only-pool`、`flash-core` → `only-core`、`flash-epoll` → `only-epoll`、`flash-uring` → `only-uring`、`flash-tls` → `only-tls`、`flash-http` → `only-http`、`flash-ws` → `only-ws`、`flash-mux` → `only-mux`、`flash-socks` → `only-socks`、`flash-arpc` → `only-arpc`、`flash-grpc` → `only-grpc`、`flash-kcp` → `only-kcp`、`flash-quic` → `only-quic`、`flash-h3` → `only-h3`、`flash-ebpf` → `only-ebpf`、`flash-prefork` → `only-prefork`、`flash-dpdk` → `only-dpdk`、`flash-turn` → `only-turn`、`flash-webrtc` → `only-webrtc`、`flash-media` → `only-media`、`flash-bittorrent` → `only-bittorrent` |
@@ -4558,7 +4564,6 @@ rustls 0.23、quinn-proto 0.11、str0m 0.24 与 prost 0.13 不再出现在受保
 `akio-tls`、`akio-quic`、`akio-webrtc`），与 `akio-grpc` 的 `prost` feature 一样不在 semver 承诺之内
 （docs/api-stability.zh-CN.md，“公开依赖”）。
 
-| 之前 | 之后 |
 |---|---|
 | `akio::tls::rustls`（再导出） | 仅 `unstable` feature |
 | `rustls::ServerConfig::builder()...with_single_cert(chain, key)` + `alpn_protocols` | `akio::tls::ServerConfig::builder(chain, key).alpn([..]).build()?`（另有 `sni_cert`、`client_auth_required` / `_optional`、`session_cache`、`session_tickets`、`tls13_only`） |
@@ -4596,7 +4601,6 @@ crate：未安装 akio-log logger 时记录交给 `log` 的 logger（`Config::lo
 
 迁移：
 
-| 之前 | 之后 |
 |---|---|
 | `env_logger::init()`（或任意 `log` logger） | 不变，在 `akio` 上开启 `features = ["log"]`；或改用 `akio::log::init(akio::log::LevelFilter::Info)` |
 | `cfg.log_level = Some(log::LevelFilter::Info)` | `Some(akio::log::LevelFilter::Info)`（开启 `log` feature 时也可写 `Some(log::LevelFilter::Info.into())`） |

@@ -514,3 +514,68 @@ fn a_peers_own_configuration_over_the_servers() {
     e.shutdown();
     e.wait();
 }
+
+#[test]
+fn a_server_on_a_listener_bound_to_port_0() {
+    // A268: the server is made before its listener is bound; the host candidates are given
+    // once the engine tells the port.
+    let server = RtcServer::new(vec!["127.0.0.1:0".parse().unwrap()]);
+    let e = Arc::new(Engine::builder().udp_client_threads(1).build().unwrap());
+    e.start().unwrap();
+    let id = e
+        .add_listener(
+            Listener::udp("127.0.0.1:0".parse().unwrap())
+                .threads(1)
+                .serve(server.clone()),
+        )
+        .unwrap();
+    let bound = e
+        .listeners()
+        .iter()
+        .find(|l| l.id == id)
+        .unwrap()
+        .local_addr;
+    assert_ne!(bound.port(), 0);
+
+    let ep = Endpoint::bind(&e, "127.0.0.1:0".parse().unwrap()).unwrap();
+    // Before: no host candidate at all (port 0 is left out), so the answer offers none.
+    let (tx0, _rx0) = channel();
+    let (early, offer) = ep
+        .create_offer(Probe(Mutex::new(tx0)), |api| {
+            api.add_channel("c");
+        })
+        .unwrap();
+    let (early_peer, answer) = server.accept_offer(&offer, Echo).unwrap();
+    assert!(!answer.contains("typ host"), "{answer}");
+    early.close();
+    early_peer.close();
+
+    server.set_host_candidates(vec![bound]);
+    // Set again: replaced, not added.
+    server.set_host_candidates(vec![bound]);
+    let (tx, rx) = channel();
+    let mut ch = None;
+    let (client, offer) = ep
+        .create_offer(Probe(Mutex::new(tx)), |api| {
+            ch = Some(api.add_channel("c"));
+        })
+        .unwrap();
+    let (_sp, answer) = server.accept_offer(&offer, Echo).unwrap();
+    assert_eq!(answer.matches("typ host").count(), 1, "{answer}");
+    assert!(
+        answer.contains(&format!("{} {}", bound.ip(), bound.port())),
+        "{answer}"
+    );
+    client.accept_answer(&answer).unwrap();
+    wait(&rx, "connected", |g| matches!(g, Got::Connected));
+    let ch = ch.unwrap();
+    wait(&rx, "open", |g| matches!(g, Got::Open(id, _) if *id == ch));
+    client.send(ch, b"port 0", true).unwrap();
+    wait(
+        &rx,
+        "echo",
+        |g| matches!(g, Got::Data(id, d, _) if *id == ch && d == b"port 0"),
+    );
+    client.close();
+    e.shutdown();
+}

@@ -1647,6 +1647,27 @@ impl RtcServer {
         )))
     }
 
+    /// Replaces the server's UDP host candidates (component 1, as [`new`](Self::new) takes
+    /// them) with `addrs`, for the peers made from now on: the way to serve a listener bound
+    /// to port 0, whose port is known only once the engine has bound it (ADR-192). Build the
+    /// server with no addresses (or with port 0 ones, which are left out), bind its listener,
+    /// then give the addresses with the port it got
+    /// ([`Engine::local_addrs`](akio::Engine::local_addrs),
+    /// [`Engine::listeners`](akio::Engine::listeners)). Unspecified addresses and port 0 are
+    /// left out as by `new`; TCP, RTCP and server-reflexive or relayed candidates are kept.
+    /// Peers already made keep the candidates they started with. Works on any clone.
+    pub fn set_host_candidates(&self, addrs: Vec<SocketAddr>) {
+        let mut cs = lock(&self.0.candidates);
+        cs.retain(|c| {
+            c.kind() != akio_ice::CandidateKind::Host
+                || c.tcp_type().is_some()
+                || c.component() != 1
+        });
+        let fresh = host_candidates(&addrs);
+        // Host candidates first, where `new` puts them.
+        cs.splice(0..0, fresh);
+    }
+
     fn hub_mut(&mut self) -> &mut Hub {
         Arc::get_mut(&mut self.0).expect("configure the server before cloning it")
     }
