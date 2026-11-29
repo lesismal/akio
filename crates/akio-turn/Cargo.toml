@@ -29,6 +29,8 @@ akio-core = { workspace = true }
 
 [dev-dependencies]
 akio-core = { workspace = true, features = ["fuzzing"] }
+# unshare(CLONE_NEWNET): the path-MTU test makes a loopback with a small MTU of its own.
+libc = "0.2"
 
 [lints]
 workspace = true

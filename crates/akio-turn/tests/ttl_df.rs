@@ -300,15 +300,46 @@ fn ttl_1_from_the_client_draws_time_exceeded() {
 /// refused by the kernel (`EMSGSIZE`), and the client gets "fragmentation needed" (3/4) with
 /// the path MTU, as a router would have told it (RFC 8656 section 14, RFC 1122); the next one
 /// that fits goes through, as does the large one without `DONT-FRAGMENT` (fragmented). It
-/// needs a path MTU small enough to exceed with a datagram every socket can send: loopback
-/// lowered to 1500 bytes or so (Linux in a container with `NET_ADMIN`:
-/// `ip link set lo mtu 1500`); with loopback's usual MTU (Linux 65536, macOS 16384, over
-/// macOS's 9216-byte UDP send limit) it is skipped.
+/// needs a path MTU small enough to exceed with a datagram every socket can send, which
+/// loopback's usual MTU is not (Linux 65536, macOS 16384, over macOS's 9216-byte UDP send
+/// limit). On Linux it makes one: it runs in a network namespace of its own whose `lo` has an
+/// MTU of 1500 (`small_mtu_lo`), leaving the host's loopback, which every other test and
+/// benchmark shares, as it is. Where it may not make a namespace (no `CAP_SYS_ADMIN`), and on
+/// macOS, it takes the loopback it is given and is skipped unless that one's MTU is small.
 #[test]
 fn too_big_for_the_path_draws_fragmentation_needed() {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return;
     }
+    // The engine is built on this thread, and the threads it starts take this thread's
+    // network namespace, so they and their sockets are all in the one it makes.
+    let r = std::thread::spawn(|| {
+        #[cfg(target_os = "linux")]
+        small_mtu_lo(1500);
+        too_big_for_the_path();
+    })
+    .join();
+    if let Err(p) = r {
+        std::panic::resume_unwind(p);
+    }
+}
+
+/// Moves this thread to a network namespace of its own (`unshare(CLONE_NEWNET)`) and brings its
+/// `lo` up with an MTU of `mtu`; says why and leaves the thread where it was when it may not.
+#[cfg(target_os = "linux")]
+fn small_mtu_lo(mtu: u32) {
+    // SAFETY: plain syscall; it moves only this thread to a new network namespace.
+    if unsafe { libc::unshare(libc::CLONE_NEWNET) } != 0 {
+        let e = std::io::Error::last_os_error();
+        eprintln!("no network namespace of our own ({e}): testing on this one's lo");
+        return;
+    }
+    // A new namespace starts with `lo` down; its MTU is set before it comes up.
+    akio_sys::if_set_mtu("lo", mtu).expect("lo MTU in our namespace");
+    akio_sys::if_set_up("lo", true).expect("lo up in our namespace");
+}
+
+fn too_big_for_the_path() {
     let mtu = akio_sys::path_mtu("127.0.0.1:9".parse().unwrap()).unwrap() as usize;
     if mtu + 100 > 9000 {
         eprintln!("loopback MTU {mtu}: skipped (lower it to run this test)");

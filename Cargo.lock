@@ -413,6 +413,7 @@ dependencies = [
  "akio-dtls",
  "akio-sys",
  "akio-x509",
+ "libc",
 ]
 
 [[package]]
