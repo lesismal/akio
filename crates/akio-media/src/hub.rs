@@ -144,7 +144,7 @@ pub struct HubConfig {
     pub on_publish: Option<AuthHook>,
     /// Observes a publisher leaving.
     pub on_unpublish: Option<PathHook>,
-    /// Observes a stream leaving the hub's table (ADR-197): its last publisher and subscriber
+    /// Observes a stream leaving the hub's table (ADR-198): its last publisher and subscriber
     /// gone, its slot of [`max_streams`](Self::max_streams) is free. A publish refused with
     /// [`HubError::Limit`] may go ahead now, where `on_unpublish` alone misses the slots freed
     /// by subscribers that waited on a path no publisher came to. Runs once per stream, after
@@ -535,7 +535,7 @@ impl Stream {
             freed
         };
         // The hub's mutex is taken before a stream's: from here only by try_lock, else later.
-        // `on_stream_removed` runs once the hub's lock is let go (ADR-197).
+        // `on_stream_removed` runs once the hub's lock is let go (ADR-198).
         let freed = match hub.streams.try_lock() {
             Ok(mut map) => work(&mut map),
             Err(TryLockError::Poisoned(p)) => work(&mut p.into_inner()),
@@ -1627,7 +1627,7 @@ mod tests {
         );
     }
 
-    /// ADR-197 (akit's A312): a stream leaving the table tells `on_stream_removed`, once, with
+    /// ADR-198 (akit's A312): a stream leaving the table tells `on_stream_removed`, once, with
     /// the hub's locks let go, whether its publisher or its waiting players were the last to go;
     /// a publish the full hub refused goes ahead then.
     #[test]

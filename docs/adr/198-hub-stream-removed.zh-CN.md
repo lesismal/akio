@@ -1,6 +1,6 @@
-# ADR-197：hub 告知流的名额已空出
+# ADR-198：hub 告知流的名额已空出
 
-[English](197-hub-stream-removed.md) | 简体中文
+[English](198-hub-stream-removed.md) | 简体中文
 
 状态：已采纳（2026-11-29）。akit 的 A312。
 

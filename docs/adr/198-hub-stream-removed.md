@@ -1,6 +1,6 @@
-# ADR-197: The hub tells when a stream's slot is free
+# ADR-198: The hub tells when a stream's slot is free
 
-English | [简体中文](197-hub-stream-removed.zh-CN.md)
+English | [简体中文](198-hub-stream-removed.zh-CN.md)
 
 Status: accepted (2026-11-29). akit's A312.
 
