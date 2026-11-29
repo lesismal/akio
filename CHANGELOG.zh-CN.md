@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：大块排队发送不再为 ADR-190 的按线程上限付出代价（akio-buf）
+
+ADR-190 更新。每线程只保留 4 个 64 KiB（或 1 个 256 KiB）缓冲区时，队列排空释放的一批数据块被交还
+分配器，补充时页面又重新缺页：大块排队发送慢 14–47%（BENCHMARKS“ADR-188 至 190”）。现在每线程
+每级重新最多保留 64 个，16 KiB 及以上的级别共享整个进程的 8 MiB 预算，因此工作窃取下各缓存合计
+仍有上限（akit A303）。速率回到此前水平；`relay_memory` 仍在上限之内。
+
 ### 新增：设置和读取套接字缓冲区大小（akio-sys）
 
 akit 的 A314。`akio_sys::set_buffer_sizes(&socket, send, recv)` 设置 `SO_SNDBUF` 和 `SO_RCVBUF`，使其固定，

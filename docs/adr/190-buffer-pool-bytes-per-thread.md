@@ -2,7 +2,7 @@
 
 English | [简体中文](190-buffer-pool-bytes-per-thread.zh-CN.md)
 
-Status: accepted (2026-11-28). akit's A303.
+Status: accepted (2026-11-28), updated 2026-11-29 (a budget for the whole process, below). akit's A303.
 
 ## Context
 
@@ -64,3 +64,31 @@ before this change under work stealing on gpu51 (resident memory rose 54-56 MiB,
 (event loops) and 2.4 MiB (io_uring). akit's `stream_download` under work stealing, case framed by
 its length: 8.1 MiB, against 52-57 MiB before.
 `akio-buf`'s `cache_is_bounded_in_bytes` checks the counts per class.
+
+## Update (2026-11-29): one budget for the whole process
+
+The bound per thread was not free, as the Consequences above assumed. A same-run A/B on gpu51
+(BENCHMARKS "ADR-188 to 190") of large queued sends behind a slower client
+(`crates/akio/examples/bigsend-bench.rs`: each connection keeps 2 MiB of exact class-size pieces
+queued and refills from `on_drain`) lost 25% with 256 KiB pieces under work stealing, 14% on event
+loops, and 47% with 64 KiB pieces on io_uring. A connection's queue frees a burst of pieces when it
+drains and its refill takes as many back at once; with four (or one) kept per thread the rest went
+to the allocator, which gave the pages back and faulted them in again: 2.46 million minor page
+faults in a 3-second run against 16 thousand before.
+
+Decision, replacing point 1: **a thread keeps at most 64 buffers of a class, and the classes of
+16 KiB and more share one budget of 8 MiB for the whole process** (`MAX_CACHED_LARGE_BYTES`,
+counted in an atomic on their `get` and `put`). 512 B and 4 KiB stay per thread (64 each, no
+atomic). What the caches hold together no longer grows with the threads that fill them (akit
+A303's concern), and the thread that sends a burst of large pieces takes them back. The atomic,
+rejected above for the hot path, is paid only by buffers of 16 KiB and more, each of which is
+filled and written whole; the A/B shows no cost from it (16 KiB pieces 0.998–1.006×). A thread's
+cache leaves the budget when the thread ends.
+
+Results against `main` (5 rounds alternating): 256 KiB pieces +35% (work stealing) and +15%
+(event loops), 64 KiB on io_uring +86%, back to the rates before ADR-190; the other cases
+unchanged. `relay_memory` still passes on gpu51: the resident memory rises 9.9–10.9 MiB under work
+stealing (bound 16 MiB; 6.4 with the bound per thread), 5.8–6.2 MiB on event loops and 2.4–3.4 MiB
+on io_uring. `akio-buf`'s `large_classes_are_bounded_across_threads` replaces
+`cache_is_bounded_in_bytes`: eight threads each freeing 74 buffers of every large class keep
+8 MiB in all, and none once they end.
