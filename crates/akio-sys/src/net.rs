@@ -266,6 +266,51 @@ pub fn set_unicast_hops_v6(socket: &std::net::UdpSocket, hops: u32) -> io::Resul
     set_hops_v6(socket, ffi::IPV6_UNICAST_HOPS, hops)
 }
 
+/// Sets the sizes of `socket`'s send and receive buffers (`SO_SNDBUF`, `SO_RCVBUF`), each when
+/// given (akit's A314). A size set is fixed: Linux stops autotuning that buffer, which otherwise
+/// grows a TCP socket's buffers up to `tcp_wmem[2]` and `tcp_rmem[2]` (16 MiB on some hosts). The
+/// kernel may round, cap (`wmem_max`, `rmem_max`) and, on Linux, double the value for its own
+/// bookkeeping: [`buffer_sizes`] reads what it took. On Linux, sizes set on a listener are
+/// inherited by the connections it accepts (macOS keeps its own receive size for them: set it on
+/// the accepted socket). Values past `c_int::MAX` are capped to it.
+pub fn set_buffer_sizes(
+    socket: &impl std::os::fd::AsFd,
+    send: Option<usize>,
+    recv: Option<usize>,
+) -> io::Result<()> {
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&socket.as_fd());
+    let int = |n: usize| ffi::c_int::try_from(n).unwrap_or(ffi::c_int::MAX);
+    if let Some(n) = send {
+        setsockopt_int(fd, ffi::SOL_SOCKET, ffi::SO_SNDBUF, int(n))?;
+    }
+    if let Some(n) = recv {
+        setsockopt_int(fd, ffi::SOL_SOCKET, ffi::SO_RCVBUF, int(n))?;
+    }
+    Ok(())
+}
+
+/// The sizes of `socket`'s send and receive buffers as the kernel reports them (`SO_SNDBUF`,
+/// `SO_RCVBUF`): what [`set_buffer_sizes`] made of a size, or where autotuning has grown them.
+pub fn buffer_sizes(socket: &impl std::os::fd::AsFd) -> io::Result<(usize, usize)> {
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&socket.as_fd());
+    let get = |name| -> io::Result<usize> {
+        let mut v: ffi::c_int = 0;
+        let mut len = size_of::<ffi::c_int>() as ffi::socklen_t;
+        // SAFETY: `v` is valid for `len` bytes of writes; the kernel writes at most `len`.
+        cvt(unsafe {
+            ffi::getsockopt(
+                fd,
+                ffi::SOL_SOCKET,
+                name,
+                (&raw mut v).cast::<ffi::c_void>(),
+                &raw mut len,
+            )
+        })?;
+        Ok(usize::try_from(v).unwrap_or(0))
+    };
+    Ok((get(ffi::SO_SNDBUF)?, get(ffi::SO_RCVBUF)?))
+}
+
 /// Sets the boolean socket options `v4` and `v6` (level, name) to 1 on `fd`: an IPv4 socket
 /// refuses the IPv6 one; an IPv6 one takes both (the IPv4 one covers IPv4-mapped peers).
 /// Whether either was set.
@@ -759,5 +804,51 @@ mod tests {
         let e = set_unicast_hops_v6(&s, 256).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
         assert_eq!(unicast_hops_v6(&s).unwrap(), 255);
+    }
+
+    /// A socket's buffers set and read back; a listener's inherited by what it accepts; a
+    /// peer that reads nothing then holds back little, where autotuning would let it absorb
+    /// up to `tcp_wmem[2]` (akit's A314).
+    #[test]
+    fn buffer_sizes_set_inherited_and_bounding() {
+        use std::io::Write;
+        const SMALL: usize = 64 << 10;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        set_buffer_sizes(&l, Some(SMALL), Some(SMALL)).unwrap();
+        let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        set_buffer_sizes(&c, Some(SMALL), None).unwrap();
+        let (a, _) = l.accept().unwrap();
+        if !cfg!(target_os = "linux") {
+            set_buffer_sizes(&a, Some(SMALL), Some(SMALL)).unwrap();
+        }
+        for (what, s) in [
+            ("client", buffer_sizes(&c).unwrap()),
+            ("accepted", buffer_sizes(&a).unwrap()),
+        ] {
+            // Linux doubles the value, macOS keeps it; neither grows it past that.
+            assert!((SMALL..=2 * SMALL).contains(&s.0), "{what}: send {}", s.0);
+        }
+        let (_, rcv) = buffer_sizes(&a).unwrap();
+        assert!((SMALL..=2 * SMALL).contains(&rcv), "accepted: recv {rcv}");
+        // The accepted end reads nothing: the client's writes stop within the two buffers.
+        c.set_nonblocking(true).unwrap();
+        let chunk = [0u8; 16 << 10];
+        let mut sent = 0usize;
+        loop {
+            match c.write(&chunk) {
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("{e}"),
+            }
+            assert!(
+                sent < 16 << 20,
+                "the client sent {sent} bytes to a peer that read none"
+            );
+        }
+        assert!(
+            sent <= 8 * SMALL,
+            "the client sent {sent} bytes to a peer that read none"
+        );
+        drop(a);
     }
 }

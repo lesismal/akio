@@ -136,6 +136,7 @@ fn common_constants() {
         SO_REUSEADDR,
         SO_REUSEPORT,
         SO_LINGER,
+        SO_SNDBUF,
         IPPROTO_IPV6,
         IPV6_V6ONLY,
         IPV6_MULTICAST_HOPS,

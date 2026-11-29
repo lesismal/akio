@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：设置和读取套接字缓冲区大小（akio-sys）
+
+akit 的 A314。`akio_sys::set_buffer_sizes(&socket, send, recv)` 设置 `SO_SNDBUF` 和 `SO_RCVBUF`，使其固定，
+否则 Linux 会把它们自动调整到 `tcp_wmem[2]` 和 `tcp_rmem[2]`；`akio_sys::buffer_sizes(&socket)` 读取内核实际
+采用的值。在 Linux 上，监听器的大小会被它接受的连接继承。让对端停止读取的测试用它来限定内核能吸收多少数据。
+
 ### 新增：akio-socks 的隧道传递半关闭（akio-socks、akio-http）
 
 ADR-191，akit A312。客户端在 HTTP/1 `CONNECT` 或 SOCKS 隧道后发送请求并关闭自己的发送方向（`nc -N`、HTTP/1.0

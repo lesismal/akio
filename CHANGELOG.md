@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a socket's buffer sizes set and read (akio-sys)
+
+akit's A314. `akio_sys::set_buffer_sizes(&socket, send, recv)` sets `SO_SNDBUF` and `SO_RCVBUF`,
+which fixes them where Linux would autotune them up to `tcp_wmem[2]` and `tcp_rmem[2]`;
+`akio_sys::buffer_sizes(&socket)` reads what the kernel took. On Linux a listener's sizes are
+inherited by what it accepts. Tests that hold a peer still use it to bound what the kernel absorbs.
+
 ### Added: akio-socks's tunnels pass a half-close on (akio-socks, akio-http)
 
 ADR-191, akit A312. A client that sends its request and shuts its send direction behind an
