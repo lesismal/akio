@@ -77,6 +77,9 @@ pub(crate) struct Client {
     /// A KeyUpdate answering the peer's request went out and no application data since.
     pub(crate) key_update_answered: bool,
     pub(crate) peer_chain: Vec<Vec<u8>>,
+    /// The server's chain when verifying it failed (akit A277), kept for the caller
+    /// ([`crate::refused_certificate`]).
+    pub(crate) refused: Option<Box<crate::RefusedCertificate>>,
     peer_key: Option<PublicKey>,
     pub(crate) alpn: Option<Vec<u8>>,
     pub(crate) peer_quic: Option<Vec<u8>>,
@@ -193,6 +196,7 @@ impl Client {
             cert_req_ocsp: false,
             key_update_answered: false,
             peer_chain: Vec::new(),
+            refused: None,
             peer_key: None,
             alpn: None,
             peer_quic: None,
@@ -844,24 +848,42 @@ impl Client {
             return fatal(Alert::DecodeError, "server sent no certificate");
         }
         let key = if !self.cfg.pins.is_empty() {
-            pinned_leaf_key(&self.cfg.pins, &chain)?
+            match pinned_leaf_key(&self.cfg.pins, &chain) {
+                Ok(k) => k,
+                Err(e) => return Err(self.refuse(chain, crate::Refusal::PinMismatch, e)),
+            }
         } else if self.cfg.insecure {
             leaf_key(&chain)?
         } else {
-            let v = verify_chain(
+            match verify_chain(
                 &self.cfg.roots,
                 &chain,
                 Some(&self.name),
                 self.cfg.crls.as_ref(),
-            )?;
-            if self.cfg.ocsp_policy != crate::RevocationPolicy::Off {
-                self.ocsp_certs = Some(Box::new((v.leaf, v.issuer)));
+            ) {
+                Ok(v) => {
+                    if self.cfg.ocsp_policy != crate::RevocationPolicy::Off {
+                        self.ocsp_certs = Some(Box::new((v.leaf, v.issuer)));
+                    }
+                    v.key
+                }
+                Err(e) => return Err(self.refuse(chain, crate::Refusal::Untrusted, e)),
             }
-            v.key
         };
         self.peer_key = Some(key);
         self.peer_chain = chain;
         Ok(())
+    }
+
+    /// Keeps the chain the server sent and verifying refused, with why (akit A277).
+    fn refuse(&mut self, chain: Vec<Vec<u8>>, reason: crate::Refusal, e: Fatal) -> Fatal {
+        self.refused = Some(Box::new(crate::RefusedCertificate {
+            chain: chain.into(),
+            reason,
+            alert: e.alert.code(),
+            message: e.message().to_owned(),
+        }));
+        e
     }
 
     /// The server's Certificate (`body`; decompressed when `msg` is a CompressedCertificate,
@@ -1118,16 +1140,21 @@ impl Client {
     /// The stapled OCSP check, once the response had its chance to arrive (TLS 1.3: in the
     /// Certificate; TLS 1.2: in a CertificateStatus before the ServerKeyExchange).
     fn check_ocsp(&mut self) -> Result<(), Fatal> {
-        match self.ocsp_certs.take() {
-            Some(c) => check_stapled_ocsp(
-                self.cfg.ocsp_policy,
-                self.ocsp.as_deref(),
-                &c.0,
-                &c.1,
-                "server",
-            ),
-            None => Ok(()),
-        }
+        let Some(c) = self.ocsp_certs.take() else {
+            return Ok(());
+        };
+        check_stapled_ocsp(
+            self.cfg.ocsp_policy,
+            self.ocsp.as_deref(),
+            &c.0,
+            &c.1,
+            "server",
+        )
+        .map_err(|e| {
+            let chain = std::mem::take(&mut self.peer_chain);
+            self.peer_key = None;
+            self.refuse(chain, crate::Refusal::Revocation, e)
+        })
     }
 
     fn server_key_exchange(&mut self, msg: &[u8], body: &[u8]) -> Result<(), Fatal> {

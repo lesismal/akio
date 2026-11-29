@@ -640,6 +640,65 @@ pub fn peer_chain(c: &ConnInner) -> PeerChain {
     .unwrap_or(PeerChain::NotTls)
 }
 
+/// Why a client refused the server's certificate ([`RefusedCertificate::reason`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// The leaf's key matched none of the pins ([`ClientConfigBuilder::pin_sha256`]).
+    PinMismatch,
+    /// The chain did not verify against the roots: an unknown or untrusted issuer, an expired
+    /// or not yet valid certificate, a name that does not match, a revoked one in a CRL.
+    Untrusted,
+    /// The stapled OCSP response did not satisfy the
+    /// [`ocsp_policy`](ClientConfigBuilder::ocsp_policy) (missing, revoked or invalid).
+    Revocation,
+}
+
+/// A server certificate chain an akio-tls client refused while verifying it (akit A277,
+/// ADR-193): what [`refused_certificate`] gives once the handshake failed, so a caller can show
+/// it (its fingerprint, to pin it) or tell a refused certificate from a refused connection.
+///
+/// The chain is what the server sent; the handshake stopped at it, so the server did not prove
+/// it holds the leaf's key. Use it to show and to pin, not to trust.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RefusedCertificate {
+    /// The chain (DER, leaf first), as the server sent it.
+    pub chain: Arc<[Vec<u8>]>,
+    /// Why it was refused.
+    pub reason: Refusal,
+    /// The alert sent to the server (its TLS code, e.g. 42 `bad_certificate`).
+    pub alert: u8,
+    /// What failed, in words.
+    pub message: String,
+}
+
+impl std::fmt::Display for RefusedCertificate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let why = match self.reason {
+            Refusal::PinMismatch => "matches no pin",
+            Refusal::Untrusted => "not trusted",
+            Refusal::Revocation => "failed its revocation check",
+        };
+        write!(f, "server certificate {why}: {}", self.message)
+    }
+}
+
+impl std::error::Error for RefusedCertificate {}
+
+/// The server certificate chain the client connection `c` refused, and why; `None` for a
+/// server connection, one that is not TLS, and one whose server certificate was not refused
+/// (still handshaking, verified, or failed for another reason). Read it once the connection
+/// fails or closes, from its `on_close` (akio-http's client turns it into
+/// `ClientError::Tls`).
+pub fn refused_certificate(c: &ConnInner) -> Option<RefusedCertificate> {
+    c.with_transport(|t| {
+        let t = t.as_any().downcast_mut::<TlsTransport>()?;
+        t.conn.refused_certificate().cloned()
+    })
+    .flatten()
+}
+
 /// TLS details of `c`, or `None` if it is not a TLS connection.
 pub fn tls_info<H>(c: &Conn<H>) -> Option<TlsInfo> {
     c.with_transport(|t| {

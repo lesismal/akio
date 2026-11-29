@@ -47,6 +47,8 @@ use akio::{
 };
 use akio_core::ConnInner;
 
+use crate::session::PeerCerts;
+
 use crate::raw::{RawConn, RawHandler};
 pub use akio_ws::proxy::{Proxy, ProxyRefused};
 use akio_ws::{
@@ -391,6 +393,10 @@ pub struct ClientResponse {
     pub pushed: Vec<(String, ClientResponse)>,
     /// The URL that answered: the request's, or the last redirect's target (HTTP/1 client).
     pub url: String,
+    /// The certificate chain (DER, leaf first) the server of the connection that answered sent
+    /// and its TLS handshake verified (akit A277, ADR-193), shared by the connection's
+    /// responses; `None` over plain HTTP and when verification was turned off with no pin.
+    pub peer_certificates: Option<Arc<[Vec<u8>]>>,
 }
 
 /// Why a request failed.
@@ -429,6 +435,10 @@ pub enum ClientError {
     /// `SETTINGS_MAX_CONCURRENT_STREAMS`, and its queue of requests waiting for one was full
     /// ([`H2Options::max_pending_streams`](crate::h2client::H2Options::max_pending_streams)).
     Busy,
+    /// The TLS handshake refused the server's certificate: the chain it sent, and why (akit
+    /// A277, ADR-193). A certificate refused, told from a connection refused or closed
+    /// ([`Io`](Self::Io), [`Closed`](Self::Closed)).
+    Tls(Box<akio::tls::RefusedCertificate>),
 }
 
 impl ClientError {
@@ -462,6 +472,7 @@ impl std::fmt::Display for ClientError {
             ClientError::Busy => {
                 f.write_str("no stream free on the connection, and its queue full")
             }
+            ClientError::Tls(r) => write!(f, "tls: {r}"),
         }
     }
 }
@@ -648,6 +659,8 @@ pub struct ResponseHead {
     pub headers: Headers,
     /// The response's HTTP version (1.0 or 1.1).
     pub version: Version,
+    /// The server's certificate chain, as [`ClientResponse::peer_certificates`].
+    pub peer_certificates: Option<Arc<[Vec<u8>]>>,
 }
 
 /// Controls the reads of a response delivered as it arrives ([`ResponseHandler::on_head`]).
@@ -838,6 +851,7 @@ impl ResponseHandler for Collect {
             trailers: Headers::new(),
             pushed: Vec::new(),
             url: std::mem::take(&mut self.url),
+            peer_certificates: head.peer_certificates,
         });
         self.resp_body = Some(body);
     }
@@ -2148,6 +2162,8 @@ pub struct ClientConn {
     timer: Option<Arc<ConnTimer>>,
     /// The response idle timeout of the request in flight.
     idle_timeout: Option<Duration>,
+    /// The server's certificate chain, once the handshake is done.
+    peer: PeerCerts,
 }
 
 impl std::fmt::Debug for ClientConn {
@@ -2173,6 +2189,7 @@ impl ClientConn {
             relayed: false,
             timer: None,
             idle_timeout: None,
+            peer: PeerCerts::default(),
         }
     }
 
@@ -2347,6 +2364,13 @@ impl ClientConn {
         });
         let e = match refused {
             Some(io) => ClientError::Io(io),
+            // A server certificate the handshake refused (A277).
+            None if !self.received_any && matches!(e, ClientError::Closed | ClientError::Io(_)) => {
+                match akio::tls::refused_certificate(c.inner()) {
+                    Some(r) => ClientError::Tls(Box::new(r)),
+                    None => e,
+                }
+            }
             None => e,
         };
         let gave_up = self.ex.as_ref().and_then(|x| x.gave_up());
@@ -2465,6 +2489,7 @@ impl ClientConn {
                     trailers: Headers::new(),
                     pushed: Vec::new(),
                     url: String::new(),
+                    peer_certificates: self.peer.get(c.inner()),
                 }));
             }
         }
@@ -2528,6 +2553,7 @@ impl ClientConn {
                             reason,
                             headers,
                             version,
+                            peer_certificates: self.peer.get(c.inner()),
                         };
                         return self.switched(c, head);
                     }
@@ -2594,6 +2620,7 @@ impl ClientConn {
                                     trailers: Headers::new(),
                                     pushed: Vec::new(),
                                     url: String::new(),
+                                    peer_certificates: self.peer.get(c.inner()),
                                 });
                             }
                             Deliver::Stream(h) => {
@@ -2608,6 +2635,7 @@ impl ClientConn {
                                     reason,
                                     headers,
                                     version,
+                                    peer_certificates: self.peer.get(c.inner()),
                                 };
                                 h.on_head(head, ResponseBody { shared });
                                 if !c.is_open() {
@@ -2841,6 +2869,7 @@ mod tests {
             trailers: Headers::new(),
             pushed: Vec::new(),
             url: String::new(),
+            peer_certificates: None,
         }
     }
 

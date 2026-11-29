@@ -1536,6 +1536,8 @@ pub struct H2Conn {
     head_waits: Vec<Arc<StreamCtl>>,
     /// Over TLS, the dial's callback, until the server's first frame.
     ready: Option<ReadyCb>,
+    /// The server's certificate chain, once the handshake is done (A277).
+    peer: crate::session::PeerCerts,
 }
 
 impl std::fmt::Debug for H2Conn {
@@ -1584,6 +1586,7 @@ impl H2Conn {
             resets: Vec::new(),
             head_waits: Vec::new(),
             ready: None,
+            peer: crate::session::PeerCerts::default(),
         }
     }
 
@@ -2388,6 +2391,7 @@ impl H2Conn {
             trailers: std::mem::take(&mut st.trailers),
             pushed: std::mem::take(&mut st.pushed),
             url: std::mem::take(&mut st.url),
+            peer_certificates: self.peer.chain(),
         };
         match (st.parent, st.pushed_path.take()) {
             (Some(parent), Some(path)) => {
@@ -2849,6 +2853,7 @@ impl Handler for H2Conn {
         if self.ready.is_some() && !self.check_alpn(c) {
             return;
         }
+        self.peer.learn(c.inner());
         self.rbuf.extend_from_slice(data);
         self.read_frames(c);
         if !self.dead {
@@ -2877,7 +2882,11 @@ impl Handler for H2Conn {
             };
             cb(Err(match akio::tls::tls_info(c) {
                 None => why("h2 connection closed before the server's first frame"),
-                Some(i) if i.handshaking => why("TLS handshake did not complete"),
+                // A277: a refused server certificate is the error's source.
+                Some(i) if i.handshaking => match akio::tls::refused_certificate(c.inner()) {
+                    Some(r) => io::Error::new(io::ErrorKind::InvalidData, r),
+                    None => why("TLS handshake did not complete"),
+                },
                 Some(i) if i.alpn.as_deref() == Some(b"h2") => {
                     why("h2 connection closed before the server's first frame")
                 }

@@ -15,6 +15,7 @@ pub akio_http::client::ClientError::Protocol(&'static str)
 pub akio_http::client::ClientError::Refused
 pub akio_http::client::ClientError::Status(u16)
 pub akio_http::client::ClientError::Timeout
+pub akio_http::client::ClientError::Tls(alloc::boxed::Box<akio_tls::RefusedCertificate>)
 pub akio_http::client::ClientError::TooLarge(&'static str)
 pub akio_http::client::ClientError::TooManyRedirects
 impl akio_http::client::ClientError
@@ -156,6 +157,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_http::client::ClientRequest
 #[non_exhaustive] pub struct akio_http::client::ClientResponse
 pub akio_http::client::ClientResponse::body: alloc::vec::Vec<u8>
 pub akio_http::client::ClientResponse::headers: akio_http::message::Headers
+pub akio_http::client::ClientResponse::peer_certificates: core::option::Option<alloc::rcs::arc::Arc<[alloc::vec::Vec<u8>]>>
 pub akio_http::client::ClientResponse::pushed: alloc::vec::Vec<(alloc::string::String, akio_http::client::ClientResponse)>
 pub akio_http::client::ClientResponse::reason: alloc::string::String
 pub akio_http::client::ClientResponse::status: u16
@@ -237,6 +239,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_http::client::ResponseFutu
 impl core::panic::unwind_safe::UnwindSafe for akio_http::client::ResponseFuture
 #[non_exhaustive] pub struct akio_http::client::ResponseHead
 pub akio_http::client::ResponseHead::headers: akio_http::message::Headers
+pub akio_http::client::ResponseHead::peer_certificates: core::option::Option<alloc::rcs::arc::Arc<[alloc::vec::Vec<u8>]>>
 pub akio_http::client::ResponseHead::reason: alloc::string::String
 pub akio_http::client::ResponseHead::status: u16
 pub akio_http::client::ResponseHead::version: akio_http::message::Version

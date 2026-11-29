@@ -213,3 +213,96 @@ fn h2_requests_carry_the_clients_verified_chain() {
     e.shutdown();
     e.wait();
 }
+
+/// akit's A277: a client response carries the chain the server's TLS handshake sent and the
+/// client verified (HTTP/1.1 and HTTP/2), none in the clear; a certificate the client refuses
+/// fails the request with `ClientError::Tls` and the refused chain (and H2Client's connect
+/// with it as the error's source), told from a connection refused.
+#[test]
+fn client_responses_carry_the_servers_chain_and_refused_certificates() {
+    use akio::tls::{Refusal, RefusedCertificate};
+    use akio_http::client::{Client, ClientError};
+    use std::sync::Arc;
+
+    let p = pki();
+    let other = pki();
+    let e = Arc::new(start(&p));
+    let (tls, plain) = (e.local_addrs()[0], e.local_addrs()[1]);
+    let leaf = p.server.0[0].as_der().to_vec();
+    let url = format!("https://localhost:{}/who", tls.port());
+
+    let c = Client::new(e.clone()).with_tls(client_config(&p, false, "http/1.1"));
+    for _ in 0..2 {
+        let r = c.send(ClientRequest::get(&url)).wait().unwrap();
+        let chain = r.peer_certificates.expect("the server's chain");
+        assert_eq!(chain[0], leaf);
+    }
+    let r = c
+        .send(ClientRequest::get(&format!("http://{plain}/who")))
+        .wait()
+        .unwrap();
+    assert!(r.peer_certificates.is_none());
+
+    // Not trusted: the chain comes back with the error.
+    let untrusted = Client::new(e.clone()).with_tls(client_config(&other, false, "http/1.1"));
+    match untrusted.send(ClientRequest::get(&url)).wait() {
+        Err(ClientError::Tls(r)) => {
+            assert_eq!(r.reason, Refusal::Untrusted);
+            assert_eq!(r.chain[0], leaf);
+        }
+        other => panic!("want a refused certificate, got {other:?}"),
+    }
+    // Pinned to another key.
+    let pinned = ClientConfig::builder()
+        .pin_sha256(vec![akio_crypto::hash::Sha256::digest(
+            other.server.0[0].as_der(),
+        )])
+        .alpn(["http/1.1"])
+        .build()
+        .unwrap();
+    match Client::new(e.clone())
+        .with_tls(pinned)
+        .send(ClientRequest::get(&url))
+        .wait()
+    {
+        Err(ClientError::Tls(r)) => {
+            assert_eq!(r.reason, Refusal::PinMismatch);
+            assert_eq!(r.chain[0], leaf);
+        }
+        other => panic!("want a refused pin, got {other:?}"),
+    }
+    // A connection refused is not a certificate refused.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let gone = closed.local_addr().unwrap().port();
+    drop(closed);
+    let r = c
+        .send(ClientRequest::get(&format!("https://localhost:{gone}/who")))
+        .wait();
+    assert!(matches!(r, Err(ClientError::Io(_))), "{r:?}");
+
+    // HTTP/2.
+    let h2 = H2Client::dial_blocking(
+        &e,
+        tls,
+        Some((client_config(&p, false, "h2"), "localhost")),
+        H2Options::default(),
+    )
+    .unwrap();
+    let r = h2.send(ClientRequest::get(&url)).wait().unwrap();
+    assert_eq!(r.peer_certificates.expect("the server's chain")[0], leaf);
+    let err = H2Client::dial_blocking(
+        &e,
+        tls,
+        Some((client_config(&other, false, "h2"), "localhost")),
+        H2Options::default(),
+    )
+    .unwrap_err();
+    let refused = err
+        .get_ref()
+        .and_then(|s| s.downcast_ref::<RefusedCertificate>())
+        .unwrap_or_else(|| panic!("want a refused certificate, got {err:?}"));
+    assert_eq!(refused.reason, Refusal::Untrusted);
+    assert_eq!(refused.chain[0], leaf);
+    e.shutdown();
+    e.wait();
+}

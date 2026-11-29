@@ -125,6 +125,24 @@ impl core::marker::Sync for akio_tls::PeerChain
 impl core::marker::Unpin for akio_tls::PeerChain
 impl core::panic::unwind_safe::RefUnwindSafe for akio_tls::PeerChain
 impl core::panic::unwind_safe::UnwindSafe for akio_tls::PeerChain
+#[non_exhaustive] pub enum akio_tls::Refusal
+pub akio_tls::Refusal::PinMismatch
+pub akio_tls::Refusal::Revocation
+pub akio_tls::Refusal::Untrusted
+impl core::clone::Clone for akio_tls::Refusal
+pub fn akio_tls::Refusal::clone(&self) -> Self
+impl core::cmp::Eq for akio_tls::Refusal
+impl core::cmp::PartialEq for akio_tls::Refusal
+pub fn akio_tls::Refusal::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_tls::Refusal
+pub fn akio_tls::Refusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for akio_tls::Refusal
+impl core::marker::StructuralPartialEq for akio_tls::Refusal
+impl core::marker::Send for akio_tls::Refusal
+impl core::marker::Sync for akio_tls::Refusal
+impl core::marker::Unpin for akio_tls::Refusal
+impl core::panic::unwind_safe::RefUnwindSafe for akio_tls::Refusal
+impl core::panic::unwind_safe::UnwindSafe for akio_tls::Refusal
 #[non_exhaustive] pub enum akio_tls::RevocationPolicy
 pub akio_tls::RevocationPolicy::HardFail
 pub akio_tls::RevocationPolicy::Off
@@ -334,6 +352,27 @@ impl core::marker::Sync for akio_tls::PrivateKey
 impl core::marker::Unpin for akio_tls::PrivateKey
 impl core::panic::unwind_safe::RefUnwindSafe for akio_tls::PrivateKey
 impl core::panic::unwind_safe::UnwindSafe for akio_tls::PrivateKey
+#[non_exhaustive] pub struct akio_tls::RefusedCertificate
+pub akio_tls::RefusedCertificate::alert: u8
+pub akio_tls::RefusedCertificate::chain: alloc::rcs::arc::Arc<[alloc::vec::Vec<u8>]>
+pub akio_tls::RefusedCertificate::message: alloc::string::String
+pub akio_tls::RefusedCertificate::reason: akio_tls::Refusal
+impl core::clone::Clone for akio_tls::RefusedCertificate
+pub fn akio_tls::RefusedCertificate::clone(&self) -> Self
+impl core::cmp::Eq for akio_tls::RefusedCertificate
+impl core::cmp::PartialEq for akio_tls::RefusedCertificate
+pub fn akio_tls::RefusedCertificate::eq(&self, &Self) -> bool
+impl core::error::Error for akio_tls::RefusedCertificate
+impl core::fmt::Debug for akio_tls::RefusedCertificate
+pub fn akio_tls::RefusedCertificate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for akio_tls::RefusedCertificate
+pub fn akio_tls::RefusedCertificate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_tls::RefusedCertificate
+impl core::marker::Send for akio_tls::RefusedCertificate
+impl core::marker::Sync for akio_tls::RefusedCertificate
+impl core::marker::Unpin for akio_tls::RefusedCertificate
+impl core::panic::unwind_safe::RefUnwindSafe for akio_tls::RefusedCertificate
+impl core::panic::unwind_safe::UnwindSafe for akio_tls::RefusedCertificate
 pub struct akio_tls::ReplayCheck
 impl akio_tls::ReplayCheck
 pub fn akio_tls::ReplayCheck::complete(self, core::io::error::Result<bool>)
@@ -532,4 +571,5 @@ pub fn akio_tls::CertResolver::resolve(&self, &akio_tls::ClientHelloInfo<'_>, ak
 impl akio_tls::CertResolver for akio_tls::CertStore
 pub fn akio_tls::CertStore::resolve(&self, &akio_tls::ClientHelloInfo<'_>, akio_tls::CertDone)
 pub fn akio_tls::peer_chain(&akio_core::conn::ConnInner) -> akio_tls::PeerChain
+pub fn akio_tls::refused_certificate(&akio_core::conn::ConnInner) -> core::option::Option<akio_tls::RefusedCertificate>
 pub fn akio_tls::tls_info<H>(&akio_core::conn::Conn<H>) -> core::option::Option<akio_tls::TlsInfo>

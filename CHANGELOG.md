@@ -10,6 +10,20 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a client response's server certificate chain, and the certificate a client refused (akio-tls, akio-http)
+
+akit's A277, ADR-193.
+
+- akio-tls: a client keeps the server's chain it refused (no pin matched, not trusted, its stapled
+  OCSP response refused) as a `RefusedCertificate` (chain, `Refusal`, alert, message), read with
+  `akio_tls::refused_certificate(&ConnInner)` once the handshake failed. The server did not prove it
+  holds the key: show and pin it, do not trust it.
+- akio-http: `ClientResponse::peer_certificates` and `ResponseHead::peer_certificates` carry the
+  chain the answering connection's handshake verified (HTTP/1.1 and HTTP/2), read once per
+  connection; a request whose server certificate was refused fails with the new
+  `ClientError::Tls(Box<RefusedCertificate>)` instead of `Io`/`Closed`, and `H2Client::dial` /
+  `connect` with an `io::Error` whose source is the `RefusedCertificate`.
+
 ### Added: an `RtcServer` on a listener bound to port 0 (akio-webrtc)
 
 akit's A268, ADR-192. `RtcServer::set_host_candidates(&self, addrs)` replaces the server's UDP host

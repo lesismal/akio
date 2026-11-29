@@ -596,8 +596,9 @@ fn https_uses_the_system_roots_by_default() {
         )))
         .wait()
         .unwrap_err();
+    // A refused certificate says so, with the chain it refused (A277).
     assert!(
-        matches!(err, ClientError::Closed | ClientError::Io(_)),
+        matches!(&err, ClientError::Tls(r) if r.reason == akio::tls::Refusal::Untrusted),
         "{err}"
     );
     stop(&e);

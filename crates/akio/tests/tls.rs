@@ -326,14 +326,18 @@ fn a_pinned_certificate_replaces_roots_and_name() {
     struct Seen {
         data: Vec<u8>,
         closed: Option<String>,
+        refused: Option<ftls::RefusedCertificate>,
     }
     struct Client(Arc<Mutex<Seen>>);
     impl Handler for Client {
         fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
             self.0.lock().unwrap().data.extend_from_slice(data);
         }
-        fn on_close(&mut self, _c: &Conn<Self>, err: Option<Error>) {
-            self.0.lock().unwrap().closed = Some(format!("{err:?}"));
+        fn on_close(&mut self, c: &Conn<Self>, err: Option<Error>) {
+            let mut s = self.0.lock().unwrap();
+            // A277: the refused chain stays readable once the handshake failed.
+            s.refused = ftls::refused_certificate(c.inner());
+            s.closed = Some(format!("{err:?}"));
         }
     }
     struct ClientAcceptor(Arc<Mutex<Seen>>);
@@ -373,6 +377,7 @@ fn a_pinned_certificate_replaces_roots_and_name() {
         ok.lock().unwrap().data.len() >= 6
     });
     assert_eq!(ok.lock().unwrap().data, b"pinned");
+    assert_eq!(ok.lock().unwrap().refused, None);
 
     let bad = dial(&other.cert);
     wait("the mismatched pin did not fail the handshake", &|| {
@@ -380,6 +385,16 @@ fn a_pinned_certificate_replaces_roots_and_name() {
     });
     // Nothing came back: what it sent never reached the echo server.
     assert!(bad.lock().unwrap().data.is_empty());
+    // A277: the chain the server sent, refused for its pin, is kept for the caller.
+    let refused = bad
+        .lock()
+        .unwrap()
+        .refused
+        .clone()
+        .expect("a refused chain");
+    assert_eq!(refused.reason, ftls::Refusal::PinMismatch);
+    assert_eq!(refused.chain[0], p.cert.to_vec());
+    assert!(!refused.message.is_empty());
     stop(&client);
     stop(&server);
 }

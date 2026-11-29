@@ -101,6 +101,14 @@ impl Machine {
         }
     }
 
+    /// The server's chain the client refused (client side only).
+    pub(crate) fn refused(&self) -> Option<&crate::RefusedCertificate> {
+        match self {
+            Machine::Client(c) => c.refused.as_deref(),
+            Machine::Server(_) => None,
+        }
+    }
+
     pub(crate) fn resumed(&self) -> bool {
         match self {
             Machine::Client(c) => c.resumed,
@@ -357,6 +365,12 @@ impl Connection {
     /// The peer's certificate chain (DER, leaf first).
     pub fn peer_certificates(&self) -> &[Vec<u8>] {
         self.m.peer_chain()
+    }
+
+    /// The server's certificate chain this client refused, and why (client side; `None` on
+    /// a server, and while nothing was refused).
+    pub fn refused_certificate(&self) -> Option<&crate::RefusedCertificate> {
+        self.m.refused()
     }
 
     /// The session was resumed.

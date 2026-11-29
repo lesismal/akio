@@ -285,6 +285,19 @@ impl PeerCerts {
     pub(crate) fn get(&mut self, c: &akio_core::ConnInner) -> Option<Arc<[Vec<u8>]>> {
         peer_chain(&mut self.known, &mut self.chain, c)
     }
+
+    /// Asks `c`'s transport for the chain until the handshake is done (a client connection:
+    /// the server's chain); then nothing.
+    pub(crate) fn learn(&mut self, c: &akio_core::ConnInner) {
+        if !self.known {
+            peer_chain(&mut self.known, &mut self.chain, c);
+        }
+    }
+
+    /// The chain learned so far.
+    pub(crate) fn chain(&self) -> Option<Arc<[Vec<u8>]>> {
+        self.chain.clone()
+    }
 }
 
 /// [`PeerCerts::get`] on its two parts, `known` and `chain`.

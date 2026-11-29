@@ -10,6 +10,18 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：客户端响应携带服务器证书链，以及客户端拒绝的证书（akio-tls、akio-http）
+
+akit 的 A277，ADR-193。
+
+- akio-tls：客户端把它拒绝的服务器证书链（没有匹配的 pin、不受信、stapled OCSP 响应被拒）保存为
+  `RefusedCertificate`（证书链、`Refusal`、alert、说明），握手失败后用
+  `akio_tls::refused_certificate(&ConnInner)` 读取。服务器并未证明持有私钥：用于展示和 pin，不能据此信任。
+- akio-http：`ClientResponse::peer_certificates` 与 `ResponseHead::peer_certificates` 携带应答所在连接
+  握手验证过的证书链（HTTP/1.1 与 HTTP/2），每条连接读一次；服务器证书被拒的请求以新增的
+  `ClientError::Tls(Box<RefusedCertificate>)` 失败，而不是 `Io`/`Closed`；`H2Client::dial` / `connect`
+  以 source 为 `RefusedCertificate` 的 `io::Error` 失败。
+
 ### 新增：监听在端口 0 上的 `RtcServer`（akio-webrtc）
 
 akit 的 A268，ADR-192。`RtcServer::set_host_candidates(&self, addrs)` 为此后创建的 peer 替换服务器的 UDP
