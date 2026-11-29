@@ -354,6 +354,15 @@ impl Session {
         }
     }
 
+    /// The receive batch is over: what is due goes out (see [`input_with`](Self::input_with)).
+    fn flush_due(&self) {
+        let st = lock(&self.0.state);
+        if st.closed.is_some() {
+            return;
+        }
+        self.unlock(st);
+    }
+
     fn rearm(&self, st: &mut State, now: u32) {
         let Some(at) = st.kcp.next_flush(now) else {
             return;
@@ -377,8 +386,11 @@ impl Session {
         self.unlock(st);
     }
 
-    /// Feeds opened datagrams, then hands complete messages to the handler.
-    fn input(&self, dgrams: &[Vec<u8>]) {
+    /// Feeds opened datagrams, then hands complete messages to the handler. `flush`: what is
+    /// due (acknowledgments, data the peer's window let in) goes out now, else it waits for [`flush_due`](Self::flush_due) at the end of the
+    /// receive batch, so that one datagram carries the acknowledgments of a whole batch, as
+    /// kcp-go's interval flush gathers them, instead of one datagram each.
+    fn input_with(&self, dgrams: &[Vec<u8>], flush: bool) {
         let mut st = lock(&self.0.state);
         if st.closed.is_some() {
             return;
@@ -399,7 +411,11 @@ impl Session {
         if writable {
             st.want_writable = false;
         }
-        self.unlock(st);
+        if flush {
+            self.unlock(st);
+        } else {
+            drop(st);
+        }
         if !msgs.is_empty() || writable {
             self.deliver(msgs, writable);
         }
@@ -627,6 +643,8 @@ impl Acceptor for KcpServer {
     type Handler = Udp;
     fn on_open(&self, _c: &Conn<Udp>) -> Udp {
         Udp {
+            batched: false,
+            held: false,
             server: Some(self.0.clone()),
             session: None,
         }
@@ -638,6 +656,11 @@ impl Acceptor for KcpServer {
 pub struct Udp {
     server: Option<Arc<ServerShared>>,
     session: Option<Session>,
+    /// The I/O loop reports the end of receive batches (it called `on_batch_end` once): from
+    /// then on what a batch's datagrams make due goes out at its end.
+    batched: bool,
+    /// The session took datagrams in this batch without flushing.
+    held: bool,
 }
 
 impl std::fmt::Debug for Udp {
@@ -679,7 +702,8 @@ impl Handler for Udp {
         let peek = frame::peek(&o);
         if let Some(s) = &self.session {
             if !server || peek.is_none_or(|(conv, _, _)| conv == s.conv()) {
-                s.input(&[o]);
+                s.input_with(&[o], !self.batched);
+                self.held |= self.batched;
                 return;
             }
         }
@@ -694,7 +718,17 @@ impl Handler for Udp {
         }
         self.session = self.start(c, conv);
         if let Some(s) = &self.session {
-            s.input(&[o]);
+            s.input_with(&[o], !self.batched);
+            self.held |= self.batched;
+        }
+    }
+
+    fn on_batch_end(&mut self, _c: &Conn<Self>) {
+        self.batched = true;
+        if std::mem::take(&mut self.held) {
+            if let Some(s) = &self.session {
+                s.flush_due();
+            }
         }
     }
 
@@ -714,6 +748,8 @@ impl Acceptor for Client {
         Udp {
             server: None,
             session: Some(self.0.clone()),
+            batched: false,
+            held: false,
         }
     }
 }
@@ -753,4 +789,71 @@ pub fn dial_conv<H: KcpHandler>(
 /// An `InvalidInput` error with `msg`.
 pub(crate) fn invalid_input(msg: String) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A handler that keeps what arrives.
+    struct Keep;
+    impl KcpHandler for Keep {
+        fn on_message(&mut self, _s: &Session, _m: Vec<u8>) {}
+    }
+
+    /// 64 data segments of a peer, each its own datagram.
+    fn burst(conv: u32) -> Vec<Vec<u8>> {
+        let mut peer = Kcp::new(conv);
+        peer.set_mtu(1400);
+        peer.nodelay(1, 10, 2, true);
+        peer.set_window(128, 128);
+        for _ in 0..64 {
+            peer.send(&[7u8; 1000]).unwrap();
+        }
+        let mut out = Vec::new();
+        peer.flush(0, &mut |p| out.push(p.to_vec()));
+        out
+    }
+
+    /// The datagrams a session without a socket framed (they wait in `out`).
+    fn framed(s: &Session) -> usize {
+        lock(&s.0.state).out.len()
+    }
+
+    fn session(conv: u32) -> Session {
+        let s = Session::new(
+            &KcpConfig::fast(),
+            conv,
+            "127.0.0.1:9".parse().unwrap(),
+            None,
+        );
+        *lock(&s.0.handler) = Some(Box::new(Keep));
+        s
+    }
+
+    /// A receive batch's acknowledgments leave together at its end: the 64 segments of one
+    /// batch are acknowledged in 2 datagrams (64 acknowledgments of 24 bytes), where flushing
+    /// after each datagram sent 64, one per segment. kcp-go gathers them likewise (in its
+    /// interval flush); one datagram each loaded both ends' sockets and I/O threads twice
+    /// over and made the receive buffers overflow under bulk transfers.
+    #[test]
+    fn a_batch_is_acknowledged_together() {
+        let conv = 0x1234;
+        let data = burst(conv);
+        assert_eq!(data.len(), 64);
+
+        let held = session(conv);
+        for d in &data {
+            held.input_with(std::slice::from_ref(d), false);
+        }
+        assert_eq!(framed(&held), 0, "nothing goes out during the batch");
+        held.flush_due();
+        assert_eq!(framed(&held), 2);
+
+        let eager = session(conv);
+        for d in &data {
+            eager.input_with(std::slice::from_ref(d), true);
+        }
+        assert_eq!(framed(&eager), 64);
+    }
 }

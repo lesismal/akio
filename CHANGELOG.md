@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a KCP receive batch is acknowledged in one datagram, not one per segment (akio-kcp)
+
+A session flushed after every datagram it read, so each data datagram drew an acknowledgment
+datagram of its own and each acknowledgment a flush of the sender's: about twice the datagrams,
+receive buffers overflowing under bulk transfers, and retransmissions. What a receive batch makes
+due now goes out at its end. Against kcp-go v5 (BENCHMARKS "KCP: a receive batch acknowledged
+together"): bulk 5.3x (plain) and 1.24x (aes) of kcp-go where it was 0.9x and 0.53x; echo 1.3-1.8x
+at about half the CPU per message.
+
 ### Added: a TLS client over the caller's blocking transport (akio-tls)
 
 ADR-201, akit A328. `BlockingTls` runs a TLS client over any `Read + Write` of the caller's, on
