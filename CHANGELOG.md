@@ -10,6 +10,33 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: half-close, `Handler::on_eof` and `Relay::eof` (akio-core, akio)
+
+ADR-191, phase 3. A connection closed as a whole at the peer's end of stream, so a relay could not
+pass a FIN on while the other side's reply was still coming: a client that shuts its send
+direction and then waits for the answer (`nc -N`, some HTTP/1.0 clients, RFC 9113 §8.5 CONNECT
+tunnels) never got it.
+
+- `Handler::on_eof(&mut self, c)`: the peer finished sending. The default is what happened
+  before (close once what is queued and every reserved response is written), so a handler that
+  does not override it is unchanged. An override keeps the connection half-open and may still
+  send. Called by the epoll and kqueue event loops, work stealing and io_uring; the DPDK and TUN
+  stacks still close at the end of stream. A panic in it closes the connection with an error.
+- A connection whose peer's end of stream came and whose send direction is shut
+  (`shutdown_write_after_send`) with nothing queued closes by itself. The epoll event loops close
+  a half-open connection on a hang-up or socket error (work stealing on a socket error); on
+  io_uring and kqueue a reset peer is noticed on the next send or by the idle timeout.
+- `Relay::eof(from)` shuts the other side's send direction once what `from` relayed is written
+  and keeps `from` open for the replies; after both ends of stream both sides close.
+  `RelayConfig::half_close` (default `true`) turns it off; a side that cannot half-close (kernel
+  TLS sends, datagram or virtual connections) falls back to closing. `relay::Peer` overrides
+  `on_eof`; `Pending::eof()` is the line for a client handler's `on_eof`.
+- `close_after_send` after `shutdown_write_after_send` no longer queues TLS `close_notify` twice.
+
+akio-socks and akio-turn tunnels still close at the end of stream. Same-run A/B on gpu51 against
+`main` (SOCKS bulk and echo, connection churn ending at the client's end of stream, 64 B echo, on
+work stealing, event loops and io_uring): −1.4% to +0.9%, CPU within ±1.6%, no regression.
+
 ### Added: a relay pacing helper, read holds by reason and queue thresholds (akio-core, akio)
 
 ADR-191, phases 1 and 2. Relaying what one connection reads to another had to be paced by hand,

@@ -3327,6 +3327,35 @@ sockets' kernel buffers (several MiB on loopback), so the client never waits for
 notification should matter where the outgoing socket's buffer drains faster than the relay
 resumes (a link with a large bandwidth-delay product); that is not measured here.
 
+### Half-close (ADR-191 phase 3, same-run A/B, 2026-11-29)
+
+Measured on gpu51 (Ryzen 7 7800X3D, 16 CPUs, Linux 7.0) under `quiet.sh`, everything in one
+process over loopback. `base` is `main` at `1e31d4fa`, `new` the branch
+`claude/adr191-half-close-dc92ad`; 5 rounds alternating `base` and `new`, medians, 2 I/O threads.
+*SOCKS bulk* and *SOCKS echo* are `crates/akio-socks/examples/relay-bench.rs` as in the previous
+section (8 and 32 clients); *churn* and *echo* are `crates/akio/examples/eof-bench.rs` (the same
+file built against both trees), an akio echo server whose handler has no `on_eof`: *churn*, 16
+clients that each connect, send 64 bytes, shut their send direction and read the echo until the
+server closes, over and over (every connection ends at an end of stream, so this is the path
+phase 3 changed); *echo*, 32 clients doing 64 B round trips on one connection. CPU is the whole
+machine's busy time, the clients included.
+
+| Case | work stealing base | new | | event loops base | new | | io_uring base | new | |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| SOCKS bulk, Gbit/s | 69.10 | 68.90 | −0.3% | 69.04 | 68.10 | −1.4% | 37.14 | 37.48 | +0.9% |
+| SOCKS bulk, CPU-s per GB | 0.379 | 0.378 | −0.3% | 0.379 | 0.385 | +1.6% | 0.695 | 0.696 | +0.1% |
+| SOCKS echo 64 B, round trips/s | 196,526 | 196,533 | +0.0% | 204,043 | 203,893 | −0.1% | 221,522 | 222,136 | +0.3% |
+| SOCKS echo, CPU-µs per round trip | 19.32 | 19.38 | +0.3% | 18.12 | 18.16 | +0.2% | 18.65 | 18.51 | −0.8% |
+| churn, connections/s | 32,840 | 32,839 | −0.0% | 32,858 | 33,026 | +0.5% | 33,554 | 33,595 | +0.1% |
+| churn, CPU-µs per connection | 331.1 | 328.2 | −0.9% | 320.2 | 320.1 | −0.0% | 321.4 | 319.3 | −0.7% |
+| echo 64 B, round trips/s | 378,724 | 378,179 | −0.1% | 403,543 | 401,006 | −0.6% | 471,435 | 472,736 | +0.3% |
+| echo, CPU-µs per round trip | 8.57 | 8.55 | −0.2% | 8.21 | 8.31 | +1.2% | 7.83 | 7.85 | +0.3% |
+
+No case moves beyond the spread of its rounds (the largest, SOCKS bulk on event loops: base
+68.8–70.7, new 67.7–69.0 Gbit/s). The read and write paths are unchanged; the end of stream costs
+one more lock of the write state (`note_peer_eof`) and a virtual call, which the churn rate does
+not show.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

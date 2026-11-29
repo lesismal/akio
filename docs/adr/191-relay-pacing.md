@@ -2,7 +2,7 @@
 
 English | [简体中文](191-relay-pacing.zh-CN.md)
 
-Status: phases 1 and 2 implemented (2026-11-29); phase 3 proposed
+Status: phases 1 and 2 implemented (2026-11-29); phase 3 implemented (2026-11-29)
 
 ## Context
 
@@ -194,6 +194,50 @@ What changed from the design above while implementing it, and why:
 - loom: two models (a threshold waiter racing a send runs once; holds of two reasons from two
   threads), and `budget_epoch` stays a `std` atomic so that the loom build compiles again.
 
+## Implementation of phase 3 (2026-11-29)
+
+What changed from the design above while implementing it, and why:
+
+- **The type-erased handler has `on_eof` too.** `DynHandler::on_eof(&mut self, &ConnInner)`
+  defaults to `close_after_responses`, so a type-erased wrapper that does not forward it keeps
+  today's behaviour. akio-core's handler box and the listener hooks forward it, and so do
+  akio-mux's sniffing and PROXY-header wrappers once a handler is chosen (still undecided, they
+  close).
+- **Backends.** The epoll and kqueue event loops, work stealing and io_uring (with its held end of
+  stream, replayed after held input, and kernel TLS's `close_notify`) mark the end of stream
+  (`ConnInner::note_peer_eof`) and call `on_eof` under `catch_unwind`: a panic closes the
+  connection with an error, as one in `on_data` does. The DPDK and TUN stacks still close at the
+  end of stream; their virtual connections cannot shut one direction anyway.
+- **A connection whose two directions ended closes by itself.** Once the peer's end of stream came
+  and the send direction is shut with nothing queued, there is nothing left to do: the connection
+  is marked to close after send whichever of the two comes second; when the last write was a send
+  from another thread, the loop is woken for it from `run_drained`. So a handler that replies and
+  shuts its send direction need not close, and no socket is left that the poller reports as hung
+  up with nobody to close it.
+- **A hang-up while half-open.** Level-triggered epoll reports `EPOLLHUP`/`EPOLLERR` even with no
+  interest registered, so a half-open connection whose peer reset would have woken its loop on
+  every wait: the event loops close a half-open connection on a hang-up or error (with the
+  socket's error). Work stealing is edge-triggered and its `EPOLLRDHUP` mark stays set (it comes
+  back with later edges), so it closes only when `SO_ERROR` reports an error. io_uring arms no
+  receive after the end of stream and kqueue enables no filter while nothing is queued: there a
+  peer that resets a half-open connection is noticed on the next send, or by the idle timeout.
+- **`Relay::eof` falls back where a side cannot half-close.** It passes the end of stream on only
+  when `RelayConfig::half_close` is on and the other side `can_half_close()` (a TCP or Unix stream
+  socket whose sends kernel TLS did not take over: ADR-122 leaves those unshut); otherwise `from`
+  closes once what it owes is written, as before, and its close closes the other side. The two
+  sides' ends of stream are an `AtomicU8`; the second one closes both after send.
+- **`Pending::eof()`** is the line for the client's `on_eof`: before the relay opens it is kept and
+  passed on after the early data (io_uring may deliver an end of stream while reads are held);
+  after a failed dial the client is closing already.
+- **`close_after_send` after `shutdown_write_after_send`** no longer queues the transport's closing
+  message (TLS `close_notify`) a second time.
+- **akio-socks and akio-turn do not override `on_eof` yet**: their tunnels close at the end of
+  stream as before. Passing it on (RFC 9113 §8.5 CONNECT, `nc -N` through SOCKS) is a follow-up of
+  their own.
+- On macOS, `shutdown(Both)` fails with `ENOTCONN` once the peer's FIN came, so a closed
+  connection's own FIN goes out when its socket is dropped, which a kept `Conn` clone delays (as
+  before this phase); the tests do not keep clones where they wait for that FIN.
+
 ## Consequences
 
 - Relays need no hand-written pacing, and cannot register callbacks repeatedly for want of a
@@ -244,3 +288,22 @@ The slow reader's download through `akio::relay` (2 GiB, high 256 KiB) ran at th
 `low = high / 2` and with `low = 0` (resume at empty) on every scheduling: over loopback the
 sockets' kernel buffers cover the gap, so what resuming at half buys is not shown by this host. It
 should show on a link with a large bandwidth-delay product, which remains to be measured.
+
+### Results of phase 3 (gpu51, 2026-11-29)
+
+Tests: `crates/akio/tests/relay.rs` adds a client that half-closes after a 1 MiB request and
+gets an 8 MiB reply whole (paced at a 64 KiB watermark while half-closed), then both sides close
+after the upstream's FIN; an upstream that half-closes first while the client goes on sending; an
+end of stream that came while dialing, passed on after the early data; and `half_close(false)`
+closing both. `crates/akio/tests/eof.rs` covers `on_eof` on plain handlers on each backend: the
+default closes after what is queued; an override runs once; a half-open connection replies, shuts
+its send direction and closes by itself; a send and shutdown from another thread; a panic in
+`on_eof`; a reset of a half-open connection (Linux epoll loops). They pass on macOS (work stealing,
+kqueue event loops) and on gpu51 in the whole workspace suite with work stealing, event loops and
+io_uring.
+
+Same-run A/B against `main` (`1e31d4fa`), 5 alternating rounds under `quiet.sh`, medians
+(docs/BENCHMARKS.md, "Half-close"): SOCKS bulk and 64 B echo (`relay-bench`), connection churn
+in which every connection ends at the client's end of stream, and a 64 B echo
+(`crates/akio/examples/eof-bench.rs`), on work stealing, event loops and io_uring: −1.4% to +0.9%,
+CPU per unit within ±1.6%, every case inside the spread of its rounds: no regression.

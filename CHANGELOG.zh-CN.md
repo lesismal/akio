@@ -10,6 +10,26 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：半关闭，`Handler::on_eof` 与 `Relay::eof`（akio-core、akio）
+
+ADR-191 第三阶段。以前对端 EOF 时整个连接关闭，转发无法在另一侧的回复还没到时把 FIN 传过去：关闭发送方向后
+等回复的客户端（`nc -N`、部分 HTTP/1.0 客户端、RFC 9113 §8.5 的 CONNECT 隧道）永远收不到回复。
+
+- `Handler::on_eof(&mut self, c)`：对端发送结束。默认实现就是以前的行为（已排队数据和所有预留的响应都写完后
+  关闭），所以不覆盖它的 handler 行为不变。覆盖后连接保持半开，仍可发送。epoll 与 kqueue 事件循环、工作窃取、
+  io_uring 会调用它；DPDK 和 TUN 协议栈在 EOF 时仍直接关闭。其中的 panic 以错误关闭连接。
+- 对端 EOF 已到、本端发送方向已关闭（`shutdown_write_after_send`）且队列为空的连接会自动关闭。epoll 事件循环
+  在半开连接挂断或 socket 出错时关闭它（工作窃取在 socket 出错时）；io_uring 和 kqueue 上对端重置要到下次
+  发送或空闲超时才发现。
+- `Relay::eof(from)`：`from` 转发过去的数据写完后关闭另一侧的发送方向，`from` 保持打开以接收回复；两侧都 EOF
+  后两侧都关闭。`RelayConfig::half_close`（默认 `true`）可关闭此行为；不能半关闭的一侧（内核 TLS 发送、数据报
+  或虚拟连接）退回直接关闭。`relay::Peer` 覆盖了 `on_eof`；`Pending::eof()` 是客户端 handler 的 `on_eof`
+  里的那一行。
+- 在 `shutdown_write_after_send` 之后调用 `close_after_send` 不再重复排入 TLS `close_notify`。
+
+akio-socks 和 akio-turn 的隧道在 EOF 时仍照旧关闭。gpu51 上与 `main` 的同轮 A/B（SOCKS 大块与 echo、以客户端
+EOF 结束的连接周转、64 B echo，工作窃取、事件循环、io_uring）：−1.4% 到 +0.9%，CPU 在 ±1.6% 以内，没有退化。
+
 ### 新增：转发节流辅助、按原因叠加的读暂停与发送队列阈值通知（akio-core、akio）
 
 ADR-191 的第一、二阶段。把一条连接读到的数据转发到另一条连接时，节流原先要手写，每一份都绕着同样的限制：

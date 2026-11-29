@@ -2,7 +2,7 @@
 
 [English](191-relay-pacing.md) | 简体中文
 
-状态：第一、二阶段已实现（2026-11-29）；第三阶段仍为提议
+状态：第一、二阶段已实现（2026-11-29）；第三阶段已实现（2026-11-29）
 
 ## 背景
 
@@ -170,6 +170,39 @@ resume: lock(dir.held); held = false; from.hold_reads_for(Relay, false)
 - loom：增加两个模型（阈值等待者与发送竞争时只执行一次；两个线程分别设置两种原因的暂停），
   `budget_epoch` 保持为 `std` 原子量，使 loom 构建重新能编译通过。
 
+## 第三阶段的实现（2026-11-29）
+
+实现时相对上面设计的改动及原因：
+
+- **类型擦除的 handler 也有 `on_eof`。** `DynHandler::on_eof(&mut self, &ConnInner)` 默认调用
+  `close_after_responses`，所以没有转发它的类型擦除包装保持原来的行为。akio-core 的 handler 包装和
+  监听器钩子会转发它；akio-mux 的协议嗅探和 PROXY 头包装在选定 handler 之后也转发（尚未选定时直接关闭）。
+- **后端。** epoll 与 kqueue 事件循环、工作窃取、io_uring（包括暂停期间收到、在暂存输入之后重放的 EOF，
+  以及内核 TLS 的 `close_notify`）在 EOF 处先做标记（`ConnInner::note_peer_eof`），再在 `catch_unwind`
+  里调用 `on_eof`：其中的 panic 和 `on_data` 里的一样，以错误关闭连接。DPDK 和 TUN 协议栈在 EOF 时仍直接
+  关闭；它们的虚拟连接本来也不能只关一个方向。
+- **两个方向都结束的连接自动关闭。** 对端的 EOF 已到、本端发送方向已关闭且队列为空时，已经无事可做：
+  两者中后发生的那一个把连接标记为"发完即关"；如果最后一次写是其他线程上的 send，就在 `run_drained`
+  里唤醒 I/O 线程来关。这样回复后关闭发送方向的 handler 不必自己 close，也不会留下一个被轮询器一直报告
+  挂断、却没人关闭的 socket。
+- **半开期间的挂断。** 水平触发的 epoll 即使没有注册任何兴趣也会报告 `EPOLLHUP`/`EPOLLERR`，所以对端重置
+  的半开连接会让它的事件循环每次等待都被唤醒：事件循环在半开连接收到挂断或错误时关闭它（带上 socket 的
+  错误）。工作窃取是边沿触发，它的 `EPOLLRDHUP` 标记一直置位（随后续边沿再次出现），所以只在 `SO_ERROR`
+  报告错误时关闭。io_uring 在 EOF 之后不再挂接收，kqueue 在没有待写数据时不启用任何过滤器：在这两处，
+  对端重置半开连接要到下次发送时或空闲超时才会发现。
+- **对端不能半关闭时 `Relay::eof` 退回原行为。** 只有 `RelayConfig::half_close` 打开、且另一侧
+  `can_half_close()`（TCP 或 Unix 流 socket，且发送没有交给内核 TLS：ADR-122 不关闭这类发送）时，才把
+  EOF 传给另一侧；否则 `from` 写完欠下的数据后关闭，和以前一样，它的关闭再关闭另一侧。两侧的 EOF 记在
+  一个 `AtomicU8` 里，第二个 EOF 让两侧都在发完后关闭。
+- **`Pending::eof()`** 是客户端 `on_eof` 里的那一行：转发打开之前先记下，打开时在早到数据之后传过去
+  （io_uring 可能在读暂停期间送来 EOF）；拨号失败之后客户端本来就在关闭。
+- **在 `shutdown_write_after_send` 之后调用 `close_after_send`**，不再第二次排入传输层的关闭消息（TLS
+  `close_notify`）。
+- **akio-socks 和 akio-turn 暂未覆盖 `on_eof`**：它们的隧道在 EOF 时照旧关闭。把 EOF 传过去（RFC 9113
+  §8.5 的 CONNECT、经 SOCKS 的 `nc -N`）是单独的后续工作。
+- 在 macOS 上，对端 FIN 到达后 `shutdown(Both)` 会以 `ENOTCONN` 失败，所以已关闭连接自己的 FIN 要等 socket
+  被释放时才发出，保留的 `Conn` 克隆会推迟它（这一阶段之前就是如此）；测试在等这个 FIN 的地方不保留克隆。
+
 ## 影响
 
 - 转发场景不再需要手写背压代码，也不会因为漏掉"已暂停"标志而重复注册回调。
@@ -210,3 +243,17 @@ akio-uring、akio-http、akio-ws 的测试一起通过。
 经 `akio::relay` 的慢读客户端下载（2 GiB，高水位 256 KiB）在每种调度下，`low = high / 2` 与 `low = 0`
 （清空才恢复）速度相同：回环上 socket 的内核缓冲盖住了空档，所以这台主机看不出降到一半就恢复的收益。它应当在
 带宽时延积大的链路上显现，这一项还有待测量。
+
+### 第三阶段的结果（gpu51，2026-11-29）
+
+测试：`crates/akio/tests/relay.rs` 新增：客户端发送 1 MiB 请求后半关闭，完整收到 8 MiB 回复（半关闭期间按
+64 KiB 水位节流），上游 FIN 之后两侧都关闭；上游先半关闭，客户端继续发送；拨号期间到达的 EOF 在早到数据之后
+传过去；`half_close(false)` 时两侧一起关闭。`crates/akio/tests/eof.rs` 在每个后端上覆盖普通 handler 的
+`on_eof`：默认实现写完已排队数据后关闭；覆盖的实现只调用一次；半开连接回复、关闭发送方向后自动关闭；从其他
+线程发送并关闭发送方向；`on_eof` 里 panic；半开连接被对端重置（Linux epoll 的两种调度）。这些测试在 macOS
+（工作窃取、kqueue 事件循环）上通过，在 gpu51 上随整个 workspace 测试在工作窃取、事件循环和 io_uring 下通过。
+
+与 `main`（`1e31d4fa`）的同次 A/B，`quiet.sh` 下 5 轮交替，取中位数（docs/BENCHMARKS.zh-CN.md，"半关闭"）：
+SOCKS 大块上传与 64 B echo（`relay-bench`），每个连接都以客户端 EOF 结束的连接周转，以及 64 B echo
+（`crates/akio/examples/eof-bench.rs`），在工作窃取、事件循环和 io_uring 下为 −1.4% 到 +0.9%，单位 CPU
+在 ±1.6% 以内，每一项都在各轮的波动范围内：没有退化。
