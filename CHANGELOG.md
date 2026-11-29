@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a broadcast into WebSocket sessions that are reading is no longer slowed by them (akio-ws)
+
+ADR-189 update. Each read of a plain session took its connection's room under the late lock, so it
+waited for another thread's direct write and every late sender queued behind it: a broadcast from
+other threads into reading sessions was 20% slower on epoll. The room is read before the late lock
+now; back to the earlier rate (BENCHMARKS "ADR-184 to 190").
+
+### Changed: `Peer::write_rtp` no longer clones the codec's parameters per packet (akio-webrtc)
+
+ADR-187 update. 1.7–2.7% less server CPU per forwarded packet.
+
 ### Fixed: large queued sends no longer pay for ADR-190's per-thread bound (akio-buf)
 
 ADR-190 update. Keeping four 64 KiB buffers (one of 256 KiB) per thread sent a draining queue's

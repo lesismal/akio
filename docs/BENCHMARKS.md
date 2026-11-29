@@ -3374,6 +3374,161 @@ per-round B/A ratios, with their range.
 
 No change outside the rounds' spread.
 
+### ADR-184 to 190: the measurement debt (same-run A/B, 2026-11-29)
+
+Measured on gpu51 (Ryzen 7 7800X3D, 16 CPUs, Linux 7.0) under `quiet.sh`, each case a fresh process
+with its server and clients in it over loopback, 2 I/O threads unless stated. Each A/B compares the
+commit before an ADR (`base`) with the ADR's commit (`new`), so that only that change differs; the
+same harness file is built against both trees (`--cfg akio_new` adds variants only the new tree
+has). 5 rounds alternating the order (9 or 11 where noted), medians; *per round* is the median of
+the per-round new/base ratios with their range. CPU is the whole machine's busy time unless it
+says *server*, the server's I/O thread alone. Host note: `net.core.rmem_max` and `wmem_max` read
+7,500,000 (not the 16,777,216 of `/etc/sysctl.d/99-fib-test.conf`) through all of these runs but
+the confirmation batch at the end, and other sessions' test processes ran outside the benchmark
+lock in some of them (load averages up to 12 at the end of a few batches; the alternation spreads
+that over both sides). Harnesses:
+`crates/akio-h3/examples/wsq-bench.rs`, `crates/akio-turn/examples/turn-ab-bench.rs`,
+`crates/akio-webrtc/examples/rtp-fwd-bench.rs`, `crates/akio-http/examples/ws-late-bench.rs`,
+`crates/akio/examples/bigsend-bench.rs`, with `crates/akio/examples/eof-bench.rs` and
+`crates/akio-h3/examples/quic-bench.rs`.
+
+**ADR-184 (a WebSocket ended at once) and ADR-185 (QUIC handshake bounds).** `base` `6151f5c5`,
+`new` `19570f29` (both ADRs). WebSocket echo: 32 connections, 64-byte messages, one in flight
+(`ws`) or 16 (`ws-pipe`); HTTP/3 always runs on the UDP loop.
+
+| Case | base | new | per round |
+|---|---:|---:|---|
+| ws HTTP/1.1, work stealing, msgs/s | 406,688 | 405,048 | 0.995 (0.991–0.997) |
+| ws HTTP/1.1, event loops | 406,906 | 404,912 | 0.995 (0.993–1.002) |
+| ws HTTP/1.1, io_uring | 410,329 | 406,890 | 0.993 (0.989–0.998) |
+| ws HTTP/2 (h2c), epoll | 219,329 | 218,590 | 0.994 (0.992–1.000) |
+| ws HTTP/2, io_uring | 215,454 | 214,547 | 0.996 (0.995–1.000) |
+| ws HTTP/3 | 329,373 | 328,451 | 0.995 (0.994–1.007) |
+| ws-pipe HTTP/1.1, epoll (9 rounds) | 5,434,640 | 5,403,630 | 0.994 (0.991–1.007) |
+| ws-pipe HTTP/1.1, io_uring (9 rounds) | 5,420,660 | 5,360,150 | 0.985 (0.976–0.998) |
+| ws-pipe HTTP/2 | 2,160,760 | 2,176,730 | 1.009 (0.988–1.038) |
+| ws-pipe HTTP/3 | 2,451,460 | 2,497,400 | 1.025 (0.944–1.101) |
+| QUIC echo 64 B, round trips/s | 340,515 | 337,634 | 0.996 (0.987–1.007) |
+| QUIC bulk 2 GiB, Mbit/s | 19,220 | 19,140 | 1.001 (0.989–1.010) |
+
+HTTP/1.1 WebSocket echo costs 0.5–1.5% (CPU per message +0.3 to +1.5%), consistently below 1 in
+every round: the session's one more atomic flag per read and per message. HTTP/2, HTTP/3 and QUIC
+do not move. *Initial flood* (`wsq-bench flood 30 1024 300`: 300 Initials a second, never
+completed, from 1,024 loopback addresses, while 4 legitimate clients dial, echo a byte and close):
+the server held at most 4,948 connections on `base` (a stalled handshake lives until the 30 s idle
+timeout; a Retry from 4,096) and 3,826 on `new` (the 10 s handshake timeout); legitimate handshakes
+9,778 against 9,683 a second (0.990), none failed; resident memory rose 2.07 against 2.04 GB on
+both (most of it the 290 thousand legitimate connections' churn, not the flood; worth its own
+look). The *handshake rate* could not be compared: `quic-bench handshakes` closes each client
+inside `on_connected`, the server never sees that close, and every connection stays a handshake
+until a timeout, so a run measures how fast the server's table fills: `base` stops at
+`max_connections` (10,000 in about 4 s), `new` at `max_handshakes` (8,192 + 8 in flight), also with
+a 1-second window. Pre-existing (the client side or the bench), not caused by ADR-185.
+
+**ADR-186 (TURN: live settings, hooks, port range).** `base` `a8171fda`, `new` `2b75ffcb` (A256–A258).
+
+| Case | base | new | per round |
+|---|---:|---:|---|
+| relay, 8 pairs, 100-byte datagrams/s (14 rounds) | 143,067 | 133,740 | 0.967 (0.81–1.30) |
+| allocations/s (8 clients, Allocate + Refresh 0) | 84,145 | 83,853 | 0.997 (0.964–1.031) |
+| refreshes/s | 349,198 | 352,059 | 1.004 (0.752–1.055) |
+| TURN over TCP, 1,000-byte ChannelData, MB/s | 429.6 | 489.8 | 1.140 (0.884–1.283) |
+| `stats()` with 100k allocations, µs | 0.02 | 139.7 | (walks them: 1.4 ns each) |
+
+On `new` only: relay with an `on_relay` hook 138,776 and with `on_event` 141,998 datagrams/s (no
+hook: 145,779 in the same rounds); allocations with `on_event` 84,044/s (3.1 million events);
+allocations with a 2,000-port relay range left free 82,241/s, with all but 32 of its ports bound by
+other sockets 499/s (each allocation tries the held ports in turn: a bind per port), none refused.
+The relay benchmark (both directions blasted, drops included) spreads ±15% between rounds even
+with 9 rounds of `turn-relay-bench` beside it (median 0.975); a few percent from the per-datagram
+work ADR-186 added (a second allocation lookup to count the bytes) cannot be told from that
+spread. A trial that removed the second lookup showed no difference either (11 rounds against
+`main`: 0.967 and 1.008 by medians, both benchmarks) and was not kept.
+
+**ADR-187 (RTP forwarding, REMB).** `base` `a8171fda`, `new` `625b8ea1`. RTP-mode receive (8 kB
+VP8 frames as `webrtc-bench media`): 177,369 against 176,799 packets/s (0.997), server CPU per
+packet 3.04 against 3.06 µs (+0.7%); io_uring alike (0.995). A receiver with a REMB cap: 176,976
+against 176,881 packets/s without (one REMB a second seen by the publisher). Forwarding (one
+publisher's VP8 and Opus, 60,000 forwarded packets a second, server on one I/O thread), server CPU
+per forwarded packet, `new`:
+
+| Viewers | frame stopgap (`on_media_data` + `write_media`) | `write_rtp` | `write_rtp` after the fix |
+|---:|---:|---:|---:|
+| 1 | 6.11 µs | 6.19 µs | 6.23 against 6.29 on `main` (0.983) |
+| 10 | 4.58 µs | 4.83 µs | 4.70 against 4.83 (0.971) |
+| 100 | 4.85 µs | 5.32 µs | 5.20 against 5.32 (0.977) |
+
+`write_rtp` cloned the line's whole `CodecParams` (an `fmtp` string and five feedback names) per
+packet and viewer; it now copies the payload type and clock (ADR-187 update, `9fc388af`; the last
+column is a 5-round A/B of that commit against `main`). NACK storm: the harness's late inserts
+(every tenth video packet written about 30 ms late) drew no retransmission on gpu51 (0 resent), so
+the history's binary search under NACKs is not measured; the late inserts alone cost 5.00 against
+4.88 µs per forwarded packet.
+
+**ADR-188 to 190 (io_uring close resets, WebSocket late queue, akio-buf caches).** `base`
+`ec7cb8ce`, `new` `ede91bbc` (the three consecutive commits); bisected with `b238a1d7`
+(188 and 189 without 190).
+
+| Case | base | new | per round |
+|---|---:|---:|---|
+| churn on io_uring (connect, 64 B, shutdown, read to close), conns/s | 33,676 | 33,237 | 0.989 (0.984–1.003) |
+| HTTP/1.1 `Connection: close`, io_uring, conns/s | 95,768 | 94,497 | 0.987 (0.977–0.994) |
+| HTTP/1.1 `Connection: close`, epoll | 97,171 | 97,445 | 1.010 (0.990–1.017) |
+| ws echo, epoll / io_uring, msgs/s | 372,826 / 465,372 | 371,689 / 463,795 | 1.000 / 0.997 |
+| ws-pipe echo, epoll / io_uring | 2,266,720 / 2,325,240 | 2,271,440 / 2,337,670 | 1.000 / 1.005 |
+| broadcast from 2 threads into 32 reading sessions, epoll, msgs/s | 185,716 | 146,690 | **0.804 (0.777–0.830)** |
+| the same, io_uring | 372,962 | 371,864 | 0.998 (0.962–1.013) |
+| 16 KiB pieces queued, work stealing, Gbit/s | 53.65 | 53.66 | 0.997 |
+| 64 KiB pieces, work stealing | 108.03 | 108.08 | 0.995 |
+| 256 KiB pieces, work stealing | 124.20 | 93.02 | **0.750 (0.737–0.762)** |
+| 256 KiB pieces, event loops | 123.15 | 106.09 | **0.835 (0.777–0.873)** |
+| 64 KiB pieces, io_uring | 109.25 | 58.29 | **0.538 (0.522–0.540)** |
+
+ADR-188 costs io_uring's short connections about 1.3% (one cancel entry and a map entry per close
+of a connection whose receive is armed); epoll does not move. Churn on epoll is not in the table:
+its rate depends on the host's TIME_WAIT state, not on the build (the second epoll churn run of
+every round ran at 85k connections/s whichever side it was, the first at 33k; in the 33k runs base
+32,752 and new 33,000).
+
+Two regressions, both fixed:
+
+- *Large queued sends* (`bigsend-bench`: 16 connections each keep 2 MiB of exact class-size
+  pieces queued and refill from `on_drain`) — ADR-190 (the bisect point was flat: 256 KiB 1.007,
+  io_uring 64 KiB 1.004). Four 64 KiB buffers (one of 256 KiB) kept per thread sent each draining
+  queue's burst back to glibc, which faulted the pages in again on the refill: 2.46 million minor
+  faults in a 3-second run against 16 thousand. Fix `21b64781` (ADR-190 update): 64 buffers per
+  class per thread again, and the classes of 16 KiB and more share one 8 MiB budget for the
+  process. Against `main`: 256 KiB +35% (work stealing) and +15% (event loops), io_uring 64 KiB
+  +86%, the rest unchanged; `relay_memory` on gpu51 rises 9.9–10.9 MiB under work stealing (bound
+  16 MiB), 5.8–6.2 on event loops, 2.4–3.4 on io_uring.
+- *Broadcast into reading sessions* — ADR-189 (bisect: 0.789 on work stealing, 0.783 on event
+  loops). Each read's `begin_batch` read the connection's room (its write lock, held by a
+  broadcasting thread across a direct write) while holding the late lock. A first try that only
+  stopped late sends from reading the room did nothing (0.987); reading the room before the late
+  lock (`833e9af8`, ADR-189 update) gave +16% (work stealing) and +22% (event loops) against
+  `main`, io_uring and echo unchanged.
+
+*Confirmation* (the branch with the three fixes against `main` and against `ec7cb8ce`, 5 rounds
+each; this batch ran after the host's `rmem_max`/`wmem_max` went back to 16,777,216, so compare
+only within it):
+
+| Case | `main` | fixed | per round | `ec7cb8ce` (before ADR-188) | fixed | per round |
+|---|---:|---:|---|---:|---:|---|
+| broadcast, work stealing, msgs/s | 147,600 | 163,300 | 1.112 (0.664–1.242) | 156,300 | 160,000 | 0.859 (0.795–1.098) |
+| broadcast, event loops | 109,700 | 140,300 | 1.309 (0.888–1.663) | 162,300 | 161,800 | 0.905 (0.781–1.142) |
+| broadcast, io_uring | 376,200 | 370,400 | 0.991 (0.915–1.096) | | | |
+| ws echo / ws-pipe, epoll | 360,400 / 2,162,000 | 360,600 / 2,181,000 | 1.001 / 1.003 | | | |
+| 256 KiB pieces, work stealing, Gbit/s | 91.56 | 123.5 | 1.352 (1.307–1.371) | 125.2 | 124.5 | 0.984 (0.943–1.010) |
+| 256 KiB pieces, event loops | 123.5 | 123.7 | 1.002 (0.969–1.189) | 126.2 | 124.1 | 0.985 (0.978–0.989) |
+| 64 KiB pieces, io_uring | 58.46 | 107.0 | 1.856 (1.527–1.885) | 108.0 | 108.2 | 1.001 (0.989–1.004) |
+| 16 KiB pieces, work stealing | 52.40 | 52.61 | 1.004 | | | |
+| 64 KiB pieces, 64 connections on 8 threads | 348.2 | 351.0 | 1.008; peak RSS 30.9 → 34.0 MiB | | | |
+| forwarding to 10 / 100 viewers, server µs per packet | 5.69 / 5.73 | 5.54 / 5.71 | 0.974 / 0.989 | | | |
+
+The large sends are back at the rates before ADR-190. The broadcast is back by its medians
+(1.02 and 1.00 of the rate before ADR-189), though the rounds of that load spread widely on a host
+whose other sessions' tests ran beside it (load average 6–8 during this batch).
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
