@@ -349,6 +349,7 @@ pub akio_bittorrent::client::ClientConfig::dht_bootstrap: alloc::vec::Vec<core::
 pub akio_bittorrent::client::ClientConfig::disk_queue_bytes: u64
 pub akio_bittorrent::client::ClientConfig::disk_threads: usize
 pub akio_bittorrent::client::ClientConfig::encryption: akio_bittorrent::mse::Policy
+pub akio_bittorrent::client::ClientConfig::engine: core::option::Option<alloc::rcs::arc::Arc<akio::Engine>>
 pub akio_bittorrent::client::ClientConfig::filter: core::option::Option<akio_bittorrent::client::PeerFilter>
 pub akio_bittorrent::client::ClientConfig::listen: core::net::socket_addr::SocketAddr
 pub akio_bittorrent::client::ClientConfig::lsd: bool
@@ -1324,6 +1325,7 @@ pub struct akio_bittorrent::port::UdpPort
 impl akio_bittorrent::port::UdpPort
 pub fn akio_bittorrent::port::UdpPort::acceptor(&self) -> akio_bittorrent::port::PortAcceptor
 pub fn akio_bittorrent::port::UdpPort::attach(&self, &alloc::rcs::arc::Arc<akio::Engine>, core::net::socket_addr::SocketAddr)
+pub fn akio_bittorrent::port::UdpPort::attach_binding(&self, &alloc::rcs::arc::Arc<akio::Engine>, akio_core::group::UdpBinding)
 pub fn akio_bittorrent::port::UdpPort::connect(&self, core::net::socket_addr::SocketAddr, impl akio_bittorrent::port::StreamHandler) -> akio_bittorrent::port::UtpStream
 pub fn akio_bittorrent::port::UdpPort::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn akio_bittorrent::port::UdpPort::new() -> akio_bittorrent::port::UdpPort

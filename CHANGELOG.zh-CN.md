@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：在调用方 engine 上运行的 akio-bittorrent 客户端
+
+ADR-192，akit A283。`ClientConfig::engine`：客户端在这个已启动的 engine 上添加 TCP listener 并绑定 UDP socket，
+在其上拨号、访问 tracker 和 web seed，`Client::close` 移除它们而 engine 继续运行。`UdpPort::attach_binding`
+让端口使用运行时绑定的 socket。
+
 ### 新增：akio-bittorrent 的 tracker 存储总上限、就地修改设置、钩子
 
 ADR-192，akit A285。`TrackerConfig::max_total_peers`（500 000）限制所有 swarm 的 peer 总数；

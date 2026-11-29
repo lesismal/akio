@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: an akio-bittorrent client on the caller's engine
+
+ADR-192, akit A283. `ClientConfig::engine`: the client adds its TCP listener and binds its UDP
+socket on that started engine, runs its dials, trackers and web seeds there, and `Client::close`
+removes them, leaving the engine running. `UdpPort::attach_binding` serves a port on a socket
+bound at run time.
+
 ### Added: akio-bittorrent's tracker store bounded in all, settings in place, hooks
 
 ADR-192, akit A285. `TrackerConfig::max_total_peers` (500 000) bounds every swarm's peers

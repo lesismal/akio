@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use akio::{Engine, EngineRef};
+use akio::{Engine, EngineRef, UdpBinding};
 use akio_core::{Acceptor, Conn, ConnInner, Handler};
 
 use crate::utp::{self, Connection, Event, Header};
@@ -93,6 +93,9 @@ pub const DEFAULT_MAX_INBOUND_UTP: usize = 1024;
 struct Inner {
     engine: EngineRef,
     local: Mutex<Option<SocketAddr>>,
+    /// A socket bound at run time ([`UdpPort::attach_binding`]): datagrams to an address with
+    /// no connection yet leave through it.
+    binding: Mutex<Option<UdpBinding>>,
     state: Mutex<State>,
     on_accept: Mutex<Option<AcceptFn>>,
     on_datagram: Mutex<Option<DatagramFn>>,
@@ -148,6 +151,7 @@ impl UdpPort {
         let inner = Arc::new(Inner {
             engine: EngineRef::new(),
             local: Mutex::new(None),
+            binding: Mutex::new(None),
             state: Mutex::new(State::default()),
             on_accept: Mutex::new(None),
             on_datagram: Mutex::new(None),
@@ -180,6 +184,16 @@ impl UdpPort {
     pub fn attach(&self, engine: &Arc<Engine>, local: SocketAddr) {
         self.inner.engine.set(engine);
         *lock(&self.inner.local) = Some(local);
+    }
+
+    /// Ties the port to a UDP socket bound at run time on a started engine
+    /// ([`Engine::bind_udp`] with [`acceptor`](Self::acceptor)), instead of a UDP listener:
+    /// what a port on an engine the caller built needs. Datagrams to an address that has not
+    /// written first leave through the binding.
+    pub fn attach_binding(&self, engine: &Arc<Engine>, binding: UdpBinding) {
+        self.inner.engine.set(engine);
+        *lock(&self.inner.local) = Some(binding.local_addr());
+        *lock(&self.inner.binding) = Some(binding);
     }
 
     /// The listener's address, once set.
@@ -280,8 +294,21 @@ fn send_all(inner: &Arc<Inner>, to: SocketAddr, pkts: Vec<Vec<u8>>) {
         return;
     }
     let to = canonical(to);
+    let binding = lock(&inner.binding).clone();
     let open = {
         let mut st = lock(&inner.state);
+        if binding.is_some() && st.routes.get(&to).is_none_or(|r| r.conn.is_none()) {
+            drop(st);
+            // A bound socket sends to any address; the peer's answer opens its connection.
+            if let Some(b) = &binding {
+                if let Some(dest) = wire_addr(b.local_addr(), to) {
+                    for p in pkts {
+                        let _ = b.send_to(&p, dest);
+                    }
+                }
+            }
+            return;
+        }
         let r = st.routes.entry(to).or_default();
         if let Some(c) = &r.conn {
             for p in pkts {

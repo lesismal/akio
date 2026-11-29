@@ -98,6 +98,10 @@ impl Session {
         let Some(client) = self.client.upgrade() else {
             return self.fail();
         };
+        // A dial that connected after `Client::close` (on the caller's engine, which runs on).
+        if client.closed.load(std::sync::atomic::Ordering::Relaxed) {
+            return self.fail();
+        }
         let Some((d, _)) = self.dial.as_ref().map(|(d, t)| (*d, t.clone())) else {
             return; // incoming: wait for the peer
         };

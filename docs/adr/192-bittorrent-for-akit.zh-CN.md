@@ -138,3 +138,25 @@ akit 的临时方案（磁力种子拿到 info 后移除，再按分类目录重
   akio-bittorrent 不在 docs/api-stability.md 的任何受保障层级中。
 - 测试：tracker 的单元测试（`total_peers_set_config_range`、`http_answers_like_fib`、
   `allow_fn_authorize_and_udp_size`）。
+
+## A283：在调用方的 engine 上运行客户端
+
+### 决定
+
+- `ClientConfig::engine: Option<Arc<Engine>>`，一个已启动的 engine。客户端用 `Engine::add_listener` 添加自己的
+  TCP listener（`ClientConfig::threads` 个线程），用 `Engine::bind_udp` 在同一端口号上绑定 UDP socket（端口 0：
+  选一个 TCP 和 UDP 都空闲的端口，期间被占则重选）；engine 既没有 `udp_client_threads` 也没有 UDP listener
+  时拒绝（`InvalidInput`），并收回已加的 TCP listener。拨号、tracker 客户端和 web seed 的 HTTP 客户端都在该
+  engine 上运行。
+- `UdpPort::attach_binding`：运行时添加的 listener 不能用于 `dial_udp_from` 发送（engine 的 UDP listener 在构建
+  时固定），所以绑定 socket 上的端口向还没有连接的地址发数据报时用 `UdpBinding::send_to`；对方的应答在该绑定上
+  打开 peer 的连接，之后 uTP 和 DHT 照旧使用它。
+- 在调用方 engine 上，`Client::close` 暂停各种子（关闭其连接），移除自己的 listener（`shutdown_listener`，不排空）
+  并关闭 UDP socket，engine 继续运行；之后才连上的拨号立即关闭（`Session::start` 检查关闭标志）。它无法等待
+  engine 的线程，所以客户端的 handler 仍可能因连接关闭而被调用，但什么也不做。
+
+### 后果
+
+akit 的客户端角色加入 `Host::engine`，端口与各 listener 同在。测试：`tests/engine.rs`（一个 engine 上的两个及
+第三个客户端经 TCP 和 uTP 传输，关闭其中一个而 engine 自己的 listener 和其他客户端照常运行，没有 UDP 线程的
+engine 被拒绝）。

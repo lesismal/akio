@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use akio::{Engine, Listener};
+use akio::{Engine, Listener, ListenerId, UdpBinding};
 use akio_pool::{Pool, PoolConfig};
 
 use crate::dht::{self, DhtEvent, NodeId};
@@ -377,6 +377,13 @@ pub struct ClientConfig {
     pub filter: Option<PeerFilter>,
     /// I/O threads per listener (default 2).
     pub threads: usize,
+    /// A started engine to run on instead of one of the client's own (default: none): the
+    /// client adds its TCP listener to it ([`Engine::add_listener`]) and binds its UDP socket
+    /// on it ([`Engine::bind_udp`], which needs the engine's
+    /// [`udp_client_threads`](akio::EngineBuilder::udp_client_threads) or a UDP listener), dials
+    /// peers and runs its tracker and web-seed clients on it; [`Client::close`] removes them
+    /// and leaves the engine, and any other client on it, running.
+    pub engine: Option<Arc<Engine>>,
     /// Disk and hashing threads (default 4).
     pub disk_threads: usize,
     /// Tracker request timeout before the first UDP retransmission (default 5 s).
@@ -405,6 +412,7 @@ impl fmt::Debug for ClientConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClientConfig")
             .field("listen", &self.listen)
+            .field("engine", &self.engine.is_some())
             .field("data_dir", &self.data_dir)
             .field("encryption", &self.encryption)
             .field("utp", &self.utp)
@@ -443,6 +451,7 @@ impl Default for ClientConfig {
             disk_queue_bytes: 64 << 20,
             filter: None,
             threads: 2,
+            engine: None,
             disk_threads: 4,
             tracker_timeout: Duration::from_secs(5),
             lsd: true,
@@ -559,6 +568,8 @@ pub(crate) struct ClientInner {
     req2: Mutex<HashMap<[u8; 20], InfoHash>>,
     lookups: Mutex<HashMap<u64, InfoHash>>,
     pub(crate) closed: AtomicBool,
+    /// On the caller's engine: the TCP listener and UDP socket the client added to it.
+    shared: Option<(ListenerId, UdpBinding)>,
     /// The maintenance and LSD threads, joined by [`Client::close`].
     maintenance: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
@@ -672,6 +683,84 @@ impl Client {
     pub fn new(cfg: ClientConfig) -> io::Result<Client> {
         let cell: Arc<OnceLock<Weak<ClientInner>>> = Arc::new(OnceLock::new());
         let threads = cfg.threads.max(1);
+        let (engine, port, listen, addrs, shared) = match cfg.engine.clone() {
+            Some(engine) => {
+                let (port, listen, id, binding) = Self::join_engine(&engine, &cfg, &cell, threads)?;
+                let addrs = vec![listen, binding.local_addr()];
+                (engine, port, listen, addrs, Some((id, binding)))
+            }
+            None => {
+                let (engine, port, listen) = Self::own_engine(&cfg, &cell, threads)?;
+                let addrs = engine.local_addrs();
+                let udp_addr = addrs.get(1).copied().unwrap_or(listen);
+                port.attach(&engine, udp_addr);
+                (engine, port, listen, addrs, None)
+            }
+        };
+        Self::start(cfg, cell, engine, port, listen, &addrs, shared)
+    }
+
+    /// Adds the client's TCP listener and UDP socket to the caller's started engine, on one
+    /// port number.
+    fn join_engine(
+        engine: &Arc<Engine>,
+        cfg: &ClientConfig,
+        cell: &Arc<OnceLock<Weak<ClientInner>>>,
+        threads: usize,
+    ) -> io::Result<(UdpPort, SocketAddr, ListenerId, UdpBinding)> {
+        let mut tries = 0;
+        loop {
+            let mut listen = cfg.listen;
+            if cfg.listen.port() == 0 {
+                listen.set_port(free_port(listen.ip())?);
+            }
+            let port = UdpPort::new();
+            let added = engine.add_listener(Listener::tcp(listen).threads(threads).serve(
+                peer::TcpAcceptor {
+                    client: cell.clone(),
+                },
+            ));
+            let id = match added {
+                Ok(id) => id,
+                Err(e)
+                    if cfg.listen.port() == 0
+                        && e.kind() == io::ErrorKind::AddrInUse
+                        && tries < 20 =>
+                {
+                    tries += 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let tcp = engine
+                .listeners()
+                .into_iter()
+                .find(|l| l.id == id)
+                .map_or(listen, |l| l.local_addr);
+            match engine.bind_udp(SocketAddr::new(listen.ip(), tcp.port()), port.acceptor()) {
+                Ok(b) => {
+                    port.attach_binding(engine, b.clone());
+                    return Ok((port, SocketAddr::new(listen.ip(), tcp.port()), id, b));
+                }
+                Err(e) => {
+                    let _ = engine.remove_listener(id);
+                    if cfg.listen.port() == 0 && e.kind() == io::ErrorKind::AddrInUse && tries < 20
+                    {
+                        tries += 1;
+                        continue;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    /// Builds and starts the client's own engine.
+    fn own_engine(
+        cfg: &ClientConfig,
+        cell: &Arc<OnceLock<Weak<ClientInner>>>,
+        threads: usize,
+    ) -> io::Result<(Arc<Engine>, UdpPort, SocketAddr)> {
         // Port 0: one port number for TCP and UDP. `free_port` only probes it, so another
         // socket can take it before the engine binds: pick again then.
         let mut tries = 0;
@@ -709,9 +798,18 @@ impl Client {
             }
         };
         engine.start()?;
-        let addrs = engine.local_addrs();
-        let udp_addr = addrs.get(1).copied().unwrap_or(listen);
-        port.attach(&engine, udp_addr);
+        Ok((engine, port, listen))
+    }
+
+    fn start(
+        cfg: ClientConfig,
+        cell: Arc<OnceLock<Weak<ClientInner>>>,
+        engine: Arc<Engine>,
+        port: UdpPort,
+        listen: SocketAddr,
+        addrs: &[SocketAddr],
+        shared: Option<(ListenerId, UdpBinding)>,
+    ) -> io::Result<Client> {
         let mut pc = PoolConfig::default();
         pc.min_threads = 1;
         pc.max_threads = cfg.disk_threads.max(1);
@@ -768,6 +866,7 @@ impl Client {
             req2: Mutex::new(HashMap::new()),
             lookups: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            shared,
             maintenance: Mutex::new(Vec::new()),
         });
         let _ = cell.set(Arc::downgrade(&inner));
@@ -1164,8 +1263,12 @@ impl Client {
 
     /// Stops everything: torrents announce `stopped`, connections close, the engine shuts down,
     /// and with [`ClientConfig::resume_dir`] every torrent's resume data is saved once its last
-    /// write is done (recording whether it was paused before). Returns once the engine's I/O threads, the disk pool and the maintenance thread have
-    /// exited, so no callback of this client (and no [`Storage`] call) runs after it. Calling it
+    /// write is done (recording whether it was paused before). Returns once the engine's I/O
+    /// threads, the disk pool and the maintenance thread have exited, so no callback of this
+    /// client (and no [`Storage`] call) runs after it. On the caller's engine
+    /// ([`ClientConfig::engine`]) only the client's listener and UDP socket go and the engine
+    /// runs on: a dial that connects later is closed at once, and the client's handlers may
+    /// still be called on its threads for connections closing, doing nothing. Calling it
     /// again, or from another thread while it runs, returns at once. Must not be called from
     /// one of the client's own threads (inside a [`Storage`] method, say): it would wait for
     /// itself.
@@ -1190,11 +1293,18 @@ impl Client {
         }
         // Give `stopped` announces a moment.
         std::thread::sleep(Duration::from_millis(50));
-        self.inner.engine.shutdown();
-        // Before, the threads were left to exit on their own: `close` returned while they
-        // could still run callbacks, and dropping the client detached them (ThreadSanitizer
-        // "thread leak", tools/sanitizers/README.md).
-        self.inner.engine.wait();
+        if let Some((id, binding)) = &self.inner.shared {
+            // The caller's engine runs on: only what the client added goes. Its connections
+            // were closed with its torrents; a dial still in flight finds the client closed.
+            let _ = self.inner.engine.shutdown_listener(*id, Duration::ZERO);
+            binding.close();
+        } else {
+            self.inner.engine.shutdown();
+            // Before, the threads were left to exit on their own: `close` returned while they
+            // could still run callbacks, and dropping the client detached them
+            // (ThreadSanitizer "thread leak", tools/sanitizers/README.md).
+            self.inner.engine.wait();
+        }
         self.inner.pool.shutdown();
         self.inner.pool.join();
         // Every write is done: the files are as the bitfields say.

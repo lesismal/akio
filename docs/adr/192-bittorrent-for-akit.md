@@ -168,3 +168,29 @@ and a stopped one).
   `on_event`) already was; akio-bittorrent is in no covered tier of docs/api-stability.md.
 - Tests: the tracker's unit tests (`total_peers_set_config_range`, `http_answers_like_fib`,
   `allow_fn_authorize_and_udp_size`).
+
+## A283: the client on the caller's engine
+
+### Decision
+
+- `ClientConfig::engine: Option<Arc<Engine>>`, a started engine. The client adds its TCP
+  listener with `Engine::add_listener` (`ClientConfig::threads` threads) and binds its UDP socket
+  with `Engine::bind_udp` on the same port number (port 0: a port free for both, picked again if
+  taken meanwhile); an engine with neither `udp_client_threads` nor a UDP listener is refused
+  (`InvalidInput`) and the TCP listener is taken back. Dials, the tracker client and the web-seed
+  HTTP client run on that engine.
+- `UdpPort::attach_binding`: a listener added at run time is not one `dial_udp_from` can send
+  from (the engine's UDP listeners are fixed at build), so a port on a bound socket sends a
+  datagram to an address with no connection yet through `UdpBinding::send_to`; the answer opens
+  the peer's connection on the binding, which uTP and the DHT then use as before.
+- `Client::close` on the caller's engine pauses the torrents (their connections close), removes
+  its listener (`shutdown_listener`, no drain) and closes its UDP socket, and leaves the engine
+  running; a dial that connects afterwards is closed at once (`Session::start` checks the closed
+  flag). It cannot wait for the engine's threads, so the client's handlers may still be called for
+  connections closing, doing nothing.
+
+### Consequences
+
+akit's client role joins `Host::engine`, its port among the listeners'. Tests: `tests/engine.rs`
+(two clients and a third on one engine over TCP and uTP, one closed while the engine's own
+listener and the others go on, an engine without UDP threads refused).
