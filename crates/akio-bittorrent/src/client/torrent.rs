@@ -386,6 +386,8 @@ pub(crate) struct TorrentState {
     file_prio: Vec<FilePriority>,
     /// Each piece's rank from its files (0 skipped, 1 normal, 2 high); empty: all normal.
     piece_rank: Vec<u8>,
+    /// Wanted pieces are picked in order (of each rank) instead of rarest first.
+    sequential: bool,
     /// Pieces reads wait for, with how many reads wait for each.
     urgent: HashMap<u32, u32>,
     /// Each reader's readahead, pieces `start..end`.
@@ -430,6 +432,7 @@ pub(crate) struct NewTorrent {
     pub(crate) storage_factory: StorageFactory,
     pub(crate) paused: bool,
     pub(crate) seed: bool,
+    pub(crate) sequential: bool,
     /// Resume data that fits the torrent, or why it was refused.
     pub(crate) resume: Option<Result<ResumeData, String>>,
 }
@@ -532,6 +535,7 @@ impl TorrentShared {
                 prior_downloaded: 0,
                 file_prio: Vec::new(),
                 piece_rank: Vec::new(),
+                sequential: n.sequential,
                 urgent: HashMap::new(),
                 windows: HashMap::new(),
                 waiters: Vec::new(),
@@ -1440,6 +1444,46 @@ impl TorrentState {
         self.web_seed_work(Instant::now(), cx);
     }
 
+    pub(crate) fn sequential(&self) -> bool {
+        self.sequential
+    }
+
+    pub(crate) fn set_sequential(&mut self, on: bool, cx: &mut Cx) {
+        if self.sequential != on {
+            self.sequential = on;
+            self.wanted_changed(cx);
+        }
+    }
+
+    /// The pieces had, one `bool` each (empty before the info dictionary).
+    pub(crate) fn pieces_had(&self) -> Vec<bool> {
+        (0..self.have.len()).map(|i| self.have.get(i)).collect()
+    }
+
+    /// Each file's bytes had, in [`Info::files`] order: the bytes of its pieces had (empty
+    /// before the info dictionary).
+    pub(crate) fn file_progress(&self) -> Vec<u64> {
+        let Some(info) = self.info.as_ref() else {
+            return Vec::new();
+        };
+        let pl = u64::from(info.piece_length);
+        info.files
+            .iter()
+            .enumerate()
+            .map(|(f, file)| {
+                let (start, end) = (file.offset, file.offset + file.length);
+                info.file_pieces(f)
+                    .filter(|&i| self.have.get(i))
+                    .map(|i| {
+                        let ps = i as u64 * pl;
+                        let pe = ps + u64::from(info.piece_size(i));
+                        pe.min(end).saturating_sub(ps.max(start))
+                    })
+                    .sum()
+            })
+            .collect()
+    }
+
     /// Whether every wanted piece is had (every piece, without skipped files).
     pub(crate) fn wanted_complete(&self) -> bool {
         self.info.is_some()
@@ -1660,10 +1704,15 @@ impl TorrentState {
             .filter(|(i, pd)| p.have.get(**i as usize) && ok_piece(**i) && pd.blocks.contains(&0))
             .map(|(i, _)| *i)
             .collect();
+        let seq = self.sequential;
         partial.sort_unstable_by_key(|i| {
             (
                 std::cmp::Reverse(self.rank(*i)),
-                self.availability.get(*i as usize).copied().unwrap_or(0),
+                if seq {
+                    0
+                } else {
+                    self.availability.get(*i as usize).copied().unwrap_or(0)
+                },
                 *i,
             )
         });
@@ -1719,8 +1768,8 @@ impl TorrentState {
             cands
         };
         if !cands.is_empty() {
-            let i = if top >= RANK_WINDOW {
-                cands[0] // in order: a reader reads on from here
+            let i = if top >= RANK_WINDOW || self.sequential {
+                cands[0] // in order: a reader reads on from here, or a sequential download
             } else if self.have.count() < RANDOM_FIRST {
                 cands[crate::rand_u32() as usize % cands.len()]
             } else {
@@ -2957,7 +3006,19 @@ impl TorrentState {
             let urgent = (0..n)
                 .filter(|&i| free(self, i) && self.rank(i) >= RANK_WINDOW)
                 .max_by_key(|&i| (self.rank(i), std::cmp::Reverse(i)));
+            let top = if self.sequential {
+                (0..n)
+                    .filter(|&i| free(self, i))
+                    .map(|i| self.rank(i))
+                    .max()
+            } else {
+                None
+            };
             let pick = urgent
+                .or_else(|| {
+                    // A sequential download: the first free piece of the highest rank.
+                    top.and_then(|t| (0..n).find(|&i| free(self, i) && self.rank(i) == t))
+                })
                 .or_else(|| {
                     (0..n).find(|&i| free(self, i) && self.availability.get(i as usize) == Some(&0))
                 })

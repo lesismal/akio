@@ -64,7 +64,10 @@ tracker 主机名在调用线程之外解析（UDP tracker 用 `akio::dns`，HTT
   完成、分片校验通过、哈希失败、下载完成、peer 连接与断开、状态变化、tracker 错误和其他错误。
 - **选片**：最稀有优先，并列时随机（前 4 个分片随机挑选），优先完成进行中的分片；16 KiB 的块
   按 peer 的 `reqq`（最多 64）流水线请求，回应过半后补满；残局阶段对最后的块重复请求并取消较慢
-  的那个。请求 30 秒超时；60 秒未发来数据的 peer 被视为 snubbed。
+  的那个。请求 30 秒超时；60 秒未发来数据的 peer 被视为 snubbed。`Reader` 等待或预读的分片最先，
+  其次是高优先级文件的分片（`set_file_priorities`）；顺序下载（`set_sequential`、
+  `AddOptions::sequential`）在每个级别内按顺序而非最稀有优先选片。`pieces()` 与 `file_progress()`
+  给出已有的分片和每个文件已有的字节数。
 - **Choke**：`upload_slots`（4）个上传槽给下载速度最快的 peer（做种时给拿得最多的），外加一个
   每 30 秒轮换的乐观 unchoke，每 10 秒重新评估；有空槽时对感兴趣的 peer 立即 unchoke。Fast
   扩展（BEP 6）：have-all 与 have-none、10 个 allowed-fast 分片、拒绝被 choke 的 peer 的请求。

@@ -488,6 +488,8 @@ pub struct AddOptions {
     pub paused: bool,
     /// Take every piece as had without checking (a torrent just made from its data).
     pub seed: bool,
+    /// Download the wanted pieces in order ([`Torrent::set_sequential`]).
+    pub sequential: bool,
     /// Peers to dial.
     pub peers: Vec<SocketAddr>,
     /// Trackers besides the torrent's own.
@@ -513,6 +515,7 @@ impl fmt::Debug for AddOptions {
             .field("storage_opener", &self.storage_opener.is_some())
             .field("paused", &self.paused)
             .field("seed", &self.seed)
+            .field("sequential", &self.sequential)
             .field("peers", &self.peers)
             .field("trackers", &self.trackers)
             .field("web_seeds", &self.web_seeds)
@@ -1124,6 +1127,7 @@ impl Client {
             storage_factory: factory,
             paused: opts.paused,
             seed: opts.seed,
+            sequential: opts.sequential,
             rate_limits: opts.rate_limits,
             seed_limits: opts.seed_limits.unwrap_or(self.inner.cfg.seed_limits),
             resume: None,
@@ -1164,6 +1168,7 @@ impl Client {
             storage_factory: factory,
             paused: opts.paused,
             seed: opts.seed,
+            sequential: opts.sequential,
             rate_limits: opts.rate_limits,
             seed_limits: opts.seed_limits.unwrap_or(self.inner.cfg.seed_limits),
             resume: None,
@@ -1197,6 +1202,7 @@ impl Client {
             storage_factory: factory,
             paused: opts.paused,
             seed: opts.seed,
+            sequential: opts.sequential,
             rate_limits: opts.rate_limits,
             seed_limits: opts.seed_limits.unwrap_or(self.inner.cfg.seed_limits),
             resume: None,
@@ -1523,6 +1529,31 @@ impl Torrent {
     /// The files' priorities (as many as the info dictionary has files, once known).
     pub fn file_priorities(&self) -> Vec<FilePriority> {
         self.shared.lock().file_priorities()
+    }
+
+    /// Downloads the wanted pieces in order instead of rarest first (fib's `SetSequential`):
+    /// pieces a [`Reader`] waits for or reads ahead come first still, then high-priority
+    /// files' pieces, each rank in order. Web seeds take pieces in the same order. A peer that
+    /// chokes still gives its allowed-fast pieces (BEP 6), whatever their place. Not kept in
+    /// resume data: set it again (or [`AddOptions::sequential`]) when the torrent is added.
+    pub fn set_sequential(&self, on: bool) {
+        self.shared.with(|st, cx| st.set_sequential(on, cx));
+    }
+
+    /// Whether the torrent downloads in order ([`set_sequential`](Self::set_sequential)).
+    pub fn is_sequential(&self) -> bool {
+        self.shared.lock().sequential()
+    }
+
+    /// The pieces had, one `bool` for each piece (empty before the info dictionary).
+    pub fn pieces(&self) -> Vec<bool> {
+        self.shared.lock().pieces_had()
+    }
+
+    /// Each file's bytes had, in [`Info::files`] order (fib's `File.BytesCompleted`): the
+    /// bytes of the file in pieces had and checked (empty before the info dictionary).
+    pub fn file_progress(&self) -> Vec<u64> {
+        self.shared.lock().file_progress()
     }
 
     /// Whether every piece not of skipped files only is had.

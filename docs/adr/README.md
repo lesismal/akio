@@ -162,3 +162,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-196: What akit's BitTorrent roles need of akio-bittorrent](196-bittorrent-for-akit.md) (accepted 2026-11-29; akit A283–A288)
 - [ADR-197: akio-media for akit's streaming roles](197-media-streaming-roles.md) (accepted 2026-11-29; akit A263, A264, A265, A266, A267, A295, A297, A298)
 - [ADR-198: The hub tells when a stream's slot is free](198-hub-stream-removed.md) (accepted 2026-11-29; akit A312)
+- [ADR-199: A torrent's sequential download, and the bytes of each file it has](199-bittorrent-sequential.md) (accepted 2026-11-29; akit A320)

@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-bittorrent's sequential download, and each file's bytes had
+
+ADR-199, akit A320. `Torrent::set_sequential` (and `AddOptions::sequential`) takes the wanted
+pieces in order instead of rarest first, after the pieces readers wait for and high-priority
+files' pieces. `Torrent::pieces()` gives the pieces had and `Torrent::file_progress()` each
+file's bytes had.
+
 ### Fixed: a TURN relay port range that other sockets nearly fill no longer costs a bind per held port (akio-turn)
 
 ADR-186 update. Allocations tried every port other sockets held, one bind each, from a random start:

@@ -437,6 +437,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 接收端码率上限以 REMB 告知；每个 peer 的 ICE consent 超时 | akio-webrtc（ADR-187，akit A261） | 是（BENCHMARKS"ADR-184 至 190"：有设了上限的接收端时发布者速率为无上限时的 1.0005 倍） | 不适用 | – |
 | `RtcServer` 上 peer 自己的配置 | akio-webrtc（akit A259） | 否 | 否 | 无需测量：只是用参数而不是服务器的闭包构建 peer 的配置。 |
 | BitTorrent peer 过滤、连接与拨号上限、磁盘队列、就地修改限额 | akio-bittorrent（ADR-196，akit A284） | 否 | 否 | 无需测量吞吐：每次请求块多一次 relaxed 读（磁盘队列上限），每次拨号一次比较交换；过滤器每个连接或拨号只调用一次。 |
+| 种子的顺序下载、每个文件已有的字节数 | akio-bittorrent（ADR-199，akit A320） | 否 | 否 | 关闭时无需测量（每次选片一个 `bool`）。开启时，单个 seeder 下顺序与最稀有优先对比 `bt-bench`；在群体中的代价与 fib 一样由调用方选择。 |
 | BitTorrent 种子数据读取器、文件优先级 | akio-bittorrent（ADR-196，akit A287） | 否 | 否 | 与 main 的 `bt-bench` A/B（无读取器、无优先级）：选片时每个候选分片多读一个 map 和一个 `Vec`。有读取器时，对限速的 seeder 流式读一个文件，测首字节和每个范围的时间。 |
 | 种子自己的存储目录或 opener | akio-bittorrent（ADR-196，akit A286） | 否 | 否 | 无需测量：每个种子只选一次。 |
 | 种子的 tracker、peer 来源、web seed、重新校验；按所选文件构建 | akio-bittorrent（ADR-196，akit A288） | 否 | 否 | 无需测量：状态按需读取；peer 来源只是地址条目多一个字节；构建每读 64 KiB 检查一次停止标志。 |

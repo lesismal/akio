@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：akio-bittorrent 的顺序下载，以及每个文件已有的字节数
+
+ADR-199，akit A320。`Torrent::set_sequential`（以及 `AddOptions::sequential`）在读取等待的分片和高优先级
+文件的分片之后，按顺序而非最稀有优先选取需要的分片。`Torrent::pieces()` 给出已有的分片，
+`Torrent::file_progress()` 给出每个文件已有的字节数。
+
 ### 修复：几乎被其他套接字占满的 TURN 中继端口范围不再为每个被占端口绑定一次（akio-turn）
 
 ADR-186 更新。分配会从随机起点逐个绑定被其他套接字占用的端口：2000 个端口中除 32 个外都被占用时

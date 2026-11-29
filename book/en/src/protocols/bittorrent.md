@@ -74,7 +74,11 @@ through akio-http's client, HTTP ones), never on the I/O thread that triggered a
 - **Picking**: rarest first with random ties (the first 4 pieces at random), pieces in progress
   before new ones, 16 KiB blocks pipelined up to the peer's `reqq` (at most 64), refilled once
   half are answered; endgame asks for the last blocks twice and cancels the slower request.
-  Requests time out after 30 s; a peer that sends nothing for 60 s is snubbed.
+  Requests time out after 30 s; a peer that sends nothing for 60 s is snubbed. Pieces a
+  `Reader` waits for or reads ahead come first, then high-priority files' pieces
+  (`set_file_priorities`); a sequential download (`set_sequential`, `AddOptions::sequential`)
+  takes each rank's pieces in order instead of rarest first. `pieces()` and `file_progress()`
+  give the pieces had and each file's bytes had.
 - **Choking**: `upload_slots` (4) for the peers it downloads most from (that take most, when
   seeding), an optimistic unchoke rotated every 30 s, re-evaluated every 10 s, and an interested
   peer unchoked at once while slots are free. With the Fast extension (BEP 6): have-all and

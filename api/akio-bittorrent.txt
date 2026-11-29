@@ -293,6 +293,7 @@ pub akio_bittorrent::client::AddOptions::rate_limits: akio_bittorrent::client::R
 pub akio_bittorrent::client::AddOptions::resume_data: core::option::Option<alloc::vec::Vec<u8>>
 pub akio_bittorrent::client::AddOptions::seed: bool
 pub akio_bittorrent::client::AddOptions::seed_limits: core::option::Option<akio_bittorrent::client::SeedLimits>
+pub akio_bittorrent::client::AddOptions::sequential: bool
 pub akio_bittorrent::client::AddOptions::storage: core::option::Option<alloc::rcs::arc::Arc<dyn akio_bittorrent::client::storage::Storage>>
 pub akio_bittorrent::client::AddOptions::storage_opener: core::option::Option<akio_bittorrent::client::StorageOpener>
 pub akio_bittorrent::client::AddOptions::trackers: alloc::vec::Vec<alloc::string::String>
@@ -545,10 +546,12 @@ impl akio_bittorrent::client::Torrent
 pub fn akio_bittorrent::client::Torrent::add_peers(&self, &[core::net::socket_addr::SocketAddr])
 pub fn akio_bittorrent::client::Torrent::add_web_seed(&self, &str)
 pub fn akio_bittorrent::client::Torrent::file_priorities(&self) -> alloc::vec::Vec<akio_bittorrent::client::FilePriority>
+pub fn akio_bittorrent::client::Torrent::file_progress(&self) -> alloc::vec::Vec<u64>
 pub fn akio_bittorrent::client::Torrent::info(&self) -> core::option::Option<akio_bittorrent::metainfo::Info>
 pub fn akio_bittorrent::client::Torrent::info_hash(&self) -> akio_bittorrent::metainfo::InfoHash
 pub fn akio_bittorrent::client::Torrent::info_hash_v2(&self) -> core::option::Option<akio_bittorrent::metainfo::InfoHashV2>
 pub fn akio_bittorrent::client::Torrent::is_complete(&self) -> bool
+pub fn akio_bittorrent::client::Torrent::is_sequential(&self) -> bool
 pub fn akio_bittorrent::client::Torrent::is_wanted_complete(&self) -> bool
 pub fn akio_bittorrent::client::Torrent::limits(&self) -> akio_bittorrent::client::TorrentLimits
 pub fn akio_bittorrent::client::Torrent::metainfo(&self) -> core::option::Option<akio_bittorrent::metainfo::MetaInfo>
@@ -556,6 +559,7 @@ pub fn akio_bittorrent::client::Torrent::name(&self) -> core::option::Option<all
 pub fn akio_bittorrent::client::Torrent::pause(&self)
 pub fn akio_bittorrent::client::Torrent::peers(&self) -> alloc::vec::Vec<akio_bittorrent::client::PeerInfo>
 pub fn akio_bittorrent::client::Torrent::piece_layers(&self) -> akio_bittorrent::metainfo::PieceLayers
+pub fn akio_bittorrent::client::Torrent::pieces(&self) -> alloc::vec::Vec<bool>
 pub fn akio_bittorrent::client::Torrent::rate_limits(&self) -> akio_bittorrent::client::RateLimits
 pub fn akio_bittorrent::client::Torrent::reader(&self, usize) -> core::option::Option<akio_bittorrent::client::Reader>
 pub fn akio_bittorrent::client::Torrent::reannounce(&self)
@@ -568,6 +572,7 @@ pub fn akio_bittorrent::client::Torrent::set_file_priorities(&self, &[akio_bitto
 pub fn akio_bittorrent::client::Torrent::set_limits(&self, akio_bittorrent::client::TorrentLimits)
 pub fn akio_bittorrent::client::Torrent::set_rate_limits(&self, akio_bittorrent::client::RateLimits)
 pub fn akio_bittorrent::client::Torrent::set_seed_limits(&self, akio_bittorrent::client::SeedLimits)
+pub fn akio_bittorrent::client::Torrent::set_sequential(&self, bool)
 pub fn akio_bittorrent::client::Torrent::stats(&self) -> akio_bittorrent::client::TorrentStats
 pub fn akio_bittorrent::client::Torrent::trackers(&self) -> alloc::vec::Vec<akio_bittorrent::client::TrackerState>
 pub fn akio_bittorrent::client::Torrent::wait_complete(&self, core::time::Duration) -> bool
