@@ -1,5 +1,5 @@
 //! A magnet link's own storage directory, or storage made by an opener, once its info
-//! dictionary arrives (ADR-192, akit's A286).
+//! dictionary arrives (ADR-196, akit's A286).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

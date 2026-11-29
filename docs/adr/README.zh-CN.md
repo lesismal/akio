@@ -159,4 +159,4 @@
 - [ADR-193：客户端响应的对端证书链，以及客户端拒绝的证书](193-client-peer-certificates.zh-CN.md)（2026-11-29 采纳；akit A277）
 - [ADR-194：进程内发起、由 `Service` 应答的请求](194-serve-local.zh-CN.md)（2026-11-29 采纳；akit A306）
 - [ADR-195：挂起或分离请求上的超时](195-request-deadline.zh-CN.md)（2026-11-29 采纳；akit A296）
-- [ADR-192：akit 的 BitTorrent 角色对 akio-bittorrent 的需要](192-bittorrent-for-akit.zh-CN.md)（2026-11-29 采纳；akit A283–A288）
+- [ADR-196：akit 的 BitTorrent 角色对 akio-bittorrent 的需要](196-bittorrent-for-akit.zh-CN.md)（2026-11-29 采纳；akit A283–A288）

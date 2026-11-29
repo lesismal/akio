@@ -1,6 +1,6 @@
-# ADR-192：akit 的 BitTorrent 角色对 akio-bittorrent 的需要
+# ADR-196：akit 的 BitTorrent 角色对 akio-bittorrent 的需要
 
-[English](192-bittorrent-for-akit.md) | 简体中文
+[English](196-bittorrent-for-akit.md) | 简体中文
 
 状态：已接受（2026-11-29；akit A283–A288）
 

@@ -1,4 +1,4 @@
-//! Clients on the caller's engine (ADR-192, akit's A283): they add their listener and UDP
+//! Clients on the caller's engine (ADR-196, akit's A283): they add their listener and UDP
 //! socket to it, and closing one leaves the engine and the other running.
 
 use std::net::SocketAddr;

@@ -1,5 +1,5 @@
 //! The client's peer filter and its bounds of connections, dials and bytes waiting for the disk
-//! (ADR-192), shared by every torrent and changed at run time.
+//! (ADR-196), shared by every torrent and changed at run time.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

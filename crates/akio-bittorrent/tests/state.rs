@@ -1,5 +1,5 @@
 //! A torrent's trackers, peer sources and web seeds as the caller sees them, a recheck in place,
-//! and a build of chosen files that stops (ADR-192, akit's A288).
+//! and a build of chosen files that stops (ADR-196, akit's A288).
 
 use std::net::SocketAddr;
 use std::sync::Arc;

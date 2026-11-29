@@ -1,6 +1,6 @@
-# ADR-192: What akit's BitTorrent roles need of akio-bittorrent
+# ADR-196: What akit's BitTorrent roles need of akio-bittorrent
 
-English | [简体中文](192-bittorrent-for-akit.zh-CN.md)
+English | [简体中文](196-bittorrent-for-akit.zh-CN.md)
 
 Status: accepted (2026-11-29; akit A283–A288)
 

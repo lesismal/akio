@@ -1,4 +1,4 @@
-//! A torrent's bytes read while it downloads, and file priorities (ADR-192, akit's A287).
+//! A torrent's bytes read while it downloads, and file priorities (ADR-196, akit's A287).
 
 use std::io;
 use std::net::SocketAddr;

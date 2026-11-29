@@ -1,5 +1,5 @@
 //! The client's peer filter, its bounds of connections, dials and bytes waiting for the disk,
-//! and limits changed at run time (ADR-192, akit's A284).
+//! and limits changed at run time (ADR-196, akit's A284).
 
 use std::io;
 use std::net::SocketAddr;

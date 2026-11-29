@@ -159,4 +159,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-193: A client response's peer certificate chain, and the certificate a client refused](193-client-peer-certificates.md) (accepted 2026-11-29; akit A277)
 - [ADR-194: A request made in process, answered by a `Service`](194-serve-local.md) (accepted 2026-11-29; akit A306)
 - [ADR-195: A deadline on a suspended or detached request](195-request-deadline.md) (accepted 2026-11-29; akit A296)
-- [ADR-192: What akit's BitTorrent roles need of akio-bittorrent](192-bittorrent-for-akit.md) (accepted 2026-11-29; akit A283–A288)
+- [ADR-196: What akit's BitTorrent roles need of akio-bittorrent](196-bittorrent-for-akit.md) (accepted 2026-11-29; akit A283–A288)

@@ -12,14 +12,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ### Added: an akio-bittorrent client on the caller's engine
 
-ADR-192, akit A283. `ClientConfig::engine`: the client adds its TCP listener and binds its UDP
+ADR-196, akit A283. `ClientConfig::engine`: the client adds its TCP listener and binds its UDP
 socket on that started engine, runs its dials, trackers and web seeds there, and `Client::close`
 removes them, leaving the engine running. `UdpPort::attach_binding` serves a port on a socket
 bound at run time.
 
 ### Added: akio-bittorrent's tracker store bounded in all, settings in place, hooks
 
-ADR-192, akit A285. `TrackerConfig::max_total_peers` (500 000) bounds every swarm's peers
+ADR-196, akit A285. `TrackerConfig::max_total_peers` (500 000) bounds every swarm's peers
 together; `TrackerServer::set_config`/`config` change the settings in place keeping the swarms,
 `peers()` counts the peers and `range` walks the swarms. `TrackerConfig::allow_fn` and
 `authorize` (`TrackerAuth`, with the request's passkey) refuse announces and scrapes;
@@ -35,7 +35,7 @@ client's is dropped instead of answered.
 
 ### Added: akio-bittorrent's tracker and web seed state, peer sources, recheck, a build of chosen files
 
-ADR-192, akit A288. `Torrent::trackers()` (`TrackerState`: last and next announce, failures,
+ADR-196, akit A288. `Torrent::trackers()` (`TrackerState`: last and next announce, failures,
 peers, seeders, leechers), `Torrent::web_seeds()` (`WebSeedState`), `PeerInfo::source`
 (`PeerSource`), `Torrent::reannounce` and `Torrent::recheck` (in place, on the disk pool).
 `metainfo::Builder::build_path_files(root, files)` builds a torrent of chosen files and
@@ -43,19 +43,19 @@ peers, seeders, leechers), `Torrent::web_seeds()` (`WebSeedState`), `PeerInfo::s
 
 ### Added: akio-bittorrent's `AddOptions::dir` and `storage_opener`
 
-ADR-192, akit A286. A torrent's storage directory (`dir`) or a storage made from its info
+ADR-196, akit A286. A torrent's storage directory (`dir`) or a storage made from its info
 dictionary (`storage_opener`), a magnet link's too once the dictionary arrives.
 
 ### Added: akio-bittorrent reads a torrent's bytes while it downloads, and file priorities
 
-ADR-192, akit A287. `Torrent::reader(file)` gives a `Reader` whose `read_at(offset, len, done)`
+ADR-196, akit A287. `Torrent::reader(file)` gives a `Reader` whose `read_at(offset, len, done)`
 asks for its pieces before any other, reads ahead (`set_readahead`, 4 MiB by default) and calls
 `done` on the disk pool once they are had and checked. `Torrent::set_file_priorities` (`Skip`,
 `Normal`, `High`) chooses what downloads; `is_wanted_complete` says the wanted pieces are had.
 
 ### Added: akio-bittorrent's peer filter, connection bounds and limits changed in place
 
-ADR-192, akit A284. `ClientConfig::filter` refuses peers by address (closed as they connect over
+ADR-196, akit A284. `ClientConfig::filter` refuses peers by address (closed as they connect over
 TCP, their uTP connections ignored, never dialed, no DHT answers), replaced by
 `Client::set_filter` and asked again by `Client::refilter`, which closes the peers it now refuses.
 `ClientConfig::max_conns` (200), `max_half_open` (32) and `disk_queue_bytes` (64 MiB) bound the

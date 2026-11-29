@@ -12,13 +12,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ### 新增：在调用方 engine 上运行的 akio-bittorrent 客户端
 
-ADR-192，akit A283。`ClientConfig::engine`：客户端在这个已启动的 engine 上添加 TCP listener 并绑定 UDP socket，
+ADR-196，akit A283。`ClientConfig::engine`：客户端在这个已启动的 engine 上添加 TCP listener 并绑定 UDP socket，
 在其上拨号、访问 tracker 和 web seed，`Client::close` 移除它们而 engine 继续运行。`UdpPort::attach_binding`
 让端口使用运行时绑定的 socket。
 
 ### 新增：akio-bittorrent 的 tracker 存储总上限、就地修改设置、钩子
 
-ADR-192，akit A285。`TrackerConfig::max_total_peers`（500 000）限制所有 swarm 的 peer 总数；
+ADR-196，akit A285。`TrackerConfig::max_total_peers`（500 000）限制所有 swarm 的 peer 总数；
 `TrackerServer::set_config`/`config` 就地修改设置并保留 swarm，`peers()` 统计 peer 数，`range` 遍历 swarm。
 `TrackerConfig::allow_fn` 和 `authorize`（`TrackerAuth`，含请求的 passkey）拒绝 announce 和 scrape；
 新增设置 `default_num_want`、`min_interval` 和 `max_scrape`。
@@ -32,26 +32,26 @@ HTTP announce 除非 `compact=0` 否则为紧凑格式，不带 `left` 视为下
 
 ### 新增：akio-bittorrent 的 tracker 与 web seed 状态、peer 来源、重新校验、按所选文件构建
 
-ADR-192，akit A288。`Torrent::trackers()`（`TrackerState`：上一次与下一次 announce、失败、peer、做种者、下载者）、
+ADR-196，akit A288。`Torrent::trackers()`（`TrackerState`：上一次与下一次 announce、失败、peer、做种者、下载者）、
 `Torrent::web_seeds()`（`WebSeedState`）、`PeerInfo::source`（`PeerSource`）、`Torrent::reannounce` 和
 `Torrent::recheck`（就地、在磁盘池上）。`metainfo::Builder::build_path_files(root, files)` 用所选文件构建种子，
 `Builder::stop_flag` 让构建中途停止（`MetaError::Stopped`，新变体）。
 
 ### 新增：akio-bittorrent 的 `AddOptions::dir` 与 `storage_opener`
 
-ADR-192，akit A286。种子自己的存储目录（`dir`），或由 info 字典创建的存储（`storage_opener`），磁力链接在
+ADR-196，akit A286。种子自己的存储目录（`dir`），或由 info 字典创建的存储（`storage_opener`），磁力链接在
 字典到达后同样适用。
 
 ### 新增：akio-bittorrent 边下载边读取种子数据，以及文件优先级
 
-ADR-192，akit A287。`Torrent::reader(file)` 返回 `Reader`，其 `read_at(offset, len, done)` 先于其他分片请求
+ADR-196，akit A287。`Torrent::reader(file)` 返回 `Reader`，其 `read_at(offset, len, done)` 先于其他分片请求
 所需分片、向后预读（`set_readahead`，默认 4 MiB），在分片拥有并校验后于磁盘池上调用 `done`。
 `Torrent::set_file_priorities`（`Skip`、`Normal`、`High`）决定下载哪些文件；`is_wanted_complete` 表示需要的
 分片都已拥有。
 
 ### 新增：akio-bittorrent 的 peer 过滤、连接上限与就地修改限额
 
-ADR-192，akit A284。`ClientConfig::filter` 按地址拒绝 peer（TCP 连接一打开就关闭、uTP 连接被忽略、
+ADR-196，akit A284。`ClientConfig::filter` 按地址拒绝 peer（TCP 连接一打开就关闭、uTP 连接被忽略、
 从不拨号、DHT 不应答），可用 `Client::set_filter` 替换，用 `Client::refilter` 重新询问并关闭它现在拒绝的
 peer。`ClientConfig::max_conns`（200）、`max_half_open`（32）和 `disk_queue_bytes`（64 MiB）限制客户端的
 连接总数、同时进行的拨号数和等待写盘的已下载分片。`Client::set_limits(Limits)` 和
