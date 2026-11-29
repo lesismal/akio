@@ -160,3 +160,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-194: A request made in process, answered by a `Service`](194-serve-local.md) (accepted 2026-11-29; akit A306)
 - [ADR-195: A deadline on a suspended or detached request](195-request-deadline.md) (accepted 2026-11-29; akit A296)
 - [ADR-196: What akit's BitTorrent roles need of akio-bittorrent](196-bittorrent-for-akit.md) (accepted 2026-11-29; akit A283–A288)
+- [ADR-197: akio-media for akit's streaming roles](197-media-streaming-roles.md) (accepted 2026-11-29; akit A263, A264, A265, A266, A267, A295, A297, A298)

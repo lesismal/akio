@@ -114,6 +114,35 @@ ADR-191 第三阶段。以前对端 EOF 时整个连接关闭，转发无法在�
 
 akio-socks 和 akio-turn 的隧道在 EOF 时仍照旧关闭。gpu51 上与 `main` 的同轮 A/B（SOCKS 大块与 echo、以客户端
 EOF 结束的连接周转、64 B echo，工作窃取、事件循环、io_uring）：−1.4% 到 +0.9%，CPU 在 ±1.6% 以内，没有退化。
+### 新增：akio-media 支撑 akit 的流媒体角色（akio-media）
+
+ADR-197（akit A263、A264、A265、A266、A267、A295、A297、A298）。
+
+- RTMP 服务端：`RtmpConfig::max_message_bytes`（默认 16 MiB）与 `start_timeout`（从接受连接到第一次
+  发布或播放，30 秒）；钩子的拒绝以 `NetStream.Publish.Unauthorized` / `NetStream.Play.Failed` 应答并
+  带上钩子的原因；播放的状态在订阅建立后才发出。
+- RTSP 服务端：`RtspConfig::on_request`（`RequestInfo`，返回的 `Response` 代为应答），在
+  `credentials` 之后运行；DESCRIBE 询问 hub 的 `on_subscribe`，其 `Content-Base` 保留查询串；能找到
+  查询串之后的轨道 control；`RtspConfig::idle_timeout` 约束没有会话的连接。
+- SRT：`StreamId::parse` 拆分访问控制语法 `r=` 中的查询串。
+- `HttpFlvConfig::prefix`、`HlsConfig::prefix` 与 `HlsConfig::formats`（一个 `Hls` 提供两种分片格式，
+  播放列表与密钥用 `?format=`，分片用扩展名）；`SegmentFormat::name` / `from_name`。
+- WHEP：`WhipConfig::play_wait` 与 `max_play_waiters`（offer 被挂起直到发布者出现；超时 404，超出上限
+  503），`WhipServer::play_waiters`；`RtcMediaConfig::republish_wait`。
+- MP4：`mp4::Prober`（只读 box 头与表的条目数得到 `ProbedMovie`，每个文件几 KB）、`TableCounts`、
+  `SampleIndex::estimate_bytes` 与 `index_bytes_estimate`。
+- RTMP 客户端：`rtmps://`（`RtmpUrl::tls`、`DEFAULT_TLS_PORT`、`RtmpClientConfig::tls`、
+  `ClientError::Tls`）；`RtmpClientConfig::on_state` 与 `RtmpClient::stats`（`ClientStats`）。
+- SRT 客户端：`srt::push_with` 与 `SrtPushConfig { on_connect, on_close, source_wait }`。
+
+### 变更：RTMP 的拒绝、被拒的播放、从不开始的客户端（akio-media）
+
+ADR-197。hub 钩子的拒绝原为 `NetStream.Publish.Denied`（"denied: …"）与 `NetStream.Play.StreamNotFound`，
+现在是 `NetStream.Publish.Unauthorized` / `NetStream.Play.Failed` 并带钩子的原因，RTMP 客户端不重试
+`.Unauthorized`。被拒的播放不再先收到 `Play.Reset` / `Play.Start`。既不发布也不播放的 RTMP 客户端在
+`RtmpConfig::start_timeout`（30 秒；`Duration::ZERO` 恢复旧行为）后被关闭。`rtsp::url_path` 会把查询串
+之后的轨道 control 移入路径。`RtmpClientConfig` 与 `SrtSession` 不再是 `UnwindSafe` / `RefUnwindSafe`（它们持有钩子：
+`on_state` 与 push 钩子）。
 
 ### 新增：转发节流辅助、按原因叠加的读暂停与发送队列阈值通知（akio-core、akio）
 

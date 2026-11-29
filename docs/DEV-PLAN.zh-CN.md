@@ -452,6 +452,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 客户端响应的服务器证书链；客户端拒绝的证书 | akio-tls、akio-http `client`、`h2client`（ADR-193，akit A277） | 是（BENCHMARKS"携带服务器证书链的客户端响应"：`client-bench` h1 与 h2、epoll 与 io_uring，为 `main` 的 0.998–1.005 倍） | 否 | A/B 是明文的，响应只克隆一个 `Option`；TLS 上每个响应克隆一个 `Arc`，未单独测量。 |
 | 进程内发起、由 `Service` 应答的请求 | akio-http `local`（ADR-194，akit A306） | 否 | 否 | 无需测量：连接路径之外的独立 sink，连接路径不变。 |
 | 挂起或分离请求上的超时 | akio-http `timed`、`context`（ADR-195，akit A296） | 否 | 否 | 无需测量：`Suspended` 与 `Detached` 不变；只有使用时才花费一个 `Arc<Mutex>`、一个装箱任务和发往定时器线程本线程分片的两条消息。 |
+| akio-media 支撑 akit 流媒体角色：RTMP 开始期限与前导、RTMP 客户端计数与状态钩子、SRT push 钩子、两种格式的 HLS、WHEP 播放等待 | akio-media（ADR-197，akit A263-A267、A295、A297、A298） | 否 | 否 | 同次 A/B 对比 main：RTMP 向 100 个播放者扇出（每秒包数、每包 CPU；出口现在每包检查一次前导 `Option`）、RTMP push 的发送速率（每条消息一次 relaxed `fetch_add`）、SRT push 每秒包数（每个事件一次 `Option` 检查）、带前缀与 `formats` 的 HLS 播放列表与分片每秒请求数（每个请求要匹配前缀并查找格式）。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：KCP 和 protobuf（什么都没测）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和

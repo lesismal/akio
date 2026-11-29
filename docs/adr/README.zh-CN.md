@@ -160,3 +160,4 @@
 - [ADR-194：进程内发起、由 `Service` 应答的请求](194-serve-local.zh-CN.md)（2026-11-29 采纳；akit A306）
 - [ADR-195：挂起或分离请求上的超时](195-request-deadline.zh-CN.md)（2026-11-29 采纳；akit A296）
 - [ADR-196：akit 的 BitTorrent 角色对 akio-bittorrent 的需要](196-bittorrent-for-akit.zh-CN.md)（2026-11-29 采纳；akit A283–A288）
+- [ADR-197：akio-media 支撑 akit 的流媒体角色](197-media-streaming-roles.zh-CN.md)（2026-11-29 采纳；akit A263、A264、A265、A266、A267、A295、A297、A298）

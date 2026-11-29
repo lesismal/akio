@@ -790,6 +790,8 @@ pub akio_media::hls::SegmentFormat::MpegTs
 impl akio_media::hls::SegmentFormat
 pub fn akio_media::hls::SegmentFormat::content_type(self) -> &'static str
 pub fn akio_media::hls::SegmentFormat::extension(self) -> &'static str
+pub fn akio_media::hls::SegmentFormat::from_name(&str) -> core::option::Option<akio_media::hls::SegmentFormat>
+pub fn akio_media::hls::SegmentFormat::name(self) -> &'static str
 impl core::clone::Clone for akio_media::hls::SegmentFormat
 pub fn akio_media::hls::SegmentFormat::clone(&self) -> Self
 impl core::cmp::Eq for akio_media::hls::SegmentFormat
@@ -850,6 +852,7 @@ impl !core::panic::unwind_safe::UnwindSafe for akio_media::hls::Hls
 pub akio_media::hls::HlsConfig::cors_origin: core::option::Option<alloc::string::String>
 pub akio_media::hls::HlsConfig::encryption: core::option::Option<akio_media::hls::HlsEncryption>
 pub akio_media::hls::HlsConfig::format: akio_media::hls::SegmentFormat
+pub akio_media::hls::HlsConfig::formats: alloc::vec::Vec<akio_media::hls::SegmentFormat>
 pub akio_media::hls::HlsConfig::idle_timeout: core::time::Duration
 pub akio_media::hls::HlsConfig::iframe_playlist: bool
 pub akio_media::hls::HlsConfig::keep_segments: usize
@@ -857,6 +860,7 @@ pub akio_media::hls::HlsConfig::max_bytes: usize
 pub akio_media::hls::HlsConfig::part_duration: core::option::Option<core::time::Duration>
 pub akio_media::hls::HlsConfig::play_wait: core::option::Option<core::time::Duration>
 pub akio_media::hls::HlsConfig::playlist_size: usize
+pub akio_media::hls::HlsConfig::prefix: alloc::string::String
 pub akio_media::hls::HlsConfig::target_duration: core::time::Duration
 impl core::clone::Clone for akio_media::hls::HlsConfig
 pub fn akio_media::hls::HlsConfig::clone(&self) -> Self
@@ -1002,6 +1006,7 @@ pub akio_media::httpflv::HttpFlvConfig::cors_origin: core::option::Option<alloc:
 pub akio_media::httpflv::HttpFlvConfig::encoder: akio_media::flv::EncoderConfig
 pub akio_media::httpflv::HttpFlvConfig::max_write_queue: usize
 pub akio_media::httpflv::HttpFlvConfig::play_wait: core::option::Option<core::time::Duration>
+pub akio_media::httpflv::HttpFlvConfig::prefix: alloc::string::String
 pub akio_media::httpflv::HttpFlvConfig::write_queue_limit: usize
 impl core::clone::Clone for akio_media::httpflv::HttpFlvConfig
 pub fn akio_media::httpflv::HttpFlvConfig::clone(&self) -> Self
@@ -1406,6 +1411,66 @@ impl core::marker::Sync for akio_media::mp4::Plan
 impl core::marker::Unpin for akio_media::mp4::Plan
 impl core::panic::unwind_safe::RefUnwindSafe for akio_media::mp4::Plan
 impl core::panic::unwind_safe::UnwindSafe for akio_media::mp4::Plan
+#[non_exhaustive] pub struct akio_media::mp4::ProbedMovie
+pub akio_media::mp4::ProbedMovie::duration: u64
+pub akio_media::mp4::ProbedMovie::file_size: u64
+pub akio_media::mp4::ProbedMovie::major_brand: core::option::Option<[u8; 4]>
+pub akio_media::mp4::ProbedMovie::moov_offset: u64
+pub akio_media::mp4::ProbedMovie::moov_size: u64
+pub akio_media::mp4::ProbedMovie::timescale: u32
+pub akio_media::mp4::ProbedMovie::tracks: alloc::vec::Vec<akio_media::mp4::ProbedTrack>
+impl akio_media::mp4::ProbedMovie
+pub fn akio_media::mp4::ProbedMovie::av_tracks(&self) -> alloc::vec::Vec<akio_media::av::Track>
+pub fn akio_media::mp4::ProbedMovie::duration_time(&self) -> akio_media::av::Time
+pub fn akio_media::mp4::ProbedMovie::index_bytes_estimate(&self) -> usize
+pub fn akio_media::mp4::ProbedMovie::location(&self) -> akio_media::mp4::MoovLocation
+impl core::clone::Clone for akio_media::mp4::ProbedMovie
+pub fn akio_media::mp4::ProbedMovie::clone(&self) -> Self
+impl core::fmt::Debug for akio_media::mp4::ProbedMovie
+pub fn akio_media::mp4::ProbedMovie::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_media::mp4::ProbedMovie
+impl core::marker::Sync for akio_media::mp4::ProbedMovie
+impl core::marker::Unpin for akio_media::mp4::ProbedMovie
+impl core::panic::unwind_safe::RefUnwindSafe for akio_media::mp4::ProbedMovie
+impl core::panic::unwind_safe::UnwindSafe for akio_media::mp4::ProbedMovie
+#[non_exhaustive] pub struct akio_media::mp4::ProbedTrack
+pub akio_media::mp4::ProbedTrack::counts: akio_media::mp4::TableCounts
+pub akio_media::mp4::ProbedTrack::duration: u64
+pub akio_media::mp4::ProbedTrack::edits: alloc::vec::Vec<akio_media::mp4::Edit>
+pub akio_media::mp4::ProbedTrack::format: [u8; 4]
+pub akio_media::mp4::ProbedTrack::handler: [u8; 4]
+pub akio_media::mp4::ProbedTrack::id: u32
+pub akio_media::mp4::ProbedTrack::language: alloc::string::String
+pub akio_media::mp4::ProbedTrack::name: alloc::string::String
+pub akio_media::mp4::ProbedTrack::shift: i64
+pub akio_media::mp4::ProbedTrack::timescale: u32
+pub akio_media::mp4::ProbedTrack::track: akio_media::av::Track
+impl akio_media::mp4::ProbedTrack
+pub fn akio_media::mp4::ProbedTrack::duration_time(&self) -> akio_media::av::Time
+pub fn akio_media::mp4::ProbedTrack::index_bytes_estimate(&self) -> usize
+pub fn akio_media::mp4::ProbedTrack::is_video(&self) -> bool
+impl core::clone::Clone for akio_media::mp4::ProbedTrack
+pub fn akio_media::mp4::ProbedTrack::clone(&self) -> Self
+impl core::fmt::Debug for akio_media::mp4::ProbedTrack
+pub fn akio_media::mp4::ProbedTrack::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_media::mp4::ProbedTrack
+impl core::marker::Sync for akio_media::mp4::ProbedTrack
+impl core::marker::Unpin for akio_media::mp4::ProbedTrack
+impl core::panic::unwind_safe::RefUnwindSafe for akio_media::mp4::ProbedTrack
+impl core::panic::unwind_safe::UnwindSafe for akio_media::mp4::ProbedTrack
+pub struct akio_media::mp4::Prober
+impl akio_media::mp4::Prober
+pub fn akio_media::mp4::Prober::at(&akio_media::mp4::MoovLocation, &akio_media::mp4::Limits) -> akio_media::mp4::Prober
+pub fn akio_media::mp4::Prober::feed(&mut self, &[u8]) -> core::result::Result<core::option::Option<akio_media::mp4::ProbedMovie>, akio_media::mp4::Mp4Error>
+pub fn akio_media::mp4::Prober::new(u64, &akio_media::mp4::Limits) -> akio_media::mp4::Prober
+pub fn akio_media::mp4::Prober::next_read(&self) -> (u64, usize)
+impl core::fmt::Debug for akio_media::mp4::Prober
+pub fn akio_media::mp4::Prober::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_media::mp4::Prober
+impl core::marker::Sync for akio_media::mp4::Prober
+impl core::marker::Unpin for akio_media::mp4::Prober
+impl core::panic::unwind_safe::RefUnwindSafe for akio_media::mp4::Prober
+impl core::panic::unwind_safe::UnwindSafe for akio_media::mp4::Prober
 #[non_exhaustive] pub struct akio_media::mp4::Sample
 pub akio_media::mp4::Sample::cts: i32
 pub akio_media::mp4::Sample::dts: u64
@@ -1434,6 +1499,7 @@ pub struct akio_media::mp4::SampleIndex
 impl akio_media::mp4::SampleIndex
 pub fn akio_media::mp4::SampleIndex::data_bytes(&self) -> u64
 pub fn akio_media::mp4::SampleIndex::end_dts(&self) -> u64
+pub fn akio_media::mp4::SampleIndex::estimate_bytes(&akio_media::mp4::TableCounts) -> usize
 pub fn akio_media::mp4::SampleIndex::first_at_or_after_dts(&self, u64) -> u32
 pub fn akio_media::mp4::SampleIndex::first_dts(&self) -> u64
 pub fn akio_media::mp4::SampleIndex::heap_bytes(&self) -> usize
@@ -1495,6 +1561,30 @@ impl core::marker::Sync for akio_media::mp4::Segment
 impl core::marker::Unpin for akio_media::mp4::Segment
 impl core::panic::unwind_safe::RefUnwindSafe for akio_media::mp4::Segment
 impl core::panic::unwind_safe::UnwindSafe for akio_media::mp4::Segment
+#[non_exhaustive] pub struct akio_media::mp4::TableCounts
+pub akio_media::mp4::TableCounts::chunks: u32
+pub akio_media::mp4::TableCounts::ctts: u32
+pub akio_media::mp4::TableCounts::samples: u32
+pub akio_media::mp4::TableCounts::size_bits: u8
+pub akio_media::mp4::TableCounts::stsc: u32
+pub akio_media::mp4::TableCounts::stss: core::option::Option<u32>
+pub akio_media::mp4::TableCounts::stts: u32
+impl core::clone::Clone for akio_media::mp4::TableCounts
+pub fn akio_media::mp4::TableCounts::clone(&self) -> Self
+impl core::cmp::Eq for akio_media::mp4::TableCounts
+impl core::cmp::PartialEq for akio_media::mp4::TableCounts
+pub fn akio_media::mp4::TableCounts::eq(&self, &Self) -> bool
+impl core::default::Default for akio_media::mp4::TableCounts
+pub fn akio_media::mp4::TableCounts::default() -> Self
+impl core::fmt::Debug for akio_media::mp4::TableCounts
+pub fn akio_media::mp4::TableCounts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for akio_media::mp4::TableCounts
+impl core::marker::StructuralPartialEq for akio_media::mp4::TableCounts
+impl core::marker::Send for akio_media::mp4::TableCounts
+impl core::marker::Sync for akio_media::mp4::TableCounts
+impl core::marker::Unpin for akio_media::mp4::TableCounts
+impl core::panic::unwind_safe::RefUnwindSafe for akio_media::mp4::TableCounts
+impl core::panic::unwind_safe::UnwindSafe for akio_media::mp4::TableCounts
 pub const akio_media::mp4::HEADER_BYTES: usize
 pub mod akio_media::mpegts
 pub mod akio_media::mpegts::demux
@@ -1793,6 +1883,7 @@ pub akio_media::rtmp::client::ClientError::Rejected::code: alloc::string::String
 pub akio_media::rtmp::client::ClientError::Rejected::description: alloc::string::String
 pub akio_media::rtmp::client::ClientError::Resolve(alloc::string::String)
 pub akio_media::rtmp::client::ClientError::TimedOut(&'static str)
+pub akio_media::rtmp::client::ClientError::Tls(alloc::string::String)
 pub akio_media::rtmp::client::ClientError::WriteQueueFull
 impl core::clone::Clone for akio_media::rtmp::client::ClientError
 pub fn akio_media::rtmp::client::ClientError::clone(&self) -> Self
@@ -1831,6 +1922,26 @@ impl core::marker::Sync for akio_media::rtmp::client::ClientState
 impl core::marker::Unpin for akio_media::rtmp::client::ClientState
 impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtmp::client::ClientState
 impl core::panic::unwind_safe::UnwindSafe for akio_media::rtmp::client::ClientState
+#[non_exhaustive] pub struct akio_media::rtmp::client::ClientStats
+pub akio_media::rtmp::client::ClientStats::bytes_received: u64
+pub akio_media::rtmp::client::ClientStats::bytes_sent: u64
+pub akio_media::rtmp::client::ClientStats::connections: u64
+impl core::clone::Clone for akio_media::rtmp::client::ClientStats
+pub fn akio_media::rtmp::client::ClientStats::clone(&self) -> Self
+impl core::cmp::Eq for akio_media::rtmp::client::ClientStats
+impl core::cmp::PartialEq for akio_media::rtmp::client::ClientStats
+pub fn akio_media::rtmp::client::ClientStats::eq(&self, &Self) -> bool
+impl core::default::Default for akio_media::rtmp::client::ClientStats
+pub fn akio_media::rtmp::client::ClientStats::default() -> Self
+impl core::fmt::Debug for akio_media::rtmp::client::ClientStats
+pub fn akio_media::rtmp::client::ClientStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for akio_media::rtmp::client::ClientStats
+impl core::marker::StructuralPartialEq for akio_media::rtmp::client::ClientStats
+impl core::marker::Send for akio_media::rtmp::client::ClientStats
+impl core::marker::Sync for akio_media::rtmp::client::ClientStats
+impl core::marker::Unpin for akio_media::rtmp::client::ClientStats
+impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtmp::client::ClientStats
+impl core::panic::unwind_safe::UnwindSafe for akio_media::rtmp::client::ClientStats
 #[non_exhaustive] pub struct akio_media::rtmp::client::Reconnect
 pub akio_media::rtmp::client::Reconnect::initial_delay: core::time::Duration
 pub akio_media::rtmp::client::Reconnect::max_attempts: core::option::Option<u32>
@@ -1857,6 +1968,7 @@ pub fn akio_media::rtmp::client::RtmpClient::error(&self) -> core::option::Optio
 pub fn akio_media::rtmp::client::RtmpClient::is_closed(&self) -> bool
 pub fn akio_media::rtmp::client::RtmpClient::reconnects(&self) -> u64
 pub fn akio_media::rtmp::client::RtmpClient::state(&self) -> akio_media::rtmp::client::ClientState
+pub fn akio_media::rtmp::client::RtmpClient::stats(&self) -> akio_media::rtmp::client::ClientStats
 pub fn akio_media::rtmp::client::RtmpClient::url(&self) -> &akio_media::rtmp::client::RtmpUrl
 impl core::fmt::Debug for akio_media::rtmp::client::RtmpClient
 pub fn akio_media::rtmp::client::RtmpClient::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -1878,10 +1990,12 @@ pub akio_media::rtmp::client::RtmpClientConfig::handshake_timeout: core::time::D
 pub akio_media::rtmp::client::RtmpClientConfig::idle_timeout: core::time::Duration
 pub akio_media::rtmp::client::RtmpClientConfig::max_message_size: usize
 pub akio_media::rtmp::client::RtmpClientConfig::max_write_queue: usize
+pub akio_media::rtmp::client::RtmpClientConfig::on_state: core::option::Option<akio_media::rtmp::client::StateHook>
 pub akio_media::rtmp::client::RtmpClientConfig::reconnect: core::option::Option<akio_media::reconnect::Reconnect>
 pub akio_media::rtmp::client::RtmpClientConfig::response_timeout: core::time::Duration
 pub akio_media::rtmp::client::RtmpClientConfig::simple_handshake: bool
 pub akio_media::rtmp::client::RtmpClientConfig::source_wait: core::option::Option<core::time::Duration>
+pub akio_media::rtmp::client::RtmpClientConfig::tls: core::option::Option<akio_tls::config::ClientConfig>
 pub akio_media::rtmp::client::RtmpClientConfig::window_ack_size: u32
 pub akio_media::rtmp::client::RtmpClientConfig::write_queue_limit: usize
 impl core::clone::Clone for akio_media::rtmp::client::RtmpClientConfig
@@ -1893,14 +2007,15 @@ pub fn akio_media::rtmp::client::RtmpClientConfig::fmt(&self, &mut core::fmt::Fo
 impl core::marker::Send for akio_media::rtmp::client::RtmpClientConfig
 impl core::marker::Sync for akio_media::rtmp::client::RtmpClientConfig
 impl core::marker::Unpin for akio_media::rtmp::client::RtmpClientConfig
-impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtmp::client::RtmpClientConfig
-impl core::panic::unwind_safe::UnwindSafe for akio_media::rtmp::client::RtmpClientConfig
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_media::rtmp::client::RtmpClientConfig
+impl !core::panic::unwind_safe::UnwindSafe for akio_media::rtmp::client::RtmpClientConfig
 #[non_exhaustive] pub struct akio_media::rtmp::client::RtmpUrl
 pub akio_media::rtmp::client::RtmpUrl::app: alloc::string::String
 pub akio_media::rtmp::client::RtmpUrl::host: alloc::string::String
 pub akio_media::rtmp::client::RtmpUrl::port: u16
 pub akio_media::rtmp::client::RtmpUrl::stream: alloc::string::String
 pub akio_media::rtmp::client::RtmpUrl::tc_url: alloc::string::String
+pub akio_media::rtmp::client::RtmpUrl::tls: bool
 impl akio_media::rtmp::client::RtmpUrl
 pub fn akio_media::rtmp::client::RtmpUrl::parse(&str) -> core::result::Result<akio_media::rtmp::client::RtmpUrl, akio_media::rtmp::client::ClientError>
 pub fn akio_media::rtmp::client::RtmpUrl::query(&self) -> &str
@@ -1919,8 +2034,10 @@ impl core::marker::Unpin for akio_media::rtmp::client::RtmpUrl
 impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtmp::client::RtmpUrl
 impl core::panic::unwind_safe::UnwindSafe for akio_media::rtmp::client::RtmpUrl
 pub const akio_media::rtmp::client::DEFAULT_PORT: u16
+pub const akio_media::rtmp::client::DEFAULT_TLS_PORT: u16
 pub fn akio_media::rtmp::client::pull(&akio::Engine, &str, &akio_media::hub::Hub, &str, akio_media::rtmp::client::RtmpClientConfig) -> core::result::Result<akio_media::rtmp::client::RtmpClient, akio_media::rtmp::client::ClientError>
 pub fn akio_media::rtmp::client::push(&akio::Engine, &str, &akio_media::hub::Hub, &str, akio_media::rtmp::client::RtmpClientConfig) -> core::result::Result<akio_media::rtmp::client::RtmpClient, akio_media::rtmp::client::ClientError>
+pub type akio_media::rtmp::client::StateHook = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(akio_media::rtmp::client::ClientState, core::option::Option<&akio_media::rtmp::client::ClientError>) + core::marker::Send + core::marker::Sync)>
 pub mod akio_media::rtmp::handshake
 pub struct akio_media::rtmp::handshake::HandshakeError
 impl core::clone::Clone for akio_media::rtmp::handshake::HandshakeError
@@ -1950,9 +2067,11 @@ pub akio_media::rtmp::RtmpConfig::chunk_size: u32
 pub akio_media::rtmp::RtmpConfig::encoder: akio_media::flv::EncoderConfig
 pub akio_media::rtmp::RtmpConfig::handshake_timeout: core::time::Duration
 pub akio_media::rtmp::RtmpConfig::idle_timeout: core::time::Duration
+pub akio_media::rtmp::RtmpConfig::max_message_bytes: usize
 pub akio_media::rtmp::RtmpConfig::max_write_queue: usize
 pub akio_media::rtmp::RtmpConfig::on_connect: core::option::Option<akio_media::rtmp::ConnectHook>
 pub akio_media::rtmp::RtmpConfig::play_wait: core::option::Option<core::time::Duration>
+pub akio_media::rtmp::RtmpConfig::start_timeout: core::time::Duration
 pub akio_media::rtmp::RtmpConfig::window_ack_size: u32
 pub akio_media::rtmp::RtmpConfig::write_queue_limit: usize
 impl core::clone::Clone for akio_media::rtmp::RtmpConfig
@@ -1994,6 +2113,7 @@ impl core::marker::Sync for akio_media::rtmp::RtmpSession
 impl core::marker::Unpin for akio_media::rtmp::RtmpSession
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_media::rtmp::RtmpSession
 impl !core::panic::unwind_safe::UnwindSafe for akio_media::rtmp::RtmpSession
+pub const akio_media::rtmp::DEFAULT_MAX_MESSAGE_BYTES: usize
 pub fn akio_media::rtmp::stream_path(&str, &str) -> (alloc::string::String, alloc::string::String)
 pub type akio_media::rtmp::ConnectHook = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&str, &str, &akio_media::hub::PeerInfo) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync)>
 pub mod akio_media::rtp
@@ -2527,6 +2647,27 @@ impl core::marker::Sync for akio_media::rtsp::message::Request
 impl core::marker::Unpin for akio_media::rtsp::message::Request
 impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtsp::message::Request
 impl core::panic::unwind_safe::UnwindSafe for akio_media::rtsp::message::Request
+#[non_exhaustive] pub struct akio_media::rtsp::RequestInfo<'a>
+pub akio_media::rtsp::RequestInfo::headers: &'a [(alloc::string::String, alloc::string::String)]
+pub akio_media::rtsp::RequestInfo::method: &'a str
+pub akio_media::rtsp::RequestInfo::peer: core::net::socket_addr::SocketAddr
+pub akio_media::rtsp::RequestInfo::recording: bool
+pub akio_media::rtsp::RequestInfo::session_path: core::option::Option<&'a str>
+pub akio_media::rtsp::RequestInfo::uri: &'a str
+pub akio_media::rtsp::RequestInfo::user: core::option::Option<&'a str>
+impl akio_media::rtsp::RequestInfo<'_>
+pub fn akio_media::rtsp::RequestInfo<'_>::header(&self, &str) -> core::option::Option<&str>
+pub fn akio_media::rtsp::RequestInfo<'_>::path_and_query(&self) -> (alloc::string::String, alloc::string::String)
+impl<'a> core::clone::Clone for akio_media::rtsp::RequestInfo<'a>
+pub fn akio_media::rtsp::RequestInfo<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for akio_media::rtsp::RequestInfo<'a>
+pub fn akio_media::rtsp::RequestInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for akio_media::rtsp::RequestInfo<'a>
+impl<'a> core::marker::Send for akio_media::rtsp::RequestInfo<'a>
+impl<'a> core::marker::Sync for akio_media::rtsp::RequestInfo<'a>
+impl<'a> core::marker::Unpin for akio_media::rtsp::RequestInfo<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for akio_media::rtsp::RequestInfo<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for akio_media::rtsp::RequestInfo<'a>
 #[non_exhaustive] pub struct akio_media::rtsp::Response
 pub akio_media::rtsp::Response::body: alloc::vec::Vec<u8>
 pub akio_media::rtsp::Response::headers: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
@@ -2596,7 +2737,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtsp::client::RtspC
 impl core::panic::unwind_safe::UnwindSafe for akio_media::rtsp::client::RtspClientConfig
 #[non_exhaustive] pub struct akio_media::rtsp::RtspConfig
 pub akio_media::rtsp::RtspConfig::credentials: core::option::Option<akio_media::rtsp::Credentials>
+pub akio_media::rtsp::RtspConfig::idle_timeout: core::option::Option<core::time::Duration>
 pub akio_media::rtsp::RtspConfig::max_write_queue: usize
+pub akio_media::rtsp::RtspConfig::on_request: core::option::Option<akio_media::rtsp::RequestHook>
 pub akio_media::rtsp::RtspConfig::play_wait: core::option::Option<core::time::Duration>
 pub akio_media::rtsp::RtspConfig::realm: alloc::string::String
 pub akio_media::rtsp::RtspConfig::receiver_report_interval: core::time::Duration
@@ -2697,6 +2840,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_media::rtsp::message::Transpo
 pub fn akio_media::rtsp::describe_sdp(&akio_media::av::Tracks) -> akio_media::sdp::Session
 pub fn akio_media::rtsp::url_path(&str) -> (alloc::string::String, alloc::string::String)
 pub type akio_media::rtsp::Credentials = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&str) -> core::option::Option<alloc::string::String> + core::marker::Send + core::marker::Sync)>
+pub type akio_media::rtsp::RequestHook = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&akio_media::rtsp::RequestInfo<'_>) -> core::option::Option<akio_media::rtsp::message::Response> + core::marker::Send + core::marker::Sync)>
 pub mod akio_media::sdp
 #[non_exhaustive] pub enum akio_media::sdp::SdpError
 pub akio_media::sdp::SdpError::Line(usize)
@@ -3039,6 +3183,21 @@ impl core::marker::Sync for akio_media::srt::SrtPeer
 impl core::marker::Unpin for akio_media::srt::SrtPeer
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_media::srt::SrtPeer
 impl !core::panic::unwind_safe::UnwindSafe for akio_media::srt::SrtPeer
+#[non_exhaustive] pub struct akio_media::srt::SrtPushConfig
+pub akio_media::srt::SrtPushConfig::on_close: core::option::Option<akio_media::srt::PushCloseHook>
+pub akio_media::srt::SrtPushConfig::on_connect: core::option::Option<akio_media::srt::PushConnectHook>
+pub akio_media::srt::SrtPushConfig::source_wait: core::option::Option<core::time::Duration>
+impl core::clone::Clone for akio_media::srt::SrtPushConfig
+pub fn akio_media::srt::SrtPushConfig::clone(&self) -> Self
+impl core::default::Default for akio_media::srt::SrtPushConfig
+pub fn akio_media::srt::SrtPushConfig::default() -> Self
+impl core::fmt::Debug for akio_media::srt::SrtPushConfig
+pub fn akio_media::srt::SrtPushConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_media::srt::SrtPushConfig
+impl core::marker::Sync for akio_media::srt::SrtPushConfig
+impl core::marker::Unpin for akio_media::srt::SrtPushConfig
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_media::srt::SrtPushConfig
+impl !core::panic::unwind_safe::UnwindSafe for akio_media::srt::SrtPushConfig
 pub struct akio_media::srt::SrtServer(_)
 impl akio_media::srt::SrtServer
 pub fn akio_media::srt::SrtServer::connections(&self) -> usize
@@ -3072,8 +3231,8 @@ pub fn akio_media::srt::SrtSession::fmt(&self, &mut core::fmt::Formatter<'_>) ->
 impl core::marker::Send for akio_media::srt::SrtSession
 impl core::marker::Sync for akio_media::srt::SrtSession
 impl core::marker::Unpin for akio_media::srt::SrtSession
-impl core::panic::unwind_safe::RefUnwindSafe for akio_media::srt::SrtSession
-impl core::panic::unwind_safe::UnwindSafe for akio_media::srt::SrtSession
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_media::srt::SrtSession
+impl !core::panic::unwind_safe::UnwindSafe for akio_media::srt::SrtSession
 #[non_exhaustive] pub struct akio_media::srt::Stats
 pub akio_media::srt::Stats::bytes_received: u64
 pub akio_media::srt::Stats::bytes_sent: u64
@@ -3140,8 +3299,11 @@ pub fn akio_media::srt::pull(&akio::Engine, core::net::socket_addr::SocketAddr, 
 pub fn akio_media::srt::pull_rendezvous(&akio::Engine, core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr, akio_media::srt::Config, &akio_media::hub::Hub, &str) -> core::result::Result<akio_media::srt::SrtSession, akio_media::srt::SrtError>
 pub fn akio_media::srt::push(&akio::Engine, core::net::socket_addr::SocketAddr, akio_media::srt::Config, &akio_media::hub::Hub, &str) -> core::result::Result<akio_media::srt::SrtSession, akio_media::srt::SrtError>
 pub fn akio_media::srt::push_rendezvous(&akio::Engine, core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr, akio_media::srt::Config, &akio_media::hub::Hub, &str) -> core::result::Result<akio_media::srt::SrtSession, akio_media::srt::SrtError>
+pub fn akio_media::srt::push_with(&akio::Engine, core::net::socket_addr::SocketAddr, akio_media::srt::Config, &akio_media::hub::Hub, &str, akio_media::srt::SrtPushConfig) -> core::result::Result<akio_media::srt::SrtSession, akio_media::srt::SrtError>
 pub fn akio_media::srt::rendezvous(&akio::Engine, core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr, akio_media::srt::Config, impl akio_media::srt::SrtHandler) -> core::result::Result<akio_media::srt::SrtSession, akio_media::srt::SrtError>
 pub type akio_media::srt::ConnectHook = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&akio_media::srt::Request, &akio_media::srt::StreamId) -> core::result::Result<(), akio_media::srt::RejectReason> + core::marker::Send + core::marker::Sync)>
+pub type akio_media::srt::PushCloseHook = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(core::option::Option<&akio_media::srt::SrtError>) + core::marker::Send + core::marker::Sync)>
+pub type akio_media::srt::PushConnectHook = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&akio_media::srt::SrtSession) + core::marker::Send + core::marker::Sync)>
 pub mod akio_media::webrtc
 pub struct akio_media::webrtc::RtcMedia
 impl akio_media::webrtc::RtcMedia
@@ -3164,6 +3326,7 @@ impl !core::panic::unwind_safe::UnwindSafe for akio_media::webrtc::RtcMedia
 pub akio_media::webrtc::RtcMediaConfig::max_pending_bytes: usize
 pub akio_media::webrtc::RtcMediaConfig::max_pending_packets: usize
 pub akio_media::webrtc::RtcMediaConfig::play_gop_cache: bool
+pub akio_media::webrtc::RtcMediaConfig::republish_wait: core::time::Duration
 pub akio_media::webrtc::RtcMediaConfig::track_timeout: core::time::Duration
 impl core::clone::Clone for akio_media::webrtc::RtcMediaConfig
 pub fn akio_media::webrtc::RtcMediaConfig::clone(&self) -> Self
@@ -3246,7 +3409,9 @@ impl core::panic::unwind_safe::UnwindSafe for akio_media::whip::OfferInfo
 #[non_exhaustive] pub struct akio_media::whip::WhipConfig
 pub akio_media::whip::WhipConfig::cors_origin: core::option::Option<alloc::string::String>
 pub akio_media::whip::WhipConfig::ice_links: alloc::vec::Vec<alloc::string::String>
+pub akio_media::whip::WhipConfig::max_play_waiters: usize
 pub akio_media::whip::WhipConfig::max_sessions: usize
+pub akio_media::whip::WhipConfig::play_wait: core::time::Duration
 pub akio_media::whip::WhipConfig::resource_prefix: alloc::string::String
 pub akio_media::whip::WhipConfig::whep_prefix: alloc::string::String
 pub akio_media::whip::WhipConfig::whip_prefix: alloc::string::String
@@ -3265,6 +3430,7 @@ pub struct akio_media::whip::WhipServer(_)
 impl akio_media::whip::WhipServer
 pub fn akio_media::whip::WhipServer::close_all(&self)
 pub fn akio_media::whip::WhipServer::new(akio_media::hub::Hub, alloc::rcs::arc::Arc<dyn akio_media::whip::WebRtcEngine>, akio_media::whip::WhipConfig) -> akio_media::whip::WhipServer
+pub fn akio_media::whip::WhipServer::play_waiters(&self) -> usize
 pub fn akio_media::whip::WhipServer::routes(&self, akio_http::router::Router) -> akio_http::router::Router
 pub fn akio_media::whip::WhipServer::sessions(&self) -> usize
 impl core::clone::Clone for akio_media::whip::WhipServer
@@ -3276,6 +3442,7 @@ impl core::marker::Sync for akio_media::whip::WhipServer
 impl core::marker::Unpin for akio_media::whip::WhipServer
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_media::whip::WhipServer
 impl !core::panic::unwind_safe::UnwindSafe for akio_media::whip::WhipServer
+pub const akio_media::whip::DEFAULT_MAX_PLAY_WAITERS: usize
 pub trait akio_media::whip::WebRtcEngine: core::marker::Send + core::marker::Sync + 'static
 pub fn akio_media::whip::WebRtcEngine::play(&self, &akio_media::whip::OfferInfo, &akio_media::hub::Hub) -> core::result::Result<akio_media::whip::Answer, akio_media::whip::WhipError>
 pub fn akio_media::whip::WebRtcEngine::publish(&self, &akio_media::whip::OfferInfo, akio_media::hub::Publisher) -> core::result::Result<akio_media::whip::Answer, akio_media::whip::WhipError>

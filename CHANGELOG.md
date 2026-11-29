@@ -132,6 +132,39 @@ tunnels) never got it.
 akio-socks and akio-turn tunnels still close at the end of stream. Same-run A/B on gpu51 against
 `main` (SOCKS bulk and echo, connection churn ending at the client's end of stream, 64 B echo, on
 work stealing, event loops and io_uring): −1.4% to +0.9%, CPU within ±1.6%, no regression.
+### Added: akio-media for akit's streaming roles (akio-media)
+
+ADR-197 (akit A263, A264, A265, A266, A267, A295, A297, A298).
+
+- RTMP server: `RtmpConfig::max_message_bytes` (16 MiB default) and `start_timeout` (30 s from
+  accept to the first publish or play); a hook's refusal is answered `NetStream.Publish.Unauthorized`
+  / `NetStream.Play.Failed` with the hook's reason; a play's statuses go out once its subscription is
+  made.
+- RTSP server: `RtspConfig::on_request` (`RequestInfo`, a `Response` answering instead), run after
+  `credentials`; DESCRIBE asks the hub's `on_subscribe` and its `Content-Base` keeps the query; a
+  track control after the query is found; `RtspConfig::idle_timeout` for a connection without a
+  session.
+- SRT: `StreamId::parse` splits the query of the access control syntax's `r=`.
+- `HttpFlvConfig::prefix`, `HlsConfig::prefix` and `HlsConfig::formats` (one `Hls` serving both
+  segment formats, `?format=` for playlists and keys, the extension for segments);
+  `SegmentFormat::name` / `from_name`.
+- WHEP: `WhipConfig::play_wait` and `max_play_waiters` (an offer held until a publisher comes; 404
+  past the wait, 503 past the bound), `WhipServer::play_waiters`; `RtcMediaConfig::republish_wait`.
+- MP4: `mp4::Prober` (a `ProbedMovie` from the box headers and the tables' entry counts, kilobytes a
+  file), `TableCounts`, `SampleIndex::estimate_bytes` and `index_bytes_estimate`.
+- RTMP client: `rtmps://` (`RtmpUrl::tls`, `DEFAULT_TLS_PORT`, `RtmpClientConfig::tls`,
+  `ClientError::Tls`); `RtmpClientConfig::on_state` and `RtmpClient::stats` (`ClientStats`).
+- SRT client: `srt::push_with` with `SrtPushConfig { on_connect, on_close, source_wait }`.
+
+### Changed: RTMP refusals, a refused play, a client that never starts (akio-media)
+
+ADR-197. A refusal of the hub's hooks was `NetStream.Publish.Denied` ("denied: …") and
+`NetStream.Play.StreamNotFound`; it is now `NetStream.Publish.Unauthorized` / `NetStream.Play.Failed`
+with the hook's reason, and the RTMP client does not retry `.Unauthorized`. A refused play no longer
+hears `Play.Reset` / `Play.Start` first. An RTMP client that neither publishes nor plays is closed
+after `RtmpConfig::start_timeout` (30 s; `Duration::ZERO` restores the old behaviour).
+`rtsp::url_path` moves a track control found after the query into the path. `RtmpClientConfig` and
+`SrtSession` are no longer `UnwindSafe` / `RefUnwindSafe` (they hold hooks: `on_state`, the push hooks).
 
 ### Added: a relay pacing helper, read holds by reason and queue thresholds (akio-core, akio)
 
