@@ -3529,6 +3529,46 @@ The large sends are back at the rates before ADR-190. The broadcast is back by i
 (1.02 and 1.00 of the rate before ADR-189), though the rounds of that load spread widely on a host
 whose other sessions' tests ran beside it (load average 6–8 during this batch).
 
+**Follow-ups (2026-11-29, later the same day).** These batches ran with `rmem_max`/`wmem_max` at
+16,777,216 and `ulimit -n 65536`. A first try of the TURN-range and the 32-in-flight handshake
+cases ran with the shell's 1,024 descriptors, failed on them, and is not used.
+
+- *The Initial flood's 2 GB.* The flood was not the cause: 300 Initials a second from 1,024
+  addresses cost 88 MB for about 3,000 held handshakes. The legitimate clients were. About 9,500
+  dials a second, each from a new port, each left a UDP peer on the server (about 10 KiB) until
+  `udp_idle_timeout`, up to `udp_max_peers`. Fixed in `5928687d` (ADR-185 update): a peer's
+  socket closes with its last connection. Clients alone, 10 s, shared host: before, +1.36 GB and
+  9,400 handshakes a second; after, +89 MB, flat, and 10,400.
+- *Handshake rate.* `quic-bench handshakes` closed each client inside `on_connected`. The server's
+  connection then closed before its confirmation and, before `8a53ce9a`, kept its handshake slot
+  while it drained (about 3 s). The bench now closes after a one-byte round trip (`4e735d60`).
+  Handshakes per second, 9 rounds:
+
+| Dials in flight | `6151f5c5` | `19570f29` (ADR-185) | per round | `main` | with the fixes | per round |
+|---:|---:|---:|---|---:|---:|---|
+| 8 | 10,370 | 10,350 | 0.999 (0.980–1.010) | 10,330 | 11,570 | 1.121 (0.501–1.141) |
+| 32 | 11,170 | 11,130 | 0.991 (0.982–1.019) | 11,190 | 12,380 | 1.099 (0.884–1.131) |
+
+  ADR-185's bounds cost nothing per handshake. The fixes add 10–12%, the peers' sockets no longer
+  piling up in the listener's table.
+- *TURN port range nearly full.* With 2,000 ports and all but 32 held by other sockets:
+  509 → 9,966 allocations a second (`0c0aef02`, ADR-186 update, 7 rounds against `main`; per
+  round 16.9–22.2×). A free range 0.98× (0.873–1.023) and no range 0.98× (0.963–1.000, a path the
+  change does not touch) are the runs' spread.
+- *NACK storm.* `rtp-fwd-bench nack` now puts the viewers behind a UDP relay in the process that
+  drops every tenth VP8 packet toward each viewer; a counter decides. Every drop was NACKed and
+  resent (4,500 a second each), and all 60,000 packets a second arrived. Server CPU per forwarded
+  packet, 5 rounds:
+
+| Viewers | no drops | every 10th dropped | and every 10th written late |
+|---:|---:|---:|---:|
+| 10 | 4.70 µs | 5.08 µs | 5.26 µs |
+| 100 | 5.23 µs | 5.63 µs | |
+
+  A retransmission costs the server about 5 µs: the NACK's receive and decryption, the history
+  lookup, the RTX packet's encryption and send. The late inserts (binary search) add 0.18 µs per
+  forwarded packet.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
