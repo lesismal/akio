@@ -263,6 +263,7 @@ impl core::marker::Unpin for akio_bittorrent::client::TorrentStatus
 impl core::panic::unwind_safe::RefUnwindSafe for akio_bittorrent::client::TorrentStatus
 impl core::panic::unwind_safe::UnwindSafe for akio_bittorrent::client::TorrentStatus
 #[non_exhaustive] pub struct akio_bittorrent::client::AddOptions
+pub akio_bittorrent::client::AddOptions::dir: core::option::Option<std::path::PathBuf>
 pub akio_bittorrent::client::AddOptions::paused: bool
 pub akio_bittorrent::client::AddOptions::peers: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
 pub akio_bittorrent::client::AddOptions::rate_limits: akio_bittorrent::client::RateLimits
@@ -270,6 +271,7 @@ pub akio_bittorrent::client::AddOptions::resume_data: core::option::Option<alloc
 pub akio_bittorrent::client::AddOptions::seed: bool
 pub akio_bittorrent::client::AddOptions::seed_limits: core::option::Option<akio_bittorrent::client::SeedLimits>
 pub akio_bittorrent::client::AddOptions::storage: core::option::Option<alloc::rcs::arc::Arc<dyn akio_bittorrent::client::storage::Storage>>
+pub akio_bittorrent::client::AddOptions::storage_opener: core::option::Option<akio_bittorrent::client::StorageOpener>
 pub akio_bittorrent::client::AddOptions::trackers: alloc::vec::Vec<alloc::string::String>
 pub akio_bittorrent::client::AddOptions::web_seeds: alloc::vec::Vec<alloc::string::String>
 impl core::clone::Clone for akio_bittorrent::client::AddOptions
@@ -618,6 +620,7 @@ pub fn akio_bittorrent::client::storage::MemoryStorage::read(&self, u64, usize) 
 pub fn akio_bittorrent::client::storage::MemoryStorage::write(&self, u64, &[u8]) -> core::io::error::Result<()>
 pub type akio_bittorrent::client::EventFn = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(akio_bittorrent::metainfo::InfoHash, &akio_bittorrent::client::TorrentEvent) + core::marker::Send + core::marker::Sync)>
 pub type akio_bittorrent::client::PeerFilter = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&core::net::socket_addr::SocketAddr) -> bool + core::marker::Send + core::marker::Sync)>
+pub type akio_bittorrent::client::StorageOpener = alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&akio_bittorrent::metainfo::Info) -> alloc::rcs::arc::Arc<dyn akio_bittorrent::client::storage::Storage> + core::marker::Send + core::marker::Sync)>
 pub mod akio_bittorrent::dht
 #[non_exhaustive] pub enum akio_bittorrent::dht::DhtEvent
 pub akio_bittorrent::dht::DhtEvent::Announced

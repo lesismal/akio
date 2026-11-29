@@ -10,6 +10,11 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-bittorrent's `AddOptions::dir` and `storage_opener`
+
+ADR-192, akit A286. A torrent's storage directory (`dir`) or a storage made from its info
+dictionary (`storage_opener`), a magnet link's too once the dictionary arrives.
+
 ### Added: akio-bittorrent reads a torrent's bytes while it downloads, and file priorities
 
 ADR-192, akit A287. `Torrent::reader(file)` gives a `Reader` whose `read_at(offset, len, done)`

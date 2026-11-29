@@ -10,6 +10,11 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：akio-bittorrent 的 `AddOptions::dir` 与 `storage_opener`
+
+ADR-192，akit A286。种子自己的存储目录（`dir`），或由 info 字典创建的存储（`storage_opener`），磁力链接在
+字典到达后同样适用。
+
 ### 新增：akio-bittorrent 边下载边读取种子数据，以及文件优先级
 
 ADR-192，akit A287。`Torrent::reader(file)` 返回 `Reader`，其 `read_at(offset, len, done)` 先于其他分片请求

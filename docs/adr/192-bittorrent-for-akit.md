@@ -85,3 +85,19 @@ recheck. Each part below is one request, landed as its own change.
 - Tests: `tests/reader.rs` (skipped files not downloaded, then wanted again; a read with every
   file skipped gets its piece and the two read ahead and nothing else, on a pool thread; reads at
   the end; a waiting read failed by removal).
+
+## A286: a magnet link's own storage directory
+
+### Decision
+
+`AddOptions::dir` (the directory a torrent's `FileStorage` is made below once its info
+dictionary is known, instead of `ClientConfig::data_dir`) and `AddOptions::storage_opener`
+(`StorageOpener`, `Arc<dyn Fn(&Info) -> Arc<dyn Storage>>`, fib's `StorageOpener`, for storage
+other than files). Both feed the torrent's storage factory, which already ran when a magnet
+link's info arrived; `storage` still wins over both, and the opener over `dir`. The opener is
+called once, under the torrent's lock: it must not block nor call the torrent.
+
+### Consequences
+
+akit's stopgap (remove a magnet torrent once its info comes and add it again into its category)
+goes. Tests: `tests/storage_dir.rs`.

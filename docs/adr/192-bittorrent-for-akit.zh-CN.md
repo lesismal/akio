@@ -71,3 +71,16 @@ engine 上运行客户端、按地址拒绝 peer 并限制连接数、运行时�
   其余文件跳过。
 - 测试：`tests/reader.rs`（跳过的文件不下载，之后重新需要；所有文件都跳过时，一次读只拿到它的分片和预读的
   两个分片，没有别的，且在池线程上回调；文件末尾的读；移除种子使等待中的读失败）。
+
+## A286：磁力链接自己的存储目录
+
+### 决定
+
+`AddOptions::dir`（info 字典确定后，在该目录下而不是 `ClientConfig::data_dir` 下创建种子的 `FileStorage`）和
+`AddOptions::storage_opener`（`StorageOpener`，即 `Arc<dyn Fn(&Info) -> Arc<dyn Storage>>`，对应 fib 的
+`StorageOpener`，用于文件以外的存储）。两者都交给种子的存储工厂，而这个工厂本来就在磁力链接的 info 到达时
+运行；`storage` 仍优先于两者，opener 优先于 `dir`。opener 只调用一次，在种子的锁内：不得阻塞，也不得调用该种子。
+
+### 后果
+
+akit 的临时方案（磁力种子拿到 info 后移除，再按分类目录重新添加）可以去掉。测试：`tests/storage_dir.rs`。

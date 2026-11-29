@@ -387,12 +387,25 @@ impl Default for ClientConfig {
     }
 }
 
+/// Makes a torrent's storage once its info dictionary is known ([`AddOptions::storage_opener`]).
+pub type StorageOpener = Arc<dyn Fn(&Info) -> Arc<dyn Storage> + Send + Sync>;
+
 /// Options of [`Client::add_torrent`] and [`Client::add_magnet`].
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct AddOptions {
-    /// Storage of its own (default: [`FileStorage`] below [`ClientConfig::data_dir`]).
+    /// Storage of its own (default: [`FileStorage`] below [`dir`](Self::dir), else below
+    /// [`ClientConfig::data_dir`]).
     pub storage: Option<Arc<dyn Storage>>,
+    /// The directory the torrent's [`FileStorage`] is made below once its info dictionary is
+    /// known (a magnet link's too), instead of [`ClientConfig::data_dir`]. Ignored with
+    /// [`storage`](Self::storage) or [`storage_opener`](Self::storage_opener).
+    pub dir: Option<PathBuf>,
+    /// Makes the torrent's storage from its info dictionary once known (a magnet link's when it
+    /// arrives from peers), instead of a [`FileStorage`]. Called once, under the torrent's lock
+    /// on the thread that received the info: it must not block or call the torrent. Ignored
+    /// with [`storage`](Self::storage).
+    pub storage_opener: Option<StorageOpener>,
     /// Start paused.
     pub paused: bool,
     /// Take every piece as had without checking (a torrent just made from its data).
@@ -418,6 +431,8 @@ pub struct AddOptions {
 impl fmt::Debug for AddOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AddOptions")
+            .field("dir", &self.dir)
+            .field("storage_opener", &self.storage_opener.is_some())
             .field("paused", &self.paused)
             .field("seed", &self.seed)
             .field("peers", &self.peers)
@@ -904,13 +919,22 @@ impl Client {
         None
     }
 
-    fn factory(&self) -> torrent::StorageFactory {
-        let dir = self.inner.cfg.data_dir.clone();
+    /// What makes a torrent's storage: `opts`' opener, else a [`FileStorage`] below `opts`'
+    /// directory or the client's.
+    fn factory(&self, opts: &AddOptions) -> torrent::StorageFactory {
+        if let Some(open) = opts.storage_opener.clone() {
+            return Box::new(move |info: &Info| open(info));
+        }
+        let dir = opts
+            .dir
+            .clone()
+            .unwrap_or_else(|| self.inner.cfg.data_dir.clone());
         Box::new(move |info: &Info| Arc::new(FileStorage::new(&dir, info)) as Arc<dyn Storage>)
     }
 
     /// Adds a torrent from its metainfo.
     pub fn add_torrent(&self, mi: MetaInfo, opts: AddOptions) -> Result<Torrent, AddError> {
+        let factory = self.factory(&opts);
         let mut trackers = mi.trackers();
         trackers.extend(opts.trackers.iter().map(|t| vec![t.clone()]));
         let mut url_list = mi.url_list;
@@ -929,7 +953,7 @@ impl Client {
             url_list,
             peers: opts.peers,
             storage: opts.storage,
-            storage_factory: self.factory(),
+            storage_factory: factory,
             paused: opts.paused,
             seed: opts.seed,
             rate_limits: opts.rate_limits,
@@ -947,6 +971,7 @@ impl Client {
 
     /// Adds a torrent from a magnet link; its info dictionary comes from peers (BEP 9).
     pub fn add_magnet(&self, magnet: &str, opts: AddOptions) -> Result<Torrent, AddError> {
+        let factory = self.factory(&opts);
         let m = Magnet::parse(magnet).map_err(AddError::Magnet)?;
         let mut trackers: Vec<Vec<String>> = m.trackers.iter().map(|t| vec![t.clone()]).collect();
         trackers.extend(opts.trackers.iter().map(|t| vec![t.clone()]));
@@ -968,7 +993,7 @@ impl Client {
             url_list,
             peers,
             storage: opts.storage,
-            storage_factory: self.factory(),
+            storage_factory: factory,
             paused: opts.paused,
             seed: opts.seed,
             rate_limits: opts.rate_limits,
@@ -989,6 +1014,7 @@ impl Client {
     /// come from the data (a torrent saved before its info dictionary arrived continues as a
     /// magnet link would). `opts.resume_data` is ignored.
     pub fn add_resume(&self, data: &[u8], opts: AddOptions) -> Result<Torrent, AddError> {
+        let factory = self.factory(&opts);
         let r = ResumeData::decode(data).map_err(AddError::Resume)?;
         let mut n = NewTorrent {
             info_hash: r.info_hash,
@@ -1000,7 +1026,7 @@ impl Client {
             url_list: opts.web_seeds.clone(),
             peers: opts.peers,
             storage: opts.storage,
-            storage_factory: self.factory(),
+            storage_factory: factory,
             paused: opts.paused,
             seed: opts.seed,
             rate_limits: opts.rate_limits,
