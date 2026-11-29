@@ -355,7 +355,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 - [x] io_uring 环上发送：已完成（ADR-106，2026-11-24）。原记录：io_uring 基于 ring 的发送（`IORING_OP_SEND`，低优先级）：在裸 ring 上 +1–4%，每请求 CPU 少 2–6%（2026-11-16 评估，见上文 M2），但写入可能来自任意线程，需要重新设计共享写路径（发送归 ring 线程所有，其他线程移交缓冲区）。只按通常规则采用（同轮 +3%，无回退）。
 - [ ] 在 TLS 卸载网卡上运行内核 TLS：等待有这类网卡的主机；见上文 M2 中的条目（ADR-067）。
 - [ ] `akio-bittorrent` 的 `seed_limits_pause` 在高负载主机上超时过一次，原因不明；断言现在会打印双方的统计。下次失败时查看。
-- [ ] `akio-ebpf` 的 `syn_flood_protection_leaves_established_connections_alone` 在共享主机上会失败：`lo` 上的 XDP 限速器会计入其他进程的 SYN（2026-11-23 在 gpu51 上失败一次，单独运行 3/3 通过）。改为只统计自己的端口，或放在独立的网络命名空间中运行。
+- [x] `akio-ebpf` 的 `syn_flood_protection_leaves_established_connections_alone` 在共享主机上的失败：已完成（e8efee31，2026-11-27；2026-11-29 验证）。`lo` 上的 XDP 限速器曾计入其他进程的 SYN（2026-11-23 在 gpu51 上失败一次，单独运行 3/3 通过）。现在每个 XDP 测试都在自己的线程、自己的网络命名空间中运行（`unshare(CLONE_NEWNET)` 并启用 `lo`），并绑定到一个 CPU，因为令牌桶按接收 CPU 划分；限速器的 API 不变（不需要按端口过滤）。没有 `CAP_SYS_ADMIN` 时测试退回当前命名空间的 `lo`（容器自己的）。在 gpu51 上：单独运行 20/20 通过；另有 6 个进程在主机 `lo` 上每秒建立约 33,000 个环回连接时 20/20 通过；e8efee31 之前的文件在同样负载下 5/5 失败。
 
 ## 4. 基准测试与优化状态
 
