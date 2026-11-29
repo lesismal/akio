@@ -284,6 +284,7 @@ dependencies = [
  "akio-http",
  "akio-rtp",
  "akio-webrtc",
+ "akio-x509",
 ]
 
 [[package]]

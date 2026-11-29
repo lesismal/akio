@@ -18,7 +18,8 @@
 //! * [`client`]: the RTMP client, [`client::push`] (publish a hub stream to a server) and
 //!   [`client::pull`] (play a stream from a server into the hub).
 //!
-//! RTMPS: put akio-tls in front of the server (an `Acceptor` with a TLS transport).
+//! RTMPS: put akio-tls in front of the server (an `Acceptor` with a TLS transport); the client
+//! dials `rtmps://` itself.
 //! Not supported: RTMPE/RTMPT, shared objects, AMF3 replies (an AMF3 client gets AMF0 ones,
 //! which every client takes), recorded streams, Enhanced RTMP multitrack.
 

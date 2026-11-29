@@ -219,6 +219,75 @@ fn loopback_push_and_pull_through_only_server() {
     }
 }
 
+/// A297: a push to `rtmps://` runs over TLS to a server whose certificate the client's roots
+/// trust, under the URL's host name; roots that do not trust it end the push.
+#[test]
+fn push_over_tls() {
+    use akio::tls::{Certificate, ClientConfig, PrivateKey, RootCerts, ServerConfig, Tls};
+    let ck = akio_x509::generate_simple_self_signed(["localhost"]).unwrap();
+    let cert = ck.0.as_der().to_vec();
+    let scfg = ServerConfig::builder(
+        vec![Certificate::from_der(cert.clone())],
+        PrivateKey::from_pkcs8_der(ck.1.to_pkcs8_der()),
+    )
+    .build()
+    .unwrap();
+    let hub_b = Hub::default();
+    let srv = Engine::builder()
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse().unwrap()).serve(Tls::server(
+                scfg,
+                RtmpServer::new(hub_b.clone(), RtmpConfig::default()),
+            )),
+        )
+        .build()
+        .unwrap();
+    srv.start().unwrap();
+    let addr = srv.local_addrs()[0];
+    let e = client_engine();
+    let mut roots = RootCerts::empty();
+    roots.add(&Certificate::from_der(cert)).unwrap();
+    let mut cfg = RtmpClientConfig::default();
+    cfg.tls = Some(ClientConfig::builder().roots(roots).build().unwrap());
+    cfg.addr = Some(addr);
+    let url = format!("rtmps://localhost:{}/live/s", addr.port());
+
+    let hub_a = Hub::default();
+    let (in_b, _sb) = count(&hub_b, "live/s");
+    let pusher = client::push(&e, &url, &hub_a, "src", cfg).unwrap();
+    assert!(pusher.url().tls);
+    wait_for("push subscribed", 10, || {
+        streaming(&pusher) && hub_a.stream_info("src").is_some_and(|s| s.subscribers == 1)
+    });
+    let want = video_count(H264);
+    let _source = publish_all(&hub_a, "src", H264);
+    wait_for("video in B", 10, || {
+        in_b.video.load(Ordering::Relaxed) >= want
+    });
+    assert_eq!(in_b.codecs(), [Codec::H264, Codec::Aac]);
+    pusher.close();
+
+    // Roots that do not trust the server: the handshake fails, the push ends.
+    let mut cfg = RtmpClientConfig::default();
+    let other = akio_x509::generate_simple_self_signed(["localhost"]).unwrap();
+    let mut roots = RootCerts::empty();
+    roots
+        .add(&Certificate::from_der(other.0.as_der().to_vec()))
+        .unwrap();
+    cfg.tls = Some(ClientConfig::builder().roots(roots).build().unwrap());
+    cfg.addr = Some(addr);
+    let refused = client::push(&e, &url, &Hub::default(), "src", cfg).unwrap();
+    wait_for("refused", 10, || refused.is_closed());
+    assert!(
+        matches!(
+            refused.error(),
+            Some(ClientError::Disconnected(_) | ClientError::TimedOut(_))
+        ),
+        "{:?}",
+        refused.error()
+    );
+}
+
 /// Follow-up of akit's A301: the server engine's graceful shutdown ends its sessions, so
 /// `wait` does not sit out the 20 s shutdown timeout while a publisher and a player are
 /// connected (each would keep its connection open). The player hears `NetStream.Play.Stop`,

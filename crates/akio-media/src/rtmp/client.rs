@@ -2,7 +2,8 @@
 //! RTMP server into a hub (play).
 //!
 //! Both dial `rtmp://host[:port]/app[/instance]/stream[?query]` ([`RtmpUrl`]) on an
-//! [`Engine`], run the handshake (C0 C1 C2, the Flash digest one unless
+//! [`Engine`] (`rtmps://` over TLS, [`RtmpClientConfig::tls`], the URL's host the server name
+//! verified and sent in SNI), run the handshake (C0 C1 C2, the Flash digest one unless
 //! [`RtmpClientConfig::simple_handshake`]), then the command exchange:
 //!
 //! * push: `connect`, `releaseStream`, `FCPublish`, `createStream`, `publish(name, "live")`;
@@ -35,7 +36,7 @@
 //! name has in turn until one connects (the first session too, when it reconnects). A pull keeps its hub path reserved throughout and republishes the new session's tracks
 //! (sinks restart their timelines); a push subscribes again from the cached GOP.
 //!
-//! Not supported: `rtmps://` (TLS), RTMPE/RTMPT, AMF3 command encoding, Enhanced RTMP
+//! Not supported: RTMPE/RTMPT, AMF3 command encoding, Enhanced RTMP
 //! multitrack.
 
 use std::{
@@ -48,7 +49,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use akio::{Acceptor, Conn, Engine, Handler};
+use akio::{
+    Acceptor, Conn, Engine, Handler,
+    tls::{ClientConfig as TlsClientConfig, RootCerts, Tls},
+};
 
 pub use crate::reconnect::Reconnect;
 
@@ -67,6 +71,8 @@ use crate::{
 
 /// The RTMP port used when the URL names none.
 pub const DEFAULT_PORT: u16 = 1935;
+/// The RTMPS port used when an `rtmps://` URL names none.
+pub const DEFAULT_TLS_PORT: u16 = 443;
 
 /// Configures [`push`] and [`pull`].
 #[derive(Debug, Clone)]
@@ -121,6 +127,10 @@ pub struct RtmpClientConfig {
     /// Connect again when the session fails ([`Reconnect`]). Default `None`: the client ends
     /// with the first error.
     pub reconnect: Option<Reconnect>,
+    /// The TLS configuration of an `rtmps://` URL (its roots, a client certificate); `None`,
+    /// the default, verifies the server against the system's roots (read once per process, on
+    /// the first `rtmps://` [`push`] / [`pull`] without one). Not used for `rtmp://`.
+    pub tls: Option<TlsClientConfig>,
 }
 
 impl Default for RtmpClientConfig {
@@ -142,6 +152,7 @@ impl Default for RtmpClientConfig {
             flash_ver: None,
             simple_handshake: false,
             reconnect: None,
+            tls: None,
         }
     }
 }
@@ -150,9 +161,12 @@ impl Default for RtmpClientConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ClientError {
-    /// The URL is not `rtmp://host[:port]/app/stream` (with the reason). `rtmps://` is not
-    /// supported.
+    /// The URL is not `rtmp[s]://host[:port]/app/stream` (with the reason).
     BadUrl(String),
+    /// TLS could not be set up for an `rtmps://` URL: the system's roots could not be read
+    /// (without [`RtmpClientConfig::tls`]), or the host is not a valid server name. A failed
+    /// TLS handshake ends the connection ([`ClientError::Disconnected`]).
+    Tls(String),
     /// The host name did not resolve.
     Resolve(String),
     /// The TCP connection failed.
@@ -193,6 +207,7 @@ impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ClientError::BadUrl(r) => write!(f, "bad RTMP URL: {r}"),
+            ClientError::Tls(r) => write!(f, "RTMPS: {r}"),
             ClientError::Resolve(r) => write!(f, "cannot resolve the RTMP server: {r}"),
             ClientError::Connect(r) => write!(f, "cannot connect to the RTMP server: {r}"),
             ClientError::TimedOut(w) => write!(f, "RTMP client timed out waiting for {w}"),
@@ -211,7 +226,7 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
-/// A parsed `rtmp://host[:port]/app[/instance]/stream[?query]`.
+/// A parsed `rtmp[s]://host[:port]/app[/instance]/stream[?query]`.
 ///
 /// The stream name is the last path segment with the query; the application is everything
 /// between the host and the stream name (`live`, or `live/instance`); `tcUrl` is the URL up to
@@ -221,27 +236,34 @@ impl std::error::Error for ClientError {}
 pub struct RtmpUrl {
     /// The host as written (an IPv6 literal without its brackets).
     pub host: String,
-    /// The port, [`DEFAULT_PORT`] when the URL names none.
+    /// The port, [`DEFAULT_PORT`] ([`DEFAULT_TLS_PORT`] for `rtmps://`) when the URL names
+    /// none.
     pub port: u16,
+    /// `rtmps://`: the connection runs over TLS.
+    pub tls: bool,
     /// The application (`connect`'s `app`).
     pub app: String,
     /// The stream name with its query (`publish` / `play` argument).
     pub stream: String,
-    /// `rtmp://host[:port]/app`.
+    /// `rtmp[s]://host[:port]/app`.
     pub tc_url: String,
 }
 
 impl RtmpUrl {
-    /// Parses `url`. Only `rtmp://` is accepted; the application and the stream name must not
-    /// be empty.
+    /// Parses `url`. `rtmp://` and `rtmps://` are accepted; the application and the stream
+    /// name must not be empty.
     pub fn parse(url: &str) -> Result<RtmpUrl, ClientError> {
         let bad = |r: &str| ClientError::BadUrl(r.to_owned());
         let Some((scheme, rest)) = url.split_once("://") else {
             return Err(bad("no scheme"));
         };
-        if !scheme.eq_ignore_ascii_case("rtmp") {
-            return Err(bad("only rtmp:// is supported"));
-        }
+        let tls = if scheme.eq_ignore_ascii_case("rtmps") {
+            true
+        } else if scheme.eq_ignore_ascii_case("rtmp") {
+            false
+        } else {
+            return Err(bad("only rtmp:// and rtmps:// are supported"));
+        };
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
         if authority.contains('@') {
             return Err(bad("credentials in the URL are not supported"));
@@ -268,6 +290,7 @@ impl RtmpUrl {
             return Err(bad("no host"));
         }
         let port = match port {
+            None if tls => DEFAULT_TLS_PORT,
             None => DEFAULT_PORT,
             Some(p) => p.parse::<u16>().map_err(|_| bad("invalid port"))?,
         };
@@ -292,6 +315,7 @@ impl RtmpUrl {
         Ok(RtmpUrl {
             host: host.to_owned(),
             port,
+            tls,
             app: app.to_owned(),
             stream,
             tc_url,
@@ -432,10 +456,12 @@ pub fn push(
         Some(a) => vec![a],
         None => url.resolve_all()?,
     };
+    let tls = tls_config(&url, &cfg)?;
     let setup = Setup {
         url,
         addrs,
         cfg,
+        tls,
         push: Some((hub.clone(), path.to_owned())),
     };
     Ok(start(engine, setup, None))
@@ -460,6 +486,7 @@ pub fn pull(
         Some(a) => vec![a],
         None => url.resolve_all()?,
     };
+    let tls = tls_config(&url, &cfg)?;
     let publisher = hub
         .reserve(path, PeerInfo::new("rtmp", Some(addrs[0]), url.query()))
         .map_err(ClientError::Hub)?;
@@ -467,9 +494,36 @@ pub fn pull(
         url,
         addrs,
         cfg,
+        tls,
         push: None,
     };
     Ok(start(engine, setup, Some(publisher)))
+}
+
+/// The TLS configuration an `rtmps://` URL is dialed with (`None` for `rtmp://`); the
+/// system's roots are read once per process. (A host that is not a valid server name fails the
+/// first dial with [`ClientError::Tls`].)
+fn tls_config(
+    url: &RtmpUrl,
+    cfg: &RtmpClientConfig,
+) -> Result<Option<TlsClientConfig>, ClientError> {
+    static SYSTEM: std::sync::OnceLock<Result<TlsClientConfig, String>> =
+        std::sync::OnceLock::new();
+    if !url.tls {
+        return Ok(None);
+    }
+    let c = match &cfg.tls {
+        Some(c) => c.clone(),
+        None => SYSTEM
+            .get_or_init(|| {
+                RootCerts::system()
+                    .and_then(|r| TlsClientConfig::builder().roots(r).build())
+                    .map_err(|e| format!("the system's roots: {e}"))
+            })
+            .clone()
+            .map_err(ClientError::Tls)?,
+    };
+    Ok(Some(c))
 }
 
 fn start(engine: &Engine, setup: Setup, publisher: Option<Publisher>) -> RtmpClient {
@@ -489,26 +543,30 @@ fn dial(engine: &Engine, shared: &Arc<Shared>, epoch: u64) {
         g.addr
     };
     let on_err = Arc::downgrade(shared);
-    engine.dial(
-        addr,
-        Dialer {
-            shared: shared.clone(),
-            epoch,
+    let on_err = move |e: std::io::Error| {
+        if let Some(s) = on_err.upgrade() {
+            s.fail(
+                epoch,
+                if e.kind() == std::io::ErrorKind::TimedOut {
+                    ClientError::TimedOut("connect")
+                } else {
+                    ClientError::Connect(e.to_string())
+                },
+                false,
+            );
+        }
+    };
+    let dialer = Dialer {
+        shared: shared.clone(),
+        epoch,
+    };
+    match &shared.setup.tls {
+        None => engine.dial(addr, dialer, on_err),
+        Some(t) => match Tls::client(t.clone(), &shared.setup.url.host, dialer) {
+            Ok(a) => engine.dial(addr, a, on_err),
+            Err(e) => shared.fail(epoch, ClientError::Tls(e.to_string()), false),
         },
-        move |e| {
-            if let Some(s) = on_err.upgrade() {
-                s.fail(
-                    epoch,
-                    if e.kind() == std::io::ErrorKind::TimedOut {
-                        ClientError::TimedOut("connect")
-                    } else {
-                        ClientError::Connect(e.to_string())
-                    },
-                    false,
-                );
-            }
-        },
-    );
+    }
 }
 
 /// Whether a session that ended with `err` is worth trying again.
@@ -516,7 +574,7 @@ fn retryable(err: &ClientError) -> bool {
     // A lookup only fails here on a reconnect (the first one's error goes to the caller): the
     // name may come back.
     match err {
-        ClientError::BadUrl(_) | ClientError::Hub(_) => false,
+        ClientError::BadUrl(_) | ClientError::Tls(_) | ClientError::Hub(_) => false,
         ClientError::Rejected { code, .. } => {
             !(code.ends_with("Connect.Rejected")
                 || code.ends_with(".Denied")
@@ -533,6 +591,8 @@ struct Setup {
     /// set); never empty.
     addrs: Vec<SocketAddr>,
     cfg: RtmpClientConfig,
+    /// The TLS configuration of an `rtmps://` URL.
+    tls: Option<TlsClientConfig>,
     /// `Some((hub, path))` for a push.
     push: Option<(Hub, String)>,
 }
@@ -1628,6 +1688,7 @@ pub(crate) fn detached(push: bool, hub: &Hub) -> (Dialer, RtmpClient) {
             url,
             addrs,
             cfg,
+            tls: None,
             push: push_to,
         },
         publisher,
@@ -1676,8 +1737,18 @@ mod tests {
         assert_eq!((u.host.as_str(), u.port), ("::1", 19350));
         assert_eq!(u.tc_url, "RTMP://[::1]:19350/live");
         assert_eq!(u.resolve().unwrap(), "[::1]:19350".parse().unwrap());
+        let u = RtmpUrl::parse("rtmps://ingest.example.com/live/key?x=1").unwrap();
+        assert_eq!(
+            (u.host.as_str(), u.port, u.tls),
+            ("ingest.example.com", 443, true)
+        );
+        assert_eq!(u.tc_url, "rtmps://ingest.example.com/live");
+        assert_eq!(u.stream, "key?x=1");
+        let u = RtmpUrl::parse("RTMPS://h:4443/live/s").unwrap();
+        assert_eq!((u.port, u.tls), (4443, true));
+        assert!(!RtmpUrl::parse("rtmp://h/live/s").unwrap().tls);
         for bad in [
-            "rtmps://h/live/s",
+            "rtmpe://h/live/s",
             "http://h/live/s",
             "h/live/s",
             "rtmp://h/live",

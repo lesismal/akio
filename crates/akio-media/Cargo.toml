@@ -30,6 +30,8 @@ webrtc = ["dep:akio-webrtc"]
 
 [dev-dependencies]
 akio-core = { workspace = true, features = ["fuzzing"] }
+# Self-signed certificates for the RTMPS client test.
+akio-x509 = { workspace = true }
 
 [[example]]
 name = "whip-server"
