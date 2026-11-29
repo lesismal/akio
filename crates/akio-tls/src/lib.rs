@@ -12,7 +12,9 @@
 //! from PEM or DER, SNI-selected chains, or a [`CertResolver`] choosing per handshake and
 //! possibly answering later from another thread, ALPN, client authentication, session
 //! resumption) and [`ClientConfig::builder`] (roots, ALPN, client certificate, SNI). The protocol
-//! internals stay out of the public API. [`tls_info`] reads what was negotiated.
+//! internals stay out of the public API. [`tls_info`] reads what was negotiated. [`BlockingTls`]
+//! is a client over a blocking transport of the caller's, for protocols that start TLS inside their
+//! own exchange.
 //!
 //! Protocol coverage: TLS 1.3 (RFC 8446: full and PSK-resumed handshakes, HelloRetryRequest,
 //! KeyUpdate, client certificates, early data (0-RTT) when both sides enable it, with replay
@@ -62,6 +64,7 @@ use akio_core::{
     metrics::{Collector, Families},
 };
 
+mod blocking;
 mod config;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
@@ -79,6 +82,7 @@ mod system;
 mod tickets;
 mod trust;
 
+pub use blocking::BlockingTls;
 pub use config::{
     CertCompression, Certificate, ClientConfig, ClientConfigBuilder, Crls, Error, Ktls, PrivateKey,
     RevocationPolicy, RootCerts, ServerConfig, ServerConfigBuilder,

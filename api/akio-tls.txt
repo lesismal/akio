@@ -163,6 +163,26 @@ impl core::marker::Sync for akio_tls::RevocationPolicy
 impl core::marker::Unpin for akio_tls::RevocationPolicy
 impl core::panic::unwind_safe::RefUnwindSafe for akio_tls::RevocationPolicy
 impl core::panic::unwind_safe::UnwindSafe for akio_tls::RevocationPolicy
+pub struct akio_tls::BlockingTls<S>
+impl<S: alloc::io::read::Read + core::io::write::Write> akio_tls::BlockingTls<S>
+pub fn akio_tls::BlockingTls<S>::client(&akio_tls::ClientConfig, &str, S) -> core::io::error::Result<Self>
+pub fn akio_tls::BlockingTls<S>::close(&mut self) -> core::io::error::Result<()>
+pub fn akio_tls::BlockingTls<S>::get_mut(&mut self) -> &mut S
+pub fn akio_tls::BlockingTls<S>::get_ref(&self) -> &S
+pub fn akio_tls::BlockingTls<S>::handshake(&mut self) -> core::io::error::Result<()>
+pub fn akio_tls::BlockingTls<S>::info(&self) -> akio_tls::TlsInfo
+impl<S: alloc::io::read::Read + core::io::write::Write> alloc::io::read::Read for akio_tls::BlockingTls<S>
+pub fn akio_tls::BlockingTls<S>::read(&mut self, &mut [u8]) -> core::io::error::Result<usize>
+impl<S: alloc::io::read::Read + core::io::write::Write> core::io::write::Write for akio_tls::BlockingTls<S>
+pub fn akio_tls::BlockingTls<S>::flush(&mut self) -> core::io::error::Result<()>
+pub fn akio_tls::BlockingTls<S>::write(&mut self, &[u8]) -> core::io::error::Result<usize>
+impl<S: core::fmt::Debug> core::fmt::Debug for akio_tls::BlockingTls<S>
+pub fn akio_tls::BlockingTls<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<S> core::marker::Send for akio_tls::BlockingTls<S> where Stream<S>: core::marker::Send
+impl<S> core::marker::Sync for akio_tls::BlockingTls<S> where Stream<S>: core::marker::Sync
+impl<S> core::marker::Unpin for akio_tls::BlockingTls<S> where Stream<S>: core::marker::Unpin
+impl<S> !core::panic::unwind_safe::RefUnwindSafe for akio_tls::BlockingTls<S>
+impl<S> !core::panic::unwind_safe::UnwindSafe for akio_tls::BlockingTls<S>
 pub struct akio_tls::CertDone
 impl akio_tls::CertDone
 pub fn akio_tls::CertDone::complete(self, akio_tls::CertifiedKey)

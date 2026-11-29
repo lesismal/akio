@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：基于调用方阻塞传输的 TLS 客户端（akio-tls）
+
+ADR-201，akit A328。`BlockingTls` 在调用方线程上、基于调用方任意的 `Read + Write` 运行 TLS 客户端，用于在自身
+交换之中启动 TLS 的协议（PostgreSQL、MySQL、SQL Server 的 pre-login）：`handshake`、`info`、`close`、
+`get_ref`、`get_mut`、`Read`、`Write`。
+
 ### 新增：Go 的 Unicode 类与 POSIX 类、`\Q...\E` 和八进制转义（akio-regex）
 
 ADR-200，akit A326。akio-regex 按 Go 的 `regexp` 读取它们：`\pL`、`\p{Han}`、`\P{Greek}`、`\p{^Lu}`

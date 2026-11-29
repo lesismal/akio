@@ -10,6 +10,12 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a TLS client over the caller's blocking transport (akio-tls)
+
+ADR-201, akit A328. `BlockingTls` runs a TLS client over any `Read + Write` of the caller's, on
+the caller's thread, for protocols that start TLS inside their own exchange (PostgreSQL, MySQL,
+SQL Server's pre-login): `handshake`, `info`, `close`, `get_ref`, `get_mut`, `Read`, `Write`.
+
 ### Added: Go's Unicode and POSIX classes, `\Q...\E` and octal escapes (akio-regex)
 
 ADR-200, akit A326. akio-regex reads them as Go's `regexp` does: `\pL`, `\p{Han}`, `\P{Greek}`,

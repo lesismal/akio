@@ -66,6 +66,11 @@ impl<S: Read + Write> Stream<S> {
         &self.sock
     }
 
+    /// The underlying stream, mutable.
+    pub fn get_mut(&mut self) -> &mut S {
+        &mut self.sock
+    }
+
     fn flush_out(&mut self) -> io::Result<()> {
         if !self.out.is_empty() {
             self.sock.write_all(&self.out)?;

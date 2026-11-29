@@ -22,6 +22,10 @@
 
 两者都可以用 `cargo run -p akio --example guide-tls` 运行。
 
+在自身交换之中启动 TLS 的协议（PostgreSQL 的 `SSLRequest`、MySQL 的握手、SQL Server 的 pre-login），在自己的线程上
+使用 `BlockingTls::client(config, server_name, transport)`，基于任意阻塞的 `Read + Write`：握手在第一次读或写时（或
+`handshake()`）进行，`info()` 给出协商结果，`get_mut()` 取得传输，供在握手期间用自己的包分帧、握手完成后停止分帧的传输使用。
+
 ## 工作方式
 
 - 握手在连接所属的 I/O 线程上进行，与其他连接交错执行，从不阻塞。

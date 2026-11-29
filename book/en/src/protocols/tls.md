@@ -22,6 +22,12 @@ SNI. It returns an error for a name that is not a valid DNS name or IP address.
 
 Run both with `cargo run -p akio --example guide-tls`.
 
+A protocol that starts TLS inside its own exchange (PostgreSQL's `SSLRequest`, MySQL's handshake,
+SQL Server's pre-login) on a thread of its own uses `BlockingTls::client(config, server_name,
+transport)` over any blocking `Read + Write`: the handshake runs on the first read or write (or
+`handshake()`), `info()` tells what was negotiated, and `get_mut()` reaches the transport, for one
+that frames the handshake in packets of its own and stops once it is done.
+
 ## How it works
 
 - The handshake runs on the connection's I/O thread, interleaved with other connections, and
