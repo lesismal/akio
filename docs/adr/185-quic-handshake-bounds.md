@@ -60,3 +60,24 @@ handshake may take but the idle timeout, which every packet the client sends ren
 - Not done: a separate count of handshakes timed out (they end with `TimedOut` like idle
   connections); `INVALID_TOKEN` for a bad Retry token (it is still dropped, as before); a
   handshake timeout on the client side.
+
+## Update (2026-11-29): a peer's UDP socket closes with its last connection
+
+Measuring this ADR (BENCHMARKS "ADR-184 to 190") showed the server's resident memory rising by
+about 2 GB in 30 s under an Initial flood. The flood was not the cause: 300 Initials a second from
+1,024 addresses cost 88 MB, bounded by the handshake limits. The 4 legitimate clients were. They
+dialed about 9,500 times a second, each from a new port, and every address left a UDP peer on the
+server (`QuicServer`'s socket for that address, about 10 KiB with its buffers) that nothing
+closed. Each stayed until akio's `udp_idle_timeout` (60 s), up to `udp_max_peers` (65,536). Past
+that the listener dropped new clients' datagrams, so a busy server stopped accepting.
+
+The server now counts its connections per peer address. When a connection drains, or migrates
+away, and its address has none left, the peer's socket closes; it opens again if the address
+sends more. A datagram that reaches the closing socket is still handled. An answer to it can be
+lost with the socket, and the peer's retransmission then arrives on a new one.
+
+In the same run with the clients alone: before, 1.36 GB in 10 s; after, 89 MB, flat; the
+handshake rate rose from 9,400 to 10,400 a second. Test: `tests/limits.rs`
+`a_drained_connection_takes_its_peer_socket_with_it`. It runs 200 short connections from new
+ports, then checks that the server engine's open connections return to 0. Without this change it
+times out waiting for that.

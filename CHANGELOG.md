@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a QUIC server closes a peer's UDP socket with its last connection (akio-quic)
+
+ADR-185 update. Every client address a `QuicServer` heard from kept a UDP peer (about 10 KiB) until
+`udp_idle_timeout` (60 s): a server reached by thousands of short-lived clients a second grew by
+gigabytes and, at `udp_max_peers`, dropped new clients' datagrams. The peer's socket now closes
+when its address has no connection left.
+
 ### Fixed: a broadcast into WebSocket sessions that are reading is no longer slowed by them (akio-ws)
 
 ADR-189 update. Each read of a plain session took its connection's room under the late lock, so it

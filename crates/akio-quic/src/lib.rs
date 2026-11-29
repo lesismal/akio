@@ -216,6 +216,9 @@ struct Shared {
     ep: Arc<Ep>,
     /// Server: the local address of the UDP socket the connection was accepted on.
     local: Option<SocketAddr>,
+    /// Server: the peer address this connection is counted under (`Ep::peers`), until it
+    /// drains.
+    peer: Mutex<Option<SocketAddr>>,
     me: Weak<Shared>,
     state: Mutex<State>,
     events: Mutex<VecDeque<proto::Event>>,
@@ -281,6 +284,7 @@ impl Connection {
                 h,
                 ep,
                 local,
+                peer: Mutex::new(None),
                 me: me.clone(),
                 state: Mutex::new(State {
                     conn,
@@ -729,7 +733,13 @@ impl Connection {
                             lock(store).insert(name.clone(), t);
                         }
                     }
-                    proto::EndpointEvent::Migrated { .. } => ep.on_migrated(),
+                    proto::EndpointEvent::Migrated { remote } => {
+                        if ep.factory.is_some() {
+                            ep.count_peer(self, remote);
+                        } else {
+                            ep.on_migrated();
+                        }
+                    }
                     proto::EndpointEvent::MigrationFailed => ep.on_migration_failed(),
                     _ => {}
                 }
@@ -750,6 +760,12 @@ impl Connection {
                 }
                 conns.is_empty()
             };
+            if ep.factory.is_some() {
+                let gone = lock(&self.0.peer).take();
+                if let Some(a) = gone {
+                    ep.uncount_peer(a);
+                }
+            }
             if empty && ep.factory.is_none() {
                 // A client endpoint's only connection is gone: so is its UDP socket.
                 let socks: Vec<Conn<Udp>> = lock(&ep.socks).values().cloned().collect();
@@ -885,6 +901,10 @@ struct Ep {
     conns: Mutex<proto::KeyedMap<proto::ConnHandle, Connection>>,
     /// Client sockets by peer address, looked up for every datagram sent.
     socks: Mutex<proto::KeyedMap<SocketAddr, Conn<Udp>>>,
+    /// Server: the connections whose current peer is each address. The peer's UDP socket
+    /// (`socks`) closes once none is left, so a server that many short-lived clients reach
+    /// from ever new ports does not keep a socket for each of them.
+    peers: Mutex<proto::KeyedMap<SocketAddr, u32>>,
     /// A client's datagrams from before its socket was up.
     backlog: Mutex<Vec<Outgoing>>,
     /// A client's socket for the path a migration probes, once open, and the probe's datagrams
@@ -929,6 +949,7 @@ impl Ep {
             endpoint: Mutex::new(endpoint),
             conns: Mutex::new(proto::KeyedMap::default()),
             socks: Mutex::new(proto::KeyedMap::default()),
+            peers: Mutex::new(proto::KeyedMap::default()),
             backlog: Mutex::new(Vec::new()),
             probe: Mutex::new(None),
             probe_backlog: Mutex::new(Vec::new()),
@@ -1009,6 +1030,40 @@ impl Ep {
         };
         let (_, seg, data, ecn) = t;
         let _ = sock.send_segments_ecn(data, seg.unwrap_or(0), ecn);
+    }
+
+    /// Server: counts `c` under the peer address `to` (a new connection, or one whose peer
+    /// moved there), and no longer under the one it was counted under.
+    fn count_peer(&self, c: &Connection, to: SocketAddr) {
+        let from = lock(&c.0.peer).replace(to);
+        if from == Some(to) {
+            return;
+        }
+        *lock(&self.peers).entry(to).or_insert(0) += 1;
+        if let Some(a) = from {
+            self.uncount_peer(a);
+        }
+    }
+
+    /// Server: one connection less from `addr`; the last one gone, the peer's UDP socket
+    /// closes (it opens again if the address sends more). A datagram that reaches the closing
+    /// socket meanwhile is handled; an answer to it can be lost with the socket, and the
+    /// peer's retransmission arrives on a new one.
+    fn uncount_peer(&self, addr: SocketAddr) {
+        let mut peers = lock(&self.peers);
+        let Some(n) = peers.get_mut(&addr) else {
+            return;
+        };
+        *n -= 1;
+        if *n > 0 {
+            return;
+        }
+        peers.remove(&addr);
+        let sock = lock(&self.socks).get(&addr).cloned();
+        drop(peers);
+        if let Some(s) = sock {
+            s.close();
+        }
     }
 
     /// The probed path was validated: its socket becomes the client's socket, the others close.
@@ -1102,6 +1157,7 @@ impl Ep {
             Some(proto::DatagramEvent::New(h, conn)) => {
                 let c = Connection::new(h, *conn, self.clone(), Some(local));
                 lock(&self.conns).insert(h, c.clone());
+                self.count_peer(&c, peer);
                 self.accepted.fetch_add(1, Ordering::Relaxed);
                 if let Some(f) = &self.factory {
                     let handler = f(&c);

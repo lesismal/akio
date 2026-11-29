@@ -117,6 +117,40 @@ fn connections_beyond_the_limit_are_refused() {
     assert_eq!(r4.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
 }
 
+/// Many short-lived clients, each from a port of its own: once their connections drained, the
+/// server keeps no UDP peer for them (a peer's socket closes with its last connection). Before,
+/// every address stayed open until `udp_idle_timeout` (60 s), up to `udp_max_peers`: a server
+/// that thousands of clients a second reach filled its table (about 10 KiB each) and then
+/// dropped new clients' datagrams.
+#[test]
+fn a_drained_connection_takes_its_peer_socket_with_it() {
+    let (certs, key) = tls();
+    let cfg = akio_quic::server_config(certs, key, &[b"lim"]).unwrap();
+    let server = QuicServer::new(cfg, |_c: &Connection| Quiet);
+    let (s, addr) = serve(server.clone());
+    let e = client_engine();
+    let ccfg = akio_quic::client_config_insecure(&[b"lim"]).unwrap();
+    const N: usize = 200;
+    for i in 0..N {
+        let (tx, rx) = mpsc::channel();
+        let c = akio_quic::dial(&e, addr, "localhost", ccfg.clone(), Watch(tx)).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Ok(()),
+            "dial {i}"
+        );
+        c.close(0, b"");
+    }
+    wait_for("the connections to drain", || server.connections() == 0);
+    wait_for("the peers' sockets to close", || {
+        s.metrics().open_connections == 0
+    });
+    // A new client from a new port is served as before.
+    let (tx, rx) = mpsc::channel();
+    let _c = akio_quic::dial(&e, addr, "localhost", ccfg, Watch(tx)).unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
+}
+
 /// What a [`Relay`] passes from the server back to the client.
 #[derive(Clone, Copy, PartialEq)]
 enum Down {
