@@ -3673,6 +3673,48 @@ takes 19–127 ns. A PROXY header parses in 12 ns (v2) or 116 ns (v1). Accepting
 96,400 against 96,300, CPU per connection within 1%. Once per connection, the sniff does not
 show.
 
+### HttpArena: work stealing vs event loops against six frameworks (2026-11-30)
+
+akio `main` at `4eedcbd6`, one HttpArena entry built twice: `akio-steal`
+(`AKIO_DEFAULT_SCHEDULING=work-stealing`, the default) and `akio-evloop` (`event-loops`); the
+QUIC listener runs on event loops in both. References: HttpArena's `aegon`, `viltrum`, `ntex`,
+`dusty`, `actix` and `fib` entries (standard, not `-tuned`). `lbench.sh` method on gpu51 (server
+cpuset `0-3,8-11`, load generators on `4-7,12-15`, 8 threads), every profile each entry
+subscribes to except the connections-1m/5m and database ones, best of 3 runs per round, 3 rounds
+with the order rotated, each round alone under `quiet.sh run`. Scores come from HttpArena's own
+`gen_leaderboard_data.py` with these eight entries as the whole field (not the public board's
+numbers); CPU and peak memory are HttpArena's own `docker stats` sampling. Report, per-test
+tables, raw logs and scripts: [bench/results/httparena-2026-11-30](../bench/results/httparena-2026-11-30/report.md)
+(Chinese).
+
+Composite per family (median of the rounds' scores; ranks in brackets; rounds within ±1%):
+
+| Entry | H/1.1 (of 8000) | H/2 (6000) | H/3 (2000) | gRPC (2000) | WebSocket (3000) |
+|---|---:|---:|---:|---:|---:|
+| akio-evloop | 7279 (3) | **3843 (1)** | 1940 (4) | 1967 (2) | 2709 (4) |
+| akio-steal | 6887 (4) | 3841 (2) | 1947 (3) | 1970 (3) | 2560 (5) |
+| aegon | 7518 (2) | 3035 (3) | 1961 (2) | **2000 (1)** | **2992 (1)** |
+| viltrum | **7587 (1)** | 2924 (4) | — | — | 2848 (2) |
+| dusty | 6646 (5) | — | — | — | 2782 (3) |
+| ntex | 5999 (6) | — | — | — | — |
+| actix | 5666 (7) | 380 (6) | — | — | — |
+| fib | 5095 (8) | 2410 (5) | **1994 (1)** | 1072 (4) | — |
+
+- **Work stealing vs event loops**: H/1.1 −5.4% and WebSocket −5.5% in score, H/2, H/3 and gRPC
+  equal. Throughput steal/evloop: baseline 0.952, limited-conn 0.947, echo-ws 512c 0.880
+  (16384c 0.982), async 1.173; per-round ratios within ±1%. CPU per request at fixed rate:
+  latency-10k ×1.225, 8gbit ×1.129. latency-1m: same CPU, mean latency 1.50 ms vs 240 µs and p99
+  12.0 vs 3.55 ms; p99 is higher under work stealing almost everywhere.
+- **Where akio leads**: H/2 and h2c (baseline-h2 6.69M vs viltrum 5.15M and aegon 4.79M; static-h2
+  796k vs 534k), json-tls and static-tls, 8gbit CPU per request, H/3 at the same rate on 258% CPU
+  (aegon 388%, fib 491%), H/2 memory at 4096 connections (169 MiB vs aegon 4.5 GiB).
+- **Where it trails**: H/1.1 baseline 1.08M vs aegon 1.24M (−13%), pipelined 6.92M vs viltrum
+  9.37M (−26%), echo-ws vs aegon −17 to −20%, async 603k vs viltrum 881k, json-comp vs aegon −9%,
+  latency-1m p99 2.4× aegon's, idle memory 97 MiB vs viltrum 11 MiB.
+- Follow-ups (no library change in this run): whether work stealing should stay the default for
+  HTTP listeners; its readiness latency (`event_interval` 61, one driver) and idle wake-ups; the
+  H/1.1 small-request and pipelining paths; io_uring sends for WebSocket; resident memory.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

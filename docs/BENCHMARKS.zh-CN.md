@@ -3096,6 +3096,43 @@ ClientHello 的 SNI 时 119 ns）。六条路由的表（SNI 路由在前）耗�
 64 字节 + 关闭，16 个客户端，3 轮：原始协议每秒 100,500 对 100,300 个连接，HTTP 96,400 对 96,300，每连接
 CPU 相差 1% 以内。每个连接只嗅探一次，看不出影响。
 
+### HttpArena：工作窃取 vs 事件循环，对比六个框架（2026-11-30）
+
+akio `main` 的 `4eedcbd6`，同一个 HttpArena 条目构建两次：`akio-steal`
+（`AKIO_DEFAULT_SCHEDULING=work-stealing`，即默认值）和 `akio-evloop`（`event-loops`）；QUIC listener 在两者中都跑在事件循环上。
+对照：HttpArena 的 `aegon`、`viltrum`、`ntex`、`dusty`、`actix`、`fib` 条目（standard 配置，不是 `-tuned`）。
+方法沿用 gpu51 上的 `lbench.sh`（服务端 cpuset `0-3,8-11`，压测器在 `4-7,12-15`，8 线程），跑每个条目订阅的全部 profile
+（connections-1m/5m 和数据库类除外），每轮每项取 3 次中最好的一次，共 3 轮、顺序轮转，每轮单独在 `quiet.sh run` 下独占主机。
+分数由 HttpArena 自己的 `gen_leaderboard_data.py` 计算，以这 8 个条目为整个场地（不是官方榜单上的分）；CPU 和内存峰值用的是
+HttpArena 自己的 `docker stats` 采样。完整报告、各项表格、原始日志和脚本见
+[bench/results/httparena-2026-11-30](../bench/results/httparena-2026-11-30/report.md)。
+
+各族综合分（各轮分数的中位数；括号内为名次；三轮之间相差不超过 ±1%）：
+
+| 条目 | H/1.1（满分 8000） | H/2（6000） | H/3（2000） | gRPC（2000） | WebSocket（3000） |
+|---|---:|---:|---:|---:|---:|
+| akio-evloop | 7279 (3) | **3843 (1)** | 1940 (4) | 1967 (2) | 2709 (4) |
+| akio-steal | 6887 (4) | 3841 (2) | 1947 (3) | 1970 (3) | 2560 (5) |
+| aegon | 7518 (2) | 3035 (3) | 1961 (2) | **2000 (1)** | **2992 (1)** |
+| viltrum | **7587 (1)** | 2924 (4) | — | — | 2848 (2) |
+| dusty | 6646 (5) | — | — | — | 2782 (3) |
+| ntex | 5999 (6) | — | — | — | — |
+| actix | 5666 (7) | 380 (6) | — | — | — |
+| fib | 5095 (8) | 2410 (5) | **1994 (1)** | 1072 (4) | — |
+
+- **工作窃取 vs 事件循环**：H/1.1 综合分 −5.4%，WebSocket −5.5%，H/2、H/3、gRPC 持平。吞吐 steal/evloop：baseline 0.952、
+  limited-conn 0.947、echo-ws 512c 0.880（16384c 0.982）、async 1.173；每轮比值都在 ±1% 以内。固定速率下每请求 CPU：
+  latency-10k ×1.225，8gbit ×1.129。latency-1m：CPU 相同，平均延迟 1.50 ms 对 240 µs，p99 12.0 对 3.55 ms；
+  几乎所有项目上，工作窃取的 p99 都更高。
+- **akio 领先的地方**：H/2 和 h2c（baseline-h2 6.69M，viltrum 5.15M，aegon 4.79M；static-h2 796k 对 534k）、json-tls 和
+  static-tls、8gbit 每请求 CPU、H/3 在同等吞吐下只用 258% CPU（aegon 388%，fib 491%）、4096 连接下的 H/2 内存
+  （169 MiB，aegon 4.5 GiB）。
+- **akio 落后的地方**：H/1.1 baseline 1.08M 对 aegon 1.24M（−13%），pipelined 6.92M 对 viltrum 9.37M（−26%），
+  echo-ws 比 aegon 低 17–20%，async 603k 对 viltrum 881k，json-comp 比 aegon 低 9%，latency-1m 的 p99 是 aegon 的 2.4 倍，
+  空载内存 97 MiB 对 viltrum 11 MiB。
+- 后续（本次没有改库代码）：HTTP listener 是否继续以工作窃取为默认；它的就绪延迟（`event_interval` 61，只有一个 driver）
+  和空闲唤醒；H/1.1 小请求和 pipelining 路径；WebSocket 的 io_uring 发送；常驻内存。
+
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 
 单独的一次运行，不属于 2026-11-15 那一轮：同一台主机、同一套脚本、同样的绑核和轮数（5 秒一轮取 3 轮
