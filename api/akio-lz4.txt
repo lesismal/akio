@@ -1,0 +1,38 @@
+pub mod akio_lz4
+#[non_exhaustive] pub enum akio_lz4::Error
+pub akio_lz4::Error::BadBlockSize
+pub akio_lz4::Error::BadDescriptor
+pub akio_lz4::Error::BadMagic
+pub akio_lz4::Error::BadOffset
+pub akio_lz4::Error::BlockChecksum
+pub akio_lz4::Error::ContentChecksum
+pub akio_lz4::Error::ContentSize
+pub akio_lz4::Error::DictionaryRequired
+pub akio_lz4::Error::HeaderChecksum
+pub akio_lz4::Error::TooLarge
+pub akio_lz4::Error::Truncated
+impl core::clone::Clone for akio_lz4::Error
+pub fn akio_lz4::Error::clone(&self) -> Self
+impl core::cmp::Eq for akio_lz4::Error
+impl core::cmp::PartialEq for akio_lz4::Error
+pub fn akio_lz4::Error::eq(&self, &Self) -> bool
+impl core::error::Error for akio_lz4::Error
+impl core::fmt::Debug for akio_lz4::Error
+pub fn akio_lz4::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for akio_lz4::Error
+pub fn akio_lz4::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for akio_lz4::Error
+pub fn akio_lz4::Error::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for akio_lz4::Error
+impl core::marker::StructuralPartialEq for akio_lz4::Error
+impl core::marker::Send for akio_lz4::Error
+impl core::marker::Sync for akio_lz4::Error
+impl core::marker::Unpin for akio_lz4::Error
+impl core::panic::unwind_safe::RefUnwindSafe for akio_lz4::Error
+impl core::panic::unwind_safe::UnwindSafe for akio_lz4::Error
+pub fn akio_lz4::compress_block(&[u8]) -> alloc::vec::Vec<u8>
+pub const fn akio_lz4::compress_block_bound(usize) -> usize
+pub fn akio_lz4::compress_frame(&[u8]) -> alloc::vec::Vec<u8>
+pub fn akio_lz4::decompress_block(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, akio_lz4::Error>
+pub fn akio_lz4::decompress_frame(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, akio_lz4::Error>
+pub fn akio_lz4::xxh32(&[u8], u32) -> u32

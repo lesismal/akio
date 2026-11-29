@@ -1,0 +1,33 @@
+pub mod akio_snappy
+#[non_exhaustive] pub enum akio_snappy::Error
+pub akio_snappy::Error::BadFraming
+pub akio_snappy::Error::BadLength
+pub akio_snappy::Error::BadOffset
+pub akio_snappy::Error::SizeMismatch
+pub akio_snappy::Error::TooLarge
+pub akio_snappy::Error::Truncated
+impl core::clone::Clone for akio_snappy::Error
+pub fn akio_snappy::Error::clone(&self) -> Self
+impl core::cmp::Eq for akio_snappy::Error
+impl core::cmp::PartialEq for akio_snappy::Error
+pub fn akio_snappy::Error::eq(&self, &Self) -> bool
+impl core::error::Error for akio_snappy::Error
+impl core::fmt::Debug for akio_snappy::Error
+pub fn akio_snappy::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for akio_snappy::Error
+pub fn akio_snappy::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for akio_snappy::Error
+pub fn akio_snappy::Error::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for akio_snappy::Error
+impl core::marker::StructuralPartialEq for akio_snappy::Error
+impl core::marker::Send for akio_snappy::Error
+impl core::marker::Sync for akio_snappy::Error
+impl core::marker::Unpin for akio_snappy::Error
+impl core::panic::unwind_safe::RefUnwindSafe for akio_snappy::Error
+impl core::panic::unwind_safe::UnwindSafe for akio_snappy::Error
+pub fn akio_snappy::compress(&[u8]) -> alloc::vec::Vec<u8>
+pub fn akio_snappy::compress_xerial(&[u8]) -> alloc::vec::Vec<u8>
+pub fn akio_snappy::decompress(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, akio_snappy::Error>
+pub fn akio_snappy::decompress_any(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, akio_snappy::Error>
+pub fn akio_snappy::decompressed_len(&[u8]) -> core::result::Result<usize, akio_snappy::Error>
+pub const fn akio_snappy::max_compressed_len(usize) -> usize

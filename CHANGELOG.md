@@ -10,6 +10,18 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: LZ4 and Snappy codecs (akio-lz4, akio-snappy)
+
+ADR-204, akit A330. Two new internal crates in safe Rust with no dependencies, for Kafka's and
+Pulsar's codecs:
+- `akio-lz4` writes the LZ4 frame format as Kafka's Java client does (`compress_frame`) and reads
+  any frame `lz4(1)` writes (`decompress_frame`). It also handles raw blocks
+  (`compress_block` / `decompress_block`) and computes `xxh32`.
+- `akio-snappy` handles raw Snappy (`compress` / `decompress`) and writes xerial's framing as
+  snappy-java does (`compress_xerial`). `decompress_any` reads either.
+
+Every decoder takes an output limit that it checks before allocating.
+
 ### Added: RSA encryption with OAEP (akio-crypto)
 
 ADR-203, akit A329. `rsa::PublicKey::encrypt_oaep(hash, msg, label)` (RFC 8017, MGF1 over the

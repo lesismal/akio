@@ -16,4 +16,4 @@
 - `decompress_any(data, limit)`：读原始格式或 xerial 分帧，靠分帧的魔数区分。
 - `decompressed_len(data)`、`max_compressed_len(n)`。
 
-Snappy 自己的分帧格式（带 CRC-32C 的 `sNaPpY`）没有实现。设计见 ADR-202。
+Snappy 自己的分帧格式（带 CRC-32C 的 `sNaPpY`）没有实现。设计见 ADR-204。

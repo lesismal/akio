@@ -23,4 +23,4 @@ let framed = compress_xerial(&data);
 assert_eq!(decompress_any(&framed, data.len()).unwrap(), data);
 ```
 
-Snappy's own framing format (`sNaPpY` with CRC-32C) is not implemented. Design: ADR-202.
+Snappy's own framing format (`sNaPpY` with CRC-32C) is not implemented. Design: ADR-204.

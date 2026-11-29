@@ -167,3 +167,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-201: A TLS client over the caller's blocking transport](201-blocking-tls-client.md) (accepted 2026-11-30; akit A328)
 - [ADR-202: MD4 in akio-crypto](202-md4.md) (accepted 2026-11-30; akit A331)
 - [ADR-203: RSA encryption with OAEP in akio-crypto](203-rsa-oaep.md) (accepted 2026-11-30; akit A329)
+- [ADR-204: LZ4 and Snappy codecs](204-lz4-snappy.md) (accepted 2026-11-30; akit A330)

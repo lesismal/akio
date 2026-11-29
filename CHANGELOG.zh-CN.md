@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：LZ4 与 Snappy 编解码（akio-lz4、akio-snappy）
+
+ADR-204，akit A330。为 Kafka 和 Pulsar 用到的编解码新增两个内部 crate，用安全 Rust 编写，不依赖其他 crate：
+- `akio-lz4`：`compress_frame` 按 Kafka Java 客户端的方式写出 LZ4 帧格式；`decompress_frame`
+  能读取 `lz4(1)` 写出的任何帧。另外提供原始块的 `compress_block` / `decompress_block`，以及 `xxh32`。
+- `akio-snappy`：原始 Snappy 用 `compress` / `decompress`；`compress_xerial` 按 snappy-java 的方式写出
+  xerial 分帧；`decompress_any` 两种格式都能读取。
+
+每个解码器都接受一个输出上限，并在分配内存前检查它。
+
 ### 新增：使用 OAEP 的 RSA 加密（akio-crypto）
 
 ADR-203，akit A329。`rsa::PublicKey::encrypt_oaep(hash, msg, label)`（RFC 8017，MGF1 使用同一散列，与 Go 的

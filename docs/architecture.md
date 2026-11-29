@@ -25,6 +25,8 @@ flowchart BT
     deflate["akio-deflate<br/>DEFLATE, zlib, gzip"]
     brotli["akio-brotli<br/>brotli"]
     zstd["akio-zstd<br/>Zstandard"]
+    lz4["akio-lz4<br/>LZ4 (Kafka, Pulsar)"]
+    snappy["akio-snappy<br/>Snappy (Kafka, Pulsar)"]
     logc["akio-log<br/>logging facade"]
     regexc["akio-regex<br/>linear-time regex"]
     wasm["akio-wasm (experimental)<br/>WebAssembly for plugins"]

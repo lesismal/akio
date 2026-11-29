@@ -17,4 +17,4 @@
 - `compress_block(data)` / `decompress_block(data, out_len_limit)`：单个原始块，没有帧。
 - `xxh32(data, seed)`：xxHash32。
 
-压缩器是 LZ4 的快速贪心算法，没有高压缩模式。设计见 ADR-202。
+压缩器是 LZ4 的快速贪心算法，没有高压缩模式。设计见 ADR-204。

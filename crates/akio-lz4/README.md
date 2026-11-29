@@ -27,4 +27,4 @@ let frame = compress_frame(&data);
 assert_eq!(decompress_frame(&frame, data.len()).unwrap(), data);
 ```
 
-The compressor is LZ4's fast greedy one; there is no high-compression mode. Design: ADR-202.
+The compressor is LZ4's fast greedy one; there is no high-compression mode. Design: ADR-204.
