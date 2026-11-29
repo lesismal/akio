@@ -67,6 +67,7 @@ pub mod framing;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+mod ports;
 pub mod stun;
 mod tcp;
 mod timer;
@@ -211,6 +212,8 @@ struct Inner {
     tcp: tcp::TcpRelays,
     /// Authenticated Allocates whose relays are being bound (`TurnStats::pending`).
     pending: AtomicUsize,
+    /// Ports of `TurnConfig::relay_ports` other UDP sockets hold (`ports`).
+    busy: ports::BusyPorts,
     me: Weak<Inner>,
 }
 
@@ -250,24 +253,19 @@ impl Inner {
             }
             return self.bind_relay_at(addr, route);
         }
-        // From a random port of the range on, so that a port just freed (a peer may still be
-        // sending to it) is not handed out again at once.
-        let n = u32::from(max - min) + 1;
-        let mut r = [0u8; 4];
-        fill_random(&mut r);
-        let start = u32::from_ne_bytes(r) % n;
-        for k in 0..n {
-            let port = min + ((start + k) % n) as u16;
+        // From a random port of the range on, skipping the ports other sockets were found to
+        // hold (`ports`).
+        self.busy.scan(addr.ip(), (min, max), |port| {
             let a = SocketAddr::new(addr.ip(), port);
             if lock(self.relays_of(a)).contains_key(&a) {
-                continue; // one of ours: no system call to learn it
+                return Ok(ports::Try::Ours); // no system call to learn it
             }
             match self.bind_relay_at(a, route) {
-                Err(e) if e.kind() == io::ErrorKind::AddrInUse => {}
-                r => return r,
+                Ok(b) => Ok(ports::Try::Bound(b)),
+                Err(e) if e.kind() == io::ErrorKind::AddrInUse => Ok(ports::Try::Busy),
+                Err(e) => Err(e),
             }
-        }
-        Err(io::ErrorKind::AddrInUse.into())
+        })
     }
 
     /// [`bind_relay`](Self::bind_relay) on `addr` as it is.
@@ -554,6 +552,8 @@ impl TurnEnv for Env<'_> {
         let r = lock(self.inner.relays_of(relay)).remove(&relay);
         if let Some(r) = r {
             r.binding.close();
+            let range = self.inner.shared.config().relay_ports;
+            self.inner.busy.released(relay.ip(), range, relay.port());
         }
     }
 
@@ -569,7 +569,9 @@ impl TurnEnv for Env<'_> {
     }
 
     fn close_tcp_relay(&mut self, relay: SocketAddr) {
-        self.inner.tcp.close(relay);
+        self.inner
+            .tcp
+            .close(relay, self.inner.shared.config().relay_ports);
     }
 
     fn connect_peer(&mut self, client: SocketAddr, relay: SocketAddr, peer: SocketAddr, id: u32) {
@@ -645,6 +647,7 @@ impl TurnServer {
             engine: OnceLock::new(),
             tcp: tcp::TcpRelays::default(),
             pending: AtomicUsize::new(0),
+            busy: ports::BusyPorts::default(),
             me: me.clone(),
         });
         let weak = Arc::downgrade(&inner);

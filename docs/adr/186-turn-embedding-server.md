@@ -145,3 +145,20 @@ only way down; akit started a new server for any change of a limit.
 akit takes the quotas, caps and lifetimes out of the settings that start a new server and sets
 them in place; a server a reload replaced drains, refusing new allocations, until its time runs
 out.
+
+## Update (2026-11-29): ports other sockets hold are remembered
+
+Measured (BENCHMARKS "ADR-184 to 190"): with a 2,000-port `relay_ports` range of which other
+sockets held all but 32, a server made 499 allocations a second against 82,000 with the range
+free. Each allocation started at a random port and tried to bind every held port it met. The
+server now remembers, per relay address and for UDP and TCP apart, the ports it found held by
+other sockets (`ports::BusyPorts`, one bit per port of the range) and skips them. Only when the
+rest of the range is taken does a scan try them again, each once, so a port their holder releases
+is found then. A port one of our relays gave back is marked too: its socket closes
+asynchronously, and the bind that fails meanwhile must not mark it as another's (a first build
+did, and with the 32 free ports soon all marked it went back to scanning, 789 allocations a
+second). A scan reads the bits once, and a first port that binds costs one lock and no copy. A
+changed range starts afresh. Result (7 rounds against `main`): 509 → 9,966 allocations a second
+with the range nearly full; a free range 0.98× and no range 0.98× (the latter's path unchanged:
+the spread of the runs). Tests: `ports::tests` (each busy port tried once over many allocations;
+a released one found; our own relays never remembered, nor a port of ours still closing).

@@ -52,6 +52,8 @@ pub(crate) struct TcpRelays {
     links: Mutex<HashMap<u32, Link>>,
     accept: OnceLock<Option<Arc<AcceptLoop>>>,
     next_token: AtomicU64,
+    /// Ports of `TurnConfig::relay_ports` other TCP sockets hold (`ports`).
+    busy: crate::ports::BusyPorts,
 }
 
 /// A connection of a TCP allocation.
@@ -114,29 +116,29 @@ impl TcpRelays {
             return Err(io::Error::other("no accept thread"));
         };
         if let (Some((min, max)), 0) = (inner.shared.config().relay_ports, addr.port()) {
-            // From a random port of the range on, as UDP relays.
-            let n = u32::from(max - min) + 1;
-            let mut r = [0u8; 4];
-            crate::fill_random(&mut r);
-            let start = u32::from_ne_bytes(r) % n;
-            for k in 0..n {
-                let a = SocketAddr::new(addr.ip(), min + ((start + k) % n) as u16);
+            // From a random port of the range on, as UDP relays, skipping the ports other
+            // sockets were found to hold.
+            return self.busy.scan(addr.ip(), (min, max), |port| {
+                let a = SocketAddr::new(addr.ip(), port);
                 if lock(&self.listeners).contains_key(&a) {
-                    continue; // one of ours
+                    return Ok(crate::ports::Try::Ours);
                 }
                 // `SO_REUSEPORT` would let the listener share a port another socket that sets
                 // it holds: a bind without it tells whether the port is free.
                 match akio_sys::listen(a, false, 1) {
                     Ok(probe) => drop(probe),
-                    Err(e) if e.kind() == io::ErrorKind::AddrInUse => continue,
+                    Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+                        return Ok(crate::ports::Try::Busy);
+                    }
                     Err(e) => return Err(e),
                 }
                 match self.listen_on(accept, a, shard) {
-                    Err(e) if e.kind() == io::ErrorKind::AddrInUse => {}
-                    r => return r,
+                    Ok(a) => Ok(crate::ports::Try::Bound(a)),
+                    // Another of our relays took it meanwhile.
+                    Err(e) if e.kind() == io::ErrorKind::AddrInUse => Ok(crate::ports::Try::Ours),
+                    Err(e) => Err(e),
                 }
-            }
-            return Err(io::ErrorKind::AddrInUse.into());
+            });
         }
         for _ in 0..BIND_TRIES {
             match self.listen_on(accept, addr, shard) {
@@ -177,11 +179,12 @@ impl TcpRelays {
         lock(&self.listeners).contains_key(&addr)
     }
 
-    /// Closes the relay listener bound at `relay`.
-    pub(crate) fn close(&self, relay: SocketAddr) {
+    /// Closes the relay listener bound at `relay` (of `range`, `TurnConfig::relay_ports`).
+    pub(crate) fn close(&self, relay: SocketAddr, range: Option<(u16, u16)>) {
         let Some((_, token)) = lock(&self.listeners).remove(&relay) else {
             return;
         };
+        self.busy.released(relay.ip(), range, relay.port());
         if let Some(Some(a)) = self.accept.get() {
             lock(&a.cmds).push(Cmd::Remove(token));
             a.waker.wake();

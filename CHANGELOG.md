@@ -10,6 +10,12 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a TURN relay port range that other sockets nearly fill no longer costs a bind per held port (akio-turn)
+
+ADR-186 update. Allocations tried every port other sockets held, one bind each, from a random start:
+499 allocations a second with all but 32 of 2,000 ports held. Ports found held are now remembered and
+skipped, and tried again only when the rest of the range is taken: about 10,000 a second.
+
 ### Fixed: a QUIC connection closed before its confirmation no longer holds a handshake slot (akio-quic)
 
 ADR-185 update. Clients closing right after their Finished left their server connections counted as
