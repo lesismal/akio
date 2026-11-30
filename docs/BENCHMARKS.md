@@ -3942,6 +3942,18 @@ same setup: 9.24M req/s, one `recvfrom` and one `sendto` per 16 requests, kernel
 27.1%. Per request the kernel's share is about the same; akio's user cycles are about 2.1× viltrum's,
 so the rest of the gap is the HTTP/1.1 parse, dispatch and encode path, not batching or allocation.
 
+Event loops (2026-12-01, same method): `main` is the `akio-evloop` entry
+(`AKIO_DEFAULT_SCHEDULING=event-loops`, epoll) built from `ab1ab533`, the last commit before the
+change; `ADR-211` is the same entry built from `76cb736f`, the change. 3 rounds, order alternating, best of 3 per round; req/s.
+
+| Profile, 4096 connections, event loops | main | ADR-211 | ratio (median) | per round |
+|---|---:|---:|---:|---:|
+| pipelined | 6,816,284 | 7,355,484 | **1.075** | 1.073–1.082 |
+| baseline | 1,107,377 | 1,104,677 | 0.998 | 0.989–1.007 |
+
+Event loops gain more than work stealing (1.075× against 1.054×). `pipelined` was faster in all 3
+rounds. `baseline` was faster in one round and slower in two, within noise.
+
 ### HttpArena rerun after the work-stealing batch (ADR-205 to 211, 2026-12-01)
 
 The 2026-11-30 run repeated on `main` at `bcb4ce21`. The method, the eight entries and the scorer

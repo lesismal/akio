@@ -84,3 +84,5 @@ pipelined path at zero allocations per request under both schedulings.
   kernel's cost is the same, akio's user cycles about 2.1× viltrum's (header parsing, dispatch,
   encoding). Details in
   [BENCHMARKS](../BENCHMARKS.md#http11-pipelining-answers-per-read-adr-211-same-run-ab-2026-11-30).
+- Measured under event loops (2026-12-01, HttpArena `akio-evloop` entry, `ab1ab533` against
+  `76cb736f`, 3 rounds): `pipelined` 1.075× (1.073–1.082), `baseline` 0.998× (0.989–1.007, noise).
