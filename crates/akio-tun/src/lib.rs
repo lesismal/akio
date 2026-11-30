@@ -155,7 +155,8 @@ pub struct TunDevice {
 
 impl TunDevice {
     /// Creates (Linux: or opens) the interface `cfg` describes, with all its queues, and applies
-    /// the MTU, the addresses and the up flag. These are system calls the kernel serialises
+    /// the MTU, the up flag and the addresses. On Linux an IPv6 address of a device created up
+    /// takes packets when this returns (added with `IFA_F_NODAD`, its local route in place). These are system calls the kernel serialises
     /// with other interface changes: call it on a control thread or the pool, not on an I/O
     /// thread (rule 1).
     ///
@@ -166,11 +167,13 @@ impl TunDevice {
         if let Some(mtu) = cfg.mtu {
             control.set_mtu(mtu)?;
         }
-        for &(ip, prefix) in &cfg.addresses {
-            control.add_address(ip, prefix)?;
-        }
+        // Up before the addresses: on Linux an IPv6 address added to an interface that is up
+        // returns once it takes packets (`akio_sys::if_add_addr`), so the device does too.
         if cfg.up {
             control.set_up(true)?;
+        }
+        for &(ip, prefix) in &cfg.addresses {
+            control.add_address(ip, prefix)?;
         }
         Ok(TunDevice { control, queues })
     }

@@ -4,8 +4,9 @@
 //! * Linux: `/dev/net/tun` with `TUNSETIFF` and `IFF_TUN | IFF_NO_PI` (optionally
 //!   `IFF_MULTI_QUEUE`: one descriptor per queue, the kernel spreads flows over them). The
 //!   interface lives while a queue's descriptor is open (not persistent). Settings are the classic
-//!   `SIOCSIF*` ioctls on a datagram socket (IPv6 addresses through `struct in6_ifreq`), which need
-//!   `CAP_NET_ADMIN` like the device itself.
+//!   `SIOCSIF*` ioctls on a datagram socket, which need `CAP_NET_ADMIN` like the device itself;
+//!   IPv6 addresses are added over route netlink (`RTM_NEWADDR` with `IFA_F_NODAD`, usable at once)
+//!   and removed through `struct in6_ifreq`.
 //! * macOS: a `utun` interface from the `com.apple.net.utun_control` kernel control (a
 //!   `PF_SYSTEM` socket, root only). Every packet carries a 4-byte address family in front
 //!   (network byte order); [`read_packet`] reports where the packet starts and [`write_packet`]
@@ -290,8 +291,10 @@ fn put_sin(ifr: &mut IfReq, ip: [u8; 4]) {
 }
 
 /// Adds `ip/prefix` to the interface. IPv4: sets the interface's (one) IPv4 address and its
-/// netmask, replacing an earlier one; IPv6: adds an address (several may be set). The kernel
-/// routes the prefix to the interface once it is up.
+/// netmask, replacing an earlier one; IPv6: adds an address (several may be set), with
+/// `IFA_F_NODAD` on Linux (never tentative) and, on an interface that is up, once the kernel has
+/// its local route (at most a second), so it takes packets when this returns; on one that is
+/// down, once it goes up. The kernel routes the prefix to the interface once it is up.
 #[cfg(target_os = "linux")]
 pub fn if_add_addr(name: &str, ip: IpAddr, prefix: u8) -> io::Result<()> {
     check_prefix(ip, prefix)?;
@@ -304,15 +307,177 @@ pub fn if_add_addr(name: &str, ip: IpAddr, prefix: u8) -> io::Result<()> {
             put_sin(&mut ifr, mask4(prefix));
             ioctl_ifreq(&s, SIOCSIFNETMASK, &mut ifr)
         }
-        IpAddr::V6(v6) => {
-            let s = ctl_socket(ffi::AF_INET6)?;
-            let mut r = in6_ifreq(name, v6, prefix)?;
-            // SAFETY: SIOCSIFADDR on an AF_INET6 socket reads one `struct in6_ifreq`, which
-            // `r` is (24 bytes, 4-aligned), alive across the call.
-            cvt(unsafe { ffi::ioctl(s.as_raw_fd(), SIOCSIFADDR, &raw mut r) }).map(drop)
-        }
+        IpAddr::V6(v6) => add_addr6_nodad(name, v6, prefix),
     }
 }
+
+/// `RTM_NEWADDR` over a route netlink socket: `ip/prefix` on interface `index` (`name`), with
+/// `IFA_F_NODAD`; then, when the interface is up, the wait for the address's local route.
+///
+/// A TUN device is point-to-point, with no neighbours to detect a duplicate among. Added by
+/// `SIOCSIFADDR` (which cannot pass the flag), an IPv6 address starts tentative, and even on a
+/// `NOARP` device stays so until the kernel's address work runs on its workqueue: meanwhile
+/// binding it fails and packets to it are not local. With `IFA_F_NODAD` it is never tentative
+/// (every kernel since 4.19 at least), but its local route (`local <ip> dev <name>`), which makes
+/// packets to it local, is still inserted by that work (Linux 7.0 `addrconf_dad_completed` ->
+/// `__ipv6_ifa_notify`), and only once the link is up. So on an interface that is up this waits
+/// for the kernel's `RTM_NEWROUTE` notice of that route (the socket joined `RTMGRP_IPV6_ROUTE`
+/// before the request, so it cannot be missed), at most [`ADDR_READY`]: when it returns the
+/// address takes packets. On one that is down the route comes when it goes up. `EEXIST` when the
+/// address is there already (`NLM_F_EXCL`), as the ioctl answered.
+#[cfg(target_os = "linux")]
+fn add_addr6_nodad(name: &str, ip: std::net::Ipv6Addr, prefix: u8) -> io::Result<()> {
+    const AF_NETLINK: ffi::c_int = 16;
+    const NETLINK_ROUTE: ffi::c_int = 0;
+    const RTMGRP_IPV6_ROUTE: u32 = 0x400;
+    const RTM_NEWADDR: u16 = 20;
+    const RTM_NEWROUTE: u16 = 24;
+    const NLM_F_REQUEST: u16 = 0x1;
+    const NLM_F_ACK: u16 = 0x4;
+    const NLM_F_EXCL: u16 = 0x200;
+    const NLM_F_CREATE: u16 = 0x400;
+    const NLMSG_ERROR: u16 = 2;
+    const IFA_ADDRESS: u16 = 1;
+    const IFA_FLAGS: u16 = 8;
+    const IFA_F_NODAD: u8 = 0x02;
+    const RTA_DST: u16 = 1;
+    const RTN_LOCAL: u8 = 2;
+    const SEQ: u32 = 1;
+    let index = if_index(name)?;
+    let wait = if_is_up(name)?;
+    // SAFETY: plain integer arguments.
+    let fd =
+        cvt(unsafe { ffi::socket(AF_NETLINK, ffi::SOCK_RAW | ffi::SOCK_CLOEXEC, NETLINK_ROUTE) })?;
+    // SAFETY: `fd` was just created and is owned by nobody else.
+    let s = unsafe { OwnedFd::from_raw_fd(fd) };
+    if wait {
+        // `struct sockaddr_nl`: family, padding, port id (0: the kernel picks), groups.
+        #[repr(C, align(4))]
+        struct SockaddrNl([u8; 12]);
+        let mut sa = SockaddrNl([0; 12]);
+        sa.0[0..2].copy_from_slice(&(AF_NETLINK as u16).to_ne_bytes());
+        sa.0[8..12].copy_from_slice(&RTMGRP_IPV6_ROUTE.to_ne_bytes());
+        // SAFETY: `sa` is a `struct sockaddr_nl` (12 bytes, 4-aligned), alive across the call.
+        cvt(unsafe { ffi::bind(s.as_raw_fd(), (&raw const sa).cast(), 12) })?;
+    }
+    // nlmsghdr (16) + ifaddrmsg (8) + IFA_ADDRESS (4 + 16) + IFA_FLAGS (4 + 4).
+    const LEN: usize = 16 + 8 + 20 + 8;
+    let mut m = [0u8; LEN];
+    m[0..4].copy_from_slice(&(LEN as u32).to_ne_bytes());
+    m[4..6].copy_from_slice(&RTM_NEWADDR.to_ne_bytes());
+    let flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_EXCL | NLM_F_CREATE;
+    m[6..8].copy_from_slice(&flags.to_ne_bytes());
+    m[8..12].copy_from_slice(&SEQ.to_ne_bytes());
+    // ifaddrmsg: family, prefix length, flags (the flag's low byte too, for old kernels), scope
+    // (the kernel derives it from the address), interface index.
+    m[16] = ffi::AF_INET6 as u8;
+    m[17] = prefix;
+    m[18] = IFA_F_NODAD;
+    m[20..24].copy_from_slice(&index.to_ne_bytes());
+    m[24..26].copy_from_slice(&20u16.to_ne_bytes());
+    m[26..28].copy_from_slice(&IFA_ADDRESS.to_ne_bytes());
+    m[28..44].copy_from_slice(&ip.octets());
+    m[44..46].copy_from_slice(&8u16.to_ne_bytes());
+    m[46..48].copy_from_slice(&IFA_FLAGS.to_ne_bytes());
+    m[48..52].copy_from_slice(&u32::from(IFA_F_NODAD).to_ne_bytes());
+    // A route netlink socket sends to the kernel.
+    // SAFETY: `m` is valid for reads of its length across the call.
+    if unsafe { ffi::write(s.as_raw_fd(), m.as_ptr().cast(), m.len()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // The answer (one `NLMSG_ERROR`: 0, or a negated errno) and, when waiting, the route.
+    let deadline = std::time::Instant::now() + ADDR_READY;
+    let (mut acked, mut routed) = (false, !wait);
+    let mut buf = vec![0u8; 16 << 10];
+    while !(acked && routed) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if acked && left.is_zero() {
+            return Ok(()); // the route did not come in time: usable once it does
+        }
+        let mut pfd = ffi::pollfd {
+            fd: s.as_raw_fd(),
+            events: ffi::POLLIN,
+            revents: 0,
+        };
+        // The ack is the kernel's answer to the request, already queued or about to be: no
+        // deadline for it.
+        let ts = ffi::timespec {
+            tv_sec: left.as_secs() as ffi::time_t,
+            tv_nsec: ffi::c_long::from(left.subsec_nanos() as i32),
+        };
+        let tsp = if acked {
+            &raw const ts
+        } else {
+            std::ptr::null()
+        };
+        // SAFETY: one live `pollfd`; `tsp` is null or a live timespec; no signal mask.
+        let r = unsafe { ffi::ppoll(&raw mut pfd, 1, tsp, std::ptr::null()) };
+        if r < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+        if r == 0 {
+            continue; // the deadline: checked above
+        }
+        // SAFETY: `buf` is valid for writes of its length across the call.
+        let n = unsafe { ffi::read(s.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+        if n == 0 {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+        let n = n as usize;
+        let mut off = 0;
+        while off + 16 <= n {
+            let word = |at: usize| u32::from_ne_bytes(buf[at..at + 4].try_into().expect("4 bytes"));
+            let len = word(off) as usize;
+            if len < 16 || off + len > n {
+                break;
+            }
+            let ty = u16::from_ne_bytes(buf[off + 4..off + 6].try_into().expect("2 bytes"));
+            let msg = &buf[off..off + len];
+            if ty == NLMSG_ERROR && len >= 20 && word(off + 8) == SEQ {
+                let err = word(off + 16) as i32;
+                if err != 0 {
+                    return Err(io::Error::from_raw_os_error(-err));
+                }
+                acked = true;
+            } else if ty == RTM_NEWROUTE && len >= 28 {
+                // rtmsg: family, dst_len, src_len, tos, table, protocol, scope, type, flags.
+                let local =
+                    msg[16] == ffi::AF_INET6 as u8 && msg[17] == 128 && msg[23] == RTN_LOCAL;
+                let mut a = 28;
+                while local && a + 4 <= len {
+                    let alen =
+                        u16::from_ne_bytes(msg[a..a + 2].try_into().expect("2 bytes")) as usize;
+                    let aty = u16::from_ne_bytes(msg[a + 2..a + 4].try_into().expect("2 bytes"));
+                    if alen < 4 || a + alen > len {
+                        break;
+                    }
+                    if aty == RTA_DST && alen == 20 && msg[a + 4..a + 20] == ip.octets() {
+                        routed = true;
+                    }
+                    a += (alen + 3) & !3;
+                }
+            }
+            off += (len + 3) & !3;
+        }
+    }
+    Ok(())
+}
+
+/// The longest [`if_add_addr`] waits for a new IPv6 address's local route on an interface that
+/// is up (the kernel's address work, usually well under a millisecond).
+#[cfg(target_os = "linux")]
+const ADDR_READY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Removes `ip/prefix` from the interface.
 #[cfg(target_os = "linux")]

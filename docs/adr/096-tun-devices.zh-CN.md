@@ -101,3 +101,23 @@ TUN 包；fit 的设计写明了所需的系统调用（`IFF_TUN | IFF_NO_PI`，
   整个 workspace 的测试：macOS、Linux arm64 Docker 的 epoll 与 io_uring、x86_64 原生的 epoll 与 io_uring；仅有的失败都在
   本次改动未触及的代码中，单独重跑即通过，或在基线提交上同样失败（见提交说明）。
 - `examples/tun-bench.rs` 测量经设备回显的每秒包数（队列数、流数、负载大小）；这里尚未记录数字（基准主机繁忙）。
+
+## 更新（2026-11-30）：IPv6 地址添加后即可使用
+
+在 Linux 上，用 `SIOCSIFADDR` 添加的 IPv6 地址在调用返回时还没有就绪：
+
+- 它一开始处于暂定（tentative）状态。TUN 设备是 `NOARP`，内核会跳过重复地址检测，但要等它的地址处理任务在 workqueue 上运行后才清除这个标记。
+- 同一个任务才插入该地址的本机路由（`local <ip> dev <name>`，Linux 7.0 的 `addrconf_dad_completed` → `__ipv6_ifa_notify`），并且只在链路启用之后。在此之前，发往该地址的数据包不被视为本机的，绑定该地址会以 `EADDRNOTAVAIL` 失败。
+
+创建设备后立即写出第一个 IPv6 回复的应用可能丢失它：akio-tun 的 UDP 测试在新的网络命名空间中每 150 到 300 次运行丢失一次（906c0774）。
+
+`akio_sys::if_add_addr`（因而 `TunConfig::address` 和 `TunControl::add_address`）现在通过 route netlink 的 `RTM_NEWADDR` 添加 IPv6 地址：
+
+- **`IFA_F_NODAD`**（同时写在 `ifa_flags` 和 `IFA_FLAGS` 中）：内核从不把该地址标为暂定。`ipv6_add_addr` 只在没有这个标记时才加上 `IFA_F_TENTATIVE`，已在 4.19、5.4、5.10、5.15、6.1 和 7.0 中核对。
+- **本机路由。** 仅有这个标记还不够：地址可以立即绑定，但路由仍由那个任务插入。对已启用的接口，调用会等它：socket 在发出请求前加入 `RTMGRP_IPV6_ROUTE`，收到内核关于该地址的 `RTN_LOCAL` 路由的 `RTM_NEWROUTE` 通知后返回。这是对一个内核事件的等待，不是轮询，上限为一秒。对未启用的接口，路由在接口启用时才出现。
+- `TunDevice::create` 现在先启用设备再添加地址，因此以启用状态创建的设备在返回时其 IPv6 地址已能接收数据包。
+- `NLM_F_EXCL` 保持 ioctl 对已存在地址返回 `EEXIST` 的行为。
+
+IPv4 和地址删除仍用 ioctl。
+
+测试辅助函数中对地址的等待（906c0774）已去掉。测试 `ipv6_address_usable_at_once` 在创建设备后立即从 `RTM_GETADDR` 转储中读回该地址，并检查三点：它不是暂定状态、带有 `IFA_F_NODAD`、可以立即绑定。UDP 测试的第一个 IPv6 回复每次运行都能收到（gpu51，内核 7.0：在新命名空间中 600 次运行全部收到，不需要辅助函数的等待；akio-tun 和 akio-sys 在 work stealing、事件循环和 io_uring 上都通过，同时运行两份测试 20 次全部通过）。

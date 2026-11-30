@@ -220,17 +220,7 @@ fn device(n: u8, queues: usize) -> io::Result<TunDevice> {
         .queues(queues);
     #[cfg(target_os = "linux")]
     let cfg = cfg.name(format!("akt{n}"));
-    let dev = TunDevice::create(&cfg)?;
-    // A new IPv6 address is tentative until the kernel's address work has run (on a workqueue,
-    // even for a NOARP device, where it skips duplicate address detection): a datagram to it
-    // meanwhile is not taken as local. Binding to it fails until then (`EADDRNOTAVAIL`).
-    let v6 = std::net::SocketAddr::new(v6(n, 1), 0);
-    assert!(
-        wait_until(Duration::from_secs(5), || std::net::UdpSocket::bind(v6)
-            .is_ok()),
-        "{v6} still not usable"
-    );
-    Ok(dev)
+    TunDevice::create(&cfg)
 }
 
 fn quick_cfg() -> Config {
@@ -313,6 +303,103 @@ fn create_configure_destroy() {
         drop(dev);
         // The last queue closed: the interface is gone.
         assert!(wait_until(Duration::from_secs(2), || ctl.index().is_err()));
+    });
+}
+
+/// The IPv6 flags (`IFA_FLAGS`, else `ifa_flags`) of `ip` on interface `index`, from an
+/// `RTM_GETADDR` dump over route netlink; `None` when the address is not there.
+#[cfg(target_os = "linux")]
+fn ipv6_flags(index: u32, ip: std::net::Ipv6Addr) -> Option<u32> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: plain integer arguments.
+    let fd = unsafe {
+        libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_RAW | libc::SOCK_CLOEXEC,
+            libc::NETLINK_ROUTE,
+        )
+    };
+    assert!(fd >= 0, "netlink socket: {}", io::Error::last_os_error());
+    // SAFETY: just created, owned by nobody else.
+    let s = unsafe { OwnedFd::from_raw_fd(fd) };
+    // nlmsghdr + ifaddrmsg (family AF_INET6): every IPv6 address.
+    let mut req = [0u8; 24];
+    req[0..4].copy_from_slice(&24u32.to_ne_bytes());
+    req[4..6].copy_from_slice(&libc::RTM_GETADDR.to_ne_bytes());
+    let flags = (libc::NLM_F_REQUEST | libc::NLM_F_DUMP) as u16;
+    req[6..8].copy_from_slice(&flags.to_ne_bytes());
+    req[16] = libc::AF_INET6 as u8;
+    // SAFETY: `req` is valid for reads of its length.
+    let sent = unsafe { libc::write(s.as_raw_fd(), req.as_ptr().cast(), req.len()) };
+    assert_eq!(sent, 24, "netlink request: {}", io::Error::last_os_error());
+    let mut found = None;
+    let mut buf = vec![0u8; 64 << 10];
+    'dump: loop {
+        // SAFETY: `buf` is valid for writes of its length.
+        let n = unsafe { libc::read(s.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        assert!(n > 0, "netlink dump: {}", io::Error::last_os_error());
+        let (n, mut off) = (n as usize, 0);
+        while off + 16 <= n {
+            let len = u32::from_ne_bytes(buf[off..off + 4].try_into().unwrap()) as usize;
+            let ty = u16::from_ne_bytes(buf[off + 4..off + 6].try_into().unwrap());
+            if ty == libc::NLMSG_DONE as u16 || ty == libc::NLMSG_ERROR as u16 {
+                break 'dump;
+            }
+            let m = &buf[off..off + len];
+            if ty == libc::RTM_NEWADDR && u32::from_ne_bytes(m[20..24].try_into().unwrap()) == index
+            {
+                let (mut addr, mut fl) = (None, u32::from(m[18]));
+                let mut a = 24;
+                while a + 4 <= m.len() {
+                    let alen = u16::from_ne_bytes(m[a..a + 2].try_into().unwrap()) as usize;
+                    let aty = u16::from_ne_bytes(m[a + 2..a + 4].try_into().unwrap());
+                    if alen < 4 || a + alen > m.len() {
+                        break;
+                    }
+                    let v = &m[a + 4..a + alen];
+                    match aty {
+                        libc::IFA_ADDRESS if v.len() == 16 => {
+                            addr = Some(std::net::Ipv6Addr::from(<[u8; 16]>::try_from(v).unwrap()));
+                        }
+                        libc::IFA_FLAGS if v.len() == 4 => {
+                            fl = u32::from_ne_bytes(v.try_into().unwrap());
+                        }
+                        _ => {}
+                    }
+                    a += (alen + 3) & !3;
+                }
+                if addr == Some(ip) {
+                    found = Some(fl);
+                }
+            }
+            off += (len + 3) & !3;
+        }
+    }
+    found
+}
+
+/// A device's IPv6 address is usable as soon as the device is created: added with
+/// `IFA_F_NODAD`, never tentative (a tentative one is not local to packets and cannot be bound
+/// until the kernel's address work has run).
+#[cfg(target_os = "linux")]
+#[test]
+fn ipv6_address_usable_at_once() {
+    isolated(|| {
+        if !privileged() {
+            return;
+        }
+        let dev = device(9, 1).unwrap();
+        let ip = match v6(9, 1) {
+            IpAddr::V6(ip) => ip,
+            IpAddr::V4(_) => unreachable!(),
+        };
+        let flags = ipv6_flags(dev.control().index().unwrap(), ip).expect("the address is there");
+        assert_eq!(flags & libc::IFA_F_TENTATIVE, 0, "tentative: {flags:#x}");
+        assert_ne!(flags & libc::IFA_F_NODAD, 0, "no IFA_F_NODAD: {flags:#x}");
+        std::net::UdpSocket::bind((ip, 0)).expect("bound at once");
+        // Adding it again is refused, as before.
+        let e = akio_sys::if_add_addr(dev.name(), IpAddr::V6(ip), 64).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(libc::EEXIST), "{e}");
     });
 }
 

@@ -152,3 +152,38 @@ family header) and wants the descriptor on the poller.
   touch and passed when rerun alone or on the base commit failed the same way (see the commit).
 - `examples/tun-bench.rs` measures echoes per second through the device (queues, flows, payload
   size); no numbers are recorded here yet (the benchmark host was busy).
+
+## Update (2026-11-30): IPv6 addresses ready when they are added
+
+On Linux an IPv6 address added with `SIOCSIFADDR` was not ready when the call returned:
+
+- It started tentative. A TUN device is `NOARP`, so the kernel skips duplicate address detection,
+  but it clears the flag only when its address work runs on a workqueue.
+- That same work inserts the address's local route (`local <ip> dev <name>`, Linux 7.0
+  `addrconf_dad_completed` → `__ipv6_ifa_notify`), and only once the link is up. Until then a
+  packet to the address is not local, and binding the address fails with `EADDRNOTAVAIL`.
+
+An application that wrote its first IPv6 reply right after creating the device could lose it.
+akio-tun's UDP test lost one run in 150 to 300 in a fresh network namespace (906c0774).
+
+`akio_sys::if_add_addr` (and so `TunConfig::address` and `TunControl::add_address`) now adds IPv6
+addresses with `RTM_NEWADDR` over route netlink:
+
+- **`IFA_F_NODAD`** (in `ifa_flags` and `IFA_FLAGS`): the kernel never marks the address
+  tentative. `ipv6_add_addr` adds `IFA_F_TENTATIVE` only without the flag, checked in 4.19, 5.4,
+  5.10, 5.15, 6.1 and 7.0.
+- **The local route.** The flag alone is not enough: the address binds at once, but the route
+  still comes from the work. On an interface that is up the call waits for it. The socket joins
+  `RTMGRP_IPV6_ROUTE` before the request, and the call returns on the kernel's `RTM_NEWROUTE`
+  notice of the `RTN_LOCAL` route for the address. That is one wait on a kernel event, not a
+  poll, bounded at one second. On an interface that is down the route comes when it goes up.
+- `TunDevice::create` now brings the device up before adding its addresses, so a device created
+  up returns with its IPv6 addresses taking packets.
+- `NLM_F_EXCL` keeps the ioctl's `EEXIST` for an address already there.
+
+IPv4 and address removal keep the ioctls.
+
+The test helper's wait for the address (906c0774) is gone. The test `ipv6_address_usable_at_once`
+reads the address back from an `RTM_GETADDR` dump right after creating the device and checks three
+things: it is not tentative, it has `IFA_F_NODAD`, and it binds at once. The UDP test's first IPv6
+reply arrives in every run (gpu51, kernel 7.0: 600 of 600 runs in a fresh namespace, without the helper's wait; akio-tun and akio-sys pass on work stealing, event loops and io_uring, and two suites at once 20 of 20).

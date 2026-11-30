@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a TUN device's IPv6 addresses ready when they are added (akio-sys, akio-tun)
+
+ADR-096 update. On Linux, IPv6 addresses are now added over route netlink with `IFA_F_NODAD`
+(`akio_sys::if_add_addr`, `TunConfig::address`, `TunControl::add_address`). On an interface that
+is up, the call returns once the kernel has the address's local route (at most a second).
+`TunDevice::create` now brings the device up before adding its addresses.
+
+An address added with the `SIOCSIFADDR` ioctl used to stay tentative, without its local route,
+until the kernel's address work ran. Meanwhile packets to it were not delivered locally and
+binding it failed, so a reply written right after the device was created could be lost.
+
 ### Changed: fewer copies and a cheaper system call per read for WebSocket echo on epoll (akio-core, akio-ws)
 
 ADR-207, HttpArena 2026-11-30 item 5. Two changes on the path both schedulings share:

@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：TUN 设备的 IPv6 地址添加后即可使用（akio-sys、akio-tun）
+
+ADR-096 更新。在 Linux 上，IPv6 地址现在通过 route netlink 以 `IFA_F_NODAD` 添加（`akio_sys::if_add_addr`、`TunConfig::address`、`TunControl::add_address`）。对已启用的接口，调用在内核有了该地址的本机路由后返回（最多一秒）。`TunDevice::create` 现在先启用设备再添加地址。
+
+过去用 `SIOCSIFADDR` ioctl 添加的地址在内核的地址处理任务运行之前处于暂定状态，也没有本机路由：期间发往它的数据包不会在本机交付，绑定它也会失败，设备创建后立即写出的回复可能丢失。
+
 ### 变更：epoll 上的 WebSocket 回显每次读少一次复制、系统调用更便宜（akio-core、akio-ws）
 
 ADR-207，HttpArena 2026-11-30 第 5 条。两处改动都在两种调度共用的路径上：
