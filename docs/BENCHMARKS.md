@@ -3911,6 +3911,37 @@ transparent huge pages. At baseline 4096c with all three, it was about 12 MiB of
 of socket buffers. Data and scripts:
 [bench/results/httparena-ws-memory-2026-11-30](../bench/results/httparena-ws-memory-2026-11-30).
 
+### HTTP/1.1 pipelining: answers per read (ADR-211, same-run A/B, 2026-11-30)
+
+Item 4 of the 2026-11-30 HttpArena run (`pipelined`: gcannon, 16 requests per write, `GET
+/pipeline` answered `ok`; viltrum led at 9.37M against akio's 6.69M). gpu51, HttpArena's own
+`benchmark.sh` with the settings of that run (server cpuset `0-3,8-11`, load generators on
+`4-7,12-15`, 8 threads, `tune.sh` applied and the `/etc/sysctl.d` values restored after each
+window), best of 3 runs per round, 3 rounds with the order alternating, each window under
+`quiet.sh`, work stealing on epoll. `main` is the `akio-steal` entry built from `main` at
+`6c62a356`, `ADR-211` the same entry built from the change on top of it; req/s.
+
+| Profile, 4096 connections | main | ADR-211 | ratio (median) | per round |
+|---|---:|---:|---:|---:|
+| pipelined | 6,776,051 | 7,144,921 | **1.054** | 1.049–1.058 |
+| baseline | 1,065,187 | 1,059,550 | 0.995 | 0.987–1.004 |
+
+`baseline` (one request per read) never reaches the code that moves a tail, so it runs the same
+path as an earlier version of the change, which measured 0.998–1.006 against the 4eedcbd6 entry
+in its own 3 rounds; the six rounds together put `baseline` at 0.999 (noise is about ±1%). That
+earlier version (the tail not moved: two chunks per 16 answers, `writev`) measured `pipelined`
+1.036–1.040; a first one that copied a lone answer too measured `pipelined` 1.040 and `baseline`
+0.995 in 3 of 3 rounds, which the change avoids.
+
+Before the change (4eedcbd6 entry, `perf stat` over 5 s at 6.5M req/s, 4096 connections): 2,014,976
+`recvfrom` and 2,014,974 `writev` (16 iovecs each), 16.6 k `epoll_wait`, 1.7 k `futex`: one read
+and one write per 16 requests already. A counting global allocator: 0 allocations per pipelined
+request under either scheduling (`crates/akio-http/tests/pipelined_allocs.rs`). Profile: kernel
+55.5% of the server's cycles, akio 40.7%; `clock_gettime` for `Date` about 2.5%. viltrum in the
+same setup: 9.24M req/s, one `recvfrom` and one `sendto` per 16 requests, kernel 69.6% and user
+27.1%. Per request the kernel's share is about the same; akio's user cycles are about 2.1× viltrum's,
+so the rest of the gap is the HTTP/1.1 parse, dispatch and encode path, not batching or allocation.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

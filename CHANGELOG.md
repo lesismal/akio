@@ -30,6 +30,16 @@ peer waited out its 30 s dial backoff: a torrent asked for again at once (akit's
 got no metadata for 30 s. Simultaneous dials, the other way, still keep the one the lower peer
 ID started.
 
+### Changed: pipelined HTTP/1.1 answers share a buffer and one clock read (akio-core, akio-http)
+
+ADR-211, follow-up 4 of the 2026-11-30 HttpArena run. Inside a loop callback, a small owned
+buffer (at most 1 KiB) sent behind one already queued is copied into the queue's tail and goes
+back to the pool at once, as ring sends did already: the 16 answers to a read of 16 pipelined
+requests go out as one chunk, written with one `send` (ADR-207) instead of a `writev` of 16
+iovecs. A lone answer is queued as before, uncopied. HTTP/1.1 reads the clock for the `Date`
+field once per read instead of once per answer. HttpArena with work stealing, 3 rounds:
+`pipelined` 1.054× of `main` (1.049–1.058); `baseline` 0.995× (0.987–1.004, within noise).
+
 ### Fixed: a TUN device's IPv6 addresses ready when they are added (akio-sys, akio-tun)
 
 ADR-096 update. On Linux, IPv6 addresses are now added over route netlink with `IFA_F_NODAD`

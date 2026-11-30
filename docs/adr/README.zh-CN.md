@@ -174,3 +174,4 @@
 - [ADR-208：时间轮的槽改为侵入式链表，以及每请求定时器的开销](208-timer-wheel-lists.zh-CN.md)（2026-11-30 采纳；HttpArena 报告第 6 条）
 - [ADR-209：HTTP/1 客户端的 `Expect: 100-continue`，以及服务端按顺序发送的 `100 Continue`](209-expect-continue.zh-CN.md)（2026-11-30 采纳；akit A332）
 - [ADR-210：空载服务端的内存去了哪里；worker 的读缓冲改为第一次读时分配](210-resident-memory.zh-CN.md)（2026-11-30 采纳；HttpArena 报告第 7 项）
+- [ADR-211：一次读到的流水线请求，其响应共用一个缓冲区，只读一次时钟](211-pipelined-answers-per-read.zh-CN.md)（2026-11-30 采纳；HttpArena 报告第 4 条）

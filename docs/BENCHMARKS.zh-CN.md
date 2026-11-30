@@ -3303,6 +3303,31 @@ akio `4eedcbd6`、工作窃取。内存是 HttpArena 的 `docker stats` 峰值�
 12 MiB 是堆，15 MiB 是 socket 缓冲。数据和脚本见
 [bench/results/httparena-ws-memory-2026-11-30](../bench/results/httparena-ws-memory-2026-11-30)。
 
+### HTTP/1.1 流水线：每次读的响应（ADR-211，同次运行 A/B，2026-11-30）
+
+2026-11-30 HttpArena 运行的第 4 条（`pipelined`：gcannon，每次写 16 个请求，`GET /pipeline` 回 `ok`；
+viltrum 9.37M，akio 6.69M）。gpu51，HttpArena 自己的 `benchmark.sh`，设置同那次运行（服务端 cpuset
+`0-3,8-11`，压测器在 `4-7,12-15`，8 线程，用 `tune.sh`，每个窗口结束后恢复 `/etc/sysctl.d` 的值），每轮取
+3 次中最好的，3 轮，顺序交替，每个窗口都在 `quiet.sh` 下，epoll 上的工作窃取。`main` 是用 `main` 的
+`6c62a356` 构建的 `akio-steal` 条目，`ADR-211` 是在它上面加这次改动构建的同一个条目；单位 req/s。
+
+| Profile，4096 连接 | main | ADR-211 | 比值（中位数） | 各轮 |
+|---|---:|---:|---:|---:|
+| pipelined | 6,776,051 | 7,144,921 | **1.054** | 1.049–1.058 |
+| baseline | 1,065,187 | 1,059,550 | 0.995 | 0.987–1.004 |
+
+`baseline`（每次读一个请求）走不到搬动队尾的代码，和改动的上一版走同一条路径；上一版对 4eedcbd6 条目自己的
+3 轮测得 0.998–1.006，六轮合起来 `baseline` 为 0.999（噪声约 ±1%）。上一版（不搬动队尾：16 个响应两块，
+`writev`）`pipelined` 测得 1.036–1.040；最早一版连单个响应也拷贝，`pipelined` 1.040，`baseline` 三轮都是
+0.995，这次的改动避开了这一点。
+
+改动前（4eedcbd6 条目，6.5M req/s、4096 连接时 `perf stat` 5 秒）：`recvfrom` 2,014,976 次、`writev`
+2,014,974 次（每次 16 个 iovec），`epoll_wait` 16.6 k 次，`futex` 1.7 k 次：原本就是每 16 个请求一次读、
+一次写。计数的全局分配器：两种调度下每个流水线请求 0 次分配（`crates/akio-http/tests/pipelined_allocs.rs`）。
+剖析：服务端周期内核占 55.5%，akio 占 40.7%；`Date` 的 `clock_gettime` 约 2.5%。同样设置下的 viltrum：
+9.24M req/s，每 16 个请求一次 `recvfrom`、一次 `sendto`，内核 69.6%，用户态 27.1%。每请求的内核开销差不多；
+akio 的用户态周期约是 viltrum 的 2.1 倍，所以剩下的差距在 HTTP/1.1 的解析、分发和编码路径本身，不在批量写或分配上。
+
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 
 单独的一次运行，不属于 2026-11-15 那一轮：同一台主机、同一套脚本、同样的绑核和轮数（5 秒一轮取 3 轮

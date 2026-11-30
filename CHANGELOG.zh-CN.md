@@ -25,6 +25,14 @@ ADR-210，2026-11-30 HttpArena 报告第 7 项（常驻内存）。工作窃取�
 关闭，那个关闭可能稍后才在另一个 I/O 线程上到达）现在替换旧连接。之前它被拒绝，peer 要等完 30 秒的拨号退避：立即
 再次请求的种子（akit 的 `bt_stream`）在 30 秒内拿不到元数据。双方同时拨号（方向相反）时，仍保留较小 peer ID 发起的那个。
 
+### 变更：HTTP/1.1 流水线响应共用缓冲区，只读一次时钟（akio-core、akio-http）
+
+ADR-211，2026-11-30 HttpArena 运行后续事项第 4 条。在事件循环的回调里，排在已入队数据后面的小 owned
+缓冲区（不超过 1 KiB）拷进队尾并立即还回池里，和 ring 发送原来的做法一样：一次读到的 16 个流水线请求，
+16 个响应排成一块，用一次 `send`（ADR-207）发出，原来是带 16 个 iovec 的 `writev`。单个响应照旧原样入队，
+不拷贝。HTTP/1.1 的 `Date` 字段每次读只读一次时钟，而不是每个响应读一次。HttpArena 工作窃取，3 轮：
+`pipelined` 是 `main` 的 1.054 倍（1.049–1.058）；`baseline` 0.995 倍（0.987–1.004，噪声内）。
+
 ### 修复：TUN 设备的 IPv6 地址添加后即可使用（akio-sys、akio-tun）
 
 ADR-096 更新。在 Linux 上，IPv6 地址现在通过 route netlink 以 `IFA_F_NODAD` 添加（`akio_sys::if_add_addr`、`TunConfig::address`、`TunControl::add_address`）。对已启用的接口，调用在内核有了该地址的本机路由后返回（最多一秒）。`TunDevice::create` 现在先启用设备再添加地址。
