@@ -3167,6 +3167,30 @@ HttpArena 自己的 `docker stats` 采样。完整报告、各项表格、原始
 - 后续（本次没有改库代码）：HTTP listener 是否继续以工作窃取为默认；它的就绪延迟（`event_interval` 61，只有一个 driver）
   和空闲唤醒；H/1.1 小请求和 pipelining 路径；WebSocket 的 io_uring 发送；常驻内存。
 
+### 低负载下的工作窃取（ADR-205，HttpArena 同次运行 A/B，2026-11-30）
+
+上面那次 HttpArena 运行的第 2 条。gpu51，同一个 `quiet.sh` 窗口，`scripts/benchmark.sh` 加
+`SKIP_TUNE=true`（主机 sysctl 保持配置值），每个 profile 取 3 次中最好的，2 轮，顺序交替。改动前：那次
+运行的 `httparena-akio-steal` 镜像（akio `4eedcbd6`，重新打标签为 `akio-stealb`）；改动后：用 ADR-205
+构建的同一个条目（`akio-wsr`）。
+
+| Profile | 改动前（r1 / r2） | 改动后（r1 / r2） |
+|---|---|---|
+| latency-10k：每请求 CPU | 11.60 / 11.59 µs | **10.00 / 9.98 µs**（−14%） |
+| latency-10k：p99 | 55 / 51 µs | 55 / 53 µs |
+| latency-1m：每请求 CPU | 7.60 / 7.66 µs | 7.65 / 7.73 µs |
+| latency-1m：p99 | 25.5 / 16.3 ms | 32.6 / 14.6 ms |
+| baseline 4096c | 1.018M / 1.033M | 1.026M / 1.029M |
+| async 32000c | 703k / 709k | 706k / 707k |
+
+- 1 万请求/秒下每个请求（`perf stat`）：`epoll_wait` 1.88 → 1.0（事件循环 1.0）；futex 0.1、上下文切换
+  1.0，前后相同。
+- latency-1m 已饱和（服务端 8 个 CPU 用了约 7.9 个）：同一个构建的平均延迟在不同运行之间从 1.7 ms 跳到
+  34 ms，所以它和事件循环的差距不是调度造成的。更短的 `event_interval`（31/15/7/1）、限制一次 poll 取的
+  事件数、worker 队列长时跳过 poll，都测过并放弃了（ADR-205）。
+- 倾斜负载下的均衡（`skew-bench`，4 个带少数重连接的场景）：吞吐、p99、每连接请求数、每个 worker 的
+  CPU（cv ≤ 0.002）都不变（表格见 ADR-205）。
+
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 
 单独的一次运行，不属于 2026-11-15 那一轮：同一台主机、同一套脚本、同样的绑核和轮数（5 秒一轮取 3 轮

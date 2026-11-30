@@ -13,7 +13,8 @@
 //!   turn; with fewer idle workers than drivers, a worker blocked in one wakes every 10 ms to
 //!   poll the next, so that no driver is left unpolled.
 //!
-//! A worker that runs dry steals half of another's queue, spins a little, and parks. A poster
+//! A worker that runs dry steals half of another's queue, spins a little, and parks; when every
+//! other worker is already idle, it waits in a free driver at once instead (ADR-205). A poster
 //! wakes a parked worker when the queue it pushed to belongs to one, or when no worker is
 //! spinning (so some idle worker comes to steal the job instead of it waiting behind a busy one);
 //! in driver mode, a worker blocked in a driver's `epoll_wait` is woken through the driver's

@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: work stealing spends less CPU at light load (akio-epoll)
+
+ADR-205. A worker that runs out of work while every other worker of its pool is parked or blocked
+in the driver now waits in the driver at once, without the non-blocking poll and the spin first
+(nobody else can queue a round meanwhile). HttpArena latency-10k: 11.6 → 10.0 µs of server CPU per
+request (event loops 9.5), one `epoll_wait` per request instead of 1.9; latency-1m, baseline,
+async and the skewed-load balance checks unchanged. No API change.
+
 ### Fixed: a read hold taken from another thread is in force once the call returns, on epoll / kqueue event loops
 
 `Conn::hold_reads(true)` (and `hold_reads_for`) called from another thread could let one read through on epoll / kqueue event loops: the loop learned of the hold from a wake it handled after the batch of I/O events in which the data arrived. The loop now checks the hold before each read. Documented: a hold is in force once the call returns, from any thread; a read already under way on the connection's thread may still be delivered.

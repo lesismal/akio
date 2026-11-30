@@ -168,3 +168,4 @@
 - [ADR-202：akio-crypto 中的 MD4](202-md4.zh-CN.md)（2026-11-30 采纳；akit A331）
 - [ADR-203：akio-crypto 中使用 OAEP 的 RSA 加密](203-rsa-oaep.zh-CN.md)（2026-11-30 采纳；akit A329）
 - [ADR-204：LZ4 与 Snappy 编解码](204-lz4-snappy.zh-CN.md)（2026-11-30 采纳；akit A330）
+- [ADR-205：工作窃取：最后一个醒着的 worker 直接到 driver 里等待](205-work-stealing-lone-worker-waits.zh-CN.md)（2026-11-30 采纳；HttpArena 2026-11-30 第 2 条）

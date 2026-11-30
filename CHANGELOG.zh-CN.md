@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：工作窃取在低负载时少花 CPU（akio-epoll）
+
+ADR-205。worker 没有工作、而本池其他 worker 都已 park 或阻塞在 driver 里时，现在直接到 driver 里等待，
+不再先做非阻塞 poll 和自旋（这时没有别人能排入新的轮次）。HttpArena latency-10k：每个请求的服务端 CPU
+11.6 → 10.0 µs（事件循环 9.5），每个请求 1 次 `epoll_wait`，原来 1.9 次；latency-1m、baseline、async
+以及倾斜负载下的均衡检查不变。没有 API 变化。
+
 ### 修复：在 epoll / kqueue 事件循环上，从其他线程设置的读暂停在调用返回后即生效
 
 从其他线程调用 `Conn::hold_reads(true)`（以及 `hold_reads_for`）时，epoll / kqueue 事件循环可能仍放过一次读取：循环通过唤醒得知暂停，而唤醒在数据所在那批 I/O 事件之后才处理。现在循环在每次读取前检查暂停。文档已注明：调用返回后暂停即生效，无论从哪个线程调用；连接所在线程上已在进行的一次读取仍可能交付。

@@ -3756,6 +3756,31 @@ Composite per family (median of the rounds' scores; ranks in brackets; rounds wi
   HTTP listeners; its readiness latency (`event_interval` 61, one driver) and idle wake-ups; the
   H/1.1 small-request and pipelining paths; io_uring sends for WebSocket; resident memory.
 
+### Work stealing at light load (ADR-205, HttpArena same-run A/B, 2026-11-30)
+
+Item 2 of the HttpArena run above. gpu51, one `quiet.sh` window, `scripts/benchmark.sh` with
+`SKIP_TUNE=true` (host sysctls as configured), best of 3 per profile, 2 rounds with the order
+alternated. Before: the run's `httparena-akio-steal` image (akio `4eedcbd6`, retagged
+`akio-stealb`); after: the same entry built from ADR-205 (`akio-wsr`).
+
+| Profile | Before (r1 / r2) | After (r1 / r2) |
+|---|---|---|
+| latency-10k: CPU per request | 11.60 / 11.59 µs | **10.00 / 9.98 µs** (−14%) |
+| latency-10k: p99 | 55 / 51 µs | 55 / 53 µs |
+| latency-1m: CPU per request | 7.60 / 7.66 µs | 7.65 / 7.73 µs |
+| latency-1m: p99 | 25.5 / 16.3 ms | 32.6 / 14.6 ms |
+| baseline 4096c | 1.018M / 1.033M | 1.026M / 1.029M |
+| async 32000c | 703k / 709k | 706k / 707k |
+
+- Per request at 10k (`perf stat`): `epoll_wait` 1.88 → 1.0 (event loops 1.0); futex 0.1 and
+  context switches 1.0 before and after.
+- latency-1m is saturated (about 7.9 of 8 server CPUs): means of one build swing from 1.7 to
+  34 ms between runs, so its gap to event loops is not a scheduling result. Shorter
+  `event_interval` (31/15/7/1), a cap on the events a poll takes and skipping polls while a
+  worker's queue is long were measured and rejected (ADR-205).
+- Balance under skewed load (`skew-bench`, 4 cases with a few heavy connections): throughput,
+  p99, requests per connection and per-worker CPU (cv ≤ 0.002) unchanged (table in ADR-205).
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
