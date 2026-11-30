@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：工作窃取的 worker 在第一次读时才分配读缓冲（akio-epoll）
+
+ADR-210，2026-11-30 HttpArena 报告第 7 项（常驻内存）。工作窃取的 worker 不再在启动时分配
+`Config::read_buffer`（64 KiB），而是在第一次读时分配，从不读的 worker 不占这块内存。事件循环不变。
+同一个 ADR 拆开了 HttpArena 条目的内存：空载 77 MiB 里有 76 MiB 是 mimalloc 3 在 42 个线程上的透明大页
+（`allow_thp`）。设 `MIMALLOC_ALLOW_THP=0`、让 TCP listener 共用一组线程（ADR-130），再加上这项改动后，
+条目在 1024 个连接时从 87 MiB 降到 14 MiB，4096 个连接时从 130 MiB 降到 47 MiB，吞吐不变。性能调优指南
+新增一节常驻内存；线程一节改为说明 listener 默认共用一组线程。
+
 ### 修复：重新回来的 peer 不再被当作重复而拒绝（akio-bittorrent）
 
 同一主机以同一方向、用已连接的 peer ID 建立的第二个连接（该 peer 删除种子后又立即添加，而本方还没看到其第一个连接
@@ -56,6 +65,7 @@ ADR-205。worker 没有工作、而本池其他 worker 都已 park 或阻塞在 
 在空闲内存充足的主机上，`io_uring_setup` 在负载下会以 `ENOMEM` 失败（`Engine::add_listener` 或 `build` 返回 `Cannot allocate memory`）。内核把一个 ring 的 64 KiB 提交项和约 70 KiB 的完成环（默认 1024 / 4096 项）分配为 4 阶和 5 阶的连续页块。内存碎片化时它会放弃这么大的块，而逐页的后备分配（Linux 7.0）在竞争下会返回不足的页数且不做回收。现在发生这种情况时，循环改用 256 项的 ring 并给出警告：它的块是 2 阶和 3 阶，页分配器不会放弃这类块。最终的 `ENOMEM` 会说明 ring 的大小以及 ring 内存记在哪里。
 
 每个 io_uring 循环提供的缓冲区（1024 × 读缓冲大小，默认 16 MiB）原先在循环启动时就被整块写入。现在它们是一块匿名映射，内核在缓冲区第一次被接收写入时才分配页面。16 个各有 16 个循环的引擎空闲时 RSS 从 4.3 GB 降到 100 MB。
+
 ### 变更：gzip 的 CRC-32 使用 CPU 指令，重置时保留哈希表（akio-deflate）
 
 ADR-206，2026-11-30 HttpArena 报告第 8 项（`json-comp`，落后用 libdeflate 的 aegon 9%）。akio-deflate
@@ -236,6 +246,7 @@ peer。`ClientConfig::max_conns`（200）、`max_half_open`（32）和 `disk_que
 
 新的 `ClientConfig::max_conns` 默认为 200（与 fib 相同）：种子数多于 200 / `max_peers_per_torrent` 的
 客户端，除非调高该值，连接的 peer 会比以前少。
+
 ### 新增：hub 告知流的名额已空出（akio-media）
 
 akit 的 A312，ADR-198。流离开 hub 的流表（最后的发布者和订阅者都已离开）之后，以路径调用
@@ -294,6 +305,7 @@ ADR-191 第三阶段。以前对端 EOF 时整个连接关闭，转发无法在�
 
 akio-socks 和 akio-turn 的隧道在 EOF 时仍照旧关闭。gpu51 上与 `main` 的同轮 A/B（SOCKS 大块与 echo、以客户端
 EOF 结束的连接周转、64 B echo，工作窃取、事件循环、io_uring）：−1.4% 到 +0.9%，CPU 在 ±1.6% 以内，没有退化。
+
 ### 新增：akio-media 支撑 akit 的流媒体角色（akio-media）
 
 ADR-197（akit A263、A264、A265、A266、A267、A295、A297、A298）。
@@ -926,6 +938,7 @@ ADR-154。`timer::after_send(delay, f: FnOnce() + Send)` 在 akio 唯一的进�
 计入的拨出连接、接管的流（adopt）、UDP 对端和 TUN 设备：网关在同一个引擎上拨上游时，这正是它要报告
 的客户端连接数。每个后端（epoll/kqueue 事件循环、工作窃取调度、io_uring、DPDK）在关闭时说明连接的种类
 （面向后端的 `Telemetry::conn_closed` 接收它）；一次 accept 仍然只做一次原子更新。
+
 ### 新增：被排空的空闲 HTTP/1 连接在宽限期后关闭（akio-http；akit A54）
 
 `HttpConfig::idle_drain_grace`（默认 250 ms）：排空监听器时（`Engine::shutdown_listener`、
@@ -955,6 +968,7 @@ ADR-159。对 body 流式到达的请求（`BodyMode::Stream`），`Context::sus
 接收器按序拿到完整的 body，读取继续。在闭包中扣住读取（`body_reads`）的处理器保持扣住；期间离开
 的客户端触发 `on_gone`；未恢复就被丢弃的请求应答 `500`，其 body 被读过。HTTP/1.1、HTTP/2 和
 HTTP/3。
+
 ### 新增：每个连接自己的空闲超时（akio-core、akio-epoll、akio-uring；akit A78）
 
 ADR-155。`Conn::set_idle_timeout(Option<Duration>)` 让一个 TCP 连接或 UDP 对端（接受的或拨出的）用
@@ -974,6 +988,7 @@ ADR-155。`Engine::add_listener` 接受按对端区分的 UDP listener（使用�
 同样方式排空运行时绑定的 socket。QUIC 服务端的连接会得知此事（`QuicHandler::on_shutdown`），akio-h3
 发送 `GOAWAY`，回答进行中的请求，并以 `H3_REQUEST_REJECTED` 拒绝之后的请求（引擎关闭现在也会发送
 `GOAWAY`）。数据报 listener 与 DPDK 仍为 `Unsupported`。
+
 ### 新增：连接的 TCP 计数器、带首写的拼接、拼接隧道（akio-ebpf、akio-mux、akio-socks；akit A170）
 
 ADR-156。用 sockmap 中继拼接两个 `akio` 连接的代理不再需要伸手去拿 `Conn::inner`：
@@ -997,6 +1012,7 @@ ADR-156。用 sockmap 中继拼接两个 `akio` 连接的代理不再需要伸�
 - akio-mux：`ProxyHeader::wire_len()` 是读取到的头在线上的长度（`parse`，因而也包括
   `ProxyProtocol` 附加的头），本地构造的头为 `None`。该结构体新增一个私有字段（请用 `proxy` /
   `local` 构造头），相等比较与哈希忽略它。
+
 ### 新增：HTTP/1 响应的 `Connection: close` 关闭连接并停止读取 body（akio-http；akit A24）
 
 ADR-157。`Connection` 字段含 `close` 的响应（用 `respond` 发出、来自 `Detached`、在被扣住的
@@ -1033,6 +1049,7 @@ HTTP/1.1 上用 chunked，否则以关闭连接定界）；chunked 的响应头�
 ADR-157。与 `Request::peer` 一样填写：HTTP/1.1 和 HTTP/2 上是连接的本地地址，HTTP/3 上是 UDP
 socket 的本地地址，没有时为未指定地址（`Request::new`、Unix 域 socket）。
 `akio_quic::Connection::local_addr` 给出 QUIC 连接的本地地址。
+
 ### 新增：绑核时为逻辑线程池保留 CPU（akio、tools/bench）
 
 `EngineBuilder::reserve_pool_cpus(n)`（或 `AKIO_POOL_CPUS=n`），配合 `pin_io_threads`：进程可用
@@ -1252,6 +1269,7 @@ ADR-129。akio 和 akit 不使用 prefork；该 crate 自 cb49a04b 起暂停维�
   `getppid`、`ESRCH`、`SIGQUIT`、`SIGUSR1`。
 - 保留：`Listener::tcp_from_std`（systemd socket 激活）、`akio_sys::process::{allowed_cpus,
   pin_current_thread, signal_pipe, kill, SIGHUP, SIGINT, SIGTERM, SIGUSR2}`。
+
 ### 新增：由别处的工作扣住响应头、过滤响应 body（akio-http、akio-h3）
 
 ADR-128，ADR-125 的里程碑 W6（akit 的 A166 和 A167，用于 I72 的 Proxy-Wasm 响应回调），HTTP/1.1、HTTP/2 和
@@ -1448,6 +1466,7 @@ ADR-104 第三次修订，API 不变：
   之前只读取构建时的 `Config`。
 - 工作窃取模式的 listener 仍然拒绝 `set_listener_threads`。在 gpu51 上没有测到吞吐变化（工作窃取的类 echo、skew
   和 churn 场景，事件循环的 echo）。
+
 ### 新增：HTTP/2 和 HTTP/3 流上的 CONNECT，以及关闭连接的发送方向（akio-http、akio-h3、akio-socks、akio-core）
 
 ADR-122，由 akit 提出（A134）：
@@ -1855,6 +1874,7 @@ ADR-093（2026-11-23），均为新增：
   一接口共享前缀的链路的查询，现在在它自己的链路上得到应答；单播应答（QU、传统单播）从查询进入的接口发出。
 - 未开启的套接字接收方式不变（gpu51，同轮 10 轮：为 main 的 0.999；开启后在饱和的接收方上约多花 0.6%）：A/B 见
   [BENCHMARKS](docs/BENCHMARKS.zh-CN.md#已绑定-udp-套接字的接收到达接口adr-093同轮-ab)。
+
 ### 新增：放弃接收的视频包时请求关键帧（akio-webrtc）
 
 ADR-092 更新（2026-11-23，"放弃一个包时请求关键帧"），新增：`RtcConfig::set_keyframe_on_loss(bool)`，
@@ -1872,6 +1892,7 @@ akio-webrtc 的行为变化（帧模式）：
 - `tools/interop/webrtc`：`client-loss`，pion 发送 VP8 并漏掉一个包，检查收到一个 PLI，且在 pion
   发出关键帧之后不再收到。
 - 代价：gpu51 上同轮 A/B（`webrtc-bench`，base 为 `main` 的 `50a82315`）：没有可测量的变化；`media` 1.002，`video` / `video-jb` 每秒帧数 1.000，每帧 CPU 0.996 / 1.000（每轮比值中位数，每个范围都跨过 1）。见 BENCHMARKS。
+
 ### 新增：host 候选的 ICMP，向 TURN 客户端报告“包过大”与“超时”（akio-webrtc、akio-turn、akio-sys）
 
 ADR-091 的第二次更新（2026-11-23），了结第一次更新留下的各项：
@@ -1889,6 +1910,7 @@ ADR-091 的第二次更新（2026-11-23），了结第一次更新留下的各�
   告知对端需要原始 socket（已拒绝，见 ADR-091）。
 - akio-sys：`path_mtu(dest)`，主机所知的到某地址的路径 MTU（Linux `IP_MTU` / `IPV6_MTU`，macOS 为接口的 MTU）。
 - `tools/interop/webrtc/turn-ttl-df.sh` 针对 akio-turn 检查这两种报告。
+
 ### 新增：借用的 WebSocket 消息；更快的 WebSocket 回显（akio-ws、akio-core）
 
 ADR-114，均为新增：
@@ -1904,6 +1926,7 @@ ADR-114，均为新增：
 - 这样的会话还把 handler 在一次读期间发送的内容在读结束时整体一次交给连接（每条消息不加锁）；期间其他线程的发送
   排在其后，因 handler 发出的消息而引起的发送不会越过它。
 - `ws-echo` 示例（Autobahn 的测试目标）改用 `on_message_ref`。
+
 ### 变更：TCP 监听器在 accept 时把连接均衡到各线程（akio、akio-core、akio-epoll、akio-uring）
 
 ADR-105。`SO_REUSEPORT` 的哈希把 1024 个等负载连接分到 8 个线程上时每线程 119..141 个；在固定 100 万请求/秒
@@ -1916,6 +1939,7 @@ ADR-105。`SO_REUSEPORT` 的哈希把 1024 个等负载连接分到 8 个线程�
   恢复之前的行为。
 - `LoopStats::load`、`handoff_begin` / `handoff_done` 以及隐藏的 `akio_core::balance` 与 `Group::set_balance`
   把它传给 epoll/kqueue 与 io_uring 后端。
+
 ### 新增：I/O 循环上的定时器（akio-core、akio、akio-http、akio-epoll、akio-uring、akio-dpdk）
 
 ADR-103，仅新增：
@@ -1929,12 +1953,14 @@ ADR-103，仅新增：
   `f(Detached)`（保持 HTTP/1.1 流水线顺序；HTTP/2、HTTP/3 同样适用）；在非 I/O 线程上退回到 akio-http
   的定时器线程。
 - 手册新增“I/O 循环上的定时器”；迁移指南不再建议“自己的定时器线程”。
+
 ### 变更：压缩中间件按线程保留 gzip/deflate 压缩器（akio-http）
 
 `compress` 原先为每个响应新建一个 akio-deflate 压缩器，分配并清零约 260 KiB 的窗口和表；现在每个线程为每种在用的
 格式和级别各保留一个，`reset()` 只清理上一个请求体用过的哈希槽。输出逐字节相同。在 M 系列核心上，每个 6 KB 的
 JSON 请求体节省 2 到 2.4 微秒（gzip 级别 5：22.3 到 19.6 微秒；级别 1：12.0 到 10.1 微秒）。安静基准主机上的数字
 待补。
+
 ### 变更：HTTP/3 服务端默认使用 QPACK 动态表；按 UDP 对端记住 QUIC 路由（akio-h3、akio-quic）
 
 ADR-102（2026-11-24）：
@@ -4910,6 +4936,7 @@ crate：未安装 akio-log logger 时记录交给 `log` 的 logger（`Config::lo
   WebSocket accept key；BitTorrent info hash 与 MSE；SRT 密钥包装与 AES-CTR；RTMP digest 握手；SRTP）。
 - `akio-sys`（内部，`#[doc(hidden)]`）：基于 `getrandom(2)` / `getentropy(2)` 的 `fill_random`，
   回退到 `/dev/urandom`。
+
 ### 新增：公钥密码学与 X.509（`akio-crypto`、新的 `akio-x509`，DEV-PLAN 第 B 波）
 
 为自研 TLS 1.2/1.3、DTLS、QUIC 与 WebRTC 协议栈（第 C、D 波）打基础；协议 crate 目前还没有使用它们，
@@ -4957,6 +4984,7 @@ crate：未安装 akio-log logger 时记录交给 `log` 的 logger（`Config::lo
   的密钥一致）和 pion/dtls v3 双向互通（`tools/interop/dtls/run.sh`），并在内存中与 `dimpl` 互通
   （`tests/dimpl.rs`）；fuzz 目标 `dtls_record` 与 `dtls_handshake` 及语料回放测试。未实现：DTLS 1.3
   （RFC 9147）、连接 ID、会话恢复、PSK。
+
 ### 变更：`akio-tls` 自研 TLS 1.3 与 1.2（DEV-PLAN 第 C 波；不再依赖 rustls、ring）
 
 `akio-tls` 现在依据 RFC 自己实现 TLS，基于 `akio-crypto` 与 `akio-x509`（`#![forbid(unsafe_code)]`，
@@ -5113,6 +5141,7 @@ DEV-PLAN“长期：去除第三方依赖”第 A 波。公开 API 不变。
 - 模糊测试：`http1_request` / `http1_client` 将头部解析器与 httparse 对比，`hpack` 与 loona-hpack 对比（编解码
   双向互通），新增的 `regex_match` 与 `regex` crate 对比；这些 crate 只作为 `fuzz/` 与 `tools/codec-bench`
   微基准（都在库的 workspace 之外）的依赖保留。
+
 ### 变更（内部）：自研系统调用与 io_uring 绑定（不再依赖 `libc`、`io-uring`）
 
 DEV-PLAN“不依赖三方库”第 B 波。公开 API 不变；行为、errno 与 `EINTR` 处理不变。

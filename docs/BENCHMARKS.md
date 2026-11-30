@@ -3887,6 +3887,30 @@ is 32% cheaper and frees the entry at once, where the old wheel kept a cancelled
 until its slot came up: with deadlines cancelled long before they are due, the old wheel's memory
 grew with the rate times the deadline.
 
+### Resident memory (ADR-210, HttpArena same-run A/B, 2026-11-30)
+
+Item 7 of the HttpArena run above. gpu51, `scripts/benchmark.sh` with the run's sysctls (`tune.sh`,
+restored afterwards), best of 3 per profile, 3 rounds with six variants rotated, each round alone
+under `quiet.sh run`. All are akio `4eedcbd6` on work stealing. Memory is HttpArena's `docker stats`
+peak; each cell is the median over the rounds. "THP off" is `MIMALLOC_ALLOW_THP=0` in the image;
+"shared" is the TCP listeners sharing one group (`io_threads`, no `.threads(n)` per listener);
+"lazy" is ADR-210's read buffer allocated at a worker's first read.
+
+| Profile | as run | THP off | shared | THP off + shared | lazy | all three |
+|---|---:|---:|---:|---:|---:|---:|
+| latency-10k 1024c | 87 MiB | 17 MiB | 71 MiB | 14 MiB | 75 MiB | **14 MiB** |
+| baseline 4096c | 130 MiB / 1.032M | 50 / 0.996× | 111 / 0.996× | 47 / 0.992× | 115 / 0.995× | **47 / 0.991×** |
+| json-comp 4096c | 155 MiB / 223.0k | 54 / 0.998× | 134 / 0.994× | 53 / 0.996× | 143 / 1.015× | **52 / 0.989×** |
+| json-comp 16384c | 278 MiB / 214.5k | 148 / 1.004× | 289 / 1.004× | 160 / 1.004× | 272 / 1.020× | **163 / 1.011×** |
+| json-tls 4096c | 186 MiB / 429.8k | 99 / 1.029× | 168 / 1.025× | 95 / 1.035× | 184 / 1.027× | **99 / 1.023×** |
+| async 32000c | 418 MiB / 706.2k | 308 / 0.998× | 414 / 1.005× | 298 / 0.987× | 417 / 0.989× | **306 / 0.987×** |
+
+Throughput is within each variant's spread over the rounds (baseline "as run" 1.027M to 1.034M).
+Threads: 42 as run, 18 shared. At idle, 76 of the 77 MiB of anonymous memory were mimalloc's
+transparent huge pages. At baseline 4096c with all three, it was about 12 MiB of heap and 15 MiB
+of socket buffers. Data and scripts:
+[bench/results/httparena-ws-memory-2026-11-30](../bench/results/httparena-ws-memory-2026-11-30).
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

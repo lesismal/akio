@@ -274,18 +274,13 @@ impl Workers {
 
     /// Spawns the threads (idempotent), worker `i` confined to `pins[i]` (none when empty or
     /// past the end).
-    pub(crate) fn start(
-        self: &Arc<Self>,
-        cfg: &Arc<Config>,
-        pins: &[Vec<usize>],
-    ) -> std::io::Result<()> {
+    pub(crate) fn start(self: &Arc<Self>, pins: &[Vec<usize>]) -> std::io::Result<()> {
         let mut hs = self.handles.lock().unwrap_or_else(|p| p.into_inner());
         if !hs.is_empty() {
             return Ok(());
         }
         for i in 0..self.shards.len() {
             let me = self.clone();
-            let cfg = cfg.clone();
             let pin = pins.get(i).cloned().unwrap_or_default();
             self.stats[i].set_running(true);
             let h = std::thread::Builder::new()
@@ -294,7 +289,7 @@ impl Workers {
                     if !pin.is_empty() {
                         akio_sys::process::pin_current_thread(&pin).ok();
                     }
-                    me.run(i, &cfg);
+                    me.run(i);
                 })?;
             hs.push(h);
         }
@@ -530,14 +525,18 @@ impl Workers {
         }
     }
 
-    fn run(self: Arc<Self>, me: usize, cfg: &Arc<Config>) {
+    fn run(self: Arc<Self>, me: usize) {
         CURRENT.with(|c| c.set((self.uid, me)));
         // Loop timers (ADR-103): a timer set from a round runs later on the same worker.
         akio_core::timer::install();
         let shard = &self.shards[me];
         let _ = shard.thread.set(std::thread::current());
+        // The read buffer is allocated by the worker's first read (`RConn::read` sizes it to the
+        // live `read_buffer`), not here: a worker that never reads (an idle listener's, a pool
+        // larger than the load) keeps no 64 KiB buffer, and under an allocator that backs its
+        // heap with transparent huge pages no huge page either (ADR-210).
         let mut ctx = WorkerCtx {
-            scratch: vec![0; cfg.telemetry.live().read_buffer()],
+            scratch: Vec::new(),
             stats: self.stats[me].clone(),
             workers: self.clone(),
         };

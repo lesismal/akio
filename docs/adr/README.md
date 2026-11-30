@@ -173,3 +173,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-207: WebSocket echo on epoll: the batch written at the end of the read, `send` for one chunk](207-ws-echo-epoll-writes.md) (accepted 2026-11-30; HttpArena 2026-11-30 item 5)
 - [ADR-208: The timer wheel's slots as intrusive lists, and what per-request timers cost](208-timer-wheel-lists.md) (accepted 2026-11-30; HttpArena report item 6)
 - [ADR-209: `Expect: 100-continue` in the HTTP/1 client, and the server's `100 Continue` in its turn](209-expect-continue.md) (accepted 2026-11-30; akit A332)
+- [ADR-210: Where an idle server's memory goes, and a worker's read buffer allocated on first read](210-resident-memory.md) (accepted 2026-11-30; HttpArena report item 7)

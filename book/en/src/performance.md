@@ -18,8 +18,11 @@ See [Blocking work](concepts/blocking.md).
 
 ## 2. Threads
 
-- `Listener::threads(n)` defaults to one per core **per listener**. With several busy listeners
-  the total can exceed the core count; give secondary listeners fewer threads.
+- TCP listeners of one backend and scheduling share one group of I/O threads,
+  `EngineBuilder::io_threads(n)` (one per core by default, ADR-130). `Listener::threads(n)` and
+  `Listener::dedicated()` give a listener a group of its own: isolation, at the price of more
+  threads than cores when several are busy, and of each thread's stack and allocator heap
+  (section 9). Set a thread count on the engine, not on every listener.
 - Client-heavy services (proxies, gateways) should have `client_threads(n)` so upstream
   connections do not compete with accepted ones.
 - The logical pool should match what the blocking work waits on (database connections, disk
@@ -119,3 +122,25 @@ Usual Linux settings for many connections apply: raise the file descriptor limit
 `net.core.somaxconn` to at least `Config::backlog`, and the local port range for clients making
 many outbound connections. `max_connections` and `idle_timeout` keep the process within those
 limits.
+
+## 9. Resident memory
+
+What an idle akio server keeps is mostly per thread, so the thread count multiplies it (ADR-210;
+HttpArena's entry, 5 listeners on 8 CPUs, measured on gpu51):
+
+- **The allocator's huge pages.** mimalloc 3 marks its heap for transparent huge pages
+  (`allow_thp`, on by default). On a kernel with THP in `madvise` mode, every thread's first
+  allocations then fault in whole 2 MiB pages: the entry's 42 threads held 76 MiB of huge pages
+  for about 6 MiB of heap. `MIMALLOC_ALLOW_THP=0` (or `mi_option_set(mi_option_allow_thp, 0)`)
+  took it from 87 to 17 MiB at 1024 connections and from 130 to 50 MiB at 4096, at the same
+  throughput. Check `AnonHugePages` in `/proc/<pid>/smaps_rollup` against the heap you expect.
+- **Threads.** Each group of its own (section 2) adds its threads' stacks and allocator heaps;
+  sharing the TCP listeners' group took the entry from 42 threads to 18.
+- **Read buffers.** `Config::read_buffer` (64 KiB) is per thread. Under work stealing a worker
+  allocates it at its first read, so workers that never read keep none; event loops allocate it
+  when the thread starts.
+- **Socket buffers** belong to the kernel but count in a container's memory: about 15 MiB for
+  4096 keep-alive connections on loopback. `tcp_rmem` / `tcp_wmem` bound them.
+- What the allocator keeps after a burst stays after the load ends; akio does not ask the
+  allocator to give memory back.
+

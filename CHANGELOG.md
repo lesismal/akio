@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: a work-stealing worker allocates its read buffer at its first read (akio-epoll)
+
+ADR-210, item 7 of the 2026-11-30 HttpArena report (resident memory). A work-stealing worker no
+longer allocates its `Config::read_buffer` (64 KiB) when it starts, but at its first read, so
+workers that never read keep none. Event loops are unchanged. The same ADR breaks down where
+HttpArena's entry kept its memory: 76 of 77 MiB at idle were mimalloc 3's transparent huge pages
+(`allow_thp`) across 42 threads. With `MIMALLOC_ALLOW_THP=0`, the TCP listeners sharing one
+thread group (ADR-130) and this change, the entry went from 87 to 14 MiB at 1024 connections and
+from 130 to 47 MiB at 4096, at the same throughput. The performance guide gets a section on
+resident memory, and its threads section now says that listeners share a group by default.
+
 ### Fixed: a peer that comes back is no longer refused as a duplicate (akio-bittorrent)
 
 A second connection the same way, from the same host, with a peer ID already connected (the
@@ -74,6 +85,7 @@ async and the skewed-load balance checks unchanged. No API change.
 `io_uring_setup` failed with `ENOMEM` (`Cannot allocate memory` from `Engine::add_listener` or `build`) under load on a host with plenty of free memory. The kernel allocates a ring's 64 KiB of submission entries and its ~70 KiB of completion rings (the default 1024 / 4096 entries) as blocks of order 4 and 5. It gives up on blocks that large when memory is fragmented, and its page-by-page fallback (Linux 7.0) returns short under contention without reclaiming. A loop now takes a 256-entry ring when that happens, with a warning: its blocks are of order 2 and 3, which the page allocator does not give up on. A final `ENOMEM` says the ring's size and where ring memory is charged.
 
 Each io_uring loop's provided buffers (1024 x the read size, 16 MiB by default) were written whole when the loop started. They are now an anonymous mapping that the kernel fills in as buffers are first received into. Sixteen engines of 16 loops took 4.3 GB of RSS at idle and now take 100 MB.
+
 ### Changed: gzip's CRC-32 on CPU instructions and a reset that keeps the hash table (akio-deflate)
 
 ADR-206, item 8 of the 2026-11-30 HttpArena report (`json-comp`, 9% behind aegon's libdeflate).
@@ -280,6 +292,7 @@ and `disk_queued` report the counters.
 
 The new `ClientConfig::max_conns` defaults to 200 (fib's): a client with more torrents than
 200 / `max_peers_per_torrent` connects fewer peers than before unless it is raised.
+
 ### Added: the hub tells when a stream's slot is free (akio-media)
 
 akit's A312, ADR-198. `HubConfig::on_stream_removed` is called with the path once a stream leaves
@@ -351,6 +364,7 @@ tunnels) never got it.
 akio-socks and akio-turn tunnels still close at the end of stream. Same-run A/B on gpu51 against
 `main` (SOCKS bulk and echo, connection churn ending at the client's end of stream, 64 B echo, on
 work stealing, event loops and io_uring): −1.4% to +0.9%, CPU within ±1.6%, no regression.
+
 ### Added: akio-media for akit's streaming roles (akio-media)
 
 ADR-197 (akit A263, A264, A265, A266, A267, A295, A297, A298).
@@ -1135,6 +1149,7 @@ without the dialed connections, adopted streams, UDP peers and TUN devices that
 its upstreams on the same engine. Every backend (epoll/kqueue event loops, work stealing,
 io_uring, DPDK) tells the kind on close (the backend-facing `Telemetry::conn_closed` takes it); an
 accept still costs one atomic update.
+
 ### Added: idle HTTP/1 connections drained after a grace (akio-http; akit A54)
 
 `HttpConfig::idle_drain_grace` (250 ms by default): when a listener is drained
@@ -1170,6 +1185,7 @@ the resumed context's `on_body` sink gets the whole body in order and the reads 
 that holds the reads (`body_reads`) in the closure keeps them held; a client that goes meanwhile
 runs `on_gone`; a request dropped unresumed is answered `500` and its body read past. HTTP/1.1,
 HTTP/2 and HTTP/3.
+
 ### Added: an idle timeout per connection (akio-core, akio-epoll, akio-uring; akit A78)
 
 ADR-155. `Conn::set_idle_timeout(Option<Duration>)` gives one TCP connection or UDP peer
@@ -1193,6 +1209,7 @@ no peer left on any thread, and its threads exit unless they serve `dial_udp` / 
 connections hear of it (`QuicHandler::on_shutdown`), and akio-h3 sends `GOAWAY`, answers the
 requests in flight and refuses later ones with `H3_REQUEST_REJECTED` (engine shutdown now sends
 `GOAWAY` too). Datagram listeners and DPDK remain `Unsupported`.
+
 ### Added: a connection's TCP counters, splices with a first write, and spliced tunnels (akio-ebpf, akio-mux, akio-socks; akit A170)
 
 ADR-156. A proxy that splices two `akio` connections with the sockmap relay no longer reaches
@@ -1222,6 +1239,7 @@ into `Conn::inner`:
   (`parse`, and so the header `ProxyProtocol` attaches), `None` for one built here. The struct
   gains a private field (build headers with `proxy` / `local`), and equality and hashing ignore
   it.
+
 ### Added: an HTTP/1 response's `Connection: close` closes the connection and stops reading the body (akio-http; akit A24)
 
 ADR-157. A response whose `Connection` field says `close` (sent with `respond`, from a `Detached`,
@@ -1263,6 +1281,7 @@ carries a `Content-Length` beside `Transfer-Encoding`. HTTP/2 and HTTP/3 are unc
 ADR-157. Filled as `Request::peer` is: the connection's local address on HTTP/1.1 and HTTP/2, the
 UDP socket's on HTTP/3, unspecified where there is none (`Request::new`, a Unix-domain socket).
 `akio_quic::Connection::local_addr` gives a QUIC connection's.
+
 ### Added: CPUs kept for the logical pool when pinning (akio, tools/bench)
 
 `EngineBuilder::reserve_pool_cpus(n)` (or `AKIO_POOL_CPUS=n`), with `pin_io_threads`: the last
@@ -1539,6 +1558,7 @@ cb49a04b. Breaking for any outside user of these items:
   `getppid`, `ESRCH`, `SIGQUIT`, `SIGUSR1`.
 - Kept: `Listener::tcp_from_std` (systemd socket activation), `akio_sys::process::{allowed_cpus,
   pin_current_thread, signal_pipe, kill, SIGHUP, SIGINT, SIGTERM, SIGUSR2}`.
+
 ### Added: response heads held, and response bodies filtered, by work done elsewhere (akio-http, akio-h3)
 
 ADR-128, ADR-125's milestone W6 (akit's A166 and A167, for I72's Proxy-Wasm response callbacks),
@@ -1801,6 +1821,7 @@ ADR-104, third revision; no API change:
   work-stealing connections (ADR-108); it was read only from the build-time `Config`.
 - `set_listener_threads` is still refused for work-stealing listeners. No throughput change
   measured on gpu51 (work-stealing echo-like, skew and churn cases, event-loops echo).
+
 ### Added: CONNECT on HTTP/2 and HTTP/3 streams, and a connection's send direction shut down (akio-http, akio-h3, akio-socks, akio-core)
 
 ADR-122, requested by akit (A134):
@@ -2283,6 +2304,7 @@ ADR-093 (2026-11-23), additive:
 - Sockets that do not opt in receive as before (gpu51, 10 same-run rounds: 0.999 of main; opting
   in costs about 0.6 % on a saturated receiver): A/B in
   [BENCHMARKS](docs/BENCHMARKS.md#bound-udp-socket-receive-arrival-interface-adr-093-same-run-ab).
+
 ### Added: a keyframe request when a received video packet is given up (akio-webrtc)
 
 ADR-092 update (2026-11-23, "a keyframe request when a packet is given up"), additive:
@@ -2303,6 +2325,7 @@ Changed behaviour in akio-webrtc (frame mode):
 - `tools/interop/webrtc`: `client-loss`, pion sending VP8 with one packet left out, checks
   that one PLI comes back and none after pion's keyframe.
 - Cost: Same-run A/B on gpu51 (`webrtc-bench`, base `main` `50a82315`): no measurable change; `media` 1.002, `video` / `video-jb` frames per second 1.000 and CPU per frame 0.996 / 1.000 (per-round ratio medians, every range spanning 1). See BENCHMARKS.
+
 ### Added: ICMP for host candidates, "packet too big" and "time exceeded" to TURN clients (akio-webrtc, akio-turn, akio-sys)
 
 ADR-091's second update (2026-11-23), the items its first update left:
@@ -2325,6 +2348,7 @@ ADR-091's second update (2026-11-23), the items its first update left:
 - akio-sys: `path_mtu(dest)`, the MTU of the path to an address as the host knows it (Linux
   `IP_MTU` / `IPV6_MTU`, macOS the interface's).
 - `tools/interop/webrtc/turn-ttl-df.sh` checks both reports against akio-turn.
+
 ### Added: borrowed WebSocket messages; faster WebSocket echo (akio-ws, akio-core)
 
 ADR-114, additive:
@@ -2344,6 +2368,7 @@ ADR-114, additive:
   piece at the end of the read (no lock per message); other threads' sends meanwhile follow
   that piece, so nothing caused by a message the handler sent overtakes it.
 - The `ws-echo` example (the Autobahn target) uses `on_message_ref`.
+
 ### Changed: TCP listeners balance connections over their threads at accept time (akio, akio-core, akio-epoll, akio-uring)
 
 ADR-105. `SO_REUSEPORT`'s hash left 1024 equal connections at 119..141 per thread on 8 threads;
@@ -2358,6 +2383,7 @@ at a fixed 1M requests/s (HttpArena `latency-1m`) the busiest thread saturated a
   `incoming_cpu`, and UDP listeners. `Balance::Kernel` restores the previous behaviour.
 - `LoopStats::load`, `handoff_begin` / `handoff_done` and the hidden `akio_core::balance` and
   `Group::set_balance` carry it to the epoll/kqueue and io_uring backends.
+
 ### Added: timers on the I/O loop (akio-core, akio, akio-http, akio-epoll, akio-uring, akio-dpdk)
 
 ADR-103, additive:
@@ -2373,6 +2399,7 @@ ADR-103, additive:
   off an I/O thread it falls back to akio-http's timer thread.
 - Book: "Timers on the I/O loop"; the migration guides point at it instead of "your own timer
   thread".
+
 ### Changed: the compress middleware keeps its gzip/deflate compressors per thread (akio-http)
 
 `compress` used to make a new akio-deflate compressor for every response, allocating and zeroing
@@ -2380,6 +2407,7 @@ about 260 KiB of window and tables. It now keeps one per thread for each format 
 and `reset()` clears only the hash slots the previous body used. The output is byte-identical.
 On an M-series core this saves 2 to 2.4 us per 6 KB JSON body (gzip level 5: 22.3 to 19.6 us;
 level 1: 12.0 to 10.1 us). Numbers from the quiet benchmark host are pending.
+
 ### Changed: HTTP/3 servers use a QPACK dynamic table by default; QUIC routes remembered per UDP peer (akio-h3, akio-quic)
 
 ADR-102 (2026-11-24):
@@ -6034,6 +6062,7 @@ Migration:
   BitTorrent info hashes and MSE, SRT key wrap and AES-CTR, RTMP digest handshake, SRTP).
 - `akio-sys` (internal, `#[doc(hidden)]`): `fill_random` over `getrandom(2)` / `getentropy(2)`
   with a `/dev/urandom` fallback.
+
 ### Added: public-key cryptography and X.509 (`akio-crypto`, new `akio-x509`, DEV-PLAN wave B)
 
 Groundwork for the own TLS 1.2/1.3, DTLS, QUIC and WebRTC stacks (waves C and D); nothing uses
@@ -6091,6 +6120,7 @@ nothing uses it yet, so no behaviour changes.
   (`tools/interop/dtls/run.sh`), and in memory with `dimpl` (`tests/dimpl.rs`); fuzz targets
   `dtls_record` and `dtls_handshake` with corpus replays. Not implemented: DTLS 1.3 (RFC 9147),
   connection IDs, session resumption, PSK.
+
 ### Changed: own TLS 1.3 and 1.2 in `akio-tls` (DEV-PLAN wave C; no more rustls, ring)
 
 `akio-tls` now implements TLS itself, from the RFCs, on `akio-crypto` and `akio-x509`
@@ -6284,6 +6314,7 @@ DEV-PLAN "no third-party dependencies", wave A. The public API is unchanged.
   loona-hpack (both directions of encode/decode too), new `regex_match` with the `regex` crate;
   those crates remain only as dependencies of `fuzz/` and of the `tools/codec-bench` micro
   benchmarks (both outside the library workspace).
+
 ### Changed (internal): own syscall and io_uring bindings (no more `libc`, `io-uring`)
 
 DEV-PLAN "no third-party dependencies", wave B. No public API changes; behaviour, errno and

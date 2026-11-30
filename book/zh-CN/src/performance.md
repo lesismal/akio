@@ -17,8 +17,10 @@
 
 ## 2. 线程
 
-- `Listener::threads(n)` 默认是**每个 listener** 每核一个线程。有多个繁忙的 listener 时，总数可能
-  超过核数；给次要的 listener 少分一些线程。
+- 同一后端、同一调度方式的 TCP listener 共用一组 I/O 线程，即 `EngineBuilder::io_threads(n)`
+  （默认每核一个，ADR-130）。`Listener::threads(n)` 和 `Listener::dedicated()` 让 listener 独占一组
+  线程：换来隔离，代价是几个 listener 同时繁忙时线程数超过核数，以及每个线程的栈和分配器堆
+  （见第 9 节）。线程数设在 engine 上，不要给每个 listener 各设一遍。
 - 以客户端连接为主的服务（代理、网关）应设置 `client_threads(n)`，让上游连接不与接入的连接
   争抢线程。
 - 逻辑线程池应匹配阻塞任务所等待的资源（数据库连接数、磁盘队列深度），而不是核数。
@@ -106,3 +108,22 @@
 大量连接的常规 Linux 设置同样适用：调高文件描述符上限（`ulimit -n`），`net.core.somaxconn`
 至少等于 `Config::backlog`，对发起大量出站连接的客户端调大本地端口范围。`max_connections` 和
 `idle_timeout` 让进程保持在这些限制之内。
+
+## 9. 常驻内存
+
+空载的 akio 服务端占的内存大多按线程计，所以线程数会把它放大（ADR-210；HttpArena 条目，
+8 个 CPU 上 5 个 listener，在 gpu51 上测）：
+
+- **分配器的大页。** mimalloc 3 默认把堆标记为可用透明大页（`allow_thp`）。内核的 THP 是
+  `madvise` 模式时，每个线程最初的几次分配都会整块换入 2 MiB 的页：条目的 42 个线程为大约
+  6 MiB 的堆占了 76 MiB 大页。设 `MIMALLOC_ALLOW_THP=0`（或 `mi_option_set(mi_option_allow_thp, 0)`）
+  后，1024 个连接时从 87 MiB 降到 17 MiB，4096 个连接时从 130 MiB 降到 50 MiB，吞吐不变。
+  可以拿 `/proc/<pid>/smaps_rollup` 里的 `AnonHugePages` 和预期的堆大小对比。
+- **线程。** 每个独占的线程组（第 2 节）都会多出这些线程的栈和分配器堆；TCP listener 改为共用
+  一组后，条目从 42 个线程降到 18 个。
+- **读缓冲。** `Config::read_buffer`（64 KiB）按线程分配。工作窃取模式下 worker 第一次读时才分配，
+  从不读的 worker 不占；事件循环在线程启动时就分配。
+- **socket 缓冲**属于内核，但计入容器的内存：回环上 4096 个 keep-alive 连接约 15 MiB。
+  `tcp_rmem` / `tcp_wmem` 决定上限。
+- 一阵负载过后分配器留下的内存，负载结束后仍然留着；akio 不会主动让分配器归还内存。
+

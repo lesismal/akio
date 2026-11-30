@@ -420,7 +420,7 @@ impl Group for WorkStealingGroup {
             s.shared.stats.set_running(true);
         }
         let worker_pins = lock(&self.worker_pins).clone();
-        self.workers.start(&self.cfg, &worker_pins)?;
+        self.workers.start(&worker_pins)?;
         let pins = lock(&self.pins).clone();
         for (i, slot) in slots.iter_mut().enumerate() {
             let Some(mut lp) = slot.pending.take() else {
