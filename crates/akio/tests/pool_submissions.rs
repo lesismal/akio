@@ -173,6 +173,15 @@ const SITES: &[Site] = &[
         "the save is skipped; the next resume interval saves (periodic work, not a retry)"),
     site("crates/akio-bittorrent/src/client/mod.rs", "Torrent::resume", "st.resume", NotPool,
         "resumes a paused torrent"),
+    // akio-webdav: requests on the pool, PUT bodies streamed into the file system.
+    site("crates/akio-webdav/src/dav.rs", "WebDav::call", "ctx.detach_to_pool", New,
+        "detach_to_pool answers the request 503 (Retry-After: 1)"),
+    site("crates/akio-webdav/src/upload.rs", "start", "ctx.detach_to_pool", New,
+        "a PUT to the versioning namespace, its body gathered: detach_to_pool answers it 503"),
+    site("crates/akio-webdav/src/upload.rs", "start", "up.exec.execute", New,
+        "the upload's checks, its new work: the PUT is answered 503 and later chunks are dropped"),
+    site("crates/akio-webdav/src/upload.rs", "Upload::event", "self.exec.resume", Resume,
+        "the next chunks of an upload admitted already, one drain job at a time; refused only when the pool or connection is gone: answered 503, the temporary file dropped"),
     // akio-socks: name resolution and GSS-API steps, which may block.
     site("crates/akio-socks/src/client.rs", "Control::advance", "c.spawn_blocking", New,
         "the GSS-API step fails the client handshake (the connection closes)"),

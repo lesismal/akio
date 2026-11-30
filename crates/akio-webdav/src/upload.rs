@@ -182,8 +182,10 @@ impl Upload {
         if !st.running && !matches!(st.sink, Sink::Pending) {
             st.running = true;
             drop(st);
+            // The next step of an upload admitted already (`prepare` was its new work), so the
+            // resumed lane: one drain job queued or running at a time (`running`).
             let job = self.clone();
-            if self.exec.execute(move || job.drain()).is_err() {
+            if self.exec.resume(Box::new(move || job.drain())).is_err() {
                 self.fail(status(503));
             }
         }
