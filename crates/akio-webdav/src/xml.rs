@@ -88,6 +88,21 @@ impl Element {
         self.elements().find(|e| e.is(ns, local))
     }
 
+    /// The concatenated character data of the element and all its descendants.
+    pub(crate) fn text_deep(&self) -> String {
+        let mut s = String::new();
+        fn walk(e: &Element, s: &mut String) {
+            for n in &e.children {
+                match n {
+                    Node::Text(t) => s.push_str(t),
+                    Node::Element(c) => walk(c, s),
+                }
+            }
+        }
+        walk(self, &mut s);
+        s
+    }
+
     /// The concatenated character data of the element's direct children.
     #[cfg(test)]
     pub(crate) fn text(&self) -> String {

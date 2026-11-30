@@ -2,22 +2,29 @@
 
 [English](README.md)
 
-[`akio`](https://github.com/lesismal/akio) 的 WebDAV 服务端（RFC 4918，第 1 类和第 2 类），基于 akio-http，
-存储可自选。
+[`akio`](https://github.com/lesismal/akio) 的 WebDAV 服务端，基于 akio-http，存储可自选。
 
 - `WebDav` 是一个 `akio_http::Service`：可以单独服务（`serve(dav)`），也可以配合 `prefix("/dav")` 挂在路由下。
-- 方法：
-  - `OPTIONS`（`DAV: 1, 2`）；
-  - `GET`/`HEAD`（条件请求、单个字节范围）、`PUT`、`DELETE`、`MKCOL`；
-  - `COPY`/`MOVE`（`Destination`、`Overwrite`、`Depth`）；
-  - `PROPFIND`（深度 0、1 或 infinity；`allprop`、`propname`、`prop`）；
-  - `PROPPATCH`（死属性，全有或全无）；
-  - `LOCK`/`UNLOCK`（独占和共享写锁、令牌、超时、刷新、`If` 头）。
-- 存储：`FileSystem` trait（九个单资源调用）。`LocalFs` 服务一个目录，并拒绝指向目录外的符号链接；`MemFs` 是
-  内存中的目录树，可设容量上限。
-- 请求路径经过百分号解码和规范化（`DavPath`）；会离开目录树的 `..` 回 403。
+- RFC 4918 第 1 类和第 2 类：
+  - `OPTIONS`、`GET`/`HEAD`（条件请求；单个和多个字节范围）；
+  - `PUT`，流式写入文件系统，结束时整体替换文件；
+  - `DELETE`、`MKCOL`、`COPY`/`MOVE`；
+  - `PROPFIND` 和 `PROPPATCH`；
+  - `LOCK`/`UNLOCK`（独占和共享写锁，以及 `If` 头）。
+- RFC 3744 访问控制：
+  - `basic_auth` 或 `authenticate` 确定用户；
+  - ACL 来自 `ACL` 方法、`set_acl` 和 `default_acl`，沿目录树向下继承；
+  - 所有者，以及 ACL 相关属性。
+- RFC 3253 核心版本控制：
+  - `VERSION-CONTROL`、`CHECKOUT`、`CHECKIN`、`UNCHECKOUT`；
+  - `PUT` 时自动生成版本；
+  - `DAV:version-tree` 报告，版本地址为 `?version=N`。
+- 支持 `DAV:basicsearch` 的 RFC 5323 `SEARCH`，以及 RFC 4331 配额属性。
+- `persist(dir)` 让锁、死属性、ACL、所有者和版本在重启后保留。
+- 存储是 `FileSystem` trait。`LocalFs` 服务一个目录，并拒绝指向目录外的符号链接；`MemFs` 是内存中的目录树，
+  可设容量上限。请求路径经过规范化，会离开目录树的 `..` 回 403。
+- 涉及目录树中不相关部分的请求可以同时运行（区域锁）。
 
-`cargo run -p akio-webdav --example webdav-serve -- DIR` 在 8080 端口把一个目录作为 WebDAV 服务。
+`cargo run -p akio-webdav --example webdav-serve -- DIR ADDR STATE` 把一个目录作为 WebDAV 服务。
 
-锁和死属性保存在内存中，生命周期与 `WebDav` 值相同。请求体会被缓冲，所以 `HttpConfig::max_body_bytes` 限制
-`PUT` 的大小。不支持：多个范围、ACL、版本控制、配额、`SEARCH`。设计见 ADR-212。
+不支持：主体资源、RFC 3253 核心之外的部分（工作区、基线、标签），以及 SEARCH 的模式发现。设计见 ADR-212、ADR-213。

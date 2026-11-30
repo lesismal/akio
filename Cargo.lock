@@ -452,6 +452,7 @@ dependencies = [
  "akio",
  "akio-crypto",
  "akio-http",
+ "akio-sys",
 ]
 
 [[package]]

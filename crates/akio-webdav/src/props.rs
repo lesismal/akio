@@ -84,6 +84,20 @@ impl PropStore {
         }
     }
 
+    pub(crate) fn snapshot(&self) -> Vec<(DavPath, Vec<Element>)> {
+        self.map()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    pub(crate) fn restore(&self, saved: Vec<(DavPath, Vec<Element>)>) {
+        let mut m = self.map();
+        for (k, v) in saved {
+            m.insert(k, v);
+        }
+    }
+
     pub(crate) fn move_tree(&self, from: &DavPath, to: &DavPath) {
         let mut m = self.map();
         for k in Self::under(&m, from) {
