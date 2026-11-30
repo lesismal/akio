@@ -11,15 +11,17 @@
 //!   schedule) on every request, the clock stepping one tick per 1,000 requests.
 //! - `next`: `next_deadline` with the `request` load pending (once per loop iteration that
 //!   would sleep).
+//! - `request32k`: as `request` with 32,000 pending (3,200 new per tick).
+//! - `deadline`: per-request deadlines 30 s out, 3,200 a tick, each cancelled 5 ticks later
+//!   (answered in time): about 16,000 live; also prints how much the resident set grew (Linux).
 
 use std::hint::black_box;
 use std::time::Instant;
 
 use akio_timer::{TimerId, Wheel};
 
-fn request(ticks: u64) -> f64 {
+fn request(ticks: u64, per_tick: u64) -> f64 {
     let mut w: Wheel<u64> = Wheel::new(0);
-    let per_tick = 400u64;
     let mut fired = 0u64;
     // Warm-up: fill the pipeline.
     for t in 1..=20 {
@@ -65,6 +67,41 @@ fn reset(requests: u64) -> f64 {
     ns / requests as f64
 }
 
+/// Resident set size in KiB (Linux; 0 elsewhere).
+fn rss_kib() -> u64 {
+    std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .map_or(0, |pages| pages * 4)
+}
+
+fn deadline(ticks: u64) -> (f64, u64) {
+    let per_tick = 3_200u64;
+    let mut w: Wheel<u64> = Wheel::new(0);
+    let mut live: std::collections::VecDeque<Vec<TimerId>> = std::collections::VecDeque::new();
+    let rss0 = rss_kib();
+    let start = Instant::now();
+    for t in 1..=ticks {
+        let mut ids = Vec::with_capacity(per_tick as usize);
+        for i in 0..per_tick {
+            ids.push(w.schedule(t + 30_000, i));
+        }
+        live.push_back(ids);
+        if live.len() > 5 {
+            for id in live.pop_front().unwrap_or_default() {
+                black_box(w.cancel(id));
+            }
+        }
+        w.advance(t, |v| {
+            black_box(v);
+        });
+    }
+    let ns = start.elapsed().as_nanos() as f64;
+    let grew = rss_kib().saturating_sub(rss0);
+    black_box(&w);
+    (ns / (ticks * per_tick) as f64, grew)
+}
+
 fn next(calls: u64) -> f64 {
     let mut w: Wheel<u64> = Wheel::new(0);
     for t in 1..=10u64 {
@@ -85,12 +122,26 @@ fn next(calls: u64) -> f64 {
 
 fn main() {
     let rounds = 5;
-    let mut out: Vec<(&str, Vec<f64>)> =
-        vec![("request", vec![]), ("reset", vec![]), ("next", vec![])];
+    let mut out: Vec<(&str, Vec<f64>)> = vec![
+        ("request", vec![]),
+        ("reset", vec![]),
+        ("next", vec![]),
+        ("request32k", vec![]),
+        ("deadline", vec![]),
+    ];
     for _ in 0..rounds {
-        out[0].1.push(request(20_000));
+        out[0].1.push(request(20_000, 400));
         out[1].1.push(reset(8_000_000));
         out[2].1.push(next(20_000_000));
+        out[3].1.push(request(2_500, 3_200));
+    }
+    // Last: a wheel that keeps cancelled entries grows the heap here, which would slow the
+    // passes after it.
+    let mut grew = 0;
+    for _ in 0..rounds {
+        let (ns, kib) = deadline(5_000);
+        out[4].1.push(ns);
+        grew = grew.max(kib);
     }
     for (name, mut v) in out {
         v.sort_by(f64::total_cmp);
@@ -101,4 +152,5 @@ fn main() {
             v[v.len() - 1]
         );
     }
+    println!("deadline RSS growth (max of passes): {grew} KiB");
 }

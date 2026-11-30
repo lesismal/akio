@@ -82,7 +82,12 @@ So the timer structures are not what the profile measures; the kernel's per-requ
 - Microbenchmark (gpu51, `cargo run --release -p akio-timer --example wheel-bench`, pinned to one
   CPU, median of 5 passes, two rounds; ns per operation, old wheel / new wheel): arm 10 ticks out
   and fire, 4,000 pending: 4.1 / 4.7 (the links are written on schedule and on release); cancel
-  and re-arm a 60 s timer among 32,000: 19.3 / 13.1; `next_deadline`: 1.1 / 0.8.
+  and re-arm a 60 s timer among 32,000: 19.3 / 13.1; `next_deadline`: 1.1 / 0.8. Per-request
+  deadlines (3,200 a tick, 30 s out, each cancelled 5 ticks later: 16,000 live, 3 runs
+  alternating): 16.4 / 6.7 ns per deadline, and the old wheel's resident set grew by 573 MiB over
+  16 million deadlines (every cancelled entry held until its slot, 30 s away) against 4 KiB.
+  That pattern (a deadline per request, cancelled when the answer comes in time) is the one the
+  loop timers' module docs suggest, and the bound it restores is rule 7's.
 - HttpArena A/B (gpu51, same run, `akio-steal` at 4eedcbd6 against `akio-wsasync`, the same
   entry built from this change; 3 rounds, order alternating, each its own `quiet.sh` window;
   per-round ratios, median in bold): `async` 1.005 / 1.001 / 1.003 (**1.003**; 702k, 694k, 688k

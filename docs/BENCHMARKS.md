@@ -3878,9 +3878,14 @@ median of 5 passes, rounds 2 and 3 of the same windows; ns per operation):
 | `reset`: cancel + re-arm a 60 s timer, 32,000 pending | 19.5 / 19.2 | 13.2 / 13.1 |
 | `next`: `next_deadline` with the `request` load | 1.1 / 1.1 | 0.8 / 0.8 |
 
+Per-request deadlines (3,200 a tick, 30 s out, each cancelled 5 ticks later, 16,000 live; a
+second window, 3 runs alternating old / new): 16.2 / 16.5 / 16.4 ns per deadline against
+6.7 / 6.7 / 6.7, and the resident set grew by 586,560 KiB with the old wheel against 4 KiB.
+
 Arm-and-fire costs 0.6 ns more (the list links are written on schedule and release); cancelling
 is 32% cheaper and frees the entry at once, where the old wheel kept a cancelled timer's entry
-until its slot came up.
+until its slot came up: with deadlines cancelled long before they are due, the old wheel's memory
+grew with the rate times the deadline.
 
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 

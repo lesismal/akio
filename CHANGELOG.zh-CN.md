@@ -67,7 +67,8 @@ HttpArena `json-comp` 提高 23%（4096 连接 274.2k 对比 222.5k req/s）；4
 
 ADR-208，对应 2026-11-30 HttpArena 报告第 6 条。`akio-timer::Wheel` 把每个槽改为穿过 slab 的双向链表，
 并给每级加一个位图：slab 长好之后挂定时器不再分配内存；取消的定时器立即归还它的项（以前要等到它所在的槽
-轮到时才归还，所以提前取消的单请求截止时间会在整个截止时间内占着内存）；`next_deadline` 变成 O(1)；
+轮到时才归还，所以提前取消的单请求截止时间会在整个截止时间内占着内存：`wheel-bench` 里 1,600 万个 30 s 截止时间
+之后是 573 MiB，现在 4 KiB，并且快 2.4 倍）；`next_deadline` 变成 O(1)；
 `advance` 跳过空 tick；同一个 tick 到期的定时器按挂的顺序触发。循环定时器（`akio::timer::after`）不再在
 每次没有任务到期的循环里释放、再重新分配到期任务的缓冲区。剖析表明 HttpArena 的 `async` 测的并不是定时器：
 work stealing 下每个 worker 都是 100%，定时器代码不到 CPU 的 0.5%，而内核的 TCP 工作占 79%。API 不变。
