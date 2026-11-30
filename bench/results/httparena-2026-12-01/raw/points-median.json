@@ -1,0 +1,203 @@
+{
+ "family": {
+  "Gateway": "gw",
+  "HTTP/2": "h2",
+  "HTTP/3": "h3",
+  "gRPC": "grpc",
+  "WebSocket": "ws",
+  "Database": "db"
+ },
+ "cmp_factor": {
+  "akio-steal": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "akio-evloop": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "aegon": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "viltrum": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "ntex": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "dusty": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "actix": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "fib": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  }
+ },
+ "points": {
+  "actix": {
+   "baseline": 741.0,
+   "limited-conn": 838.8,
+   "async": 540.0,
+   "latency-10k": 900.6,
+   "latency-1m": 445.2,
+   "json-comp": 497.1,
+   "json-tls": 863.2,
+   "8gbit": 756.2,
+   "baseline-h2": 198.0,
+   "static-h2": 176.6
+  },
+  "aegon": {
+   "baseline": 1000.0,
+   "limited-conn": 981.1,
+   "async": 702.7,
+   "latency-10k": 1000.0,
+   "latency-1m": 1000.0,
+   "json-comp": 867.4,
+   "json-tls": 922.1,
+   "8gbit": 888.8,
+   "baseline-h2": 675.6,
+   "static-h2": 672.0,
+   "baseline-h2c": 681.0,
+   "json-h2c": 1000.0,
+   "baseline-h3": 971.9,
+   "static-h3": 993.5,
+   "unary-grpc": 1000.0,
+   "unary-grpc-tls": 998.6,
+   "echo-ws": 1000.0,
+   "echo-ws-pipeline": 1000.0,
+   "echo-ws-limited": 995.1
+  },
+  "akio-evloop": {
+   "baseline": 901.2,
+   "limited-conn": 997.0,
+   "async": 683.8,
+   "latency-10k": 976.0,
+   "latency-1m": 957.6,
+   "json-comp": 1000.0,
+   "json-tls": 997.0,
+   "8gbit": 1000.0,
+   "baseline-h2": 1000.0,
+   "static-h2": 1000.0,
+   "baseline-h2c": 1000.0,
+   "json-h2c": 883.7,
+   "baseline-h3": 952.9,
+   "static-h3": 995.1,
+   "unary-grpc": 975.7,
+   "unary-grpc-tls": 1000.0,
+   "echo-ws": 897.3,
+   "echo-ws-pipeline": 899.4,
+   "echo-ws-limited": 1000.0
+  },
+  "akio-steal": {
+   "baseline": 859.6,
+   "limited-conn": 948.0,
+   "async": 789.7,
+   "latency-10k": 954.9,
+   "latency-1m": 676.1,
+   "json-comp": 975.4,
+   "json-tls": 1000.0,
+   "8gbit": 943.8,
+   "baseline-h2": 994.6,
+   "static-h2": 998.0,
+   "baseline-h2c": 996.1,
+   "json-h2c": 869.6,
+   "baseline-h3": 949.0,
+   "static-h3": 989.3,
+   "unary-grpc": 973.6,
+   "unary-grpc-tls": 999.4,
+   "echo-ws": 827.6,
+   "echo-ws-pipeline": 835.2,
+   "echo-ws-limited": 951.7
+  },
+  "dusty": {
+   "baseline": 894.0,
+   "limited-conn": 958.4,
+   "async": 775.1,
+   "latency-10k": 859.5,
+   "latency-1m": 908.4,
+   "json-comp": 534.9,
+   "json-tls": 725.2,
+   "8gbit": 875.4,
+   "echo-ws": 907.3,
+   "echo-ws-pipeline": 877.4,
+   "echo-ws-limited": 990.3
+  },
+  "fib": {
+   "baseline": 770.8,
+   "limited-conn": 892.9,
+   "async": 595.6,
+   "latency-10k": 698.1,
+   "latency-1m": 411.7,
+   "json-comp": 400.9,
+   "json-tls": 783.1,
+   "8gbit": 461.1,
+   "baseline-h2": 571.0,
+   "static-h2": 729.5,
+   "baseline-h2c": 556.9,
+   "json-h2c": 556.1,
+   "baseline-h3": 1000.0,
+   "static-h3": 1000.0,
+   "unary-grpc": 528.5,
+   "unary-grpc-tls": 542.3
+  },
+  "ntex": {
+   "baseline": 833.8,
+   "limited-conn": 921.9,
+   "async": 628.2,
+   "latency-10k": 867.1,
+   "latency-1m": 468.1,
+   "json-comp": 643.1,
+   "json-tls": 759.7,
+   "8gbit": 793.7
+  },
+  "viltrum": {
+   "baseline": 962.5,
+   "limited-conn": 1000.0,
+   "async": 1000.0,
+   "latency-10k": 966.0,
+   "latency-1m": 953.6,
+   "json-comp": 825.7,
+   "json-tls": 931.2,
+   "8gbit": 854.2,
+   "baseline-h2": 766.0,
+   "static-h2": 502.3,
+   "baseline-h2c": 770.7,
+   "json-h2c": 901.4,
+   "echo-ws": 918.3,
+   "echo-ws-pipeline": 932.0,
+   "echo-ws-limited": 998.8
+  }
+ }
+}

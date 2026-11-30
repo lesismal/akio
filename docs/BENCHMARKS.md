@@ -3942,6 +3942,52 @@ same setup: 9.24M req/s, one `recvfrom` and one `sendto` per 16 requests, kernel
 27.1%. Per request the kernel's share is about the same; akio's user cycles are about 2.1× viltrum's,
 so the rest of the gap is the HTTP/1.1 parse, dispatch and encode path, not batching or allocation.
 
+### HttpArena rerun after the work-stealing batch (ADR-205 to 211, 2026-12-01)
+
+The 2026-11-30 run repeated on `main` at `bcb4ce21`. The method, the eight entries and the scorer
+are the same: 3 rounds, each alone under `quiet.sh run`, with 10 minutes between rounds. The
+entry also changed, so part of every delta comes from the entry, not the library:
+- the four TCP listeners share one group of I/O threads (`io_threads`, ADR-210). Before, each
+  listener had 8 threads, so event loops ran 32 loops.
+- the image sets `MIMALLOC_ALLOW_THP=0`.
+
+Report, delta table and raw data:
+[bench/results/httparena-2026-12-01](../bench/results/httparena-2026-12-01/report.md) (Chinese).
+
+| Entry | H/1.1 | H/2 | H/3 | gRPC | WebSocket | Sum |
+|---|---:|---:|---:|---:|---:|---:|
+| akio-evloop | **7496 (1), +3.0%** | **3879 (1), +0.9%** | 1949 (3) | 1977 (2) | 2798 (3), +3.3% | 18099, +2.0% |
+| akio-steal | 7161 (4), +4.0% | 3861 (2), +0.5% | 1940 (4) | 1975 (3) | 2628 (5), +2.6% | 17565, +2.1% |
+| aegon | 7350 (3) | 3031 (3) | 1965 (2) | **1998 (1)** | **2993 (1)** | 17338 |
+| viltrum | 7495 (2) | 2931 (4) | — | — | 2849 (2) | 13275 |
+
+The other entries moved by 0 to −2%, which is the effect of a higher best in the field. On the
+same tests they ran within ±1.2% of 11-30.
+
+- **Gains, both schedulings**:
+  - json-comp: +22 to +25% (ADR-206), now ahead of aegon.
+  - pipelined: +6 to +7% (ADR-211).
+  - echo-ws: +2.4 to +4.8% (ADR-207).
+  - baseline: +2.8%.
+  - H/2, H/3 and gRPC: within ±1%.
+- **Work stealing at fixed rate**:
+  - latency-10k CPU per request: 11.69 µs becomes 9.40 µs (ADR-205), equal to event loops' 9.31 µs.
+  - latency-1m mean latency is unchanged: 1.57 ms, against 186 µs under event loops.
+- **async: flat.** ADR-208 made the timer wheel faster, but its share of an HttpArena request was
+  already noise.
+- **Peak memory**: baseline 4096c went from 130 to 47 MiB, latency-10k from 91 to 14 MiB, and echo-ws
+  512c from 87 to 12 MiB. Most of this is THP off.
+- **Still open, work stealing vs event loops**:
+  - Composite: H/1.1 −4.5% and WebSocket −6.1%.
+  - Throughput: echo-ws 512c 0.866, baseline 0.954, async 1.155.
+  - p99 is higher under work stealing on most tests.
+- **Event loops against the best in the field, the second batch**:
+  - async: 0.68 of viltrum. Timers fire once per poll batch (ADR-208).
+  - json-h2c: 0.86 of aegon.
+  - echo-ws: 0.87 of aegon.
+  - baseline: 0.90 of aegon.
+  - pipelined: 0.79 of viltrum (not scored).
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
