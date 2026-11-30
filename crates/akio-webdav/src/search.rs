@@ -346,6 +346,33 @@ impl Expr {
     }
 }
 
+/// The properties a query's schema describes: name, XML Schema type, caseless.
+pub(crate) const SCHEMA: &[(&str, &str, bool)] = &[
+    ("displayname", "string", true),
+    ("getcontentlength", "nonNegativeInteger", false),
+    ("getcontenttype", "string", true),
+    ("getetag", "string", false),
+    ("getlastmodified", "dateTime", false),
+    ("creationdate", "dateTime", false),
+    ("resourcetype", "string", false),
+];
+
+/// The operators, with the operands each takes.
+pub(crate) const OPERATORS: &[(&str, &str)] = &[
+    ("eq", "<D:operand-property/><D:operand-literal/>"),
+    ("lt", "<D:operand-property/><D:operand-literal/>"),
+    ("gt", "<D:operand-property/><D:operand-literal/>"),
+    ("lte", "<D:operand-property/><D:operand-literal/>"),
+    ("gte", "<D:operand-property/><D:operand-literal/>"),
+    ("like", "<D:operand-property/><D:operand-literal/>"),
+    ("is-defined", "<D:operand-property/>"),
+    ("is-collection", ""),
+    ("contains", "<D:operand-literal/>"),
+    ("and", ""),
+    ("or", ""),
+    ("not", ""),
+];
+
 /// `DAV:supported-query-grammar-set`'s content.
 pub(crate) const GRAMMARS: &str = "<D:supported-query-grammar><D:grammar><D:basicsearch/></D:grammar></D:supported-query-grammar>";
 

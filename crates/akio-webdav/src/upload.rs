@@ -54,6 +54,30 @@ struct Upload {
 
 /// Takes over a `PUT`: its body comes as a stream (`BodyMode::Stream`).
 pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context) {
+    let meta = ctx.req().query_param("version").is_some()
+        || crate::path::DavPath::parse(ctx.req().path(), &inner.prefix)
+            .is_ok_and(|p| crate::res::is_meta(&p));
+    if meta {
+        // A working resource (or a version, refused): its body gathered, then answered on
+        // the pool.
+        let mut req = ctx.req().clone();
+        let mut buf = Vec::new();
+        ctx.on_body(move |ctx, ev| match ev {
+            BodyEvent::Chunk(c) => buf.extend_from_slice(c),
+            BodyEvent::End(_) => {
+                req.body = std::mem::take(&mut buf);
+                let (inner, req) = (inner.clone(), req.clone());
+                if ctx.executor().is_some() {
+                    let _queued = ctx.detach_to_pool(move |d| d.respond(inner.handle(&req)));
+                } else {
+                    let r = inner.handle(&req);
+                    ctx.respond(r);
+                }
+            }
+            BodyEvent::TooLarge => {}
+        });
+        return;
+    }
     let Some(exec) = ctx.executor() else {
         // No pool to write from (a request served in process without one): gather the body
         // and answer when it has ended.

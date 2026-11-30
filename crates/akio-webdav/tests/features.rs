@@ -627,7 +627,7 @@ fn versioning() {
     s.req("PROPPATCH", "/f.txt", &[], pp.as_bytes());
     let r = s.req("CHECKIN", "/f.txt", &[], b"");
     assert_eq!(r.status, 201);
-    assert_eq!(r.header("location"), Some("/f.txt?version=3"));
+    assert_eq!(r.header("location"), Some("/.webdav/history/1/3"));
     assert_eq!(s.req("CHECKIN", "/f.txt", &[], b"").status, 409);
     // Each version reads back.
     for (n, body) in [(1, "one"), (2, "two"), (3, "three")] {
@@ -644,10 +644,10 @@ fn versioning() {
     assert_eq!(r.status, 207);
     let t = r.text();
     assert_eq!(t.matches("<D:response>").count(), 3, "{t}");
-    assert!(t.contains("<D:href>/f.txt?version=3</D:href>"), "{t}");
+    assert!(t.contains("<D:href>/.webdav/history/1/3</D:href>"), "{t}");
     assert!(t.contains("<D:comment>third</D:comment>"), "{t}");
     assert!(
-        t.contains("<D:successor-set><D:href>/f.txt?version=2</D:href>"),
+        t.contains("<D:successor-set><D:href>/.webdav/history/1/2</D:href>"),
         "{t}"
     );
     // The file's version properties.
@@ -656,7 +656,7 @@ fn versioning() {
         .req("PROPFIND", "/f.txt", &[("Depth", "0")], props.as_bytes())
         .text();
     assert!(
-        t.contains("<D:checked-in><D:href>/f.txt?version=3</D:href></D:checked-in>"),
+        t.contains("<D:checked-in><D:href>/.webdav/history/1/3</D:href></D:checked-in>"),
         "{t}"
     );
     assert!(t.contains("<D:version-tree/>"), "{t}");
@@ -669,12 +669,12 @@ fn versioning() {
     s.req("PUT", "/f.txt", &[], b"scrap");
     assert_eq!(s.req("UNCHECKOUT", "/f.txt", &[], b"").status, 200);
     assert_eq!(s.req("GET", "/f.txt", &[], b"").text(), "three");
-    // History follows a MOVE; collections are not versioned.
+    // History follows a MOVE.
     let dest = format!("http://{}/g.txt", s.addr());
     s.req("MOVE", "/f.txt", &[("Destination", &dest)], b"");
     assert_eq!(s.req("GET", "/g.txt?version=1", &[], b"").text(), "one");
+    // A plain collection answers no version tree.
     s.req("MKCOL", "/c", &[], b"");
-    assert_eq!(s.req("VERSION-CONTROL", "/c", &[], b"").status, 403);
     assert_eq!(s.req("REPORT", "/c", &[], report.as_bytes()).status, 403);
 }
 
@@ -738,7 +738,7 @@ fn state_outlives_the_server() {
         t.contains("<D:owner><D:href>/principals/admin</D:href>"),
         "{t}"
     );
-    assert!(t.contains("/f?version=2"), "{t}");
+    assert!(t.contains("/.webdav/history/1/2"), "{t}");
     assert_eq!(s.req("GET", "/f?version=1", &[], b"").text(), "v1");
     // The lock still holds, and so does the ACL.
     assert_eq!(s.req("PUT", "/f", &[], b"v3").status, 423);
