@@ -10,6 +10,27 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：完整的 RFC 3253、主体资源与组、SEARCH 查询模式（akio-webdav）
+
+ADR-214：
+- RFC 3253 核心之外的特性：
+  - 版本历史，以及 `locate-by-history` 和 `expand-property`；
+  - 工作区（`MKWORKSPACE`，以及从已有版本执行 `VERSION-CONTROL`）；
+  - `UPDATE` 和 `LABEL`，以及 `Label` 头；
+  - 工作资源，以及带合并集的 `MERGE`；
+  - 基线（`BASELINE-CONTROL`、配置检入、基线集合、`compare-baseline`、`UPDATE` 到基线）；
+  - 活动（`MKACTIVITY`、`activity-set`）；
+  - 版本化集合；
+  - `DAV:options` 请求体。
+
+  这些资源位于 `<prefix>/.webdav/` 下。
+- 主体资源位于 `<principals>/<name>`，由 `WebDav::directory(Directory)` 提供。组主体（`Principal::Group`）也匹配
+  嵌套组的成员。支持 RFC 3744 的 `acl-principal-prop-set`、`principal-match`、`principal-property-search` 和
+  `principal-search-property-set` 报告。
+- `DAV:basicsearch` 的 SEARCH `query-schema-discovery`。SEARCH 现在只锁住它查询的范围。
+
+变化：版本地址改为 `/.webdav/history/<h>/<n>`（`?version=N` 仍可读取）。删除受版本控制的资源后，其历史保留。
+
 ### 新增：WebDAV 的访问控制、版本控制、SEARCH、配额和持久化状态；流式上传（akio-webdav）
 
 ADR-213 解除了 ADR-212 列出的限制：

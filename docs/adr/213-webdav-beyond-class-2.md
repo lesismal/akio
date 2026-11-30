@@ -2,7 +2,7 @@
 
 English | [简体中文](213-webdav-beyond-class-2.zh-CN.md)
 
-Status: accepted (2026-12-01). Lifts the limits ADR-212 listed.
+Status: accepted (2026-12-01). Lifts the limits ADR-212 listed; ADR-214 does what it left out and moves versions to their own URLs.
 
 ## Context
 

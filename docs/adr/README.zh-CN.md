@@ -177,3 +177,4 @@
 - [ADR-211：一次读到的流水线请求，其响应共用一个缓冲区，只读一次时钟](211-pipelined-answers-per-read.zh-CN.md)（2026-11-30 采纳；HttpArena 报告第 4 条）
 - [ADR-212：WebDAV 服务端，以及 HTTP/2 服务器上的扩展方法](212-webdav.zh-CN.md)（2026-12-01 采纳）
 - [ADR-213：超越第 2 类的 WebDAV：流式上传、区域锁、持久化状态、ACL、版本控制、SEARCH](213-webdav-beyond-class-2.zh-CN.md)（2026-12-01 采纳）
+- [ADR-214：WebDAV：完整的 RFC 3253、主体资源、SEARCH 查询模式](214-webdav-deltav-principals.zh-CN.md)（2026-12-01 采纳）
