@@ -1133,10 +1133,15 @@ impl TorrentState {
             return None;
         }
         // Two connections to one peer (both sides dialed at once): both sides keep the one the
-        // lower peer ID started, so they agree on which to drop.
+        // lower peer ID started, so they agree on which to drop. A second connection the same way
+        // from the same host is the peer come back (it removed the torrent and added it again, or
+        // lost the connection) before this side saw the first close, whose close may come later
+        // on another I/O thread: the new one replaces it, rather than being refused and leaving
+        // the peer to wait out its dial backoff.
         if let Some((&old, p)) = self.peers.iter().find(|(_, p)| p.id == hs.peer_id) {
             let keep_ours = self.our_id < hs.peer_id;
-            if p.outgoing == outgoing || keep_ours != outgoing {
+            let came_back = p.outgoing == outgoing && p.addr.ip() == addr.ip();
+            if !came_back && (p.outgoing == outgoing || keep_ours != outgoing) {
                 if let Some(k) = self.known.get_mut(&addr) {
                     k.connecting = None;
                 }

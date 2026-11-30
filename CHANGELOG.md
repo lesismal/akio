@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a peer that comes back is no longer refused as a duplicate (akio-bittorrent)
+
+A second connection the same way, from the same host, with a peer ID already connected (the
+peer removed the torrent and added it again before this side saw its first connection close,
+which may come later on another I/O thread) replaces the old connection. It was refused, and the
+peer waited out its 30 s dial backoff: a torrent asked for again at once (akit's `bt_stream`)
+got no metadata for 30 s. Simultaneous dials, the other way, still keep the one the lower peer
+ID started.
+
 ### Fixed: a TUN device's IPv6 addresses ready when they are added (akio-sys, akio-tun)
 
 ADR-096 update. On Linux, IPv6 addresses are now added over route netlink with `IFA_F_NODAD`

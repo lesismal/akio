@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：重新回来的 peer 不再被当作重复而拒绝（akio-bittorrent）
+
+同一主机以同一方向、用已连接的 peer ID 建立的第二个连接（该 peer 删除种子后又立即添加，而本方还没看到其第一个连接
+关闭，那个关闭可能稍后才在另一个 I/O 线程上到达）现在替换旧连接。之前它被拒绝，peer 要等完 30 秒的拨号退避：立即
+再次请求的种子（akit 的 `bt_stream`）在 30 秒内拿不到元数据。双方同时拨号（方向相反）时，仍保留较小 peer ID 发起的那个。
+
 ### 修复：TUN 设备的 IPv6 地址添加后即可使用（akio-sys、akio-tun）
 
 ADR-096 更新。在 Linux 上，IPv6 地址现在通过 route netlink 以 `IFA_F_NODAD` 添加（`akio_sys::if_add_addr`、`TunConfig::address`、`TunControl::add_address`）。对已启用的接口，调用在内核有了该地址的本机路由后返回（最多一秒）。`TunDevice::create` 现在先启用设备再添加地址。
