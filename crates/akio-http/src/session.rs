@@ -959,11 +959,13 @@ impl<S: Service> Session<S> {
         self.service.call(&mut ctx);
         drop(g);
         // The handler has seen the head: `100 Continue` only if it still wants the body. One
-        // that answered (a redirect, say), refused the body or closes the connection asks for
-        // nothing (RFC 9110 §10.1.1): what the client sends anyway is read and dropped, or the
-        // connection closes.
+        // that answered (a redirect, say: a response sent, `status`), refused the body or closes
+        // the connection asks for nothing (RFC 9110 §10.1.1): what the client sends anyway is
+        // read and dropped, or the connection closes. One that took its responder to answer
+        // later (`detach`, `suspend`: a proxy streaming the body upstream) still reads the
+        // body, so it gets the `100` (akit's conformance `h1_expect_100_continue`).
         if let Some(s) = continue_slot {
-            let wants = !(ctx.responded() || ctx.body_stopped() || ctx.closes());
+            let wants = !(ctx.status().is_some() || ctx.body_stopped() || ctx.closes());
             s.fill(if wants { CONTINUE.to_vec() } else { Vec::new() });
         }
         if ctx.body_stopped() || ctx.closes() {

@@ -48,8 +48,9 @@ ordered response positions, so with pipelining it could pass the responses of ea
    the answers of earlier pipelined requests and precedes its own request's.
 6. For a buffered body it is sent as before (after the size check: over the limit is `413` with no
    `100`). For a streamed body the handler runs first, on the head; the `100` is sent only if it
-   still wants the body: not if it answered, stopped the body (`limit_body`) or closes the
-   connection. Its position is then filled with nothing. What a client sends anyway is read and
+   still wants the body: not if it sent a response, stopped the body (`limit_body`) or closes the
+   connection. One that took its responder to answer later (`detach`, `suspend`, as a reverse
+   proxy streaming the body upstream does) still wants it and gets the `100`. Its position is then filled with nothing. What a client sends anyway is read and
    dropped, as for any body a handler answered before.
 
 ## Consequences

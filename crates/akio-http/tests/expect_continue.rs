@@ -16,7 +16,7 @@ use std::{
 
 use akio::{Config, Engine, Listener};
 use akio_http::{
-    BodyEvent, Context, HttpConfig, Router, Streaming,
+    BodyEvent, Context, HttpConfig, Response, Router, Streaming,
     client::{Client, ClientOptions, ClientRequest, RedirectPolicy},
     serve_with,
 };
@@ -274,6 +274,24 @@ fn app() -> Router {
             }),
         )
         .post(
+            "/detached",
+            Streaming(|ctx: &mut Context| {
+                // Takes its responder to answer later, as a reverse proxy streaming the body
+                // upstream does: it still wants the body.
+                let mut d = ctx.detach();
+                let mut n = 0;
+                ctx.on_body(move |_ctx, ev| match ev {
+                    BodyEvent::Chunk(b) => n += b.len(),
+                    BodyEvent::End(_) => {
+                        if let Some(d) = d.take() {
+                            d.respond(Response::text(200, n.to_string()));
+                        }
+                    }
+                    BodyEvent::TooLarge => {}
+                });
+            }),
+        )
+        .post(
             "/stream",
             Streaming(|ctx: &mut Context| {
                 let mut n = 0;
@@ -359,6 +377,21 @@ fn a_streaming_handler_that_reads_gets_100() {
     let e = server();
     let mut s = connect(&e);
     s.write_all(expect_head("/stream", 4).as_bytes()).unwrap();
+    let mut b = [0u8; 25];
+    s.read_exact(&mut b).unwrap();
+    assert_eq!(&b, b"HTTP/1.1 100 Continue\r\n\r\n");
+    s.write_all(b"data").unwrap();
+    assert_eq!(read_response(&mut s), (200, b"4".to_vec()));
+    stop(&e);
+}
+
+/// A streaming handler that detached (answering later, from the body's end) still wants the
+/// body: it gets `100 Continue` (akit's reverse proxy, `h1_expect_100_continue`).
+#[test]
+fn a_detached_streaming_handler_gets_100() {
+    let e = server();
+    let mut s = connect(&e);
+    s.write_all(expect_head("/detached", 4).as_bytes()).unwrap();
     let mut b = [0u8; 25];
     s.read_exact(&mut b).unwrap();
     assert_eq!(&b, b"HTTP/1.1 100 Continue\r\n\r\n");
