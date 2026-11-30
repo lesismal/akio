@@ -1,0 +1,11816 @@
+[
+ {
+  "fw": "actix",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 910559.0,
+  "cpu": 799.3,
+  "mem": "170MiB",
+  "nruns": 3,
+  "p50": 4.35,
+  "p99": 5.2,
+  "mean": 4.4,
+  "runs_rps": [
+   903910.0,
+   907690.0,
+   910490.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5181673.0,
+  "cpu": 869.1,
+  "mem": "185MiB",
+  "nruns": 3,
+  "p50": 12.5,
+  "p99": 12.8,
+  "mean": 10.71,
+  "runs_rps": [
+   5180000.0,
+   5180000.0,
+   5170000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 735959.0,
+  "cpu": 771.6,
+  "mem": "184MiB",
+  "nruns": 3,
+  "p50": 3.63,
+  "p99": 20.2,
+  "mean": 5.43,
+  "runs_rps": [
+   728730.0,
+   734960.0,
+   735850.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 479981.0,
+  "cpu": 821.5,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 67.9,
+  "p99": 70.0,
+  "mean": 64.14,
+  "runs_rps": [
+   452690.0,
+   477820.0,
+   479940.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 934656.0,
+  "cpu": 790.2,
+  "mem": "66MiB",
+  "nruns": 3,
+  "p50": 658.688,
+  "p99": 1299.968,
+  "mean": 642.6289,
+  "status_2xx": 18697124,
+  "rate_ratio": 0.9347,
+  "target_rate": 1000000,
+  "p999": 1367.552,
+  "runs_rps": [
+   934655.68,
+   929298.53,
+   928047.9
+  ],
+  "cpu_usec": 159350000.0,
+  "cpu_per_req": 8.52,
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9974.0,
+  "cpu": 10.8,
+  "mem": "68MiB",
+  "nruns": 3,
+  "p50": 0.034,
+  "p99": 0.05,
+  "mean": 0.0394,
+  "status_2xx": 199492,
+  "rate_ratio": 0.9974,
+  "target_rate": 10000,
+  "p999": 0.069,
+  "runs_rps": [
+   9982.05,
+   9978.0,
+   9973.9
+  ],
+  "cpu_usec": 2170000.0,
+  "cpu_per_req": 10.86,
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 138322.0,
+  "cpu": 787.3,
+  "mem": "225MiB",
+  "nruns": 3,
+  "p50": 29.1,
+  "p99": 50.5,
+  "mean": 29.57,
+  "runs_rps": [
+   137080.0,
+   137850.0,
+   138310.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 135780.0,
+  "cpu": 839.8,
+  "mem": "523MiB",
+  "nruns": 3,
+  "p50": 117.9,
+  "p99": 292.3,
+  "mean": 95.31,
+  "runs_rps": [
+   135770.0,
+   135580.0,
+   135590.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 390363.0,
+  "cpu": 759.7,
+  "mem": "238MiB",
+  "nruns": 3,
+  "mean": 11.81,
+  "runs_rps": [
+   390363.01,
+   388921.22,
+   389891.79
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 49316.0,
+  "cpu": 119.2,
+  "mem": "63MiB",
+  "nruns": 3,
+  "p50": 0.047,
+  "p99": 0.093,
+  "mean": 0.1377,
+  "status_2xx": 246674,
+  "rate_ratio": 0.9863,
+  "target_rate": 50000,
+  "p999": 24.472,
+  "runs_rps": [
+   49315.76,
+   49477.77,
+   49453.05
+  ],
+  "cpu_usec": 5980000.0,
+  "cpu_per_req": 24.23,
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 149491.0,
+  "cpu": 791.4,
+  "mem": "951MiB",
+  "nruns": 3,
+  "mean": 8.15,
+  "runs_rps": [
+   149491.69,
+   144690.55,
+   144759.35
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1463623.0,
+  "cpu": 804.7,
+  "mem": "174MiB",
+  "nruns": 3,
+  "p50": 17.08,
+  "p99": 21.25,
+  "mean": 17.2,
+  "runs_rps": [
+   1478260.0,
+   1438720.0,
+   1431700.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1148565.0,
+  "cpu": 765.7,
+  "mem": "595MiB",
+  "nruns": 3,
+  "p50": 84.98,
+  "p99": 126.32,
+  "mean": 86.34,
+  "runs_rps": [
+   1169240.0,
+   1137300.0,
+   1135360.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 141610.0,
+  "cpu": 817.0,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 3.76,
+  "p99": 741.97,
+  "mean": 53.42,
+  "runs_rps": [
+   123821.2,
+   126499.4,
+   142743.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 136668.0,
+  "cpu": 779.5,
+  "mem": "2.4GiB",
+  "nruns": 3,
+  "p50": 85.79,
+  "p99": 2520.0,
+  "mean": 180.6,
+  "runs_rps": [
+   117421.4,
+   122401.6,
+   138855.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1225460.0,
+  "cpu": 769.1,
+  "mem": "136MiB",
+  "nruns": 3,
+  "p50": 3.31,
+  "p99": 3.7,
+  "mean": 3.34,
+  "runs_rps": [
+   1210000.0,
+   1220000.0,
+   1230000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 8841043.0,
+  "cpu": 871.2,
+  "mem": "147MiB",
+  "nruns": 3,
+  "p50": 7.38,
+  "p99": 8.21,
+  "mean": 7.41,
+  "runs_rps": [
+   8720000.0,
+   8840000.0,
+   8830000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 858724.0,
+  "cpu": 740.2,
+  "mem": "197MiB",
+  "nruns": 3,
+  "p50": 4.25,
+  "p99": 7.9,
+  "mean": 4.27,
+  "runs_rps": [
+   854860.0,
+   858620.0,
+   855820.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 623557.0,
+  "cpu": 813.7,
+  "mem": "959MiB",
+  "nruns": 3,
+  "p50": 49.7,
+  "p99": 60.2,
+  "mean": 50.72,
+  "runs_rps": [
+   618540.0,
+   623010.0,
+   623450.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 997519.0,
+  "cpu": 714.0,
+  "mem": "56MiB",
+  "nruns": 3,
+  "p50": 0.077,
+  "p99": 2.339,
+  "mean": 0.1718,
+  "status_2xx": 19953873,
+  "rate_ratio": 0.9975,
+  "target_rate": 1000000,
+  "p999": 8.644,
+  "runs_rps": [
+   997668.49,
+   997095.77,
+   997519.02
+  ],
+  "cpu_usec": 139040000.0,
+  "cpu_per_req": 6.97,
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9972.0,
+  "cpu": 8.8,
+  "mem": "53MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.049,
+  "mean": 0.049,
+  "status_2xx": 199450,
+  "rate_ratio": 0.9971,
+  "target_rate": 10000,
+  "p999": 2.863,
+  "runs_rps": [
+   9978.16,
+   9980.22,
+   9971.5
+  ],
+  "cpu_usec": 1780000.0,
+  "cpu_per_req": 8.93,
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 244511.0,
+  "cpu": 848.9,
+  "mem": "238MiB",
+  "nruns": 3,
+  "p50": 16.4,
+  "p99": 31.1,
+  "mean": 16.71,
+  "runs_rps": [
+   240730.0,
+   244490.0,
+   244310.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 234193.0,
+  "cpu": 798.6,
+  "mem": "814MiB",
+  "nruns": 3,
+  "p50": 70.0,
+  "p99": 105.2,
+  "mean": 69.0,
+  "runs_rps": [
+   231600.0,
+   233380.0,
+   234170.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 411088.0,
+  "cpu": 671.7,
+  "mem": "688MiB",
+  "nruns": 3,
+  "mean": 7.32,
+  "runs_rps": [
+   405258.18,
+   411088.22,
+   409879.48
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49602.0,
+  "cpu": 102.7,
+  "mem": "111MiB",
+  "nruns": 3,
+  "p50": 0.045,
+  "p99": 0.069,
+  "mean": 0.09190000000000001,
+  "status_2xx": 248107,
+  "rate_ratio": 0.992,
+  "target_rate": 50000,
+  "p999": 15.956,
+  "runs_rps": [
+   49209.77,
+   49602.4,
+   49522.0
+  ],
+  "cpu_usec": 5110000.0,
+  "cpu_per_req": 20.6,
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 317973.0,
+  "cpu": 626.0,
+  "mem": "306MiB",
+  "nruns": 3,
+  "mean": 2.19,
+  "runs_rps": [
+   317002.79,
+   317973.89,
+   317107.1
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4776884.0,
+  "cpu": 778.4,
+  "mem": "221MiB",
+  "nruns": 3,
+  "p50": 5.05,
+  "p99": 8.9,
+  "mean": 5.26,
+  "runs_rps": [
+   4815100.0,
+   4798000.0,
+   4795620.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4158658.0,
+  "cpu": 807.4,
+  "mem": "1.1GiB",
+  "nruns": 3,
+  "p50": 23.4,
+  "p99": 61.9,
+  "mean": 24.39,
+  "runs_rps": [
+   4203400.0,
+   4216880.0,
+   4203920.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 534258.0,
+  "cpu": 776.4,
+  "mem": "197MiB",
+  "nruns": 3,
+  "p50": 14.28,
+  "p99": 20.19,
+  "mean": 14.82,
+  "runs_rps": [
+   535335.2,
+   536138.8,
+   538532.8
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 518971.0,
+  "cpu": 809.2,
+  "mem": "685MiB",
+  "nruns": 3,
+  "p50": 60.69,
+  "p99": 79.81,
+  "mean": 60.16,
+  "runs_rps": [
+   521477.8,
+   528313.4,
+   526860.8
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5099821.0,
+  "cpu": 779.9,
+  "mem": "208MiB",
+  "nruns": 3,
+  "p50": 5.2,
+  "p99": 8.07,
+  "mean": 4.96,
+  "runs_rps": [
+   5140620.0,
+   5103580.0,
+   5127620.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4462657.0,
+  "cpu": 808.7,
+  "mem": "1.2GiB",
+  "nruns": 3,
+  "p50": 22.38,
+  "p99": 41.45,
+  "mean": 22.75,
+  "runs_rps": [
+   4518340.0,
+   4534060.0,
+   4517220.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 4242988.0,
+  "cpu": 762.2,
+  "mem": "4.5GiB",
+  "nruns": 3,
+  "p50": 91.83,
+  "p99": 205.63,
+  "mean": 97.69,
+  "runs_rps": [
+   4296000.0,
+   4336040.0,
+   4344820.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1362562.0,
+  "cpu": 770.5,
+  "mem": "1.6GiB",
+  "nruns": 3,
+  "p50": 23.84,
+  "p99": 38.71,
+  "mean": 24.07,
+  "runs_rps": [
+   1370675.2,
+   1385798.4,
+   1381638.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1270537.0,
+  "cpu": 812.0,
+  "mem": "5.5GiB",
+  "nruns": 3,
+  "p50": 100.7,
+  "p99": 161.93,
+  "mean": 103.41,
+  "runs_rps": [
+   1266976.0,
+   1298489.6,
+   1275558.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 2016421.0,
+  "cpu": 387.4,
+  "mem": "90MiB",
+  "nruns": 3,
+  "p50": 2.01,
+  "p99": 3.12,
+  "mean": 2.02,
+  "runs_rps": [
+   2020454.4,
+   2009689.6,
+   2016576.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 403318.0,
+  "cpu": 741.9,
+  "mem": "94MiB",
+  "nruns": 3,
+  "p50": 9.44,
+  "p99": 19.11,
+  "mean": 10.08,
+  "runs_rps": [
+   397195.6,
+   404932.2,
+   403293.2
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3283188.0,
+  "cpu": 638.2,
+  "mem": "312MiB",
+  "nruns": 3,
+  "p50": 3.94,
+  "p99": 8.69,
+  "mean": 4.13,
+  "runs_rps": [
+   3302300.0,
+   3316020.0,
+   3305520.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3109941.0,
+  "cpu": 688.8,
+  "mem": "1.2GiB",
+  "nruns": 3,
+  "p50": 16.37,
+  "p99": 33.61,
+  "mean": 18.67,
+  "runs_rps": [
+   3140220.0,
+   3172140.0,
+   3156080.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3102554.0,
+  "cpu": 640.8,
+  "mem": "283MiB",
+  "nruns": 3,
+  "p50": 4.08,
+  "p99": 9.5,
+  "mean": 4.4,
+  "runs_rps": [
+   3132880.0,
+   3133580.0,
+   3131940.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2897878.0,
+  "cpu": 707.1,
+  "mem": "1013MiB",
+  "nruns": 3,
+  "p50": 17.17,
+  "p99": 43.31,
+  "mean": 19.14,
+  "runs_rps": [
+   2918160.0,
+   2950040.0,
+   2904360.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1499807.0,
+  "cpu": 798.3,
+  "mem": "48MiB",
+  "nruns": 3,
+  "p50": 0.345,
+  "p99": 0.446,
+  "mean": 0.34,
+  "runs_rps": [
+   1490000.0,
+   1500000.0,
+   1490000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1455809.0,
+  "cpu": 759.4,
+  "mem": "200MiB",
+  "nruns": 3,
+  "p50": 2.82,
+  "p99": 3.02,
+  "mean": 2.81,
+  "runs_rps": [
+   1440000.0,
+   1450000.0,
+   1460000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1107453.0,
+  "cpu": 816.9,
+  "mem": "706MiB",
+  "nruns": 3,
+  "p50": 14.6,
+  "p99": 17.0,
+  "mean": 14.63,
+  "runs_rps": [
+   1100000.0,
+   1110000.0,
+   1110000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 21447036.0,
+  "cpu": 803.1,
+  "mem": "48MiB",
+  "nruns": 3,
+  "p50": 0.389,
+  "p99": 0.453,
+  "mean": 0.381,
+  "runs_rps": [
+   21380000.0,
+   21450000.0,
+   21430000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 20513280.0,
+  "cpu": 806.5,
+  "mem": "198MiB",
+  "nruns": 3,
+  "p50": 3.19,
+  "p99": 3.67,
+  "mean": 3.19,
+  "runs_rps": [
+   20290000.0,
+   20510000.0,
+   20440000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 16108953.0,
+  "cpu": 819.5,
+  "mem": "702MiB",
+  "nruns": 3,
+  "p50": 16.2,
+  "p99": 18.0,
+  "mean": 16.18,
+  "runs_rps": [
+   15780000.0,
+   16110000.0,
+   15910000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 852073.0,
+  "cpu": 699.2,
+  "mem": "80MiB",
+  "nruns": 3,
+  "p50": 0.346,
+  "p99": 0.771,
+  "mean": 0.363,
+  "runs_rps": [
+   850560.0,
+   850330.0,
+   851940.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 827547.0,
+  "cpu": 728.4,
+  "mem": "276MiB",
+  "nruns": 3,
+  "p50": 3.8,
+  "p99": 6.51,
+  "mean": 3.9,
+  "runs_rps": [
+   816850.0,
+   827450.0,
+   824560.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1104410.0,
+  "cpu": 817.3,
+  "mem": "43MiB",
+  "nruns": 3,
+  "p50": 3.61,
+  "p99": 7.16,
+  "mean": 3.71,
+  "runs_rps": [
+   1090000.0,
+   1100000.0,
+   1100000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 7438572.0,
+  "cpu": 830.1,
+  "mem": "44MiB",
+  "nruns": 3,
+  "p50": 8.83,
+  "p99": 9.06,
+  "mean": 8.81,
+  "runs_rps": [
+   7370000.0,
+   7430000.0,
+   7440000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 878200.0,
+  "cpu": 798.7,
+  "mem": "54MiB",
+  "nruns": 3,
+  "p50": 4.44,
+  "p99": 8.15,
+  "mean": 4.42,
+  "runs_rps": [
+   871500.0,
+   878090.0,
+   876550.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 604700.0,
+  "cpu": 777.0,
+  "mem": "264MiB",
+  "nruns": 3,
+  "p50": 54.6,
+  "p99": 57.0,
+  "mean": 48.44,
+  "runs_rps": [
+   604660.0,
+   596380.0,
+   593680.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 997025.0,
+  "cpu": 766.7,
+  "mem": "16MiB",
+  "nruns": 3,
+  "p50": 0.096,
+  "p99": 2.579,
+  "mean": 0.18630000000000002,
+  "status_2xx": 19944405,
+  "rate_ratio": 0.997,
+  "target_rate": 1000000,
+  "p999": 10.06,
+  "runs_rps": [
+   996967.29,
+   997024.74,
+   997009.38
+  ],
+  "cpu_usec": 152640000.0,
+  "cpu_per_req": 7.65,
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9982.0,
+  "cpu": 9.2,
+  "mem": "13MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.05,
+  "mean": 0.0415,
+  "status_2xx": 199647,
+  "rate_ratio": 0.9982,
+  "target_rate": 10000,
+  "p999": 0.069,
+  "runs_rps": [
+   9982.38,
+   9979.7,
+   9981.65
+  ],
+  "cpu_usec": 1860000.0,
+  "cpu_per_req": 9.31,
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 282219.0,
+  "cpu": 811.3,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 14.0,
+  "p99": 37.7,
+  "mean": 14.5,
+  "runs_rps": [
+   279510.0,
+   281610.0,
+   282200.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 270498.0,
+  "cpu": 798.7,
+  "mem": "133MiB",
+  "nruns": 3,
+  "p50": 47.0,
+  "p99": 396.1,
+  "mean": 53.52,
+  "runs_rps": [
+   270480.0,
+   269850.0,
+   270410.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 444504.0,
+  "cpu": 632.0,
+  "mem": "95MiB",
+  "nruns": 3,
+  "mean": 5.99,
+  "runs_rps": [
+   443057.97,
+   442616.12,
+   444504.46
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 49457.0,
+  "cpu": 90.1,
+  "mem": "28MiB",
+  "nruns": 3,
+  "p50": 0.042,
+  "p99": 0.064,
+  "mean": 0.0613,
+  "status_2xx": 247362,
+  "rate_ratio": 0.9891,
+  "target_rate": 50000,
+  "p999": 8.324,
+  "runs_rps": [
+   49040.76,
+   49507.7,
+   49456.62
+  ],
+  "cpu_usec": 4340000.0,
+  "cpu_per_req": 17.56,
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 331872.0,
+  "cpu": 498.2,
+  "mem": "45MiB",
+  "nruns": 3,
+  "mean": 1.98,
+  "runs_rps": [
+   331682.1,
+   331529.15,
+   331872.24
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 6712127.0,
+  "cpu": 655.0,
+  "mem": "15MiB",
+  "nruns": 3,
+  "p50": 1.89,
+  "p99": 4.28,
+  "mean": 1.95,
+  "runs_rps": [
+   6752400.0,
+   6738180.0,
+   6741040.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6460098.0,
+  "cpu": 661.1,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 7.69,
+  "p99": 15.06,
+  "mean": 7.96,
+  "runs_rps": [
+   6533600.0,
+   6550540.0,
+   6551320.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 794609.0,
+  "cpu": 778.4,
+  "mem": "189MiB",
+  "nruns": 3,
+  "p50": 8.84,
+  "p99": 18.88,
+  "mean": 9.51,
+  "runs_rps": [
+   796390.4,
+   795686.4,
+   800966.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 768590.0,
+  "cpu": 764.5,
+  "mem": "260MiB",
+  "nruns": 3,
+  "p50": 37.44,
+  "p99": 76.89,
+  "mean": 38.11,
+  "runs_rps": [
+   781971.2,
+   780697.6,
+   782425.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 7050714.0,
+  "cpu": 689.6,
+  "mem": "10MiB",
+  "nruns": 3,
+  "p50": 1.81,
+  "p99": 4.64,
+  "mean": 1.86,
+  "runs_rps": [
+   7085960.0,
+   7097920.0,
+   7107120.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6898070.0,
+  "cpu": 709.5,
+  "mem": "20MiB",
+  "nruns": 3,
+  "p50": 7.28,
+  "p99": 10.21,
+  "mean": 7.38,
+  "runs_rps": [
+   6999620.0,
+   7008440.0,
+   6966620.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 6239087.0,
+  "cpu": 641.7,
+  "mem": "61MiB",
+  "nruns": 3,
+  "p50": 31.63,
+  "p99": 50.56,
+  "mean": 32.21,
+  "runs_rps": [
+   6348320.0,
+   6426260.0,
+   6429820.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1173806.0,
+  "cpu": 772.4,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 27.3,
+  "p99": 33.64,
+  "mean": 27.46,
+  "runs_rps": [
+   1191059.2,
+   1186675.2,
+   1190240.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1166497.0,
+  "cpu": 769.1,
+  "mem": "91MiB",
+  "nruns": 3,
+  "p50": 109.37,
+  "p99": 129.96,
+  "mean": 107.5,
+  "runs_rps": [
+   1188320.0,
+   1188979.2,
+   1192160.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 2001357.0,
+  "cpu": 262.7,
+  "mem": "29MiB",
+  "nruns": 3,
+  "p50": 1.75,
+  "p99": 2.42,
+  "mean": 1.64,
+  "runs_rps": [
+   1995444.0,
+   2005360.4,
+   1992290.2
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 401220.0,
+  "cpu": 563.1,
+  "mem": "233MiB",
+  "nruns": 3,
+  "p50": 5.78,
+  "p99": 45.85,
+  "mean": 10.1,
+  "runs_rps": [
+   397069.4,
+   402825.8,
+   393601.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3184563.0,
+  "cpu": 621.8,
+  "mem": "67MiB",
+  "nruns": 3,
+  "p50": 4.05,
+  "p99": 5.87,
+  "mean": 4.08,
+  "runs_rps": [
+   3207780.0,
+   3201520.0,
+   3210040.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3065815.0,
+  "cpu": 639.2,
+  "mem": "185MiB",
+  "nruns": 3,
+  "p50": 16.4,
+  "p99": 22.02,
+  "mean": 16.52,
+  "runs_rps": [
+   3121000.0,
+   3112800.0,
+   3120780.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3089148.0,
+  "cpu": 611.0,
+  "mem": "73MiB",
+  "nruns": 3,
+  "p50": 4.15,
+  "p99": 5.42,
+  "mean": 4.18,
+  "runs_rps": [
+   3109500.0,
+   3116720.0,
+   3120040.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2918153.0,
+  "cpu": 654.2,
+  "mem": "205MiB",
+  "nruns": 3,
+  "p50": 16.99,
+  "p99": 25.82,
+  "mean": 17.28,
+  "runs_rps": [
+   2949000.0,
+   2970680.0,
+   2971820.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1305755.0,
+  "cpu": 814.0,
+  "mem": "11MiB",
+  "nruns": 3,
+  "p50": 0.365,
+  "p99": 0.761,
+  "mean": 0.391,
+  "runs_rps": [
+   1300000.0,
+   1310000.0,
+   1300000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1286384.0,
+  "cpu": 766.8,
+  "mem": "44MiB",
+  "nruns": 3,
+  "p50": 3.01,
+  "p99": 6.09,
+  "mean": 3.18,
+  "runs_rps": [
+   1270000.0,
+   1280000.0,
+   1290000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1060874.0,
+  "cpu": 751.4,
+  "mem": "164MiB",
+  "nruns": 3,
+  "p50": 15.6,
+  "p99": 16.9,
+  "mean": 13.72,
+  "runs_rps": [
+   1060000.0,
+   1040000.0,
+   1040000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 18890416.0,
+  "cpu": 771.3,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.397,
+  "p99": 0.839,
+  "mean": 0.433,
+  "runs_rps": [
+   18890000.0,
+   18860000.0,
+   18870000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 18292230.0,
+  "cpu": 818.1,
+  "mem": "45MiB",
+  "nruns": 3,
+  "p50": 3.45,
+  "p99": 6.94,
+  "mean": 3.58,
+  "runs_rps": [
+   18030000.0,
+   18290000.0,
+   18250000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 15045593.0,
+  "cpu": 830.1,
+  "mem": "162MiB",
+  "nruns": 3,
+  "p50": 17.2,
+  "p99": 19.2,
+  "mean": 17.23,
+  "runs_rps": [
+   12690000.0,
+   15040000.0,
+   15010000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 854510.0,
+  "cpu": 795.1,
+  "mem": "18MiB",
+  "nruns": 3,
+  "p50": 0.346,
+  "p99": 0.622,
+  "mean": 0.351,
+  "runs_rps": [
+   851380.0,
+   854380.0,
+   851490.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 833306.0,
+  "cpu": 790.4,
+  "mem": "54MiB",
+  "nruns": 3,
+  "p50": 3.91,
+  "p99": 5.54,
+  "mean": 3.94,
+  "runs_rps": [
+   823460.0,
+   833180.0,
+   832150.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1059325.0,
+  "cpu": 799.5,
+  "mem": "47MiB",
+  "nruns": 3,
+  "p50": 3.38,
+  "p99": 11.6,
+  "mean": 3.87,
+  "runs_rps": [
+   1040000.0,
+   1060000.0,
+   1060000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 7145526.0,
+  "cpu": 884.9,
+  "mem": "47MiB",
+  "nruns": 3,
+  "p50": 8.21,
+  "p99": 27.9,
+  "mean": 9.17,
+  "runs_rps": [
+   7020000.0,
+   7140000.0,
+   7080000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 831848.0,
+  "cpu": 804.4,
+  "mem": "60MiB",
+  "nruns": 3,
+  "p50": 3.47,
+  "p99": 26.7,
+  "mean": 4.88,
+  "runs_rps": [
+   820780.0,
+   831760.0,
+   813550.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 706806.0,
+  "cpu": 816.2,
+  "mem": "300MiB",
+  "nruns": 3,
+  "p50": 37.6,
+  "p99": 137.4,
+  "mean": 44.75,
+  "runs_rps": [
+   695190.0,
+   706720.0,
+   704020.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 997624.0,
+  "cpu": 739.2,
+  "mem": "17MiB",
+  "nruns": 3,
+  "p50": 0.696,
+  "p99": 12.772,
+  "mean": 1.3425,
+  "status_2xx": 19956045,
+  "rate_ratio": 0.9976,
+  "target_rate": 1000000,
+  "p999": 22.536,
+  "runs_rps": [
+   996909.47,
+   997623.99,
+   996849.15
+  ],
+  "cpu_usec": 149260000.0,
+  "cpu_per_req": 7.48,
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9973.0,
+  "cpu": 9.3,
+  "mem": "14MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.054,
+  "mean": 0.0466,
+  "status_2xx": 199475,
+  "rate_ratio": 0.9973,
+  "target_rate": 10000,
+  "p999": 0.068,
+  "runs_rps": [
+   9969.56,
+   9968.73,
+   9972.76
+  ],
+  "cpu_usec": 1880000.0,
+  "cpu_per_req": 9.4,
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 272398.0,
+  "cpu": 850.2,
+  "mem": "52MiB",
+  "nruns": 3,
+  "p50": 11.9,
+  "p99": 52.3,
+  "mean": 15.01,
+  "runs_rps": [
+   270570.0,
+   272370.0,
+   272340.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 261893.0,
+  "cpu": 800.0,
+  "mem": "124MiB",
+  "nruns": 3,
+  "p50": 35.0,
+  "p99": 518.0,
+  "mean": 53.1,
+  "runs_rps": [
+   261870.0,
+   261070.0,
+   261550.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 445826.0,
+  "cpu": 706.9,
+  "mem": "91MiB",
+  "nruns": 3,
+  "mean": 5.62,
+  "runs_rps": [
+   445826.24,
+   442280.07,
+   443701.97
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49477.0,
+  "cpu": 97.9,
+  "mem": "29MiB",
+  "nruns": 3,
+  "p50": 0.043,
+  "p99": 0.066,
+  "mean": 0.061399999999999996,
+  "status_2xx": 247458,
+  "rate_ratio": 0.9895,
+  "target_rate": 50000,
+  "p999": 6.714,
+  "runs_rps": [
+   49233.16,
+   49476.55,
+   49487.81
+  ],
+  "cpu_usec": 4830000.0,
+  "cpu_per_req": 19.53,
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 334902.0,
+  "cpu": 632.1,
+  "mem": "46MiB",
+  "nruns": 3,
+  "mean": 1.96,
+  "runs_rps": [
+   334902.78,
+   332262.86,
+   333135.08
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 6657301.0,
+  "cpu": 719.8,
+  "mem": "15MiB",
+  "nruns": 3,
+  "p50": 1.9,
+  "p99": 5.0,
+  "mean": 2.02,
+  "runs_rps": [
+   6667060.0,
+   6710560.0,
+   6670060.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6424015.0,
+  "cpu": 704.1,
+  "mem": "39MiB",
+  "nruns": 3,
+  "p50": 7.74,
+  "p99": 19.43,
+  "mean": 8.12,
+  "runs_rps": [
+   6482780.0,
+   6526800.0,
+   6488720.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 791288.0,
+  "cpu": 772.8,
+  "mem": "213MiB",
+  "nruns": 3,
+  "p50": 9.57,
+  "p99": 18.91,
+  "mean": 9.59,
+  "runs_rps": [
+   790732.8,
+   797382.4,
+   797619.2
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 771022.0,
+  "cpu": 804.2,
+  "mem": "270MiB",
+  "nruns": 3,
+  "p50": 30.8,
+  "p99": 126.53,
+  "mean": 39.56,
+  "runs_rps": [
+   782080.0,
+   780275.2,
+   783014.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 7067797.0,
+  "cpu": 751.0,
+  "mem": "10MiB",
+  "nruns": 3,
+  "p50": 1.8,
+  "p99": 3.68,
+  "mean": 1.86,
+  "runs_rps": [
+   7087920.0,
+   7124340.0,
+   7109500.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6797185.0,
+  "cpu": 717.4,
+  "mem": "22MiB",
+  "nruns": 3,
+  "p50": 7.38,
+  "p99": 14.49,
+  "mean": 7.62,
+  "runs_rps": [
+   6926320.0,
+   6905940.0,
+   6847120.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 6203501.0,
+  "cpu": 631.2,
+  "mem": "64MiB",
+  "nruns": 3,
+  "p50": 31.88,
+  "p99": 63.48,
+  "mean": 33.32,
+  "runs_rps": [
+   6373320.0,
+   6383320.0,
+   6377200.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1132241.0,
+  "cpu": 807.3,
+  "mem": "36MiB",
+  "nruns": 3,
+  "p50": 22.44,
+  "p99": 98.95,
+  "mean": 28.32,
+  "runs_rps": [
+   1141702.4,
+   1148092.6,
+   1146978.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1119600.0,
+  "cpu": 764.7,
+  "mem": "93MiB",
+  "nruns": 3,
+  "p50": 66.13,
+  "p99": 515.12,
+  "mean": 107.07,
+  "runs_rps": [
+   1136011.0,
+   1145398.0,
+   1144231.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 1984447.0,
+  "cpu": 264.5,
+  "mem": "30MiB",
+  "nruns": 3,
+  "p50": 1.75,
+  "p99": 2.43,
+  "mean": 1.65,
+  "runs_rps": [
+   1970551.8,
+   1988416.0,
+   1966188.2
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 396887.0,
+  "cpu": 567.2,
+  "mem": "215MiB",
+  "nruns": 3,
+  "p50": 5.83,
+  "p99": 45.19,
+  "mean": 10.24,
+  "runs_rps": [
+   397680.8,
+   393089.6,
+   397558.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3172182.0,
+  "cpu": 684.9,
+  "mem": "71MiB",
+  "nruns": 3,
+  "p50": 4.06,
+  "p99": 8.34,
+  "mean": 4.18,
+  "runs_rps": [
+   3191400.0,
+   3116100.0,
+   3197560.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3066444.0,
+  "cpu": 703.3,
+  "mem": "164MiB",
+  "nruns": 3,
+  "p50": 16.41,
+  "p99": 22.53,
+  "mean": 16.56,
+  "runs_rps": [
+   3117120.0,
+   3121640.0,
+   3099560.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3089464.0,
+  "cpu": 664.7,
+  "mem": "77MiB",
+  "nruns": 3,
+  "p50": 4.16,
+  "p99": 8.63,
+  "mean": 4.31,
+  "runs_rps": [
+   3102740.0,
+   3117360.0,
+   3114180.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2920373.0,
+  "cpu": 659.0,
+  "mem": "200MiB",
+  "nruns": 3,
+  "p50": 17.0,
+  "p99": 34.67,
+  "mean": 17.42,
+  "runs_rps": [
+   2972940.0,
+   2969000.0,
+   2958080.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1150911.0,
+  "cpu": 729.2,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.453,
+  "p99": 0.879,
+  "mean": 0.444,
+  "runs_rps": [
+   1150000.0,
+   1140000.0,
+   1130000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1225148.0,
+  "cpu": 817.5,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 2.9,
+  "p99": 10.4,
+  "mean": 3.34,
+  "runs_rps": [
+   1200000.0,
+   1230000.0,
+   1220000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1035669.0,
+  "cpu": 765.7,
+  "mem": "167MiB",
+  "nruns": 3,
+  "p50": 11.2,
+  "p99": 50.3,
+  "mean": 14.01,
+  "runs_rps": [
+   1040000.0,
+   1020000.0,
+   1020000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 16257984.0,
+  "cpu": 758.2,
+  "mem": "11MiB",
+  "nruns": 3,
+  "p50": 0.528,
+  "p99": 0.953,
+  "mean": 0.503,
+  "runs_rps": [
+   16129999.999999998,
+   16260000.000000002,
+   16160000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 17531760.0,
+  "cpu": 785.6,
+  "mem": "50MiB",
+  "nruns": 3,
+  "p50": 3.24,
+  "p99": 11.5,
+  "mean": 3.74,
+  "runs_rps": [
+   17400000.0,
+   17500000.0,
+   17530000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 15105207.0,
+  "cpu": 761.2,
+  "mem": "167MiB",
+  "nruns": 3,
+  "p50": 12.3,
+  "p99": 58.7,
+  "mean": 15.27,
+  "runs_rps": [
+   15100000.0,
+   14720000.0,
+   14730000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 763570.0,
+  "cpu": 690.5,
+  "mem": "20MiB",
+  "nruns": 3,
+  "p50": 0.446,
+  "p99": 1.32,
+  "mean": 0.488,
+  "runs_rps": [
+   762870.0,
+   762840.0,
+   763480.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 799764.0,
+  "cpu": 764.9,
+  "mem": "66MiB",
+  "nruns": 3,
+  "p50": 3.5,
+  "p99": 11.6,
+  "mean": 4.07,
+  "runs_rps": [
+   785230.0,
+   799460.0,
+   793510.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1095561.0,
+  "cpu": 832.0,
+  "mem": "194MiB",
+  "nruns": 3,
+  "p50": 1.33,
+  "p99": 24.4,
+  "mean": 3.74,
+  "runs_rps": [
+   1090000.0,
+   1100000.0,
+   1100000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1342456.0,
+  "cpu": 805.8,
+  "mem": "200MiB",
+  "nruns": 3,
+  "p50": 49.2,
+  "p99": 108.0,
+  "mean": 48.64,
+  "runs_rps": [
+   1340000.0,
+   1340000.0,
+   1340000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 838851.0,
+  "cpu": 741.6,
+  "mem": "221MiB",
+  "nruns": 3,
+  "p50": 3.8,
+  "p99": 22.6,
+  "mean": 4.56,
+  "runs_rps": [
+   838440.0,
+   837940.0,
+   837750.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 684598.0,
+  "cpu": 813.9,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 11.9,
+  "p99": 216.4,
+  "mean": 46.06,
+  "runs_rps": [
+   673560.0,
+   684500.0,
+   682710.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 998042.0,
+  "cpu": 790.1,
+  "mem": "54MiB",
+  "nruns": 3,
+  "p50": 0.081,
+  "p99": 3.779,
+  "mean": 0.2288,
+  "status_2xx": 19963758,
+  "rate_ratio": 0.998,
+  "target_rate": 1000000,
+  "p999": 13.252,
+  "runs_rps": [
+   997058.62,
+   998042.01,
+   997483.16
+  ],
+  "cpu_usec": 157900000.0,
+  "cpu_per_req": 7.91,
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9970.0,
+  "cpu": 11.9,
+  "mem": "51MiB",
+  "nruns": 3,
+  "p50": 0.034,
+  "p99": 0.054,
+  "mean": 0.041299999999999996,
+  "status_2xx": 199419,
+  "rate_ratio": 0.997,
+  "target_rate": 10000,
+  "p999": 0.072,
+  "runs_rps": [
+   9966.78,
+   9981.05,
+   9970.03
+  ],
+  "cpu_usec": 2400000.0,
+  "cpu_per_req": 12.05,
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 147850.0,
+  "cpu": 775.0,
+  "mem": "68MiB",
+  "nruns": 3,
+  "p50": 1.04,
+  "p99": 661.6,
+  "mean": 25.92,
+  "runs_rps": [
+   147810.0,
+   147410.0,
+   147380.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 147290.0,
+  "cpu": 770.1,
+  "mem": "89MiB",
+  "nruns": 3,
+  "p50": 1.08,
+  "p99": 2710.0,
+  "mean": 80.55,
+  "runs_rps": [
+   147270.0,
+   143240.0,
+   140600.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 323330.0,
+  "cpu": 779.2,
+  "mem": "399MiB",
+  "nruns": 3,
+  "mean": 14.35,
+  "runs_rps": [
+   322511.3,
+   322111.3,
+   323330.1
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 49246.0,
+  "cpu": 121.5,
+  "mem": "56MiB",
+  "nruns": 3,
+  "p50": 0.046,
+  "p99": 0.073,
+  "mean": 0.054799999999999995,
+  "status_2xx": 246301,
+  "rate_ratio": 0.9849,
+  "target_rate": 50000,
+  "p999": 2.115,
+  "runs_rps": [
+   49246.22,
+   49396.33,
+   49519.66
+  ],
+  "cpu_usec": 5860000.0,
+  "cpu_per_req": 23.79,
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 204806.0,
+  "cpu": 791.8,
+  "mem": "117MiB",
+  "nruns": 3,
+  "mean": 5.18,
+  "runs_rps": [
+   204806.79,
+   204453.55,
+   201712.19
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1351703.0,
+  "cpu": 812.8,
+  "mem": "28MiB",
+  "nruns": 3,
+  "p50": 0.373,
+  "p99": 0.505,
+  "mean": 0.378,
+  "runs_rps": [
+   1350000.0,
+   1350000.0,
+   1350000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1257719.0,
+  "cpu": 775.3,
+  "mem": "193MiB",
+  "nruns": 3,
+  "p50": 1.17,
+  "p99": 23.8,
+  "mean": 3.26,
+  "runs_rps": [
+   1240000.0,
+   1250000.0,
+   1260000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1077082.0,
+  "cpu": 785.2,
+  "mem": "760MiB",
+  "nruns": 3,
+  "p50": 1.34,
+  "p99": 129.0,
+  "mean": 14.94,
+  "runs_rps": [
+   1070000.0,
+   1080000.0,
+   1080000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 18821532.0,
+  "cpu": 780.4,
+  "mem": "27MiB",
+  "nruns": 3,
+  "p50": 0.432,
+  "p99": 0.722,
+  "mean": 0.434,
+  "runs_rps": [
+   18820000.0,
+   18810000.0,
+   18790000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 17168099.0,
+  "cpu": 784.3,
+  "mem": "193MiB",
+  "nruns": 3,
+  "p50": 1.36,
+  "p99": 24.5,
+  "mean": 3.81,
+  "runs_rps": [
+   17020000.0,
+   17140000.0,
+   17170000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 15304720.0,
+  "cpu": 795.4,
+  "mem": "760MiB",
+  "nruns": 3,
+  "p50": 1.51,
+  "p99": 129.3,
+  "mean": 16.82,
+  "runs_rps": [
+   15140000.0,
+   15160000.0,
+   15300000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 856264.0,
+  "cpu": 761.9,
+  "mem": "35MiB",
+  "nruns": 3,
+  "p50": 0.316,
+  "p99": 0.608,
+  "mean": 0.337,
+  "runs_rps": [
+   856020.0,
+   854750.0,
+   855940.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 815190.0,
+  "cpu": 796.2,
+  "mem": "222MiB",
+  "nruns": 3,
+  "p50": 4.0,
+  "p99": 5.13,
+  "mean": 4.03,
+  "runs_rps": [
+   811760.0,
+   815090.0,
+   813610.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 944545.0,
+  "cpu": 794.4,
+  "mem": "68MiB",
+  "nruns": 3,
+  "p50": 4.34,
+  "p99": 8.36,
+  "mean": 4.34,
+  "runs_rps": [
+   937040.0,
+   944420.0,
+   944360.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5455667.0,
+  "cpu": 828.3,
+  "mem": "70MiB",
+  "nruns": 3,
+  "p50": 12.3,
+  "p99": 22.7,
+  "mean": 12.01,
+  "runs_rps": [
+   5400000.0,
+   5460000.0,
+   5430000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 781505.0,
+  "cpu": 735.4,
+  "mem": "81MiB",
+  "nruns": 3,
+  "p50": 4.6,
+  "p99": 13.1,
+  "mean": 5.21,
+  "runs_rps": [
+   765770.0,
+   778570.0,
+   781330.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 525500.0,
+  "cpu": 811.5,
+  "mem": "528MiB",
+  "nruns": 3,
+  "p50": 58.7,
+  "p99": 95.9,
+  "mean": 60.12,
+  "runs_rps": [
+   525270.0,
+   521559.99999999994,
+   525410.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 930424.0,
+  "cpu": 781.5,
+  "mem": "42MiB",
+  "nruns": 3,
+  "p50": 516.48,
+  "p99": 2090.496,
+  "mean": 680.278,
+  "status_2xx": 18613284,
+  "rate_ratio": 0.9304,
+  "target_rate": 1000000,
+  "p999": 2223.104,
+  "runs_rps": [
+   932283.32,
+   930423.52,
+   924438.2
+  ],
+  "cpu_usec": 157230000.0,
+  "cpu_per_req": 8.45,
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9972.0,
+  "cpu": 19.3,
+  "mem": "37MiB",
+  "nruns": 3,
+  "p50": 0.038,
+  "p99": 0.054,
+  "mean": 0.054799999999999995,
+  "status_2xx": 199448,
+  "rate_ratio": 0.9972,
+  "target_rate": 10000,
+  "p999": 0.075,
+  "runs_rps": [
+   9970.98,
+   9971.57,
+   9969.79
+  ],
+  "cpu_usec": 3850000.0,
+  "cpu_per_req": 19.32,
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 110541.0,
+  "cpu": 782.4,
+  "mem": "338MiB",
+  "nruns": 3,
+  "p50": 41.8,
+  "p99": 61.2,
+  "mean": 36.95,
+  "runs_rps": [
+   107050.0,
+   109220.0,
+   110530.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 110414.0,
+  "cpu": 841.1,
+  "mem": "499MiB",
+  "nruns": 3,
+  "p50": 145.8,
+  "p99": 217.7,
+  "mean": 145.91,
+  "runs_rps": [
+   105870.0,
+   109730.0,
+   110400.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 351775.0,
+  "cpu": 794.0,
+  "mem": "126MiB",
+  "nruns": 3,
+  "mean": 23.88,
+  "runs_rps": [
+   350787.08,
+   351775.05,
+   349414.45
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49145.0,
+  "cpu": 165.0,
+  "mem": "39MiB",
+  "nruns": 3,
+  "p50": 0.048,
+  "p99": 2.429,
+  "mean": 0.3392,
+  "status_2xx": 245829,
+  "rate_ratio": 0.9829,
+  "target_rate": 50000,
+  "p999": 56.592,
+  "runs_rps": [
+   49016.8,
+   49145.32,
+   49217.78
+  ],
+  "cpu_usec": 7600000.0,
+  "cpu_per_req": 30.91,
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 323947.0,
+  "cpu": 568.1,
+  "mem": "60MiB",
+  "nruns": 3,
+  "mean": 2.99,
+  "runs_rps": [
+   322952.94,
+   323947.21,
+   321871.59
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4172094.0,
+  "cpu": 802.3,
+  "mem": "113MiB",
+  "nruns": 3,
+  "p50": 5.74,
+  "p99": 11.68,
+  "mean": 5.85,
+  "runs_rps": [
+   4205471.6,
+   4206368.8,
+   4196475.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3347046.0,
+  "cpu": 802.2,
+  "mem": "382MiB",
+  "nruns": 3,
+  "p50": 27.6,
+  "p99": 148.2,
+  "mean": 29.75,
+  "runs_rps": [
+   3361301.6,
+   3393904.8,
+   3378452.8
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 609049.0,
+  "cpu": 773.1,
+  "mem": "373MiB",
+  "nruns": 3,
+  "p50": 12.08,
+  "p99": 23.9,
+  "mean": 12.26,
+  "runs_rps": [
+   612285.0,
+   616357.8,
+   614393.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 534404.0,
+  "cpu": 801.9,
+  "mem": "1009MiB",
+  "nruns": 3,
+  "p50": 55.0,
+  "p99": 133.6,
+  "mean": 56.32,
+  "runs_rps": [
+   538549.0,
+   542954.8,
+   538788.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4429541.0,
+  "cpu": 804.5,
+  "mem": "113MiB",
+  "nruns": 3,
+  "p50": 5.37,
+  "p99": 10.97,
+  "mean": 5.48,
+  "runs_rps": [
+   4464978.0,
+   4465625.2,
+   4449532.2
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3598372.0,
+  "cpu": 762.3,
+  "mem": "416MiB",
+  "nruns": 3,
+  "p50": 26.71,
+  "p99": 50.56,
+  "mean": 26.6,
+  "runs_rps": [
+   3650939.4,
+   3652165.6,
+   3655946.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 3212962.0,
+  "cpu": 803.1,
+  "mem": "1.5GiB",
+  "nruns": 3,
+  "p50": 119.75,
+  "p99": 261.89,
+  "mean": 117.89,
+  "runs_rps": [
+   3294327.4,
+   3250328.6,
+   3296499.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 777040.0,
+  "cpu": 803.9,
+  "mem": "1.1GiB",
+  "nruns": 3,
+  "p50": 42.43,
+  "p99": 83.29,
+  "mean": 41.13,
+  "runs_rps": [
+   782562.4,
+   789473.4,
+   787215.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 695119.0,
+  "cpu": 757.2,
+  "mem": "3.5GiB",
+  "nruns": 3,
+  "p50": 181.79,
+  "p99": 327.71,
+  "mean": 179.25,
+  "runs_rps": [
+   697978.0,
+   711802.0,
+   713868.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 2097338.0,
+  "cpu": 491.2,
+  "mem": "86MiB",
+  "nruns": 3,
+  "p50": 1.51,
+  "p99": 3.26,
+  "mean": 1.54,
+  "runs_rps": [
+   2087489.2,
+   2099061.2,
+   2101533.6
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 403186.0,
+  "cpu": 694.5,
+  "mem": "148MiB",
+  "nruns": 3,
+  "p50": 5.79,
+  "p99": 36.1,
+  "mean": 9.27,
+  "runs_rps": [
+   400472.6,
+   397572.4,
+   403993.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1841521.0,
+  "cpu": 770.9,
+  "mem": "197MiB",
+  "nruns": 3,
+  "p50": 12.44,
+  "p99": 29.54,
+  "mean": 13.19,
+  "runs_rps": [
+   1856253.8,
+   1845316.2,
+   1829428.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1569036.0,
+  "cpu": 801.7,
+  "mem": "730MiB",
+  "nruns": 3,
+  "p50": 60.59,
+  "p99": 130.28,
+  "mean": 60.99,
+  "runs_rps": [
+   1587585.8,
+   1582128.2,
+   1591003.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1781132.0,
+  "cpu": 769.7,
+  "mem": "194MiB",
+  "nruns": 3,
+  "p50": 12.83,
+  "p99": 33.41,
+  "mean": 13.6,
+  "runs_rps": [
+   1798943.8,
+   1774671.0,
+   1774058.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1502939.0,
+  "cpu": 801.7,
+  "mem": "664MiB",
+  "nruns": 3,
+  "p50": 61.13,
+  "p99": 186.69,
+  "mean": 65.29,
+  "runs_rps": [
+   1529992.2,
+   1502526.8,
+   1488619.8
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1021736.0,
+  "cpu": 780.6,
+  "mem": "170MiB",
+  "nruns": 3,
+  "p50": 3.99,
+  "p99": 4.93,
+  "mean": 4.01,
+  "runs_rps": [
+   1020000.0,
+   1020000.0,
+   1020000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 6000774.0,
+  "cpu": 801.2,
+  "mem": "175MiB",
+  "nruns": 3,
+  "p50": 11.0,
+  "p99": 11.7,
+  "mean": 10.92,
+  "runs_rps": [
+   5930000.0,
+   6000000.0,
+   5980000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 806914.0,
+  "cpu": 806.8,
+  "mem": "182MiB",
+  "nruns": 3,
+  "p50": 5.18,
+  "p99": 10.1,
+  "mean": 5.03,
+  "runs_rps": [
+   801120.0,
+   806820.0,
+   805820.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 558137.0,
+  "cpu": 820.9,
+  "mem": "945MiB",
+  "nruns": 3,
+  "p50": 58.4,
+  "p99": 65.5,
+  "mean": 56.65,
+  "runs_rps": [
+   555950.0,
+   557430.0,
+   558000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 982345.0,
+  "cpu": 781.9,
+  "mem": "83MiB",
+  "nruns": 3,
+  "p50": 0.236,
+  "p99": 1048.32,
+  "mean": 150.0368,
+  "status_2xx": 19650298,
+  "rate_ratio": 0.9823,
+  "target_rate": 1000000,
+  "p999": 1136.128,
+  "runs_rps": [
+   979360.86,
+   982344.56,
+   955488.11
+  ],
+  "cpu_usec": 157460000.0,
+  "cpu_per_req": 8.01,
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9980.0,
+  "cpu": 11.6,
+  "mem": "68MiB",
+  "nruns": 3,
+  "p50": 0.035,
+  "p99": 0.052,
+  "mean": 0.045200000000000004,
+  "status_2xx": 199626,
+  "rate_ratio": 0.998,
+  "target_rate": 10000,
+  "p999": 0.069,
+  "runs_rps": [
+   9981.21,
+   9974.61,
+   9980.38
+  ],
+  "cpu_usec": 2330000.0,
+  "cpu_per_req": 11.68,
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 180910.0,
+  "cpu": 832.1,
+  "mem": "219MiB",
+  "nruns": 3,
+  "p50": 22.7,
+  "p99": 37.0,
+  "mean": 22.58,
+  "runs_rps": [
+   180410.0,
+   180890.0,
+   180400.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 175555.0,
+  "cpu": 792.3,
+  "mem": "570MiB",
+  "nruns": 3,
+  "p50": 92.0,
+  "p99": 142.4,
+  "mean": 91.79,
+  "runs_rps": [
+   174750.0,
+   175540.0,
+   174770.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 341507.0,
+  "cpu": 762.7,
+  "mem": "244MiB",
+  "nruns": 3,
+  "mean": 14.24,
+  "runs_rps": [
+   341507.56,
+   341097.27,
+   336500.08
+  ],
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 48993.0,
+  "cpu": 131.1,
+  "mem": "86MiB",
+  "nruns": 3,
+  "p50": 0.05,
+  "p99": 0.074,
+  "mean": 0.1102,
+  "status_2xx": 245063,
+  "rate_ratio": 0.9799,
+  "target_rate": 50000,
+  "p999": 21.768,
+  "runs_rps": [
+   48992.67,
+   49370.59,
+   49349.76
+  ],
+  "cpu_usec": 6430000.0,
+  "cpu_per_req": 26.25,
+  "round": 1
+ },
+ {
+  "fw": "ntex",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 131023.0,
+  "cpu": 829.0,
+  "mem": "2.3GiB",
+  "nruns": 3,
+  "mean": 7.86,
+  "runs_rps": [
+   114413.49,
+   131023.84,
+   130605.44
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1186132.0,
+  "cpu": 751.2,
+  "mem": "40MiB",
+  "nruns": 3,
+  "p50": 3.2,
+  "p99": 6.9,
+  "mean": 3.45,
+  "runs_rps": [
+   1170000.0,
+   1180000.0,
+   1190000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 9305395.0,
+  "cpu": 863.2,
+  "mem": "40MiB",
+  "nruns": 3,
+  "p50": 7.04,
+  "p99": 7.59,
+  "mean": 7.04,
+  "runs_rps": [
+   9160000.0,
+   9300000.0,
+   9280000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 875258.0,
+  "cpu": 776.4,
+  "mem": "43MiB",
+  "nruns": 3,
+  "p50": 4.25,
+  "p99": 5.83,
+  "mean": 4.26,
+  "runs_rps": [
+   864380.0,
+   875140.0,
+   869490.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 882740.0,
+  "cpu": 793.9,
+  "mem": "225MiB",
+  "nruns": 3,
+  "p50": 36.0,
+  "p99": 38.2,
+  "mean": 35.86,
+  "runs_rps": [
+   859590.0,
+   882670.0,
+   881220.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 997020.0,
+  "cpu": 739.0,
+  "mem": "14MiB",
+  "nruns": 3,
+  "p50": 0.089,
+  "p99": 3.247,
+  "mean": 0.22290000000000001,
+  "status_2xx": 19944301,
+  "rate_ratio": 0.997,
+  "target_rate": 1000000,
+  "p999": 12.132,
+  "runs_rps": [
+   997003.63,
+   997020.45,
+   996945.52
+  ],
+  "cpu_usec": 144960000.0,
+  "cpu_per_req": 7.27,
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9979.0,
+  "cpu": 9.3,
+  "mem": "11MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.047,
+  "mean": 0.0405,
+  "status_2xx": 199605,
+  "rate_ratio": 0.9979,
+  "target_rate": 10000,
+  "p999": 0.068,
+  "runs_rps": [
+   9966.09,
+   9979.29,
+   9972.98
+  ],
+  "cpu_usec": 1890000.0,
+  "cpu_per_req": 9.49,
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 230935.0,
+  "cpu": 846.1,
+  "mem": "41MiB",
+  "nruns": 3,
+  "p50": 17.4,
+  "p99": 41.3,
+  "mean": 17.68,
+  "runs_rps": [
+   227720.0,
+   230920.0,
+   230630.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 224807.0,
+  "cpu": 790.2,
+  "mem": "147MiB",
+  "nruns": 3,
+  "p50": 72.4,
+  "p99": 112.1,
+  "mean": 72.05,
+  "runs_rps": [
+   220270.0,
+   224090.0,
+   224790.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 415131.0,
+  "cpu": 681.8,
+  "mem": "146MiB",
+  "nruns": 3,
+  "mean": 5.06,
+  "runs_rps": [
+   412213.94,
+   415131.93,
+   414582.23
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49126.0,
+  "cpu": 99.2,
+  "mem": "23MiB",
+  "nruns": 3,
+  "p50": 0.044,
+  "p99": 0.363,
+  "mean": 0.0571,
+  "status_2xx": 245688,
+  "rate_ratio": 0.9825,
+  "target_rate": 50000,
+  "p999": 1.854,
+  "runs_rps": [
+   48753.04,
+   49125.78,
+   49152.57
+  ],
+  "cpu_usec": 5390000.0,
+  "cpu_per_req": 21.95,
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5113055.0,
+  "cpu": 807.4,
+  "mem": "19MiB",
+  "nruns": 3,
+  "p50": 4.47,
+  "p99": 10.26,
+  "mean": 4.68,
+  "runs_rps": [
+   5150400.0,
+   5153960.0,
+   5134240.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4961886.0,
+  "cpu": 765.9,
+  "mem": "61MiB",
+  "nruns": 3,
+  "p50": 16.48,
+  "p99": 36.6,
+  "mean": 15.77,
+  "runs_rps": [
+   5020220.0,
+   5028660.0,
+   5051200.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 399596.0,
+  "cpu": 789.4,
+  "mem": "70MiB",
+  "nruns": 3,
+  "p50": 19.0,
+  "p99": 26.34,
+  "mean": 19.51,
+  "runs_rps": [
+   401389.6,
+   402209.0,
+   402793.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 392237.0,
+  "cpu": 808.0,
+  "mem": "144MiB",
+  "nruns": 3,
+  "p50": 58.25,
+  "p99": 114.62,
+  "mean": 53.23,
+  "runs_rps": [
+   393829.2,
+   397729.0,
+   391244.4
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5231980.0,
+  "cpu": 778.5,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 4.32,
+  "p99": 10.58,
+  "mean": 4.63,
+  "runs_rps": [
+   5243380.0,
+   5238280.0,
+   5284300.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 5255649.0,
+  "cpu": 807.4,
+  "mem": "31MiB",
+  "nruns": 3,
+  "p50": 17.91,
+  "p99": 37.45,
+  "mean": 18.14,
+  "runs_rps": [
+   5293720.0,
+   5339740.0,
+   5309120.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 5098265.0,
+  "cpu": 749.1,
+  "mem": "107MiB",
+  "nruns": 3,
+  "p50": 73.42,
+  "p99": 144.05,
+  "mean": 69.78,
+  "runs_rps": [
+   5168120.0,
+   5209200.0,
+   5230820.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1209345.0,
+  "cpu": 787.4,
+  "mem": "83MiB",
+  "nruns": 3,
+  "p50": 27.07,
+  "p99": 31.61,
+  "mean": 26.77,
+  "runs_rps": [
+   1221666.4,
+   1220357.4,
+   1223857.8
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1179125.0,
+  "cpu": 772.5,
+  "mem": "229MiB",
+  "nruns": 3,
+  "p50": 109.61,
+  "p99": 142.78,
+  "mean": 108.18,
+  "runs_rps": [
+   1195361.4,
+   1197612.0,
+   1205066.2
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1329383.0,
+  "cpu": 810.8,
+  "mem": "9MiB",
+  "nruns": 3,
+  "p50": 0.365,
+  "p99": 0.788,
+  "mean": 0.384,
+  "runs_rps": [
+   1330000.0,
+   1330000.0,
+   1330000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1309617.0,
+  "cpu": 812.2,
+  "mem": "39MiB",
+  "nruns": 3,
+  "p50": 3.02,
+  "p99": 6.11,
+  "mean": 3.13,
+  "runs_rps": [
+   1290000.0,
+   1310000.0,
+   1310000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1092074.0,
+  "cpu": 819.7,
+  "mem": "142MiB",
+  "nruns": 3,
+  "p50": 14.8,
+  "p99": 16.6,
+  "mean": 14.83,
+  "runs_rps": [
+   1080000.0,
+   1090000.0,
+   1090000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 19412880.0,
+  "cpu": 815.7,
+  "mem": "8MiB",
+  "nruns": 3,
+  "p50": 0.41,
+  "p99": 0.897,
+  "mean": 0.421,
+  "runs_rps": [
+   19380000.0,
+   19380000.0,
+   19410000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 18809104.0,
+  "cpu": 814.5,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 3.36,
+  "p99": 6.68,
+  "mean": 3.48,
+  "runs_rps": [
+   18600000.0,
+   18810000.0,
+   18670000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 15896121.0,
+  "cpu": 767.6,
+  "mem": "142MiB",
+  "nruns": 3,
+  "p50": 16.4,
+  "p99": 18.5,
+  "mean": 16.34,
+  "runs_rps": [
+   15650000.0,
+   15850000.0,
+   15890000.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 851221.0,
+  "cpu": 765.5,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.342,
+  "p99": 0.831,
+  "mean": 0.362,
+  "runs_rps": [
+   848960.0,
+   850860.0,
+   851100.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 834533.0,
+  "cpu": 769.4,
+  "mem": "42MiB",
+  "nruns": 3,
+  "p50": 3.89,
+  "p99": 5.72,
+  "mean": 3.93,
+  "runs_rps": [
+   824560.0,
+   834450.0,
+   832710.0
+  ],
+  "round": 1
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 908006.0,
+  "cpu": 855.9,
+  "mem": "166MiB",
+  "nruns": 3,
+  "p50": 4.4,
+  "p99": 5.03,
+  "mean": 4.51,
+  "runs_rps": [
+   905190.0,
+   907930.0,
+   905100.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5212451.0,
+  "cpu": 822.8,
+  "mem": "230MiB",
+  "nruns": 3,
+  "p50": 12.5,
+  "p99": 12.8,
+  "mean": 12.28,
+  "runs_rps": [
+   5180000.0,
+   5210000.0,
+   5200000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 734208.0,
+  "cpu": 815.5,
+  "mem": "187MiB",
+  "nruns": 3,
+  "p50": 3.13,
+  "p99": 23.7,
+  "mean": 5.55,
+  "runs_rps": [
+   727030.0,
+   733980.0,
+   726940.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 476465.0,
+  "cpu": 841.0,
+  "mem": "1.0GiB",
+  "nruns": 3,
+  "p50": 68.9,
+  "p99": 71.3,
+  "mean": 64.25,
+  "runs_rps": [
+   426780.0,
+   475700.0,
+   476430.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 948528.0,
+  "cpu": 790.7,
+  "mem": "62MiB",
+  "nruns": 3,
+  "p50": 494.72,
+  "p99": 989.952,
+  "mean": 494.1611,
+  "status_2xx": 18975098,
+  "rate_ratio": 0.9485,
+  "target_rate": 1000000,
+  "p999": 1032.96,
+  "runs_rps": [
+   948528.12,
+   942261.64,
+   944780.37
+  ],
+  "cpu_usec": 159510000.0,
+  "cpu_per_req": 8.41,
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 9978.0,
+  "cpu": 10.8,
+  "mem": "63MiB",
+  "nruns": 3,
+  "p50": 0.034,
+  "p99": 0.053,
+  "mean": 0.0482,
+  "status_2xx": 199568,
+  "rate_ratio": 0.9978,
+  "target_rate": 10000,
+  "p999": 0.323,
+  "runs_rps": [
+   9977.59,
+   9971.01,
+   9973.64
+  ],
+  "cpu_usec": 2180000.0,
+  "cpu_per_req": 10.9,
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 138504.0,
+  "cpu": 832.7,
+  "mem": "254MiB",
+  "nruns": 3,
+  "p50": 28.7,
+  "p99": 49.2,
+  "mean": 29.45,
+  "runs_rps": [
+   137830.0,
+   138490.0,
+   138380.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 136440.0,
+  "cpu": 787.7,
+  "mem": "535MiB",
+  "nruns": 3,
+  "p50": 117.6,
+  "p99": 168.2,
+  "mean": 111.53,
+  "runs_rps": [
+   134810.0,
+   136410.0,
+   134480.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 374161.0,
+  "cpu": 787.1,
+  "mem": "315MiB",
+  "nruns": 3,
+  "mean": 11.14,
+  "runs_rps": [
+   370430.79,
+   374161.02,
+   373173.95
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 49201.0,
+  "cpu": 126.5,
+  "mem": "65MiB",
+  "nruns": 3,
+  "p50": 0.048,
+  "p99": 0.087,
+  "mean": 0.1434,
+  "status_2xx": 246104,
+  "rate_ratio": 0.984,
+  "target_rate": 50000,
+  "p999": 26.632,
+  "runs_rps": [
+   49201.11,
+   49214.05,
+   49252.63
+  ],
+  "cpu_usec": 5980000.0,
+  "cpu_per_req": 24.31,
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 153321.0,
+  "cpu": 823.5,
+  "mem": "637MiB",
+  "nruns": 3,
+  "mean": 10.76,
+  "runs_rps": [
+   139955.62,
+   151504.72,
+   153321.59
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1426250.0,
+  "cpu": 775.2,
+  "mem": "242MiB",
+  "nruns": 3,
+  "p50": 17.6,
+  "p99": 23.47,
+  "mean": 17.75,
+  "runs_rps": [
+   1405920.0,
+   1416600.0,
+   1437660.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1119822.0,
+  "cpu": 803.4,
+  "mem": "472MiB",
+  "nruns": 3,
+  "p50": 86.16,
+  "p99": 197.33,
+  "mean": 91.03,
+  "runs_rps": [
+   1135500.0,
+   1109120.0,
+   1113500.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 143147.0,
+  "cpu": 786.0,
+  "mem": "942MiB",
+  "nruns": 3,
+  "p50": 12.3,
+  "p99": 817.13,
+  "mean": 54.02,
+  "runs_rps": [
+   115098.6,
+   133593.6,
+   144292.6
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 135124.0,
+  "cpu": 814.6,
+  "mem": "1.6GiB",
+  "nruns": 3,
+  "p50": 89.61,
+  "p99": 2350.0,
+  "mean": 186.48,
+  "runs_rps": [
+   98975.4,
+   121883.0,
+   137286.8
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1237677.0,
+  "cpu": 811.0,
+  "mem": "137MiB",
+  "nruns": 3,
+  "p50": 3.29,
+  "p99": 3.99,
+  "mean": 3.31,
+  "runs_rps": [
+   1230000.0,
+   1240000.0,
+   1230000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 8875708.0,
+  "cpu": 820.3,
+  "mem": "150MiB",
+  "nruns": 3,
+  "p50": 7.27,
+  "p99": 7.81,
+  "mean": 7.38,
+  "runs_rps": [
+   8750000.0,
+   8860000.0,
+   8870000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 862751.0,
+  "cpu": 705.7,
+  "mem": "210MiB",
+  "nruns": 3,
+  "p50": 4.28,
+  "p99": 6.93,
+  "mean": 4.32,
+  "runs_rps": [
+   860940.0,
+   860010.0,
+   862630.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 619978.0,
+  "cpu": 799.8,
+  "mem": "809MiB",
+  "nruns": 3,
+  "p50": 49.6,
+  "p99": 61.1,
+  "mean": 51.05,
+  "runs_rps": [
+   619850.0,
+   615730.0,
+   618070.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 997422.0,
+  "cpu": 662.5,
+  "mem": "55MiB",
+  "nruns": 3,
+  "p50": 0.261,
+  "p99": 3.171,
+  "mean": 0.4683,
+  "status_2xx": 19952081,
+  "rate_ratio": 0.9974,
+  "target_rate": 1000000,
+  "p999": 7.802,
+  "runs_rps": [
+   996984.4,
+   997422.27,
+   996448.57
+  ],
+  "cpu_usec": 130449999.99999999,
+  "cpu_per_req": 6.54,
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9984.0,
+  "cpu": 8.8,
+  "mem": "52MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.048,
+  "mean": 0.04,
+  "status_2xx": 199688,
+  "rate_ratio": 0.9984,
+  "target_rate": 10000,
+  "p999": 0.069,
+  "runs_rps": [
+   9966.12,
+   9983.66,
+   9981.47
+  ],
+  "cpu_usec": 1780000.0,
+  "cpu_per_req": 8.9,
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 246980.0,
+  "cpu": 850.0,
+  "mem": "229MiB",
+  "nruns": 3,
+  "p50": 16.7,
+  "p99": 29.9,
+  "mean": 16.56,
+  "runs_rps": [
+   244920.0,
+   246960.0,
+   246710.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 234819.0,
+  "cpu": 803.2,
+  "mem": "804MiB",
+  "nruns": 3,
+  "p50": 69.0,
+  "p99": 106.4,
+  "mean": 68.77,
+  "runs_rps": [
+   231690.0,
+   234600.0,
+   234800.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 412029.0,
+  "cpu": 668.4,
+  "mem": "682MiB",
+  "nruns": 3,
+  "mean": 7.26,
+  "runs_rps": [
+   409384.8,
+   412029.16,
+   410654.08
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 49407.0,
+  "cpu": 105.6,
+  "mem": "111MiB",
+  "nruns": 3,
+  "p50": 0.045,
+  "p99": 0.07,
+  "mean": 0.08220000000000001,
+  "status_2xx": 247127,
+  "rate_ratio": 0.9881,
+  "target_rate": 50000,
+  "p999": 14.852,
+  "runs_rps": [
+   49308.5,
+   49454.14,
+   49406.83
+  ],
+  "cpu_usec": 5040000.0,
+  "cpu_per_req": 20.39,
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 321601.0,
+  "cpu": 630.0,
+  "mem": "306MiB",
+  "nruns": 3,
+  "mean": 2.16,
+  "runs_rps": [
+   320092.2,
+   321601.45,
+   318991.11
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4775694.0,
+  "cpu": 808.4,
+  "mem": "302MiB",
+  "nruns": 3,
+  "p50": 5.3,
+  "p99": 7.04,
+  "mean": 5.23,
+  "runs_rps": [
+   4793820.0,
+   4813900.0,
+   4791400.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4109605.0,
+  "cpu": 772.1,
+  "mem": "1.3GiB",
+  "nruns": 3,
+  "p50": 24.1,
+  "p99": 70.22,
+  "mean": 24.78,
+  "runs_rps": [
+   4165000.0,
+   4168700.0,
+   4167140.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 538562.0,
+  "cpu": 779.2,
+  "mem": "202MiB",
+  "nruns": 3,
+  "p50": 13.86,
+  "p99": 22.99,
+  "mean": 14.68,
+  "runs_rps": [
+   542497.8,
+   541506.6,
+   542871.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 520134.0,
+  "cpu": 770.4,
+  "mem": "665MiB",
+  "nruns": 3,
+  "p50": 60.0,
+  "p99": 87.36,
+  "mean": 60.2,
+  "runs_rps": [
+   525113.0,
+   525773.6,
+   527416.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5105297.0,
+  "cpu": 779.9,
+  "mem": "292MiB",
+  "nruns": 3,
+  "p50": 4.64,
+  "p99": 7.02,
+  "mean": 4.88,
+  "runs_rps": [
+   5156060.0,
+   5163940.0,
+   5146140.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4437539.0,
+  "cpu": 807.7,
+  "mem": "1.2GiB",
+  "nruns": 3,
+  "p50": 23.13,
+  "p99": 41.72,
+  "mean": 22.88,
+  "runs_rps": [
+   4503420.0,
+   4508540.0,
+   4481740.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 4186340.0,
+  "cpu": 761.0,
+  "mem": "4.6GiB",
+  "nruns": 3,
+  "p50": 92.47,
+  "p99": 207.74,
+  "mean": 99.76,
+  "runs_rps": [
+   4222840.0,
+   4252300.0,
+   4278440.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1404041.0,
+  "cpu": 807.6,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 22.08,
+  "p99": 34.93,
+  "mean": 23.32,
+  "runs_rps": [
+   1377587.2,
+   1420889.6,
+   1414137.6
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1302752.0,
+  "cpu": 814.0,
+  "mem": "5.6GiB",
+  "nruns": 3,
+  "p50": 97.05,
+  "p99": 158.43,
+  "mean": 101.57,
+  "runs_rps": [
+   1302393.6,
+   1326201.6,
+   1310745.6
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 2035085.0,
+  "cpu": 394.8,
+  "mem": "100MiB",
+  "nruns": 3,
+  "p50": 1.99,
+  "p99": 3.02,
+  "mean": 2.0,
+  "runs_rps": [
+   2034880.0,
+   2039155.2,
+   2025100.8
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 398180.0,
+  "cpu": 723.7,
+  "mem": "98MiB",
+  "nruns": 3,
+  "p50": 10.34,
+  "p99": 17.42,
+  "mean": 10.27,
+  "runs_rps": [
+   396694.6,
+   397536.6,
+   398976.6
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3290257.0,
+  "cpu": 610.3,
+  "mem": "304MiB",
+  "nruns": 3,
+  "p50": 3.93,
+  "p99": 7.47,
+  "mean": 4.04,
+  "runs_rps": [
+   3311040.0,
+   3303600.0,
+   3323160.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3138801.0,
+  "cpu": 675.8,
+  "mem": "1.2GiB",
+  "nruns": 3,
+  "p50": 16.15,
+  "p99": 41.61,
+  "mean": 18.53,
+  "runs_rps": [
+   3173800.0,
+   3177340.0,
+   3195300.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3103762.0,
+  "cpu": 623.5,
+  "mem": "323MiB",
+  "nruns": 3,
+  "p50": 4.11,
+  "p99": 9.57,
+  "mean": 4.41,
+  "runs_rps": [
+   3120680.0,
+   3134580.0,
+   3134800.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2926601.0,
+  "cpu": 696.6,
+  "mem": "1.0GiB",
+  "nruns": 3,
+  "p50": 17.13,
+  "p99": 48.65,
+  "mean": 19.57,
+  "runs_rps": [
+   2959860.0,
+   2979280.0,
+   2957380.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1505818.0,
+  "cpu": 799.8,
+  "mem": "48MiB",
+  "nruns": 3,
+  "p50": 0.337,
+  "p99": 0.456,
+  "mean": 0.339,
+  "runs_rps": [
+   1500000.0,
+   1510000.0,
+   1500000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1469339.0,
+  "cpu": 798.6,
+  "mem": "196MiB",
+  "nruns": 3,
+  "p50": 2.77,
+  "p99": 3.07,
+  "mean": 2.79,
+  "runs_rps": [
+   1450000.0,
+   1470000.0,
+   1460000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1111424.0,
+  "cpu": 818.4,
+  "mem": "703MiB",
+  "nruns": 3,
+  "p50": 14.6,
+  "p99": 15.8,
+  "mean": 14.58,
+  "runs_rps": [
+   1100000.0,
+   1110000.0,
+   1100000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 21886179.0,
+  "cpu": 761.8,
+  "mem": "47MiB",
+  "nruns": 3,
+  "p50": 0.376,
+  "p99": 0.475,
+  "mean": 0.373,
+  "runs_rps": [
+   21880000.0,
+   21700000.0,
+   21830000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 20620025.0,
+  "cpu": 806.8,
+  "mem": "198MiB",
+  "nruns": 3,
+  "p50": 3.18,
+  "p99": 3.52,
+  "mean": 3.18,
+  "runs_rps": [
+   20460000.0,
+   20620000.0,
+   20550000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 16129990.0,
+  "cpu": 747.3,
+  "mem": "673MiB",
+  "nruns": 3,
+  "p50": 15.9,
+  "p99": 20.5,
+  "mean": 15.99,
+  "runs_rps": [
+   16120000.000000002,
+   16030000.000000002,
+   15890000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 858119.0,
+  "cpu": 697.7,
+  "mem": "84MiB",
+  "nruns": 3,
+  "p50": 0.364,
+  "p99": 0.774,
+  "mean": 0.364,
+  "runs_rps": [
+   856100.0,
+   857150.0,
+   858000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 828325.0,
+  "cpu": 696.1,
+  "mem": "281MiB",
+  "nruns": 3,
+  "p50": 3.67,
+  "p99": 7.33,
+  "mean": 3.83,
+  "runs_rps": [
+   823330.0,
+   827620.0,
+   828200.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1104680.0,
+  "cpu": 774.4,
+  "mem": "43MiB",
+  "nruns": 3,
+  "p50": 3.6,
+  "p99": 7.17,
+  "mean": 3.71,
+  "runs_rps": [
+   1090000.0,
+   1080000.0,
+   1100000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 7354230.0,
+  "cpu": 879.2,
+  "mem": "45MiB",
+  "nruns": 3,
+  "p50": 8.91,
+  "p99": 9.15,
+  "mean": 8.9,
+  "runs_rps": [
+   7290000.0,
+   7350000.0,
+   7340000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 872638.0,
+  "cpu": 798.0,
+  "mem": "54MiB",
+  "nruns": 3,
+  "p50": 4.38,
+  "p99": 8.71,
+  "mean": 4.46,
+  "runs_rps": [
+   866450.0,
+   872510.0,
+   871840.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 603301.0,
+  "cpu": 769.9,
+  "mem": "265MiB",
+  "nruns": 3,
+  "p50": 55.0,
+  "p99": 56.9,
+  "mean": 48.64,
+  "runs_rps": [
+   603260.0,
+   590510.0,
+   589570.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 996769.0,
+  "cpu": 766.0,
+  "mem": "17MiB",
+  "nruns": 3,
+  "p50": 0.097,
+  "p99": 2.431,
+  "mean": 0.1844,
+  "status_2xx": 19950747,
+  "rate_ratio": 0.9968,
+  "target_rate": 1000000,
+  "p999": 9.996,
+  "runs_rps": [
+   996662.81,
+   996769.16,
+   997805.28
+  ],
+  "cpu_usec": 152100000.0,
+  "cpu_per_req": 7.62,
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9973.0,
+  "cpu": 9.2,
+  "mem": "13MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.051,
+  "mean": 0.040799999999999996,
+  "status_2xx": 199471,
+  "rate_ratio": 0.9973,
+  "target_rate": 10000,
+  "p999": 0.068,
+  "runs_rps": [
+   9983.06,
+   9968.0,
+   9972.86
+  ],
+  "cpu_usec": 1860000.0,
+  "cpu_per_req": 9.31,
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 281399.0,
+  "cpu": 806.6,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 14.1,
+  "p99": 38.6,
+  "mean": 14.53,
+  "runs_rps": [
+   279470.0,
+   280720.0,
+   281380.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 270661.0,
+  "cpu": 871.5,
+  "mem": "132MiB",
+  "nruns": 3,
+  "p50": 47.8,
+  "p99": 371.2,
+  "mean": 54.42,
+  "runs_rps": [
+   270440.0,
+   270640.0,
+   270610.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 445969.0,
+  "cpu": 647.7,
+  "mem": "89MiB",
+  "nruns": 3,
+  "mean": 5.92,
+  "runs_rps": [
+   441119.24,
+   445969.32,
+   443695.3
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 49494.0,
+  "cpu": 88.7,
+  "mem": "27MiB",
+  "nruns": 3,
+  "p50": 0.041,
+  "p99": 0.063,
+  "mean": 0.0631,
+  "status_2xx": 247553,
+  "rate_ratio": 0.9899,
+  "target_rate": 50000,
+  "p999": 9.26,
+  "runs_rps": [
+   49316.26,
+   49502.32,
+   49494.03
+  ],
+  "cpu_usec": 4270000.0,
+  "cpu_per_req": 17.25,
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 332202.0,
+  "cpu": 476.3,
+  "mem": "55MiB",
+  "nruns": 3,
+  "mean": 2.0,
+  "runs_rps": [
+   330097.5,
+   330555.99,
+   332202.29
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 6692534.0,
+  "cpu": 641.9,
+  "mem": "15MiB",
+  "nruns": 3,
+  "p50": 1.9,
+  "p99": 3.24,
+  "mean": 1.94,
+  "runs_rps": [
+   6746440.0,
+   6739680.0,
+   6759460.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6468678.0,
+  "cpu": 661.2,
+  "mem": "37MiB",
+  "nruns": 3,
+  "p50": 7.68,
+  "p99": 21.46,
+  "mean": 8.14,
+  "runs_rps": [
+   6531820.0,
+   6559240.0,
+   6543080.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 793980.0,
+  "cpu": 777.8,
+  "mem": "236MiB",
+  "nruns": 3,
+  "p50": 8.86,
+  "p99": 18.93,
+  "mean": 9.51,
+  "runs_rps": [
+   798220.6,
+   798355.2,
+   800332.8
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 772800.0,
+  "cpu": 802.7,
+  "mem": "241MiB",
+  "nruns": 3,
+  "p50": 36.94,
+  "p99": 75.78,
+  "mean": 38.1,
+  "runs_rps": [
+   784172.8,
+   785164.8,
+   779347.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 7057599.0,
+  "cpu": 719.0,
+  "mem": "10MiB",
+  "nruns": 3,
+  "p50": 1.81,
+  "p99": 2.55,
+  "mean": 1.83,
+  "runs_rps": [
+   7133100.0,
+   7114060.0,
+   7095900.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6894538.0,
+  "cpu": 671.5,
+  "mem": "21MiB",
+  "nruns": 3,
+  "p50": 7.29,
+  "p99": 17.97,
+  "mean": 7.57,
+  "runs_rps": [
+   7018640.0,
+   6984800.0,
+   6990120.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 6243906.0,
+  "cpu": 611.3,
+  "mem": "60MiB",
+  "nruns": 3,
+  "p50": 31.63,
+  "p99": 49.51,
+  "mean": 32.36,
+  "runs_rps": [
+   6402100.0,
+   6352180.0,
+   6393760.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1174915.0,
+  "cpu": 765.9,
+  "mem": "34MiB",
+  "nruns": 3,
+  "p50": 27.13,
+  "p99": 35.46,
+  "mean": 27.35,
+  "runs_rps": [
+   1196064.0,
+   1189568.0,
+   1192102.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1169568.0,
+  "cpu": 765.2,
+  "mem": "90MiB",
+  "nruns": 3,
+  "p50": 109.01,
+  "p99": 144.57,
+  "mean": 106.99,
+  "runs_rps": [
+   1192345.6,
+   1194944.0,
+   1197638.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 1994950.0,
+  "cpu": 268.9,
+  "mem": "26MiB",
+  "nruns": 3,
+  "p50": 1.72,
+  "p99": 2.41,
+  "mean": 1.63,
+  "runs_rps": [
+   2002930.4,
+   1993550.4,
+   1995703.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 399192.0,
+  "cpu": 559.2,
+  "mem": "228MiB",
+  "nruns": 3,
+  "p50": 5.8,
+  "p99": 42.25,
+  "mean": 10.16,
+  "runs_rps": [
+   397460.6,
+   400789.4,
+   396019.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3190833.0,
+  "cpu": 627.4,
+  "mem": "53MiB",
+  "nruns": 3,
+  "p50": 4.05,
+  "p99": 12.38,
+  "mean": 4.34,
+  "runs_rps": [
+   3216360.0,
+   3199900.0,
+   3199140.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3056227.0,
+  "cpu": 632.9,
+  "mem": "183MiB",
+  "nruns": 3,
+  "p50": 16.47,
+  "p99": 24.42,
+  "mean": 16.6,
+  "runs_rps": [
+   3111240.0,
+   3106340.0,
+   3103460.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3095079.0,
+  "cpu": 633.5,
+  "mem": "57MiB",
+  "nruns": 3,
+  "p50": 4.16,
+  "p99": 5.64,
+  "mean": 4.19,
+  "runs_rps": [
+   3107960.0,
+   3119840.0,
+   3113220.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2912868.0,
+  "cpu": 624.3,
+  "mem": "228MiB",
+  "nruns": 3,
+  "p50": 17.04,
+  "p99": 25.01,
+  "mean": 17.37,
+  "runs_rps": [
+   2958980.0,
+   2926940.0,
+   2965300.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1315131.0,
+  "cpu": 772.6,
+  "mem": "13MiB",
+  "nruns": 3,
+  "p50": 0.364,
+  "p99": 0.756,
+  "mean": 0.388,
+  "runs_rps": [
+   1320000.0,
+   1300000.0,
+   1290000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1279003.0,
+  "cpu": 768.4,
+  "mem": "44MiB",
+  "nruns": 3,
+  "p50": 3.07,
+  "p99": 6.18,
+  "mean": 3.2,
+  "runs_rps": [
+   1270000.0,
+   1280000.0,
+   1280000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1065876.0,
+  "cpu": 755.7,
+  "mem": "164MiB",
+  "nruns": 3,
+  "p50": 15.5,
+  "p99": 16.8,
+  "mean": 13.7,
+  "runs_rps": [
+   1070000.0,
+   1040000.0,
+   1050000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 18920716.0,
+  "cpu": 776.8,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.401,
+  "p99": 0.835,
+  "mean": 0.432,
+  "runs_rps": [
+   18920000.0,
+   18850000.0,
+   18870000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 18289574.0,
+  "cpu": 815.4,
+  "mem": "45MiB",
+  "nruns": 3,
+  "p50": 3.5,
+  "p99": 6.92,
+  "mean": 3.58,
+  "runs_rps": [
+   18040000.0,
+   18280000.0,
+   18250000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 15321731.0,
+  "cpu": 757.2,
+  "mem": "165MiB",
+  "nruns": 3,
+  "p50": 17.3,
+  "p99": 18.6,
+  "mean": 15.18,
+  "runs_rps": [
+   15320000.0,
+   15080000.0,
+   15070000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 860797.0,
+  "cpu": 796.0,
+  "mem": "19MiB",
+  "nruns": 3,
+  "p50": 0.353,
+  "p99": 0.625,
+  "mean": 0.355,
+  "runs_rps": [
+   858140.0,
+   860690.0,
+   858670.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 837228.0,
+  "cpu": 790.1,
+  "mem": "55MiB",
+  "nruns": 3,
+  "p50": 3.88,
+  "p99": 5.72,
+  "mean": 3.93,
+  "runs_rps": [
+   830900.0,
+   837120.0,
+   833680.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1053361.0,
+  "cpu": 842.0,
+  "mem": "46MiB",
+  "nruns": 3,
+  "p50": 3.38,
+  "p99": 11.8,
+  "mean": 3.89,
+  "runs_rps": [
+   1040000.0,
+   1050000.0,
+   1050000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 7182246.0,
+  "cpu": 827.9,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 7.96,
+  "p99": 26.4,
+  "mean": 9.12,
+  "runs_rps": [
+   7100000.0,
+   7160000.0,
+   7180000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 829773.0,
+  "cpu": 762.1,
+  "mem": "60MiB",
+  "nruns": 3,
+  "p50": 3.54,
+  "p99": 26.2,
+  "mean": 4.89,
+  "runs_rps": [
+   824070.0,
+   829180.0,
+   829650.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 696721.0,
+  "cpu": 809.2,
+  "mem": "310MiB",
+  "nruns": 3,
+  "p50": 38.4,
+  "p99": 127.7,
+  "mean": 45.33,
+  "runs_rps": [
+   689300.0,
+   696490.0,
+   693540.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 997328.0,
+  "cpu": 738.4,
+  "mem": "18MiB",
+  "nruns": 3,
+  "p50": 0.725,
+  "p99": 15.86,
+  "mean": 1.7529000000000001,
+  "status_2xx": 19950389,
+  "rate_ratio": 0.9973,
+  "target_rate": 1000000,
+  "p999": 23.784,
+  "runs_rps": [
+   997066.12,
+   996995.03,
+   997328.28
+  ],
+  "cpu_usec": 149070000.0,
+  "cpu_per_req": 7.47,
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9972.0,
+  "cpu": 9.2,
+  "mem": "13MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.052,
+  "mean": 0.043,
+  "status_2xx": 199464,
+  "rate_ratio": 0.9972,
+  "target_rate": 10000,
+  "p999": 0.188,
+  "runs_rps": [
+   9971.46,
+   9972.47,
+   9973.69
+  ],
+  "cpu_usec": 1860000.0,
+  "cpu_per_req": 9.32,
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 275187.0,
+  "cpu": 805.8,
+  "mem": "52MiB",
+  "nruns": 3,
+  "p50": 11.5,
+  "p99": 55.7,
+  "mean": 14.83,
+  "runs_rps": [
+   273190.0,
+   273430.0,
+   275170.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 266952.0,
+  "cpu": 815.1,
+  "mem": "165MiB",
+  "nruns": 3,
+  "p50": 43.2,
+  "p99": 371.4,
+  "mean": 56.71,
+  "runs_rps": [
+   265090.0,
+   265760.0,
+   266930.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 445987.0,
+  "cpu": 720.4,
+  "mem": "96MiB",
+  "nruns": 3,
+  "mean": 6.06,
+  "runs_rps": [
+   437477.31,
+   445987.43,
+   442542.97
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 49350.0,
+  "cpu": 101.8,
+  "mem": "24MiB",
+  "nruns": 3,
+  "p50": 0.044,
+  "p99": 0.066,
+  "mean": 0.0601,
+  "status_2xx": 246810,
+  "rate_ratio": 0.987,
+  "target_rate": 50000,
+  "p999": 5.514,
+  "runs_rps": [
+   49349.8,
+   49635.11,
+   49479.14
+  ],
+  "cpu_usec": 4860000.0,
+  "cpu_per_req": 19.68,
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 333209.0,
+  "cpu": 625.9,
+  "mem": "54MiB",
+  "nruns": 3,
+  "mean": 1.95,
+  "runs_rps": [
+   332730.17,
+   332787.15,
+   333209.42
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 6694099.0,
+  "cpu": 722.8,
+  "mem": "17MiB",
+  "nruns": 3,
+  "p50": 1.89,
+  "p99": 4.88,
+  "mean": 1.95,
+  "runs_rps": [
+   6728220.0,
+   6761040.0,
+   6696800.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6448816.0,
+  "cpu": 672.7,
+  "mem": "41MiB",
+  "nruns": 3,
+  "p50": 7.7,
+  "p99": 22.96,
+  "mean": 8.24,
+  "runs_rps": [
+   6521440.0,
+   6564620.0,
+   6539100.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 775749.0,
+  "cpu": 803.1,
+  "mem": "216MiB",
+  "nruns": 3,
+  "p50": 9.57,
+  "p99": 19.42,
+  "mean": 9.64,
+  "runs_rps": [
+   780025.6,
+   783507.2,
+   783398.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 778084.0,
+  "cpu": 803.9,
+  "mem": "215MiB",
+  "nruns": 3,
+  "p50": 29.59,
+  "p99": 125.0,
+  "mean": 38.51,
+  "runs_rps": [
+   781420.8,
+   792089.6,
+   786681.6
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 7071746.0,
+  "cpu": 731.5,
+  "mem": "10MiB",
+  "nruns": 3,
+  "p50": 1.8,
+  "p99": 2.8,
+  "mean": 1.85,
+  "runs_rps": [
+   7128320.0,
+   7069900.0,
+   7079140.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6855542.0,
+  "cpu": 724.2,
+  "mem": "23MiB",
+  "nruns": 3,
+  "p50": 7.34,
+  "p99": 16.77,
+  "mean": 7.69,
+  "runs_rps": [
+   6934940.0,
+   6951520.0,
+   6964160.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 6246789.0,
+  "cpu": 639.8,
+  "mem": "61MiB",
+  "nruns": 3,
+  "p50": 31.57,
+  "p99": 48.7,
+  "mean": 32.16,
+  "runs_rps": [
+   6421700.0,
+   6312700.0,
+   6375760.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1186552.0,
+  "cpu": 769.3,
+  "mem": "37MiB",
+  "nruns": 3,
+  "p50": 20.72,
+  "p99": 93.82,
+  "mean": 26.93,
+  "runs_rps": [
+   1205734.4,
+   1201734.4,
+   1207910.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1173627.0,
+  "cpu": 763.2,
+  "mem": "100MiB",
+  "nruns": 3,
+  "p50": 82.82,
+  "p99": 332.7,
+  "mean": 104.47,
+  "runs_rps": [
+   1197348.0,
+   1190694.6,
+   1201794.8
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 1986813.0,
+  "cpu": 260.2,
+  "mem": "30MiB",
+  "nruns": 3,
+  "p50": 1.76,
+  "p99": 2.4,
+  "mean": 1.65,
+  "runs_rps": [
+   1990269.6,
+   1982015.0,
+   1990786.8
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 397832.0,
+  "cpu": 564.4,
+  "mem": "224MiB",
+  "nruns": 3,
+  "p50": 5.83,
+  "p99": 44.07,
+  "mean": 10.22,
+  "runs_rps": [
+   398627.8,
+   396488.4,
+   397316.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3178392.0,
+  "cpu": 697.0,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 4.05,
+  "p99": 8.67,
+  "mean": 4.22,
+  "runs_rps": [
+   3203660.0,
+   3203820.0,
+   3203140.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3059548.0,
+  "cpu": 674.2,
+  "mem": "234MiB",
+  "nruns": 3,
+  "p50": 16.49,
+  "p99": 22.59,
+  "mean": 16.6,
+  "runs_rps": [
+   3101820.0,
+   3108140.0,
+   3114620.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3088257.0,
+  "cpu": 659.8,
+  "mem": "56MiB",
+  "nruns": 3,
+  "p50": 4.14,
+  "p99": 6.34,
+  "mean": 4.2,
+  "runs_rps": [
+   3119140.0,
+   3111360.0,
+   3091060.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2919392.0,
+  "cpu": 662.6,
+  "mem": "192MiB",
+  "nruns": 3,
+  "p50": 17.02,
+  "p99": 48.47,
+  "mean": 18.18,
+  "runs_rps": [
+   2977780.0,
+   2964420.0,
+   2954880.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1131318.0,
+  "cpu": 706.6,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.465,
+  "p99": 0.895,
+  "mean": 0.452,
+  "runs_rps": [
+   1130000.0,
+   1120000.0,
+   1130000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1212955.0,
+  "cpu": 817.7,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 2.93,
+  "p99": 10.2,
+  "mean": 3.38,
+  "runs_rps": [
+   1200000.0,
+   1210000.0,
+   1210000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1013765.0,
+  "cpu": 747.5,
+  "mem": "167MiB",
+  "nruns": 3,
+  "p50": 12.5,
+  "p99": 52.1,
+  "mean": 14.36,
+  "runs_rps": [
+   1010000.0,
+   995940.0,
+   999380.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 17053436.0,
+  "cpu": 725.5,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.459,
+  "p99": 1.13,
+  "mean": 0.479,
+  "runs_rps": [
+   17050000.0,
+   16530000.000000002,
+   16620000.000000002
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 17494704.0,
+  "cpu": 829.4,
+  "mem": "48MiB",
+  "nruns": 3,
+  "p50": 3.2,
+  "p99": 12.1,
+  "mean": 3.75,
+  "runs_rps": [
+   17280000.0,
+   17490000.0,
+   17460000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 14749626.0,
+  "cpu": 761.0,
+  "mem": "167MiB",
+  "nruns": 3,
+  "p50": 12.9,
+  "p99": 57.2,
+  "mean": 15.76,
+  "runs_rps": [
+   14750000.0,
+   9700000.0,
+   14630000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 810680.0,
+  "cpu": 728.7,
+  "mem": "20MiB",
+  "nruns": 3,
+  "p50": 0.419,
+  "p99": 0.922,
+  "mean": 0.437,
+  "runs_rps": [
+   810440.0,
+   810430.0,
+   809220.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 828098.0,
+  "cpu": 794.2,
+  "mem": "67MiB",
+  "nruns": 3,
+  "p50": 3.63,
+  "p99": 10.0,
+  "mean": 4.03,
+  "runs_rps": [
+   823070.0,
+   828000.0,
+   814710.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1102823.0,
+  "cpu": 833.3,
+  "mem": "192MiB",
+  "nruns": 3,
+  "p50": 1.32,
+  "p99": 24.3,
+  "mean": 3.71,
+  "runs_rps": [
+   1090000.0,
+   1100000.0,
+   1100000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1358917.0,
+  "cpu": 764.1,
+  "mem": "201MiB",
+  "nruns": 3,
+  "p50": 48.9,
+  "p99": 107.7,
+  "mean": 48.04,
+  "runs_rps": [
+   1350000.0,
+   1340000.0,
+   1360000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 846826.0,
+  "cpu": 746.2,
+  "mem": "219MiB",
+  "nruns": 3,
+  "p50": 3.82,
+  "p99": 22.1,
+  "mean": 4.53,
+  "runs_rps": [
+   846640.0,
+   843000.0,
+   844090.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 683875.0,
+  "cpu": 822.5,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 11.9,
+  "p99": 233.0,
+  "mean": 46.1,
+  "runs_rps": [
+   674770.0,
+   681250.0,
+   683820.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 997817.0,
+  "cpu": 790.5,
+  "mem": "55MiB",
+  "nruns": 3,
+  "p50": 0.073,
+  "p99": 2.035,
+  "mean": 0.1414,
+  "status_2xx": 19960128,
+  "rate_ratio": 0.9978,
+  "target_rate": 1000000,
+  "p999": 6.862,
+  "runs_rps": [
+   997248.58,
+   996732.84,
+   997817.05
+  ],
+  "cpu_usec": 157750000.0,
+  "cpu_per_req": 7.9,
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9978.0,
+  "cpu": 12.1,
+  "mem": "50MiB",
+  "nruns": 3,
+  "p50": 0.034,
+  "p99": 0.054,
+  "mean": 0.0494,
+  "status_2xx": 199575,
+  "rate_ratio": 0.9978,
+  "target_rate": 10000,
+  "p999": 2.117,
+  "runs_rps": [
+   9974.59,
+   9978.04,
+   9969.34
+  ],
+  "cpu_usec": 2420000.0,
+  "cpu_per_req": 12.13,
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 148073.0,
+  "cpu": 781.7,
+  "mem": "69MiB",
+  "nruns": 3,
+  "p50": 1.08,
+  "p99": 661.4,
+  "mean": 25.96,
+  "runs_rps": [
+   148050.0,
+   147960.0,
+   147670.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 147700.0,
+  "cpu": 772.1,
+  "mem": "125MiB",
+  "nruns": 3,
+  "p50": 1.06,
+  "p99": 2710.0,
+  "mean": 80.46,
+  "runs_rps": [
+   147690.0,
+   147140.0,
+   145010.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 323533.0,
+  "cpu": 820.5,
+  "mem": "394MiB",
+  "nruns": 3,
+  "mean": 14.17,
+  "runs_rps": [
+   320860.97,
+   323533.14,
+   317229.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 49290.0,
+  "cpu": 120.1,
+  "mem": "56MiB",
+  "nruns": 3,
+  "p50": 0.045,
+  "p99": 0.071,
+  "mean": 0.0565,
+  "status_2xx": 246523,
+  "rate_ratio": 0.9858,
+  "target_rate": 50000,
+  "p999": 2.327,
+  "runs_rps": [
+   49289.66,
+   49449.3,
+   49442.51
+  ],
+  "cpu_usec": 5810000.0,
+  "cpu_per_req": 23.57,
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 209975.0,
+  "cpu": 788.2,
+  "mem": "116MiB",
+  "nruns": 3,
+  "mean": 4.98,
+  "runs_rps": [
+   209975.44,
+   209840.4,
+   204834.87
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1379461.0,
+  "cpu": 813.8,
+  "mem": "28MiB",
+  "nruns": 3,
+  "p50": 0.364,
+  "p99": 0.501,
+  "mean": 0.37,
+  "runs_rps": [
+   1360000.0,
+   1380000.0,
+   1360000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1266674.0,
+  "cpu": 817.2,
+  "mem": "193MiB",
+  "nruns": 3,
+  "p50": 1.16,
+  "p99": 23.7,
+  "mean": 3.23,
+  "runs_rps": [
+   1250000.0,
+   1270000.0,
+   1270000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1083439.0,
+  "cpu": 841.3,
+  "mem": "758MiB",
+  "nruns": 3,
+  "p50": 1.33,
+  "p99": 129.0,
+  "mean": 14.85,
+  "runs_rps": [
+   1070000.0,
+   1080000.0,
+   1080000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 19099212.0,
+  "cpu": 821.0,
+  "mem": "28MiB",
+  "nruns": 3,
+  "p50": 0.436,
+  "p99": 0.627,
+  "mean": 0.428,
+  "runs_rps": [
+   18960000.0,
+   19100000.0,
+   18980000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 17337510.0,
+  "cpu": 787.9,
+  "mem": "194MiB",
+  "nruns": 3,
+  "p50": 1.34,
+  "p99": 24.3,
+  "mean": 3.77,
+  "runs_rps": [
+   17150000.0,
+   17190000.0,
+   17340000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 14931373.0,
+  "cpu": 856.0,
+  "mem": "760MiB",
+  "nruns": 3,
+  "p50": 1.54,
+  "p99": 129.5,
+  "mean": 17.22,
+  "runs_rps": [
+   14880000.0,
+   14930000.0,
+   14840000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 861926.0,
+  "cpu": 761.4,
+  "mem": "37MiB",
+  "nruns": 3,
+  "p50": 0.315,
+  "p99": 0.624,
+  "mean": 0.333,
+  "runs_rps": [
+   861050.0,
+   861600.0,
+   861850.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 822244.0,
+  "cpu": 757.3,
+  "mem": "244MiB",
+  "nruns": 3,
+  "p50": 3.93,
+  "p99": 6.13,
+  "mean": 3.98,
+  "runs_rps": [
+   814660.0,
+   818660.0,
+   822120.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 948607.0,
+  "cpu": 846.1,
+  "mem": "67MiB",
+  "nruns": 3,
+  "p50": 4.33,
+  "p99": 8.33,
+  "mean": 4.32,
+  "runs_rps": [
+   939260.0,
+   948530.0,
+   947930.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5481692.0,
+  "cpu": 878.5,
+  "mem": "69MiB",
+  "nruns": 3,
+  "p50": 12.3,
+  "p99": 22.8,
+  "mean": 11.95,
+  "runs_rps": [
+   5400000.0,
+   5450000.0,
+   5480000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 788163.0,
+  "cpu": 744.9,
+  "mem": "87MiB",
+  "nruns": 3,
+  "p50": 4.79,
+  "p99": 11.6,
+  "mean": 5.16,
+  "runs_rps": [
+   770350.0,
+   783860.0,
+   788070.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 521606.0,
+  "cpu": 812.3,
+  "mem": "521MiB",
+  "nruns": 3,
+  "p50": 59.1,
+  "p99": 98.3,
+  "mean": 60.61,
+  "runs_rps": [
+   520340.00000000006,
+   520000.0,
+   521510.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 935356.0,
+  "cpu": 781.9,
+  "mem": "42MiB",
+  "nruns": 3,
+  "p50": 582.912,
+  "p99": 1458.688,
+  "mean": 638.0275,
+  "status_2xx": 18711846,
+  "rate_ratio": 0.9354,
+  "target_rate": 1000000,
+  "p999": 1559.04,
+  "runs_rps": [
+   920460.11,
+   933102.92,
+   935356.34
+  ],
+  "cpu_usec": 157420000.0,
+  "cpu_per_req": 8.41,
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9978.0,
+  "cpu": 19.0,
+  "mem": "37MiB",
+  "nruns": 3,
+  "p50": 0.038,
+  "p99": 0.053,
+  "mean": 0.0525,
+  "status_2xx": 199582,
+  "rate_ratio": 0.9978,
+  "target_rate": 10000,
+  "p999": 0.076,
+  "runs_rps": [
+   9970.0,
+   9972.07,
+   9978.33
+  ],
+  "cpu_usec": 3810000.0,
+  "cpu_per_req": 19.1,
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 111256.0,
+  "cpu": 827.3,
+  "mem": "334MiB",
+  "nruns": 3,
+  "p50": 41.7,
+  "p99": 60.7,
+  "mean": 36.64,
+  "runs_rps": [
+   108080.0,
+   111250.0,
+   110500.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 110516.0,
+  "cpu": 777.3,
+  "mem": "544MiB",
+  "nruns": 3,
+  "p50": 145.4,
+  "p99": 217.4,
+  "mean": 145.48,
+  "runs_rps": [
+   106120.0,
+   110500.0,
+   110040.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 349139.0,
+  "cpu": 750.2,
+  "mem": "142MiB",
+  "nruns": 3,
+  "mean": 22.7,
+  "runs_rps": [
+   346784.02,
+   348706.15,
+   349139.08
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49215.0,
+  "cpu": 165.9,
+  "mem": "39MiB",
+  "nruns": 3,
+  "p50": 0.048,
+  "p99": 1.064,
+  "mean": 0.331,
+  "status_2xx": 246176,
+  "rate_ratio": 0.9843,
+  "target_rate": 50000,
+  "p999": 57.104,
+  "runs_rps": [
+   49007.93,
+   49214.73,
+   49151.82
+  ],
+  "cpu_usec": 7620000.0,
+  "cpu_per_req": 30.94,
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 323848.0,
+  "cpu": 567.0,
+  "mem": "58MiB",
+  "nruns": 3,
+  "mean": 2.95,
+  "runs_rps": [
+   321778.48,
+   323848.68,
+   321509.34
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4163416.0,
+  "cpu": 776.0,
+  "mem": "125MiB",
+  "nruns": 3,
+  "p50": 5.72,
+  "p99": 10.74,
+  "mean": 5.81,
+  "runs_rps": [
+   4201606.0,
+   4196723.4,
+   4200390.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3332888.0,
+  "cpu": 759.2,
+  "mem": "342MiB",
+  "nruns": 3,
+  "p50": 28.29,
+  "p99": 133.69,
+  "mean": 30.22,
+  "runs_rps": [
+   3392881.0,
+   3369815.6,
+   3353119.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 607724.0,
+  "cpu": 776.4,
+  "mem": "355MiB",
+  "nruns": 3,
+  "p50": 12.22,
+  "p99": 23.55,
+  "mean": 12.37,
+  "runs_rps": [
+   607847.4,
+   612586.4,
+   610540.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 528063.0,
+  "cpu": 796.8,
+  "mem": "1.0GiB",
+  "nruns": 3,
+  "p50": 54.92,
+  "p99": 136.4,
+  "mean": 56.57,
+  "runs_rps": [
+   526234.2,
+   535456.2,
+   535910.8
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4410587.0,
+  "cpu": 764.3,
+  "mem": "135MiB",
+  "nruns": 3,
+  "p50": 5.43,
+  "p99": 9.69,
+  "mean": 5.43,
+  "runs_rps": [
+   4414530.0,
+   4437050.8,
+   4431140.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3595198.0,
+  "cpu": 802.9,
+  "mem": "392MiB",
+  "nruns": 3,
+  "p50": 26.71,
+  "p99": 54.03,
+  "mean": 26.74,
+  "runs_rps": [
+   3620851.8,
+   3645531.4,
+   3619926.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 3148087.0,
+  "cpu": 801.0,
+  "mem": "1.5GiB",
+  "nruns": 3,
+  "p50": 117.77,
+  "p99": 313.9,
+  "mean": 121.99,
+  "runs_rps": [
+   3222463.8,
+   3200039.8,
+   3223641.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 772484.0,
+  "cpu": 803.8,
+  "mem": "1.2GiB",
+  "nruns": 3,
+  "p50": 42.46,
+  "p99": 84.35,
+  "mean": 41.41,
+  "runs_rps": [
+   777296.6,
+   784844.0,
+   777761.8
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 696379.0,
+  "cpu": 760.4,
+  "mem": "3.5GiB",
+  "nruns": 3,
+  "p50": 181.93,
+  "p99": 327.43,
+  "mean": 177.19,
+  "runs_rps": [
+   690684.8,
+   711699.4,
+   690990.4
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 2091323.0,
+  "cpu": 490.4,
+  "mem": "74MiB",
+  "nruns": 3,
+  "p50": 1.51,
+  "p99": 3.38,
+  "mean": 1.55,
+  "runs_rps": [
+   2074960.8,
+   2095506.4,
+   2085762.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 398284.0,
+  "cpu": 680.6,
+  "mem": "104MiB",
+  "nruns": 3,
+  "p50": 5.91,
+  "p99": 38.33,
+  "mean": 9.4,
+  "runs_rps": [
+   399081.0,
+   393457.8,
+   398797.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1808439.0,
+  "cpu": 766.1,
+  "mem": "225MiB",
+  "nruns": 3,
+  "p50": 12.56,
+  "p99": 29.78,
+  "mean": 13.31,
+  "runs_rps": [
+   1830140.6,
+   1817080.2,
+   1796813.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1550455.0,
+  "cpu": 758.6,
+  "mem": "822MiB",
+  "nruns": 3,
+  "p50": 59.31,
+  "p99": 128.99,
+  "mean": 61.63,
+  "runs_rps": [
+   1573269.2,
+   1575262.8,
+   1561553.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1765286.0,
+  "cpu": 766.6,
+  "mem": "195MiB",
+  "nruns": 3,
+  "p50": 12.83,
+  "p99": 33.76,
+  "mean": 13.71,
+  "runs_rps": [
+   1782939.0,
+   1767034.0,
+   1763595.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1492215.0,
+  "cpu": 802.2,
+  "mem": "672MiB",
+  "nruns": 3,
+  "p50": 61.51,
+  "p99": 206.55,
+  "mean": 66.09,
+  "runs_rps": [
+   1513106.6,
+   1494563.2,
+   1470819.6
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1024431.0,
+  "cpu": 780.0,
+  "mem": "104MiB",
+  "nruns": 3,
+  "p50": 4.0,
+  "p99": 4.73,
+  "mean": 4.0,
+  "runs_rps": [
+   993740.0,
+   1020000.0,
+   1020000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5978976.0,
+  "cpu": 804.1,
+  "mem": "103MiB",
+  "nruns": 3,
+  "p50": 10.9,
+  "p99": 12.6,
+  "mean": 10.96,
+  "runs_rps": [
+   5860000.0,
+   5980000.0,
+   5740000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 808060.0,
+  "cpu": 806.7,
+  "mem": "114MiB",
+  "nruns": 3,
+  "p50": 5.03,
+  "p99": 10.0,
+  "mean": 5.02,
+  "runs_rps": [
+   795390.0,
+   807890.0,
+   806570.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 554260.0,
+  "cpu": 812.8,
+  "mem": "556MiB",
+  "nruns": 3,
+  "p50": 58.4,
+  "p99": 72.0,
+  "mean": 57.03,
+  "runs_rps": [
+   538590.0,
+   551590.0,
+   554210.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 985788.0,
+  "cpu": 781.1,
+  "mem": "69MiB",
+  "nruns": 3,
+  "p50": 0.183,
+  "p99": 930.048,
+  "mean": 120.58210000000001,
+  "status_2xx": 19719092,
+  "rate_ratio": 0.9858,
+  "target_rate": 1000000,
+  "p999": 1019.136,
+  "runs_rps": [
+   980248.55,
+   985788.16,
+   975078.82
+  ],
+  "cpu_usec": 157300000.0,
+  "cpu_per_req": 7.98,
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9976.0,
+  "cpu": 11.3,
+  "mem": "69MiB",
+  "nruns": 3,
+  "p50": 0.035,
+  "p99": 0.051,
+  "mean": 0.0451,
+  "status_2xx": 199542,
+  "rate_ratio": 0.9976,
+  "target_rate": 10000,
+  "p999": 0.07,
+  "runs_rps": [
+   9981.91,
+   9980.58,
+   9976.4
+  ],
+  "cpu_usec": 2280000.0,
+  "cpu_per_req": 11.44,
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 179447.0,
+  "cpu": 785.4,
+  "mem": "141MiB",
+  "nruns": 3,
+  "p50": 22.6,
+  "p99": 38.3,
+  "mean": 22.75,
+  "runs_rps": [
+   176410.0,
+   179250.0,
+   179430.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 171389.0,
+  "cpu": 789.9,
+  "mem": "335MiB",
+  "nruns": 3,
+  "p50": 93.9,
+  "p99": 133.5,
+  "mean": 92.58,
+  "runs_rps": [
+   167120.0,
+   171370.0,
+   171250.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 337758.0,
+  "cpu": 759.8,
+  "mem": "239MiB",
+  "nruns": 3,
+  "mean": 14.35,
+  "runs_rps": [
+   335468.22,
+   334843.51,
+   337758.48
+  ],
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 49025.0,
+  "cpu": 130.3,
+  "mem": "85MiB",
+  "nruns": 3,
+  "p50": 0.05,
+  "p99": 0.083,
+  "mean": 0.08159999999999999,
+  "status_2xx": 245194,
+  "rate_ratio": 0.9805,
+  "target_rate": 50000,
+  "p999": 7.49,
+  "runs_rps": [
+   49024.54,
+   49375.13,
+   49360.25
+  ],
+  "cpu_usec": 6470000.0,
+  "cpu_per_req": 26.41,
+  "round": 2
+ },
+ {
+  "fw": "ntex",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 128852.0,
+  "cpu": 789.2,
+  "mem": "651MiB",
+  "nruns": 3,
+  "mean": 7.97,
+  "runs_rps": [
+   84627.55,
+   128697.08,
+   128852.16
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1179481.0,
+  "cpu": 770.0,
+  "mem": "39MiB",
+  "nruns": 3,
+  "p50": 3.41,
+  "p99": 6.59,
+  "mean": 3.48,
+  "runs_rps": [
+   1160000.0,
+   1180000.0,
+   1180000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 9365798.0,
+  "cpu": 818.3,
+  "mem": "41MiB",
+  "nruns": 3,
+  "p50": 6.97,
+  "p99": 8.05,
+  "mean": 7.0,
+  "runs_rps": [
+   9200000.0,
+   9360000.0,
+   9360000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 876151.0,
+  "cpu": 777.2,
+  "mem": "43MiB",
+  "nruns": 3,
+  "p50": 4.22,
+  "p99": 6.47,
+  "mean": 4.26,
+  "runs_rps": [
+   865010.0,
+   876050.0,
+   874980.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 882269.0,
+  "cpu": 794.3,
+  "mem": "222MiB",
+  "nruns": 3,
+  "p50": 36.0,
+  "p99": 38.0,
+  "mean": 35.88,
+  "runs_rps": [
+   869360.0,
+   843050.0,
+   882200.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 996998.0,
+  "cpu": 737.6,
+  "mem": "14MiB",
+  "nruns": 3,
+  "p50": 0.079,
+  "p99": 2.051,
+  "mean": 0.1525,
+  "status_2xx": 19943681,
+  "rate_ratio": 0.997,
+  "target_rate": 1000000,
+  "p999": 8.612,
+  "runs_rps": [
+   997111.87,
+   997280.58,
+   996998.12
+  ],
+  "cpu_usec": 145090000.0,
+  "cpu_per_req": 7.27,
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9971.0,
+  "cpu": 9.3,
+  "mem": "11MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.05,
+  "mean": 0.0417,
+  "status_2xx": 199446,
+  "rate_ratio": 0.9971,
+  "target_rate": 10000,
+  "p999": 0.067,
+  "runs_rps": [
+   9972.36,
+   9971.46,
+   9982.41
+  ],
+  "cpu_usec": 1880000.0,
+  "cpu_per_req": 9.42,
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 230839.0,
+  "cpu": 846.4,
+  "mem": "41MiB",
+  "nruns": 3,
+  "p50": 17.4,
+  "p99": 41.6,
+  "mean": 17.73,
+  "runs_rps": [
+   228260.0,
+   230820.0,
+   230600.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 224752.0,
+  "cpu": 872.2,
+  "mem": "146MiB",
+  "nruns": 3,
+  "p50": 71.7,
+  "p99": 111.5,
+  "mean": 71.85,
+  "runs_rps": [
+   221200.0,
+   224730.0,
+   224250.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 419233.0,
+  "cpu": 608.0,
+  "mem": "146MiB",
+  "nruns": 3,
+  "mean": 4.97,
+  "runs_rps": [
+   417134.56,
+   417032.7,
+   419233.57
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 48796.0,
+  "cpu": 119.2,
+  "mem": "22MiB",
+  "nruns": 3,
+  "p50": 0.045,
+  "p99": 0.215,
+  "mean": 0.0585,
+  "status_2xx": 244042,
+  "rate_ratio": 0.9759,
+  "target_rate": 50000,
+  "p999": 1.706,
+  "runs_rps": [
+   48795.84,
+   49160.49,
+   49136.79
+  ],
+  "cpu_usec": 5380000.0,
+  "cpu_per_req": 22.04,
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5190497.0,
+  "cpu": 778.1,
+  "mem": "20MiB",
+  "nruns": 3,
+  "p50": 4.48,
+  "p99": 10.46,
+  "mean": 4.54,
+  "runs_rps": [
+   5205520.0,
+   5228660.0,
+   5221640.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4963846.0,
+  "cpu": 808.0,
+  "mem": "58MiB",
+  "nruns": 3,
+  "p50": 16.67,
+  "p99": 35.97,
+  "mean": 15.44,
+  "runs_rps": [
+   5018080.0,
+   5033340.0,
+   5039200.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 398860.0,
+  "cpu": 790.6,
+  "mem": "70MiB",
+  "nruns": 3,
+  "p50": 20.06,
+  "p99": 27.79,
+  "mean": 19.62,
+  "runs_rps": [
+   399655.4,
+   401870.0,
+   402051.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 388287.0,
+  "cpu": 773.9,
+  "mem": "143MiB",
+  "nruns": 3,
+  "p50": 52.59,
+  "p99": 106.17,
+  "mean": 50.77,
+  "runs_rps": [
+   388957.8,
+   393284.6,
+   394500.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5294316.0,
+  "cpu": 779.7,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 4.55,
+  "p99": 10.41,
+  "mean": 4.51,
+  "runs_rps": [
+   5297720.0,
+   5332820.0,
+   5347260.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 5178070.0,
+  "cpu": 807.5,
+  "mem": "30MiB",
+  "nruns": 3,
+  "p50": 18.18,
+  "p99": 37.07,
+  "mean": 18.55,
+  "runs_rps": [
+   5249680.0,
+   5260920.0,
+   5242920.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 5073652.0,
+  "cpu": 755.0,
+  "mem": "106MiB",
+  "nruns": 3,
+  "p50": 77.39,
+  "p99": 129.96,
+  "mean": 74.44,
+  "runs_rps": [
+   5195420.0,
+   5192040.0,
+   5165780.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1213303.0,
+  "cpu": 785.4,
+  "mem": "83MiB",
+  "nruns": 3,
+  "p50": 27.21,
+  "p99": 33.7,
+  "mean": 26.62,
+  "runs_rps": [
+   1227309.4,
+   1232321.6,
+   1230290.2
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1179865.0,
+  "cpu": 772.5,
+  "mem": "165MiB",
+  "nruns": 3,
+  "p50": 108.49,
+  "p99": 140.36,
+  "mean": 108.06,
+  "runs_rps": [
+   1208182.2,
+   1205417.8,
+   1206507.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1336066.0,
+  "cpu": 773.3,
+  "mem": "8MiB",
+  "nruns": 3,
+  "p50": 0.366,
+  "p99": 0.771,
+  "mean": 0.382,
+  "runs_rps": [
+   1330000.0,
+   1330000.0,
+   1340000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1313987.0,
+  "cpu": 809.0,
+  "mem": "39MiB",
+  "nruns": 3,
+  "p50": 3.01,
+  "p99": 5.97,
+  "mean": 3.12,
+  "runs_rps": [
+   1300000.0,
+   1310000.0,
+   1300000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1104420.0,
+  "cpu": 765.5,
+  "mem": "142MiB",
+  "nruns": 3,
+  "p50": 14.7,
+  "p99": 16.6,
+  "mean": 14.67,
+  "runs_rps": [
+   1080000.0,
+   1100000.0,
+   1100000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 19484390.0,
+  "cpu": 781.0,
+  "mem": "9MiB",
+  "nruns": 3,
+  "p50": 0.402,
+  "p99": 0.858,
+  "mean": 0.419,
+  "runs_rps": [
+   19470000.0,
+   19480000.0,
+   19440000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 18957152.0,
+  "cpu": 772.3,
+  "mem": "40MiB",
+  "nruns": 3,
+  "p50": 3.4,
+  "p99": 6.49,
+  "mean": 3.46,
+  "runs_rps": [
+   18610000.0,
+   18930000.0,
+   18960000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 16071632.0,
+  "cpu": 823.6,
+  "mem": "142MiB",
+  "nruns": 3,
+  "p50": 16.1,
+  "p99": 17.6,
+  "mean": 16.2,
+  "runs_rps": [
+   15890000.0,
+   16070000.0,
+   16000000.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 855553.0,
+  "cpu": 731.6,
+  "mem": "13MiB",
+  "nruns": 3,
+  "p50": 0.337,
+  "p99": 0.883,
+  "mean": 0.36,
+  "runs_rps": [
+   854040.0,
+   855460.0,
+   854080.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 837714.0,
+  "cpu": 718.2,
+  "mem": "42MiB",
+  "nruns": 3,
+  "p50": 3.9,
+  "p99": 6.3,
+  "mean": 3.94,
+  "runs_rps": [
+   826930.0,
+   837090.0,
+   837590.0
+  ],
+  "round": 2
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 897221.0,
+  "cpu": 798.0,
+  "mem": "171MiB",
+  "nruns": 3,
+  "p50": 4.47,
+  "p99": 5.39,
+  "mean": 4.57,
+  "runs_rps": [
+   894170.0,
+   894430.0,
+   897130.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5146969.0,
+  "cpu": 820.7,
+  "mem": "230MiB",
+  "nruns": 3,
+  "p50": 12.6,
+  "p99": 12.9,
+  "mean": 12.46,
+  "runs_rps": [
+   5130000.0,
+   5150000.0,
+   5110000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 724198.0,
+  "cpu": 769.5,
+  "mem": "181MiB",
+  "nruns": 3,
+  "p50": 3.92,
+  "p99": 20.9,
+  "mean": 5.54,
+  "runs_rps": [
+   714510.0,
+   722740.0,
+   723900.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 476257.0,
+  "cpu": 831.8,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 69.0,
+  "p99": 71.0,
+  "mean": 64.21,
+  "runs_rps": [
+   443060.0,
+   476220.0,
+   475370.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 946289.0,
+  "cpu": 789.1,
+  "mem": "74MiB",
+  "nruns": 3,
+  "p50": 515.2,
+  "p99": 1044.736,
+  "mean": 517.5989000000001,
+  "status_2xx": 18930432,
+  "rate_ratio": 0.9463,
+  "target_rate": 1000000,
+  "p999": 1091.072,
+  "runs_rps": [
+   941894.62,
+   946289.05,
+   944613.03
+  ],
+  "cpu_usec": 159480000.0,
+  "cpu_per_req": 8.42,
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 9981.0,
+  "cpu": 10.8,
+  "mem": "63MiB",
+  "nruns": 3,
+  "p50": 0.035,
+  "p99": 0.051,
+  "mean": 0.0429,
+  "status_2xx": 199638,
+  "rate_ratio": 0.9981,
+  "target_rate": 10000,
+  "p999": 0.294,
+  "runs_rps": [
+   9980.94,
+   9978.44,
+   9980.91
+  ],
+  "cpu_usec": 2180000.0,
+  "cpu_per_req": 10.93,
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 138313.0,
+  "cpu": 786.3,
+  "mem": "213MiB",
+  "nruns": 3,
+  "p50": 29.0,
+  "p99": 43.4,
+  "mean": 29.14,
+  "runs_rps": [
+   137880.0,
+   137880.0,
+   138300.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 136033.0,
+  "cpu": 786.0,
+  "mem": "604MiB",
+  "nruns": 3,
+  "p50": 118.7,
+  "p99": 155.6,
+  "mean": 111.64,
+  "runs_rps": [
+   135370.0,
+   136020.0,
+   135820.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 384817.0,
+  "cpu": 759.4,
+  "mem": "238MiB",
+  "nruns": 3,
+  "mean": 11.94,
+  "runs_rps": [
+   384817.34,
+   384655.94,
+   383763.84
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 49361.0,
+  "cpu": 122.8,
+  "mem": "62MiB",
+  "nruns": 3,
+  "p50": 0.048,
+  "p99": 0.082,
+  "mean": 0.1419,
+  "status_2xx": 246901,
+  "rate_ratio": 0.9872,
+  "target_rate": 50000,
+  "p999": 25.096,
+  "runs_rps": [
+   49361.33,
+   49489.04,
+   49440.39
+  ],
+  "cpu_usec": 6200000.0,
+  "cpu_per_req": 25.1,
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 155717.0,
+  "cpu": 796.0,
+  "mem": "1.3GiB",
+  "nruns": 3,
+  "mean": 11.66,
+  "runs_rps": [
+   150531.31,
+   152720.14,
+   155717.61
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1455912.0,
+  "cpu": 804.6,
+  "mem": "186MiB",
+  "nruns": 3,
+  "p50": 17.21,
+  "p99": 21.84,
+  "mean": 17.32,
+  "runs_rps": [
+   1467560.0,
+   1440240.0,
+   1444640.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1159330.0,
+  "cpu": 766.8,
+  "mem": "642MiB",
+  "nruns": 3,
+  "p50": 84.3,
+  "p99": 126.93,
+  "mean": 85.74,
+  "runs_rps": [
+   1177880.0,
+   1140400.0,
+   1135520.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 138723.0,
+  "cpu": 813.2,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 4.35,
+  "p99": 735.64,
+  "mean": 55.44,
+  "runs_rps": [
+   122275.4,
+   124302.2,
+   140111.2
+  ],
+  "round": 3
+ },
+ {
+  "fw": "actix",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 122969.0,
+  "cpu": 776.1,
+  "mem": "2.5GiB",
+  "nruns": 3,
+  "p50": 3.87,
+  "p99": 2290.0,
+  "mean": 223.91,
+  "runs_rps": [
+   116577.0,
+   117590.4,
+   125183.4
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1218721.0,
+  "cpu": 752.2,
+  "mem": "126MiB",
+  "nruns": 3,
+  "p50": 3.29,
+  "p99": 6.22,
+  "mean": 3.37,
+  "runs_rps": [
+   1220000.0,
+   1190000.0,
+   1200000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 8718713.0,
+  "cpu": 785.2,
+  "mem": "148MiB",
+  "nruns": 3,
+  "p50": 7.55,
+  "p99": 8.18,
+  "mean": 7.52,
+  "runs_rps": [
+   8580000.0,
+   8650000.0,
+   8720000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 842163.0,
+  "cpu": 738.8,
+  "mem": "201MiB",
+  "nruns": 3,
+  "p50": 4.4,
+  "p99": 6.51,
+  "mean": 4.42,
+  "runs_rps": [
+   835610.0,
+   842050.0,
+   839670.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 618872.0,
+  "cpu": 804.3,
+  "mem": "927MiB",
+  "nruns": 3,
+  "p50": 50.1,
+  "p99": 60.6,
+  "mean": 51.09,
+  "runs_rps": [
+   615810.0,
+   618780.0,
+   615740.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 997439.0,
+  "cpu": 728.3,
+  "mem": "55MiB",
+  "nruns": 3,
+  "p50": 0.09,
+  "p99": 2.505,
+  "mean": 0.19190000000000002,
+  "status_2xx": 19954322,
+  "rate_ratio": 0.9974,
+  "target_rate": 1000000,
+  "p999": 7.434,
+  "runs_rps": [
+   997503.85,
+   994439.23,
+   997438.73
+  ],
+  "cpu_usec": 141990000.0,
+  "cpu_per_req": 7.12,
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9976.0,
+  "cpu": 8.8,
+  "mem": "52MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.049,
+  "mean": 0.037700000000000004,
+  "status_2xx": 199527,
+  "rate_ratio": 0.9976,
+  "target_rate": 10000,
+  "p999": 0.068,
+  "runs_rps": [
+   9976.07,
+   9975.58,
+   9982.81
+  ],
+  "cpu_usec": 1810000.0,
+  "cpu_per_req": 9.07,
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 243246.0,
+  "cpu": 802.8,
+  "mem": "243MiB",
+  "nruns": 3,
+  "p50": 17.1,
+  "p99": 31.4,
+  "mean": 16.82,
+  "runs_rps": [
+   240850.0,
+   243050.0,
+   243230.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 231762.0,
+  "cpu": 872.5,
+  "mem": "742MiB",
+  "nruns": 3,
+  "p50": 69.7,
+  "p99": 111.8,
+  "mean": 69.77,
+  "runs_rps": [
+   227710.0,
+   231740.0,
+   230830.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 403508.0,
+  "cpu": 654.2,
+  "mem": "558MiB",
+  "nruns": 3,
+  "mean": 7.72,
+  "runs_rps": [
+   403508.47,
+   402558.17,
+   402576.92
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49430.0,
+  "cpu": 101.9,
+  "mem": "112MiB",
+  "nruns": 3,
+  "p50": 0.045,
+  "p99": 0.071,
+  "mean": 0.0828,
+  "status_2xx": 247234,
+  "rate_ratio": 0.9886,
+  "target_rate": 50000,
+  "p999": 14.62,
+  "runs_rps": [
+   49290.31,
+   49430.37,
+   49405.83
+  ],
+  "cpu_usec": 5110000.0,
+  "cpu_per_req": 20.69,
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 318383.0,
+  "cpu": 615.3,
+  "mem": "322MiB",
+  "nruns": 3,
+  "mean": 2.18,
+  "runs_rps": [
+   315067.26,
+   315988.36,
+   318383.41
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4727782.0,
+  "cpu": 807.4,
+  "mem": "305MiB",
+  "nruns": 3,
+  "p50": 5.0,
+  "p99": 7.49,
+  "mean": 5.25,
+  "runs_rps": [
+   4761600.0,
+   4775060.0,
+   4764580.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4103582.0,
+  "cpu": 768.2,
+  "mem": "1.3GiB",
+  "nruns": 3,
+  "p50": 24.02,
+  "p99": 63.71,
+  "mean": 24.7,
+  "runs_rps": [
+   4170940.0,
+   4174740.0,
+   4169240.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 527068.0,
+  "cpu": 807.0,
+  "mem": "198MiB",
+  "nruns": 3,
+  "p50": 15.44,
+  "p99": 19.51,
+  "mean": 14.97,
+  "runs_rps": [
+   531656.6,
+   531285.4,
+   530678.2
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 511945.0,
+  "cpu": 807.6,
+  "mem": "688MiB",
+  "nruns": 3,
+  "p50": 62.0,
+  "p99": 81.43,
+  "mean": 60.81,
+  "runs_rps": [
+   516968.6,
+   521160.2,
+   519429.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5087742.0,
+  "cpu": 808.6,
+  "mem": "297MiB",
+  "nruns": 3,
+  "p50": 4.6,
+  "p99": 8.04,
+  "mean": 4.91,
+  "runs_rps": [
+   5125920.0,
+   5138620.0,
+   5106340.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4453484.0,
+  "cpu": 769.8,
+  "mem": "746MiB",
+  "nruns": 3,
+  "p50": 22.24,
+  "p99": 62.0,
+  "mean": 23.31,
+  "runs_rps": [
+   4524740.0,
+   4511760.0,
+   4504980.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 4191384.0,
+  "cpu": 757.5,
+  "mem": "4.5GiB",
+  "nruns": 3,
+  "p50": 94.78,
+  "p99": 203.92,
+  "mean": 97.91,
+  "runs_rps": [
+   4242740.0,
+   4274020.0,
+   4300360.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1365366.0,
+  "cpu": 808.2,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 24.22,
+  "p99": 34.01,
+  "mean": 23.81,
+  "runs_rps": [
+   1371968.0,
+   1387212.8,
+   1369088.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1284260.0,
+  "cpu": 813.4,
+  "mem": "5.5GiB",
+  "nruns": 3,
+  "p50": 98.58,
+  "p99": 158.99,
+  "mean": 102.36,
+  "runs_rps": [
+   1268396.8,
+   1309945.6,
+   1277139.2
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 2034765.0,
+  "cpu": 398.2,
+  "mem": "96MiB",
+  "nruns": 3,
+  "p50": 2.0,
+  "p99": 3.05,
+  "mean": 2.0,
+  "runs_rps": [
+   2025267.2,
+   2038835.2,
+   2024396.8
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 398555.0,
+  "cpu": 747.6,
+  "mem": "95MiB",
+  "nruns": 3,
+  "p50": 9.87,
+  "p99": 18.45,
+  "mean": 10.22,
+  "runs_rps": [
+   396398.6,
+   399352.6,
+   395532.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3271168.0,
+  "cpu": 620.7,
+  "mem": "304MiB",
+  "nruns": 3,
+  "p50": 3.89,
+  "p99": 9.0,
+  "mean": 4.21,
+  "runs_rps": [
+   3291520.0,
+   3297200.0,
+   3303880.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3129251.0,
+  "cpu": 701.3,
+  "mem": "1.1GiB",
+  "nruns": 3,
+  "p50": 16.29,
+  "p99": 37.17,
+  "mean": 18.55,
+  "runs_rps": [
+   3167520.0,
+   3179320.0,
+   3173260.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3115674.0,
+  "cpu": 628.4,
+  "mem": "309MiB",
+  "nruns": 3,
+  "p50": 4.14,
+  "p99": 9.73,
+  "mean": 4.33,
+  "runs_rps": [
+   3126600.0,
+   3132840.0,
+   3140600.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2900766.0,
+  "cpu": 716.7,
+  "mem": "1007MiB",
+  "nruns": 3,
+  "p50": 17.48,
+  "p99": 46.24,
+  "mean": 21.35,
+  "runs_rps": [
+   2928760.0,
+   2952980.0,
+   2933300.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1455394.0,
+  "cpu": 797.1,
+  "mem": "48MiB",
+  "nruns": 3,
+  "p50": 0.353,
+  "p99": 0.463,
+  "mean": 0.351,
+  "runs_rps": [
+   1450000.0,
+   1460000.0,
+   1450000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1413938.0,
+  "cpu": 798.4,
+  "mem": "199MiB",
+  "nruns": 3,
+  "p50": 2.91,
+  "p99": 3.18,
+  "mean": 2.9,
+  "runs_rps": [
+   1400000.0,
+   1410000.0,
+   1410000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1090976.0,
+  "cpu": 816.5,
+  "mem": "701MiB",
+  "nruns": 3,
+  "p50": 14.8,
+  "p99": 16.8,
+  "mean": 14.86,
+  "runs_rps": [
+   1080000.0,
+   1090000.0,
+   1080000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 20973017.0,
+  "cpu": 763.7,
+  "mem": "47MiB",
+  "nruns": 3,
+  "p50": 0.397,
+  "p99": 0.469,
+  "mean": 0.39,
+  "runs_rps": [
+   20970000.0,
+   20460000.0,
+   20840000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 19993913.0,
+  "cpu": 733.7,
+  "mem": "197MiB",
+  "nruns": 3,
+  "p50": 3.28,
+  "p99": 4.12,
+  "mean": 3.27,
+  "runs_rps": [
+   19740000.0,
+   19830000.0,
+   19990000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 15797174.0,
+  "cpu": 821.0,
+  "mem": "703MiB",
+  "nruns": 3,
+  "p50": 16.2,
+  "p99": 18.2,
+  "mean": 16.4,
+  "runs_rps": [
+   15520000.0,
+   15800000.0,
+   15740000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 834200.0,
+  "cpu": 682.3,
+  "mem": "83MiB",
+  "nruns": 3,
+  "p50": 0.328,
+  "p99": 0.803,
+  "mean": 0.356,
+  "runs_rps": [
+   834000.0,
+   830110.0,
+   831820.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "aegon",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 809096.0,
+  "cpu": 679.2,
+  "mem": "290MiB",
+  "nruns": 3,
+  "p50": 3.92,
+  "p99": 7.91,
+  "mean": 3.98,
+  "runs_rps": [
+   800170.0,
+   806290.0,
+   808920.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1083109.0,
+  "cpu": 819.4,
+  "mem": "43MiB",
+  "nruns": 3,
+  "p50": 3.62,
+  "p99": 7.29,
+  "mean": 3.78,
+  "runs_rps": [
+   1070000.0,
+   1080000.0,
+   1080000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 7234182.0,
+  "cpu": 800.9,
+  "mem": "45MiB",
+  "nruns": 3,
+  "p50": 8.83,
+  "p99": 17.6,
+  "mean": 9.06,
+  "runs_rps": [
+   7120000.0,
+   7230000.0,
+   7230000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 852956.0,
+  "cpu": 789.9,
+  "mem": "53MiB",
+  "nruns": 3,
+  "p50": 4.49,
+  "p99": 8.7,
+  "mean": 4.56,
+  "runs_rps": [
+   849670.0,
+   852860.0,
+   852570.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 591844.0,
+  "cpu": 767.9,
+  "mem": "262MiB",
+  "nruns": 3,
+  "p50": 55.8,
+  "p99": 57.8,
+  "mean": 49.62,
+  "runs_rps": [
+   591790.0,
+   583070.0,
+   585350.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 997057.0,
+  "cpu": 773.2,
+  "mem": "17MiB",
+  "nruns": 3,
+  "p50": 0.123,
+  "p99": 5.178,
+  "mean": 0.3558,
+  "status_2xx": 19945052,
+  "rate_ratio": 0.9971,
+  "target_rate": 1000000,
+  "p999": 19.208,
+  "runs_rps": [
+   997130.88,
+   997057.09,
+   997249.07
+  ],
+  "cpu_usec": 154760000.0,
+  "cpu_per_req": 7.76,
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9972.0,
+  "cpu": 9.4,
+  "mem": "13MiB",
+  "nruns": 3,
+  "p50": 0.034,
+  "p99": 0.051,
+  "mean": 0.0395,
+  "status_2xx": 199462,
+  "rate_ratio": 0.9972,
+  "target_rate": 10000,
+  "p999": 0.071,
+  "runs_rps": [
+   9969.14,
+   9972.29,
+   9978.9
+  ],
+  "cpu_usec": 1900000.0,
+  "cpu_per_req": 9.54,
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 280010.0,
+  "cpu": 806.7,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 14.1,
+  "p99": 39.2,
+  "mean": 14.59,
+  "runs_rps": [
+   277400.0,
+   279510.0,
+   279990.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 268675.0,
+  "cpu": 870.6,
+  "mem": "132MiB",
+  "nruns": 3,
+  "p50": 48.0,
+  "p99": 369.2,
+  "mean": 54.77,
+  "runs_rps": [
+   267840.0,
+   268650.0,
+   268520.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 434741.0,
+  "cpu": 614.5,
+  "mem": "88MiB",
+  "nruns": 3,
+  "mean": 6.18,
+  "runs_rps": [
+   434741.41,
+   431540.09,
+   425890.05
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49474.0,
+  "cpu": 89.2,
+  "mem": "26MiB",
+  "nruns": 3,
+  "p50": 0.042,
+  "p99": 0.062,
+  "mean": 0.0572,
+  "status_2xx": 247471,
+  "rate_ratio": 0.9895,
+  "target_rate": 50000,
+  "p999": 6.234,
+  "runs_rps": [
+   49228.64,
+   49474.14,
+   49416.82
+  ],
+  "cpu_usec": 4460000.0,
+  "cpu_per_req": 18.03,
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 327056.0,
+  "cpu": 505.7,
+  "mem": "49MiB",
+  "nruns": 3,
+  "mean": 2.0,
+  "runs_rps": [
+   326477.58,
+   327056.61,
+   326566.23
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 6655178.0,
+  "cpu": 667.8,
+  "mem": "15MiB",
+  "nruns": 3,
+  "p50": 1.91,
+  "p99": 3.54,
+  "mean": 1.96,
+  "runs_rps": [
+   6675620.0,
+   6708420.0,
+   6674220.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6402121.0,
+  "cpu": 660.1,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 7.73,
+  "p99": 11.2,
+  "mean": 7.95,
+  "runs_rps": [
+   6486440.0,
+   6517360.0,
+   6499820.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 794668.0,
+  "cpu": 774.8,
+  "mem": "194MiB",
+  "nruns": 3,
+  "p50": 8.56,
+  "p99": 18.37,
+  "mean": 9.26,
+  "runs_rps": [
+   797792.0,
+   784524.8,
+   804204.8
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 774854.0,
+  "cpu": 766.2,
+  "mem": "262MiB",
+  "nruns": 3,
+  "p50": 36.76,
+  "p99": 76.28,
+  "mean": 38.16,
+  "runs_rps": [
+   786380.8,
+   784742.4,
+   785702.4
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 7010496.0,
+  "cpu": 692.5,
+  "mem": "10MiB",
+  "nruns": 3,
+  "p50": 1.81,
+  "p99": 4.1,
+  "mean": 1.89,
+  "runs_rps": [
+   7056920.0,
+   7027700.0,
+   7066580.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6862401.0,
+  "cpu": 670.5,
+  "mem": "21MiB",
+  "nruns": 3,
+  "p50": 7.32,
+  "p99": 14.52,
+  "mean": 7.52,
+  "runs_rps": [
+   6921460.0,
+   6926420.0,
+   6972200.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 6204980.0,
+  "cpu": 643.2,
+  "mem": "61MiB",
+  "nruns": 3,
+  "p50": 31.66,
+  "p99": 50.2,
+  "mean": 32.36,
+  "runs_rps": [
+   6358200.0,
+   6403540.0,
+   6255800.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1175067.0,
+  "cpu": 809.5,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 27.25,
+  "p99": 33.01,
+  "mean": 27.29,
+  "runs_rps": [
+   1192556.8,
+   1193868.8,
+   1191481.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1158274.0,
+  "cpu": 769.4,
+  "mem": "85MiB",
+  "nruns": 3,
+  "p50": 110.06,
+  "p99": 140.71,
+  "mean": 108.07,
+  "runs_rps": [
+   1183756.8,
+   1185209.6,
+   1185369.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 1987903.0,
+  "cpu": 261.6,
+  "mem": "27MiB",
+  "nruns": 3,
+  "p50": 1.77,
+  "p99": 2.46,
+  "mean": 1.65,
+  "runs_rps": [
+   1986494.4,
+   1995855.2,
+   1990860.4
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 398718.0,
+  "cpu": 567.6,
+  "mem": "229MiB",
+  "nruns": 3,
+  "p50": 5.8,
+  "p99": 43.81,
+  "mean": 10.17,
+  "runs_rps": [
+   398128.8,
+   397622.4,
+   400313.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3196230.0,
+  "cpu": 628.8,
+  "mem": "68MiB",
+  "nruns": 3,
+  "p50": 4.03,
+  "p99": 6.95,
+  "mean": 4.13,
+  "runs_rps": [
+   3211100.0,
+   3211720.0,
+   3221800.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3066686.0,
+  "cpu": 638.2,
+  "mem": "181MiB",
+  "nruns": 3,
+  "p50": 16.39,
+  "p99": 23.66,
+  "mean": 16.56,
+  "runs_rps": [
+   3128020.0,
+   3106880.0,
+   3109540.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3098154.0,
+  "cpu": 614.7,
+  "mem": "74MiB",
+  "nruns": 3,
+  "p50": 4.15,
+  "p99": 7.05,
+  "mean": 4.23,
+  "runs_rps": [
+   3122460.0,
+   3121700.0,
+   3122940.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2937204.0,
+  "cpu": 634.5,
+  "mem": "243MiB",
+  "nruns": 3,
+  "p50": 16.96,
+  "p99": 24.96,
+  "mean": 17.2,
+  "runs_rps": [
+   2974820.0,
+   2971640.0,
+   2984200.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1275610.0,
+  "cpu": 777.0,
+  "mem": "11MiB",
+  "nruns": 3,
+  "p50": 0.37,
+  "p99": 0.776,
+  "mean": 0.4,
+  "runs_rps": [
+   1270000.0,
+   1280000.0,
+   1280000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1256660.0,
+  "cpu": 808.9,
+  "mem": "46MiB",
+  "nruns": 3,
+  "p50": 3.05,
+  "p99": 6.2,
+  "mean": 3.26,
+  "runs_rps": [
+   1240000.0,
+   1260000.0,
+   1250000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1041074.0,
+  "cpu": 755.9,
+  "mem": "163MiB",
+  "nruns": 3,
+  "p50": 15.8,
+  "p99": 17.9,
+  "mean": 14.05,
+  "runs_rps": [
+   1040000.0,
+   1010000.0,
+   1030000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 18451856.0,
+  "cpu": 774.7,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.408,
+  "p99": 0.862,
+  "mean": 0.443,
+  "runs_rps": [
+   18450000.0,
+   18120000.0,
+   18400000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 17799609.0,
+  "cpu": 814.6,
+  "mem": "45MiB",
+  "nruns": 3,
+  "p50": 3.47,
+  "p99": 7.14,
+  "mean": 3.68,
+  "runs_rps": [
+   17660000.0,
+   17800000.0,
+   17760000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 14986612.0,
+  "cpu": 756.5,
+  "mem": "163MiB",
+  "nruns": 3,
+  "p50": 17.6,
+  "p99": 19.8,
+  "mean": 15.48,
+  "runs_rps": [
+   14990000.0,
+   14750000.0,
+   14730000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 842106.0,
+  "cpu": 792.3,
+  "mem": "20MiB",
+  "nruns": 3,
+  "p50": 0.334,
+  "p99": 0.634,
+  "mean": 0.352,
+  "runs_rps": [
+   841540.0,
+   842000.0,
+   838360.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-evloop",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 823493.0,
+  "cpu": 744.9,
+  "mem": "56MiB",
+  "nruns": 3,
+  "p50": 3.91,
+  "p99": 5.75,
+  "mean": 3.97,
+  "runs_rps": [
+   817190.0,
+   822760.0,
+   823370.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1044290.0,
+  "cpu": 793.2,
+  "mem": "47MiB",
+  "nruns": 3,
+  "p50": 3.44,
+  "p99": 11.6,
+  "mean": 3.92,
+  "runs_rps": [
+   1030000.0,
+   1040000.0,
+   1040000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 7070096.0,
+  "cpu": 837.5,
+  "mem": "50MiB",
+  "nruns": 3,
+  "p50": 8.42,
+  "p99": 26.0,
+  "mean": 9.26,
+  "runs_rps": [
+   6990000.0,
+   7060000.0,
+   7070000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 828467.0,
+  "cpu": 762.5,
+  "mem": "61MiB",
+  "nruns": 3,
+  "p50": 3.46,
+  "p99": 26.2,
+  "mean": 4.89,
+  "runs_rps": [
+   820350.0,
+   827310.0,
+   828360.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 696414.0,
+  "cpu": 806.2,
+  "mem": "305MiB",
+  "nruns": 3,
+  "p50": 38.9,
+  "p99": 125.8,
+  "mean": 45.38,
+  "runs_rps": [
+   688490.0,
+   692860.0,
+   696350.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 997530.0,
+  "cpu": 746.5,
+  "mem": "17MiB",
+  "nruns": 3,
+  "p50": 0.771,
+  "p99": 13.476,
+  "mean": 1.565,
+  "status_2xx": 19954603,
+  "rate_ratio": 0.9975,
+  "target_rate": 1000000,
+  "p999": 23.8,
+  "runs_rps": [
+   996584.63,
+   997263.34,
+   997529.82
+  ],
+  "cpu_usec": 151010000.0,
+  "cpu_per_req": 7.57,
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9971.0,
+  "cpu": 9.5,
+  "mem": "14MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.058,
+  "mean": 0.0509,
+  "status_2xx": 199444,
+  "rate_ratio": 0.9971,
+  "target_rate": 10000,
+  "p999": 0.554,
+  "runs_rps": [
+   9974.65,
+   9972.37,
+   9971.4
+  ],
+  "cpu_usec": 1900000.0,
+  "cpu_per_req": 9.55,
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 273848.0,
+  "cpu": 805.0,
+  "mem": "52MiB",
+  "nruns": 3,
+  "p50": 11.7,
+  "p99": 53.5,
+  "mean": 14.92,
+  "runs_rps": [
+   272640.0,
+   273810.0,
+   273820.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 264478.0,
+  "cpu": 808.2,
+  "mem": "164MiB",
+  "nruns": 3,
+  "p50": 40.1,
+  "p99": 425.5,
+  "mean": 56.86,
+  "runs_rps": [
+   261940.0,
+   263370.0,
+   264460.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 437216.0,
+  "cpu": 677.6,
+  "mem": "99MiB",
+  "nruns": 3,
+  "mean": 5.99,
+  "runs_rps": [
+   435702.38,
+   436438.21,
+   437216.18
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 49473.0,
+  "cpu": 104.8,
+  "mem": "32MiB",
+  "nruns": 3,
+  "p50": 0.045,
+  "p99": 0.067,
+  "mean": 0.06420000000000001,
+  "status_2xx": 247445,
+  "rate_ratio": 0.9895,
+  "target_rate": 50000,
+  "p999": 8.348,
+  "runs_rps": [
+   49232.1,
+   49456.19,
+   49473.2
+  ],
+  "cpu_usec": 5060000.0,
+  "cpu_per_req": 20.45,
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 328978.0,
+  "cpu": 620.2,
+  "mem": "56MiB",
+  "nruns": 3,
+  "mean": 2.01,
+  "runs_rps": [
+   328042.11,
+   328487.65,
+   328978.65
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 6655069.0,
+  "cpu": 695.2,
+  "mem": "16MiB",
+  "nruns": 3,
+  "p50": 1.91,
+  "p99": 4.03,
+  "mean": 1.98,
+  "runs_rps": [
+   6703000.0,
+   6658000.0,
+   6721620.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6422031.0,
+  "cpu": 690.9,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 7.72,
+  "p99": 15.56,
+  "mean": 8.02,
+  "runs_rps": [
+   6480980.0,
+   6511940.0,
+   6494920.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 790584.0,
+  "cpu": 771.1,
+  "mem": "158MiB",
+  "nruns": 3,
+  "p50": 9.52,
+  "p99": 18.49,
+  "mean": 9.5,
+  "runs_rps": [
+   796908.8,
+   796096.0,
+   796601.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 773626.0,
+  "cpu": 804.8,
+  "mem": "258MiB",
+  "nruns": 3,
+  "p50": 30.78,
+  "p99": 117.66,
+  "mean": 39.15,
+  "runs_rps": [
+   776352.0,
+   787552.0,
+   785145.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 7027534.0,
+  "cpu": 748.3,
+  "mem": "10MiB",
+  "nruns": 3,
+  "p50": 1.81,
+  "p99": 3.68,
+  "mean": 1.89,
+  "runs_rps": [
+   7041500.0,
+   7069700.0,
+   7079420.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 6819664.0,
+  "cpu": 690.1,
+  "mem": "22MiB",
+  "nruns": 3,
+  "p50": 7.4,
+  "p99": 16.32,
+  "mean": 7.71,
+  "runs_rps": [
+   6927360.0,
+   6879680.0,
+   6915140.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 6217708.0,
+  "cpu": 629.7,
+  "mem": "62MiB",
+  "nruns": 3,
+  "p50": 31.66,
+  "p99": 50.05,
+  "mean": 32.33,
+  "runs_rps": [
+   6404240.0,
+   6299320.0,
+   6360900.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1155768.0,
+  "cpu": 811.1,
+  "mem": "35MiB",
+  "nruns": 3,
+  "p50": 21.84,
+  "p99": 95.25,
+  "mean": 27.7,
+  "runs_rps": [
+   1173383.4,
+   1171948.8,
+   1174592.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1148307.0,
+  "cpu": 771.1,
+  "mem": "88MiB",
+  "nruns": 3,
+  "p50": 76.62,
+  "p99": 447.5,
+  "mean": 107.37,
+  "runs_rps": [
+   1168976.8,
+   1164904.2,
+   1164554.4
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 1991133.0,
+  "cpu": 261.0,
+  "mem": "22MiB",
+  "nruns": 3,
+  "p50": 1.76,
+  "p99": 2.44,
+  "mean": 1.65,
+  "runs_rps": [
+   1995115.6,
+   1989174.0,
+   1990621.8
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 396696.0,
+  "cpu": 567.6,
+  "mem": "234MiB",
+  "nruns": 3,
+  "p50": 5.87,
+  "p99": 44.74,
+  "mean": 10.25,
+  "runs_rps": [
+   395364.0,
+   397489.4,
+   396658.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3190138.0,
+  "cpu": 696.1,
+  "mem": "50MiB",
+  "nruns": 3,
+  "p50": 4.03,
+  "p99": 6.51,
+  "mean": 4.1,
+  "runs_rps": [
+   3216820.0,
+   3222040.0,
+   3215080.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3064941.0,
+  "cpu": 700.8,
+  "mem": "167MiB",
+  "nruns": 3,
+  "p50": 16.41,
+  "p99": 21.92,
+  "mean": 16.52,
+  "runs_rps": [
+   3103400.0,
+   3126240.0,
+   3110220.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 3090416.0,
+  "cpu": 679.2,
+  "mem": "58MiB",
+  "nruns": 3,
+  "p50": 4.18,
+  "p99": 8.66,
+  "mean": 4.37,
+  "runs_rps": [
+   3095100.0,
+   3115140.0,
+   3113860.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 2929074.0,
+  "cpu": 689.5,
+  "mem": "191MiB",
+  "nruns": 3,
+  "p50": 17.02,
+  "p99": 25.47,
+  "mean": 17.3,
+  "runs_rps": [
+   2957260.0,
+   2975940.0,
+   2970900.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1125807.0,
+  "cpu": 736.1,
+  "mem": "11MiB",
+  "nruns": 3,
+  "p50": 0.459,
+  "p99": 0.919,
+  "mean": 0.454,
+  "runs_rps": [
+   1120000.0,
+   1110000.0,
+   1130000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1200471.0,
+  "cpu": 816.4,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 2.7,
+  "p99": 12.0,
+  "mean": 3.41,
+  "runs_rps": [
+   1190000.0,
+   1200000.0,
+   1190000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1018475.0,
+  "cpu": 757.1,
+  "mem": "168MiB",
+  "nruns": 3,
+  "p50": 11.2,
+  "p99": 59.4,
+  "mean": 14.33,
+  "runs_rps": [
+   1020000.0,
+   996580.0,
+   1010000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 15955014.0,
+  "cpu": 745.6,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 0.546,
+  "p99": 0.949,
+  "mean": 0.512,
+  "runs_rps": [
+   15820000.0,
+   15950000.0,
+   15800000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 17151008.0,
+  "cpu": 829.7,
+  "mem": "49MiB",
+  "nruns": 3,
+  "p50": 3.13,
+  "p99": 13.2,
+  "mean": 3.82,
+  "runs_rps": [
+   16860000.0,
+   17150000.0,
+   17100000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 14738936.0,
+  "cpu": 764.6,
+  "mem": "167MiB",
+  "nruns": 3,
+  "p50": 13.5,
+  "p99": 52.2,
+  "mean": 15.72,
+  "runs_rps": [
+   14740000.0,
+   14490000.0,
+   14570000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 794493.0,
+  "cpu": 714.1,
+  "mem": "20MiB",
+  "nruns": 3,
+  "p50": 0.419,
+  "p99": 0.967,
+  "mean": 0.438,
+  "runs_rps": [
+   794080.0,
+   790180.0,
+   785680.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "akio-steal",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 811749.0,
+  "cpu": 753.1,
+  "mem": "64MiB",
+  "nruns": 3,
+  "p50": 3.99,
+  "p99": 7.37,
+  "mean": 4.11,
+  "runs_rps": [
+   805920.0,
+   808680.0,
+   811650.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1072833.0,
+  "cpu": 772.9,
+  "mem": "194MiB",
+  "nruns": 3,
+  "p50": 1.36,
+  "p99": 24.6,
+  "mean": 3.81,
+  "runs_rps": [
+   1070000.0,
+   1070000.0,
+   1070000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1325221.0,
+  "cpu": 764.5,
+  "mem": "200MiB",
+  "nruns": 3,
+  "p50": 49.4,
+  "p99": 109.1,
+  "mean": 49.32,
+  "runs_rps": [
+   1320000.0,
+   1320000.0,
+   1330000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 834821.0,
+  "cpu": 797.2,
+  "mem": "224MiB",
+  "nruns": 3,
+  "p50": 4.04,
+  "p99": 16.7,
+  "mean": 4.57,
+  "runs_rps": [
+   826680.0,
+   834680.0,
+   832500.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 679131.0,
+  "cpu": 821.3,
+  "mem": "1.4GiB",
+  "nruns": 3,
+  "p50": 11.9,
+  "p99": 240.0,
+  "mean": 46.43,
+  "runs_rps": [
+   668630.0,
+   678730.0,
+   678880.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 997425.0,
+  "cpu": 785.7,
+  "mem": "54MiB",
+  "nruns": 3,
+  "p50": 0.091,
+  "p99": 3.625,
+  "mean": 0.236,
+  "status_2xx": 19951463,
+  "rate_ratio": 0.9974,
+  "target_rate": 1000000,
+  "p999": 14.828,
+  "runs_rps": [
+   997121.71,
+   997250.98,
+   997425.38
+  ],
+  "cpu_usec": 157520000.0,
+  "cpu_per_req": 7.9,
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9970.0,
+  "cpu": 12.3,
+  "mem": "51MiB",
+  "nruns": 3,
+  "p50": 0.034,
+  "p99": 0.052,
+  "mean": 0.0419,
+  "status_2xx": 199408,
+  "rate_ratio": 0.997,
+  "target_rate": 10000,
+  "p999": 0.072,
+  "runs_rps": [
+   9975.25,
+   9972.39,
+   9969.73
+  ],
+  "cpu_usec": 2490000.0,
+  "cpu_per_req": 12.48,
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 147421.0,
+  "cpu": 781.7,
+  "mem": "68MiB",
+  "nruns": 3,
+  "p50": 1.07,
+  "p99": 664.3,
+  "mean": 26.08,
+  "runs_rps": [
+   147410.0,
+   146960.0,
+   146290.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 147350.0,
+  "cpu": 766.9,
+  "mem": "85MiB",
+  "nruns": 3,
+  "p50": 1.07,
+  "p99": 2730.0,
+  "mean": 80.78,
+  "runs_rps": [
+   147310.0,
+   144950.0,
+   142410.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 319636.0,
+  "cpu": 812.4,
+  "mem": "395MiB",
+  "nruns": 3,
+  "mean": 14.15,
+  "runs_rps": [
+   311302.12,
+   319636.42,
+   318888.46
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 49461.0,
+  "cpu": 118.4,
+  "mem": "59MiB",
+  "nruns": 3,
+  "p50": 0.044,
+  "p99": 0.072,
+  "mean": 0.0606,
+  "status_2xx": 247377,
+  "rate_ratio": 0.9892,
+  "target_rate": 50000,
+  "p999": 6.214,
+  "runs_rps": [
+   49319.15,
+   49412.81,
+   49460.59
+  ],
+  "cpu_usec": 5720000.0,
+  "cpu_per_req": 23.12,
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 206917.0,
+  "cpu": 835.8,
+  "mem": "123MiB",
+  "nruns": 3,
+  "mean": 5.04,
+  "runs_rps": [
+   206716.06,
+   206917.09,
+   205884.72
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1333286.0,
+  "cpu": 779.7,
+  "mem": "28MiB",
+  "nruns": 3,
+  "p50": 0.384,
+  "p99": 0.491,
+  "mean": 0.383,
+  "runs_rps": [
+   1330000.0,
+   1330000.0,
+   1330000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1246266.0,
+  "cpu": 775.1,
+  "mem": "193MiB",
+  "nruns": 3,
+  "p50": 1.18,
+  "p99": 23.7,
+  "mean": 3.29,
+  "runs_rps": [
+   1230000.0,
+   1240000.0,
+   1250000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1064312.0,
+  "cpu": 789.0,
+  "mem": "759MiB",
+  "nruns": 3,
+  "p50": 1.36,
+  "p99": 129.0,
+  "mean": 15.14,
+  "runs_rps": [
+   1050000.0,
+   1060000.0,
+   1060000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 18351817.0,
+  "cpu": 785.4,
+  "mem": "28MiB",
+  "nruns": 3,
+  "p50": 0.428,
+  "p99": 0.681,
+  "mean": 0.445,
+  "runs_rps": [
+   18350000.0,
+   18310000.0,
+   18350000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 16853964.0,
+  "cpu": 786.1,
+  "mem": "193MiB",
+  "nruns": 3,
+  "p50": 1.38,
+  "p99": 24.7,
+  "mean": 3.88,
+  "runs_rps": [
+   16730000.0,
+   16719999.999999998,
+   16850000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 14963168.0,
+  "cpu": 796.7,
+  "mem": "759MiB",
+  "nruns": 3,
+  "p50": 1.54,
+  "p99": 129.3,
+  "mean": 17.21,
+  "runs_rps": [
+   14740000.0,
+   14860000.0,
+   14960000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 846902.0,
+  "cpu": 759.0,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 0.377,
+  "p99": 0.632,
+  "mean": 0.369,
+  "runs_rps": [
+   842540.0,
+   845900.0,
+   846810.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "dusty",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 805660.0,
+  "cpu": 794.8,
+  "mem": "224MiB",
+  "nruns": 3,
+  "p50": 4.01,
+  "p99": 5.59,
+  "mean": 4.07,
+  "runs_rps": [
+   802490.0,
+   805420.0,
+   799860.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 934326.0,
+  "cpu": 849.0,
+  "mem": "67MiB",
+  "nruns": 3,
+  "p50": 4.4,
+  "p99": 8.36,
+  "mean": 4.38,
+  "runs_rps": [
+   927920.0,
+   934230.0,
+   933780.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5430934.0,
+  "cpu": 831.0,
+  "mem": "69MiB",
+  "nruns": 3,
+  "p50": 12.4,
+  "p99": 23.1,
+  "mean": 12.06,
+  "runs_rps": [
+   5340000.0,
+   5430000.0,
+   5410000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 777689.0,
+  "cpu": 734.3,
+  "mem": "87MiB",
+  "nruns": 3,
+  "p50": 5.23,
+  "p99": 12.1,
+  "mean": 5.23,
+  "runs_rps": [
+   760980.0,
+   776760.0,
+   777580.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 526274.0,
+  "cpu": 819.5,
+  "mem": "469MiB",
+  "nruns": 3,
+  "p50": 58.4,
+  "p99": 98.0,
+  "mean": 60.08,
+  "runs_rps": [
+   519960.00000000006,
+   524750.0,
+   526150.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 923163.0,
+  "cpu": 786.2,
+  "mem": "42MiB",
+  "nruns": 3,
+  "p50": 491.648,
+  "p99": 2452.48,
+  "mean": 735.8356,
+  "status_2xx": 18467821,
+  "rate_ratio": 0.9232,
+  "target_rate": 1000000,
+  "p999": 2604.032,
+  "runs_rps": [
+   911879.93,
+   918218.88,
+   923163.34
+  ],
+  "cpu_usec": 158240000.0,
+  "cpu_per_req": 8.57,
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9970.0,
+  "cpu": 19.4,
+  "mem": "37MiB",
+  "nruns": 3,
+  "p50": 0.038,
+  "p99": 0.054,
+  "mean": 0.0508,
+  "status_2xx": 199424,
+  "rate_ratio": 0.997,
+  "target_rate": 10000,
+  "p999": 0.09,
+  "runs_rps": [
+   9970.29,
+   9970.37,
+   9967.86
+  ],
+  "cpu_usec": 3890000.0,
+  "cpu_per_req": 19.52,
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 110827.0,
+  "cpu": 824.5,
+  "mem": "339MiB",
+  "nruns": 3,
+  "p50": 42.3,
+  "p99": 60.4,
+  "mean": 36.84,
+  "runs_rps": [
+   107330.0,
+   110810.0,
+   110650.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 110183.0,
+  "cpu": 838.1,
+  "mem": "547MiB",
+  "nruns": 3,
+  "p50": 146.1,
+  "p99": 218.0,
+  "mean": 145.4,
+  "runs_rps": [
+   105600.0,
+   109860.0,
+   110170.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 349087.0,
+  "cpu": 790.6,
+  "mem": "130MiB",
+  "nruns": 3,
+  "mean": 24.13,
+  "runs_rps": [
+   346849.45,
+   349087.28,
+   347171.9
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 49216.0,
+  "cpu": 153.5,
+  "mem": "40MiB",
+  "nruns": 3,
+  "p50": 0.049,
+  "p99": 5.03,
+  "mean": 0.4142,
+  "status_2xx": 246192,
+  "rate_ratio": 0.9843,
+  "target_rate": 50000,
+  "p999": 67.36,
+  "runs_rps": [
+   48954.4,
+   49167.44,
+   49215.7
+  ],
+  "cpu_usec": 7860000.0,
+  "cpu_per_req": 31.92,
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 324918.0,
+  "cpu": 576.0,
+  "mem": "60MiB",
+  "nruns": 3,
+  "mean": 3.07,
+  "runs_rps": [
+   319034.89,
+   324918.63,
+   319457.01
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4183072.0,
+  "cpu": 755.9,
+  "mem": "131MiB",
+  "nruns": 3,
+  "p50": 5.65,
+  "p99": 11.09,
+  "mean": 5.77,
+  "runs_rps": [
+   4220869.2,
+   4224903.4,
+   4179634.4
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3337892.0,
+  "cpu": 758.3,
+  "mem": "327MiB",
+  "nruns": 3,
+  "p50": 27.93,
+  "p99": 122.49,
+  "mean": 30.11,
+  "runs_rps": [
+   3397974.8,
+   3364805.6,
+   3385597.4
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 609044.0,
+  "cpu": 774.6,
+  "mem": "368MiB",
+  "nruns": 3,
+  "p50": 11.15,
+  "p99": 29.44,
+  "mean": 12.26,
+  "runs_rps": [
+   612258.0,
+   613916.8,
+   611336.8
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 535900.0,
+  "cpu": 803.4,
+  "mem": "1019MiB",
+  "nruns": 3,
+  "p50": 55.44,
+  "p99": 123.77,
+  "mean": 55.92,
+  "runs_rps": [
+   534943.0,
+   544475.2,
+   539345.2
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4446449.0,
+  "cpu": 772.5,
+  "mem": "131MiB",
+  "nruns": 3,
+  "p50": 5.39,
+  "p99": 9.66,
+  "mean": 5.37,
+  "runs_rps": [
+   4475476.2,
+   4482020.8,
+   4470498.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 3646387.0,
+  "cpu": 801.9,
+  "mem": "392MiB",
+  "nruns": 3,
+  "p50": 26.1,
+  "p99": 51.44,
+  "mean": 26.12,
+  "runs_rps": [
+   3692221.6,
+   3704729.6,
+   3668146.4
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 3253148.0,
+  "cpu": 801.2,
+  "mem": "960MiB",
+  "nruns": 3,
+  "p50": 118.17,
+  "p99": 296.62,
+  "mean": 121.55,
+  "runs_rps": [
+   3331224.2,
+   3276047.2,
+   3278637.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 784162.0,
+  "cpu": 805.1,
+  "mem": "1.1GiB",
+  "nruns": 3,
+  "p50": 42.2,
+  "p99": 81.87,
+  "mean": 40.93,
+  "runs_rps": [
+   776837.4,
+   795141.2,
+   782147.8
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 709376.0,
+  "cpu": 803.9,
+  "mem": "3.9GiB",
+  "nruns": 3,
+  "p50": 183.19,
+  "p99": 293.47,
+  "mean": 175.0,
+  "runs_rps": [
+   705179.4,
+   720646.4,
+   726401.2
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "baseline-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 2093530.0,
+  "cpu": 491.2,
+  "mem": "74MiB",
+  "nruns": 3,
+  "p50": 1.52,
+  "p99": 3.14,
+  "mean": 1.55,
+  "runs_rps": [
+   2086016.0,
+   2097717.6,
+   2095365.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "static-h3",
+  "conns": 64,
+  "tool": "h2load-h3",
+  "rps": 401170.0,
+  "cpu": 687.4,
+  "mem": "105MiB",
+  "nruns": 3,
+  "p50": 5.86,
+  "p99": 36.98,
+  "mean": 9.33,
+  "runs_rps": [
+   401972.6,
+   399509.4,
+   395888.2
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1819721.0,
+  "cpu": 800.1,
+  "mem": "208MiB",
+  "nruns": 3,
+  "p50": 12.61,
+  "p99": 28.62,
+  "mean": 13.2,
+  "runs_rps": [
+   1820116.6,
+   1837918.6,
+   1834398.8
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1569092.0,
+  "cpu": 765.3,
+  "mem": "838MiB",
+  "nruns": 3,
+  "p50": 58.63,
+  "p99": 122.3,
+  "mean": 60.03,
+  "runs_rps": [
+   1583919.4,
+   1591059.8,
+   1585475.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc-tls",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 1768734.0,
+  "cpu": 800.4,
+  "mem": "246MiB",
+  "nruns": 3,
+  "p50": 12.68,
+  "p99": 33.68,
+  "mean": 13.67,
+  "runs_rps": [
+   1745774.6,
+   1782884.2,
+   1774261.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "fib",
+  "prof": "unary-grpc-tls",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1483290.0,
+  "cpu": 764.9,
+  "mem": "724MiB",
+  "nruns": 3,
+  "p50": 60.1,
+  "p99": 208.26,
+  "mean": 63.98,
+  "runs_rps": [
+   1495795.6,
+   1509990.2,
+   1489215.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1007545.0,
+  "cpu": 829.8,
+  "mem": "166MiB",
+  "nruns": 3,
+  "p50": 4.07,
+  "p99": 4.83,
+  "mean": 4.06,
+  "runs_rps": [
+   1000000.0,
+   1010000.0,
+   1000000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 5898182.0,
+  "cpu": 854.3,
+  "mem": "194MiB",
+  "nruns": 3,
+  "p50": 11.1,
+  "p99": 12.3,
+  "mean": 11.1,
+  "runs_rps": [
+   5890000.0,
+   5880000.0,
+   5900000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 798131.0,
+  "cpu": 764.7,
+  "mem": "190MiB",
+  "nruns": 3,
+  "p50": 5.23,
+  "p99": 10.2,
+  "mean": 5.09,
+  "runs_rps": [
+   789970.0,
+   797500.0,
+   797820.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 547814.0,
+  "cpu": 827.0,
+  "mem": "692MiB",
+  "nruns": 3,
+  "p50": 59.2,
+  "p99": 75.7,
+  "mean": 57.7,
+  "runs_rps": [
+   534110.0,
+   547700.0,
+   545660.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 979540.0,
+  "cpu": 784.8,
+  "mem": "81MiB",
+  "nruns": 3,
+  "p50": 6.466,
+  "p99": 1390.08,
+  "mean": 172.2986,
+  "status_2xx": 19594518,
+  "rate_ratio": 0.9795,
+  "target_rate": 1000000,
+  "p999": 1517.056,
+  "runs_rps": [
+   946664.71,
+   979540.32,
+   967882.35
+  ],
+  "cpu_usec": 158490000.0,
+  "cpu_per_req": 8.09,
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 9977.0,
+  "cpu": 11.6,
+  "mem": "68MiB",
+  "nruns": 3,
+  "p50": 0.035,
+  "p99": 0.053,
+  "mean": 0.0434,
+  "status_2xx": 199547,
+  "rate_ratio": 0.9977,
+  "target_rate": 10000,
+  "p999": 0.074,
+  "runs_rps": [
+   9982.94,
+   9976.61,
+   9981.12
+  ],
+  "cpu_usec": 2330000.0,
+  "cpu_per_req": 11.7,
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 181371.0,
+  "cpu": 832.0,
+  "mem": "220MiB",
+  "nruns": 3,
+  "p50": 22.5,
+  "p99": 37.8,
+  "mean": 22.49,
+  "runs_rps": [
+   179570.0,
+   181350.0,
+   181170.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 174022.0,
+  "cpu": 836.8,
+  "mem": "475MiB",
+  "nruns": 3,
+  "p50": 92.5,
+  "p99": 142.2,
+  "mean": 92.45,
+  "runs_rps": [
+   171930.0,
+   172680.0,
+   174000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 338707.0,
+  "cpu": 757.4,
+  "mem": "244MiB",
+  "nruns": 3,
+  "mean": 14.28,
+  "runs_rps": [
+   338707.67,
+   337393.17,
+   338467.76
+  ],
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 0,
+  "rps": 48930.0,
+  "cpu": 128.3,
+  "mem": "87MiB",
+  "nruns": 3,
+  "p50": 0.049,
+  "p99": 0.078,
+  "mean": 0.08170000000000001,
+  "status_2xx": 244728,
+  "rate_ratio": 0.9786,
+  "target_rate": 50000,
+  "p999": 8.17,
+  "runs_rps": [
+   48930.34,
+   49299.16,
+   49358.31
+  ],
+  "cpu_usec": 6340000.0,
+  "cpu_per_req": 25.89,
+  "round": 3
+ },
+ {
+  "fw": "ntex",
+  "prof": "static-tls",
+  "conns": 1024,
+  "tool": "wrk",
+  "rps": 130534.0,
+  "cpu": 790.2,
+  "mem": "1.7GiB",
+  "nruns": 3,
+  "mean": 7.88,
+  "runs_rps": [
+   104244.18,
+   129931.13,
+   130534.99
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1167991.0,
+  "cpu": 772.4,
+  "mem": "39MiB",
+  "nruns": 3,
+  "p50": 3.41,
+  "p99": 6.78,
+  "mean": 3.51,
+  "runs_rps": [
+   1150000.0,
+   1160000.0,
+   1170000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "pipelined",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 9107286.0,
+  "cpu": 811.6,
+  "mem": "41MiB",
+  "nruns": 3,
+  "p50": 7.17,
+  "p99": 7.97,
+  "mean": 7.2,
+  "runs_rps": [
+   8970000.0,
+   9100000.0,
+   9110000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "limited-conn",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 856567.0,
+  "cpu": 769.9,
+  "mem": "43MiB",
+  "nruns": 3,
+  "p50": 4.22,
+  "p99": 6.96,
+  "mean": 4.32,
+  "runs_rps": [
+   844060.0,
+   856440.0,
+   856090.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "async",
+  "conns": 32000,
+  "tool": "gcannon",
+  "rps": 856460.0,
+  "cpu": 790.7,
+  "mem": "225MiB",
+  "nruns": 3,
+  "p50": 37.1,
+  "p99": 39.9,
+  "mean": 36.95,
+  "runs_rps": [
+   820230.0,
+   853920.0,
+   856390.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "latency-1m",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 997123.0,
+  "cpu": 744.7,
+  "mem": "14MiB",
+  "nruns": 3,
+  "p50": 0.105,
+  "p99": 4.542,
+  "mean": 0.3435,
+  "status_2xx": 19946359,
+  "rate_ratio": 0.9971,
+  "target_rate": 1000000,
+  "p999": 14.732,
+  "runs_rps": [
+   997112.6,
+   997123.36,
+   996873.45
+  ],
+  "cpu_usec": 146270000.0,
+  "cpu_per_req": 7.33,
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "latency-10k",
+  "conns": 1024,
+  "tool": "zrk",
+  "win": 2,
+  "rps": 9972.0,
+  "cpu": 9.6,
+  "mem": "11MiB",
+  "nruns": 3,
+  "p50": 0.033,
+  "p99": 0.049,
+  "mean": 0.045700000000000005,
+  "status_2xx": 199463,
+  "rate_ratio": 0.9973,
+  "target_rate": 10000,
+  "p999": 0.07,
+  "runs_rps": [
+   9971.18,
+   9975.04,
+   9972.5
+  ],
+  "cpu_usec": 1930000.0,
+  "cpu_per_req": 9.68,
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-comp",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 231850.0,
+  "cpu": 799.9,
+  "mem": "41MiB",
+  "nruns": 3,
+  "p50": 17.3,
+  "p99": 41.3,
+  "mean": 17.65,
+  "runs_rps": [
+   228450.0,
+   231200.0,
+   231830.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-comp",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 224096.0,
+  "cpu": 870.4,
+  "mem": "147MiB",
+  "nruns": 3,
+  "p50": 72.4,
+  "p99": 110.5,
+  "mean": 72.15,
+  "runs_rps": [
+   219380.0,
+   224080.0,
+   223530.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-tls",
+  "conns": 4096,
+  "tool": "wrk",
+  "rps": 410378.0,
+  "cpu": 619.7,
+  "mem": "144MiB",
+  "nruns": 3,
+  "mean": 5.37,
+  "runs_rps": [
+   406841.75,
+   410378.97,
+   410217.67
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "8gbit",
+  "conns": 512,
+  "tool": "zrk",
+  "win": 1,
+  "rps": 49138.0,
+  "cpu": 100.4,
+  "mem": "23MiB",
+  "nruns": 3,
+  "p50": 0.045,
+  "p99": 0.255,
+  "mean": 0.0564,
+  "status_2xx": 245771,
+  "rate_ratio": 0.9828,
+  "target_rate": 50000,
+  "p999": 1.746,
+  "runs_rps": [
+   48624.1,
+   49138.23,
+   49240.86
+  ],
+  "cpu_usec": 5460000.0,
+  "cpu_per_req": 22.22,
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 4986250.0,
+  "cpu": 778.6,
+  "mem": "20MiB",
+  "nruns": 3,
+  "p50": 4.56,
+  "p99": 10.68,
+  "mean": 4.83,
+  "runs_rps": [
+   4955440.0,
+   5035220.0,
+   5026140.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 4932440.0,
+  "cpu": 805.3,
+  "mem": "58MiB",
+  "nruns": 3,
+  "p50": 17.52,
+  "p99": 36.76,
+  "mean": 16.13,
+  "runs_rps": [
+   4975880.0,
+   5011360.0,
+   4965340.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "static-h2",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 396460.0,
+  "cpu": 790.8,
+  "mem": "69MiB",
+  "nruns": 3,
+  "p50": 21.09,
+  "p99": 24.94,
+  "mean": 19.77,
+  "runs_rps": [
+   396916.6,
+   397232.8,
+   398839.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "static-h2",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 388443.0,
+  "cpu": 804.2,
+  "mem": "146MiB",
+  "nruns": 3,
+  "p50": 58.52,
+  "p99": 104.26,
+  "mean": 53.62,
+  "runs_rps": [
+   385587.4,
+   394658.6,
+   389441.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 256,
+  "tool": "h2load",
+  "rps": 5266970.0,
+  "cpu": 810.8,
+  "mem": "12MiB",
+  "nruns": 3,
+  "p50": 4.43,
+  "p99": 9.99,
+  "mean": 4.59,
+  "runs_rps": [
+   5299600.0,
+   5319640.0,
+   5313800.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 5215363.0,
+  "cpu": 806.6,
+  "mem": "31MiB",
+  "nruns": 3,
+  "p50": 18.82,
+  "p99": 37.67,
+  "mean": 18.41,
+  "runs_rps": [
+   5285240.0,
+   5309240.0,
+   5293140.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "baseline-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 5055984.0,
+  "cpu": 807.8,
+  "mem": "106MiB",
+  "nruns": 3,
+  "p50": 75.87,
+  "p99": 145.63,
+  "mean": 71.69,
+  "runs_rps": [
+   5152500.0,
+   5187440.0,
+   5181860.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-h2c",
+  "conns": 1024,
+  "tool": "h2load",
+  "rps": 1204758.0,
+  "cpu": 785.8,
+  "mem": "83MiB",
+  "nruns": 3,
+  "p50": 27.11,
+  "p99": 33.29,
+  "mean": 26.74,
+  "runs_rps": [
+   1223504.4,
+   1223172.6,
+   1224034.6
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "json-h2c",
+  "conns": 4096,
+  "tool": "h2load",
+  "rps": 1176880.0,
+  "cpu": 776.6,
+  "mem": "229MiB",
+  "nruns": 3,
+  "p50": 108.52,
+  "p99": 159.93,
+  "mean": 107.97,
+  "runs_rps": [
+   1198044.4,
+   1202400.0,
+   1205126.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 1307005.0,
+  "cpu": 774.7,
+  "mem": "8MiB",
+  "nruns": 3,
+  "p50": 0.37,
+  "p99": 0.805,
+  "mean": 0.391,
+  "runs_rps": [
+   1300000.0,
+   1310000.0,
+   1310000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 1292684.0,
+  "cpu": 765.6,
+  "mem": "38MiB",
+  "nruns": 3,
+  "p50": 3.05,
+  "p99": 6.03,
+  "mean": 3.17,
+  "runs_rps": [
+   1270000.0,
+   1280000.0,
+   1290000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 1076951.0,
+  "cpu": 821.7,
+  "mem": "142MiB",
+  "nruns": 3,
+  "p50": 15.0,
+  "p99": 17.6,
+  "mean": 15.06,
+  "runs_rps": [
+   1060000.0,
+   1080000.0,
+   1070000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 19065859.0,
+  "cpu": 776.0,
+  "mem": "9MiB",
+  "nruns": 3,
+  "p50": 0.401,
+  "p99": 0.873,
+  "mean": 0.429,
+  "runs_rps": [
+   19030000.0,
+   19060000.0,
+   19040000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 18597299.0,
+  "cpu": 813.9,
+  "mem": "40MiB",
+  "nruns": 3,
+  "p50": 3.46,
+  "p99": 6.81,
+  "mean": 3.53,
+  "runs_rps": [
+   18180000.0,
+   18590000.0,
+   18400000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-pipeline",
+  "conns": 16384,
+  "tool": "gcannon",
+  "rps": 15550812.0,
+  "cpu": 824.9,
+  "mem": "142MiB",
+  "nruns": 3,
+  "p50": 16.7,
+  "p99": 18.3,
+  "mean": 16.66,
+  "runs_rps": [
+   15450000.0,
+   15550000.0,
+   15520000.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-limited",
+  "conns": 512,
+  "tool": "gcannon",
+  "rps": 838682.0,
+  "cpu": 727.3,
+  "mem": "13MiB",
+  "nruns": 3,
+  "p50": 0.34,
+  "p99": 0.92,
+  "mean": 0.363,
+  "runs_rps": [
+   835570.0,
+   838580.0,
+   837980.0
+  ],
+  "round": 3
+ },
+ {
+  "fw": "viltrum",
+  "prof": "echo-ws-limited",
+  "conns": 4096,
+  "tool": "gcannon",
+  "rps": 822973.0,
+  "cpu": 758.7,
+  "mem": "43MiB",
+  "nruns": 3,
+  "p50": 3.96,
+  "p99": 6.18,
+  "mean": 4.0,
+  "runs_rps": [
+   812790.0,
+   822860.0,
+   821830.0
+  ],
+  "round": 3
+ }
+]
