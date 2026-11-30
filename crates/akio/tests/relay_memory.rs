@@ -39,6 +39,11 @@ const MAX_RISE: usize = 16 << 20;
 const PENDING: usize = 64 << 10;
 /// The engine's read buffer (its default): one read's worth may arrive after the hold.
 const READ: usize = 64 << 10;
+/// On io_uring, a loop's provided receive buffers (1024 of the read size, at most 16 KiB each)
+/// are a mapping the kernel fills in as they are first received into: the loop that reads the
+/// upstream makes its 16 MiB resident during the transfer. A fixed cost per loop, not memory
+/// the relay holds; allowed on top of `MAX_RISE` there.
+const URING_BUFS: usize = 1024 * (16 << 10);
 /// Workers (or event loops): the more threads free the relay's buffers, the more a per-thread
 /// cache of them could hold.
 const THREADS: usize = 16;
@@ -195,16 +200,20 @@ fn relayed_stream_to_a_slow_client_stays_bounded() {
     );
     if let (Some(base), Some(top)) = (base, top) {
         let rise = top.saturating_sub(base);
+        let bound = match common::backend() {
+            akio::Backend::Epoll => MAX_RISE,
+            _ => MAX_RISE + URING_BUFS,
+        };
         println!(
             "{peak} bytes waited at most; resident memory rose {:.1} MiB",
             rise as f64 / f64::from(1 << 20)
         );
         assert!(
-            rise <= MAX_RISE,
+            rise <= bound,
             "resident memory rose {} MiB moving {} MiB (bound {} MiB)",
             rise >> 20,
             SIZE >> 20,
-            MAX_RISE >> 20
+            bound >> 20
         );
     }
     drop(down);

@@ -185,7 +185,10 @@ pub enum Backend {
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct UringConfig {
-    /// Submission queue depth (0 = default).
+    /// Submission queue depth (0 = default, 1024; the completion queue is four times it).
+    /// When the kernel has no memory for a ring that large (`io_uring_setup` fails with
+    /// `ENOMEM`: it takes a ring's memory in blocks of contiguous pages, which a fragmented
+    /// host may not have), the loop uses 256 instead, with a warning.
     pub entries: u32,
     /// Use a kernel SQ polling thread.
     pub sqpoll: bool,

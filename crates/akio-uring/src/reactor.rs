@@ -183,6 +183,68 @@ pub(crate) fn make_ring_here(
     sqpoll: bool,
     sq_cpu: Option<usize>,
 ) -> io::Result<NewRing> {
+    sized_or_small(entries, |n| make_ring_sized(n, sqpoll, sq_cpu))
+}
+
+/// `make(entries)`, or, when that fails with `ENOMEM`, `make(SMALL_RING)` (with a warning):
+/// the kernel could not give the ring's memory in blocks that large (see [`SMALL_RING`]). Only
+/// that error does this; the smaller ring runs as any other, submitting more often when its
+/// queue fills. A final `ENOMEM` says what it was short of ([`ring_error`]).
+fn sized_or_small<T>(entries: u32, make: impl Fn(u32) -> io::Result<T>) -> io::Result<T> {
+    match make(entries) {
+        Err(e) if is_enomem(&e) && entries > SMALL_RING => match make(SMALL_RING) {
+            Ok(r) => {
+                log_or_stderr(
+                    akio_log::Level::Warn,
+                    format_args!(
+                        "io_uring: no memory for a ring of {entries} entries ({e}); using \
+                         {SMALL_RING}"
+                    ),
+                );
+                Ok(r)
+            }
+            Err(e) => Err(ring_error(e, SMALL_RING)),
+        },
+        Err(e) => Err(ring_error(e, entries)),
+        ok => ok,
+    }
+}
+
+/// Submission entries of the ring a loop falls back to when `io_uring_setup` fails with
+/// `ENOMEM`. The kernel allocates a ring's submission entries (64 bytes each) and its rings
+/// (16 bytes per completion entry, four per submission entry here) as two regions, each tried
+/// first as one block of contiguous pages (older kernels: only so); recent ones (7.0 on the
+/// test host) then fall back to pages one by one, but that bulk allocation returns short (and
+/// setup fails with `ENOMEM`) under contention or near the low watermark, without reclaiming. Blocks of order 3 (32 KiB) or less are ones the page
+/// allocator keeps reclaiming for; larger ("costly") ones it gives up on when memory is
+/// fragmented, as on a host whose page cache fills its memory. 256 entries need 16 KiB of
+/// submission entries and about 18 KiB of rings: order 2 and 3. The default 1024 needs order 4
+/// and 5.
+const SMALL_RING: u32 = 256;
+
+fn is_enomem(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::OutOfMemory
+}
+
+/// `e` from creating a ring of `entries`; `ENOMEM` says what it was short of.
+fn ring_error(e: io::Error, entries: u32) -> io::Error {
+    if !is_enomem(&e) {
+        return e;
+    }
+    io::Error::new(
+        io::ErrorKind::OutOfMemory,
+        format!(
+            "io_uring_setup: {e}: the kernel could not allocate a ring of {entries} submission \
+             and {} completion entries. Since Linux 5.12 ring memory is charged to the memory \
+             cgroup (check its memory.max), not RLIMIT_MEMLOCK; otherwise the kernel found no \
+             free pages for it (memory exhausted or fragmented)",
+            entries.saturating_mul(4)
+        ),
+    )
+}
+
+/// [`make_ring_here`] with no fallback to a smaller ring.
+fn make_ring_sized(entries: u32, sqpoll: bool, sq_cpu: Option<usize>) -> io::Result<NewRing> {
     let cq = entries.saturating_mul(4);
     let plain = |ring| NewRing {
         ring,
@@ -340,11 +402,38 @@ impl KernelBuf {
         std::alloc::Layout::from_size_align(len, 64).expect("valid layout")
     }
 
-    /// `len` zeroed bytes (`len > 0`).
+    /// From this size on the memory is an anonymous mapping of its own.
+    const MAPPED: usize = 64 << 10;
+
+    /// `len` zeroed bytes (`len > 0`). From [`MAPPED`](Self::MAPPED) bytes on (the provided
+    /// buffers, 1024 x the read size: 16 MiB per loop by default), an anonymous private
+    /// mapping, which the kernel zeroes page by page as it is first written: an idle loop holds
+    /// no memory for buffers it never received into. The allocator's zeroed memory at this
+    /// alignment is written whole at once (`alloc` plus a fill), which made every loop of every
+    /// engine resident at its full 16 MiB from its start.
     pub(crate) fn new(len: usize) -> io::Result<KernelBuf> {
         assert!(len > 0, "KernelBuf::new(0)");
-        // SAFETY: the layout has non-zero size.
-        let p = unsafe { std::alloc::alloc_zeroed(Self::layout(len)) };
+        let p = if len >= Self::MAPPED {
+            // SAFETY: a fresh private anonymous mapping chosen by the kernel (no address hint);
+            // nothing else refers to it.
+            let a = unsafe {
+                ffi::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    ffi::PROT_READ | ffi::PROT_WRITE,
+                    ffi::MAP_PRIVATE | ffi::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            if a == ffi::MAP_FAILED {
+                return Err(io::Error::last_os_error());
+            }
+            a.cast::<u8>()
+        } else {
+            // SAFETY: the layout has non-zero size.
+            unsafe { std::alloc::alloc_zeroed(Self::layout(len)) }
+        };
         let ptr = std::ptr::NonNull::new(p).ok_or(io::ErrorKind::OutOfMemory)?;
         Ok(KernelBuf {
             ptr,
@@ -383,8 +472,14 @@ impl Drop for KernelBuf {
         if self.leaked {
             return;
         }
-        // SAFETY: allocated in `new` with the same layout.
-        unsafe { std::alloc::dealloc(self.ptr.as_ptr(), Self::layout(self.len)) };
+        if self.len >= Self::MAPPED {
+            // SAFETY: mapped in `new` with this address and length; nothing refers to it any
+            // more (the kernel is done with it, or the buffer is leaked above).
+            unsafe { ffi::munmap(self.ptr.as_ptr().cast(), self.len) };
+        } else {
+            // SAFETY: allocated in `new` with the same layout.
+            unsafe { std::alloc::dealloc(self.ptr.as_ptr(), Self::layout(self.len)) };
+        }
     }
 }
 
@@ -2994,6 +3089,53 @@ impl Loop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A ring the kernel has no memory for at the asked size is made at `SMALL_RING`; other
+    /// errors, and `ENOMEM` at that size too, are returned, `ENOMEM` saying what was asked.
+    #[test]
+    fn enomem_falls_back_to_a_small_ring_once() {
+        let enomem = || io::Error::from_raw_os_error(12);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let r = sized_or_small(1024, |n| {
+            asked.borrow_mut().push(n);
+            if n > SMALL_RING { Err(enomem()) } else { Ok(n) }
+        });
+        assert_eq!(r.unwrap(), SMALL_RING);
+        assert_eq!(*asked.borrow(), [1024, SMALL_RING]);
+
+        asked.borrow_mut().clear();
+        let e = sized_or_small(1024, |n| -> io::Result<u32> {
+            asked.borrow_mut().push(n);
+            Err(enomem())
+        })
+        .unwrap_err();
+        assert_eq!(*asked.borrow(), [1024, SMALL_RING]);
+        assert_eq!(e.kind(), io::ErrorKind::OutOfMemory);
+        let msg = e.to_string();
+        assert!(
+            msg.contains("256 submission and 1024 completion entries"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("memory cgroup") && msg.contains("RLIMIT_MEMLOCK"),
+            "{msg}"
+        );
+
+        // Another error, or a ring at most `SMALL_RING` already: no second try.
+        asked.borrow_mut().clear();
+        let e = sized_or_small(1024, |n| -> io::Result<u32> {
+            asked.borrow_mut().push(n);
+            Err(io::Error::from_raw_os_error(22))
+        })
+        .unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(22));
+        asked.borrow_mut().clear();
+        let _ = sized_or_small(64, |n| -> io::Result<u32> {
+            asked.borrow_mut().push(n);
+            Err(enomem())
+        });
+        assert_eq!(*asked.borrow(), [64]);
+    }
 
     /// The kernel SQ polling threads of this process (`iou-sqp-*`): task id and allowed CPUs.
     fn sqp_threads() -> Vec<(String, Vec<usize>)> {

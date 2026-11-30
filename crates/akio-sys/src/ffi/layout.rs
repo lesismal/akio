@@ -375,6 +375,8 @@ fn linux_constants() {
         PROT_WRITE,
         MAP_SHARED,
         MAP_POPULATE,
+        MAP_PRIVATE,
+        MAP_ANONYMOUS,
         SYS_bpf,
         SYS_io_uring_setup,
         SYS_io_uring_enter,

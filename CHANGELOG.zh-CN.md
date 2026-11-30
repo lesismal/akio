@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：内核没有内存创建 ring 时的 io_uring 循环；提供的缓冲区在用到时才驻留
+
+在空闲内存充足的主机上，`io_uring_setup` 在负载下会以 `ENOMEM` 失败（`Engine::add_listener` 或 `build` 返回 `Cannot allocate memory`）。内核把一个 ring 的 64 KiB 提交项和约 70 KiB 的完成环（默认 1024 / 4096 项）分配为 4 阶和 5 阶的连续页块。内存碎片化时它会放弃这么大的块，而逐页的后备分配（Linux 7.0）在竞争下会返回不足的页数且不做回收。现在发生这种情况时，循环改用 256 项的 ring 并给出警告：它的块是 2 阶和 3 阶，页分配器不会放弃这类块。最终的 `ENOMEM` 会说明 ring 的大小以及 ring 内存记在哪里。
+
+每个 io_uring 循环提供的缓冲区（1024 × 读缓冲大小，默认 16 MiB）原先在循环启动时就被整块写入。现在它们是一块匿名映射，内核在缓冲区第一次被接收写入时才分配页面。16 个各有 16 个循环的引擎空闲时 RSS 从 4.3 GB 降到 100 MB。
+
 ### 新增：LZ4 与 Snappy 编解码（akio-lz4、akio-snappy）
 
 ADR-204，akit A330。为 Kafka 和 Pulsar 用到的编解码新增两个内部 crate，用安全 Rust 编写，不依赖其他 crate：
