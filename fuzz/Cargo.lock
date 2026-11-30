@@ -115,6 +115,9 @@ dependencies = [
 [[package]]
 name = "akio-deflate"
 version = "1.0.0-rc.1"
+dependencies = [
+ "akio-crypto",
+]
 
 [[package]]
 name = "akio-dpdk"

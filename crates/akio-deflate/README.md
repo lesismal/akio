@@ -3,7 +3,7 @@
 [中文](README.zh-CN.md)
 
 DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) for [`akio`](https://github.com/lesismal/akio),
-in pure safe Rust (`#![forbid(unsafe_code)]`) without dependencies. It is the compression behind
+in pure safe Rust (`#![forbid(unsafe_code)]`) with no dependency but `akio-crypto` (CRC-32). It is the compression behind
 permessage-deflate in `akio-ws`, the compression middleware of `akio-http` and gzip messages in
 `akio-grpc`. An internal crate (docs/api-stability.md): use it through those crates.
 
@@ -25,9 +25,12 @@ permessage-deflate in `akio-ws`, the compression middleware of `akio-http` and g
   limited to 15 bits, 7 for the code length code), the fixed code or stored blocks.
   `Flush::Sync` (the `00 00 ff ff` marker), `Flush::Full`, `Flush::Finish`; window sizes
   2^8..2^15 (8 is laid out as 9 with distances of at most 250, so the output is valid for a
-  256-byte window); `reset` for no-context-takeover (after a short stream it clears only the
-  hash slots that stream used).
-- `compress` / `decompress`: one-shot helpers; `Adler32` / `Crc32` (slicing-by-8).
+  256-byte window); `reset` for no-context-takeover (the next stream starts after the previous
+  one in the window, so the hash table is not cleared; the output is the same as a new
+  compressor's).
+- `compress` / `decompress`: one-shot helpers; `Adler32`, and `Crc32` on akio-crypto's CRC-32
+  (PCLMULQDQ on x86-64, the CRC32 instructions on aarch64, chosen at run time; slicing-by-8
+  otherwise).
 
 ```rust
 use akio_deflate::{Deflater, Flush, Format, Inflater, Level};

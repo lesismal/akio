@@ -26,6 +26,18 @@ ADR-205。worker 没有工作、而本池其他 worker 都已 park 或阻塞在 
 在空闲内存充足的主机上，`io_uring_setup` 在负载下会以 `ENOMEM` 失败（`Engine::add_listener` 或 `build` 返回 `Cannot allocate memory`）。内核把一个 ring 的 64 KiB 提交项和约 70 KiB 的完成环（默认 1024 / 4096 项）分配为 4 阶和 5 阶的连续页块。内存碎片化时它会放弃这么大的块，而逐页的后备分配（Linux 7.0）在竞争下会返回不足的页数且不做回收。现在发生这种情况时，循环改用 256 项的 ring 并给出警告：它的块是 2 阶和 3 阶，页分配器不会放弃这类块。最终的 `ENOMEM` 会说明 ring 的大小以及 ring 内存记在哪里。
 
 每个 io_uring 循环提供的缓冲区（1024 × 读缓冲大小，默认 16 MiB）原先在循环启动时就被整块写入。现在它们是一块匿名映射，内核在缓冲区第一次被接收写入时才分配页面。16 个各有 16 个循环的引擎空闲时 RSS 从 4.3 GB 降到 100 MB。
+### 变更：gzip 的 CRC-32 使用 CPU 指令，重置时保留哈希表（akio-deflate）
+
+ADR-206，2026-11-30 HttpArena 报告第 8 项（`json-comp`，落后用 libdeflate 的 aegon 9%）。akio-deflate
+仍是安全 Rust，所有级别的输出都不变：
+- `Crc32` 改用 akio-crypto 的 CRC-32（运行时选择 PCLMULQDQ / ARMv8 CRC32）：4–8 KiB 从 1.5–3.0 µs 降到
+  79–130 ns。akio-deflate 现在依赖 akio-crypto；akio-crypto 新增 `crc::Crc32::from_value` 与
+  `crc::Crc32c::from_value`。
+- `Deflater::reset` 不再清空哈希表：下一个流在窗口中接着上一个流开始，输出仍与新建的压缩器相同。
+
+HttpArena `json-comp` 提高 23%（4096 连接 274.2k 对比 222.5k req/s）；4–8 KiB 的响应体从 7.4–11.2 µs 降到
+3.8–6.5 µs，约为 libdeflate 级别 1 的一半。与 libdeflate 相同思路、
+使用动态 Huffman 编码的级别 1 也测过，没有保留（req/s −7%，响应小 20%；见 ADR-206）。
 
 ### 新增：LZ4 与 Snappy 编解码（akio-lz4、akio-snappy）
 

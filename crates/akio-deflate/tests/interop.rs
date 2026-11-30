@@ -665,8 +665,8 @@ fn streaming_every_level_window_and_flush() {
     // Each strategy (quick, fast, medium, slow, level 9's search) keeps state across calls:
     // pieces of awkward sizes with every kind of flush, at every window size. The stream
     // decodes with ours (with the compressor's window) and with zlib-rs, a decoder starting at
-    // a full flush gets the rest, and a reset (the cheap hash reset of short streams) gives a
-    // valid stream again.
+    // a full flush gets the rest, and a reset (which starts the next stream after this one in
+    // the window) gives a valid stream again.
     let mut data = text(30_000, 11);
     data.extend_from_slice(&random(5_000, 12));
     data.extend_from_slice(&binary(20_000));
@@ -717,6 +717,47 @@ fn streaming_every_level_window_and_flush() {
                     &input[..500],
                     "after reset: {what}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn reset_compressor_matches_a_fresh_one() {
+    // A reset does not clear the hash table: the next stream starts after the previous one in
+    // the window and is moved to the beginning before it could reach past the first half
+    // (ADR-206). The output must not depend on what the compressor did before: after streams
+    // of every size (some ending in a full flush), whole and in pieces, each stream is the
+    // same bytes as a fresh compressor's.
+    let mut data = text(70_000, 21);
+    data.extend_from_slice(&random(40_000, 22));
+    data.extend_from_slice(&binary(30_000));
+    let sizes = [
+        0usize, 1, 5, 300, 4_190, 9_000, 16_000, 31_000, 33_000, 70_000, 140_000,
+    ];
+    for level in 0..=9 {
+        for bits in [8u8, 9, 12, 15] {
+            let lv = Level::new(level);
+            let mut d = Deflater::with_window_bits(Format::Gzip, lv, bits);
+            for (k, &n) in sizes.iter().chain(sizes.iter().rev()).enumerate() {
+                let off = (k * 7_919) % (data.len() - n).max(1);
+                let input = &data[off..off + n];
+                let step = [n.max(1), 1_000, 4_093][k % 3];
+                let mut fresh = Deflater::with_window_bits(Format::Gzip, lv, bits);
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                for (i, piece) in input.chunks(step).enumerate() {
+                    let flush = if i % 4 == 3 { Flush::Full } else { Flush::None };
+                    d.compress(piece, &mut a, flush);
+                    fresh.compress(piece, &mut b, flush);
+                }
+                d.compress(&[], &mut a, Flush::Finish);
+                fresh.compress(&[], &mut b, Flush::Finish);
+                assert!(
+                    a == b,
+                    "level {level} bits {bits} stream {k} ({n} bytes, pieces of {step})"
+                );
+                assert_eq!(decompress(Format::Gzip, &a, n).unwrap(), input);
+                d.reset();
             }
         }
     }

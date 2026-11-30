@@ -13,6 +13,8 @@ keywords = ["deflate", "zlib", "gzip", "compression", "inflate"]
 categories = ["compression"]
 
 [dependencies]
+# CRC-32 of the gzip trailer on PCLMULQDQ / ARMv8 CRC32 (ADR-206).
+akio-crypto = { workspace = true }
 
 [features]
 # Fuzz entry points for `fuzz/` (`akio_deflate::fuzzing`); not a public API.

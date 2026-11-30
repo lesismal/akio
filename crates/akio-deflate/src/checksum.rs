@@ -77,38 +77,6 @@ pub fn adler32(data: &[u8]) -> u32 {
     a.finish()
 }
 
-const fn crc_tables() -> [[u32; 256]; 8] {
-    let mut t = [[0u32; 256]; 8];
-    let mut i = 0;
-    while i < 256 {
-        let mut c = i as u32;
-        let mut k = 0;
-        while k < 8 {
-            c = if c & 1 != 0 {
-                0xEDB8_8320 ^ (c >> 1)
-            } else {
-                c >> 1
-            };
-            k += 1;
-        }
-        t[0][i] = c;
-        i += 1;
-    }
-    let mut i = 0;
-    while i < 256 {
-        let mut s = 1;
-        while s < 8 {
-            let prev = t[s - 1][i];
-            t[s][i] = (prev >> 8) ^ t[0][(prev & 0xff) as usize];
-            s += 1;
-        }
-        i += 1;
-    }
-    t
-}
-
-static CRC: [[u32; 256]; 8] = crc_tables();
-
 /// Running CRC-32 (the gzip / PNG / Ethernet CRC).
 ///
 /// ```
@@ -133,25 +101,12 @@ impl Crc32 {
         Crc32 { v }
     }
 
-    /// Adds `data` to the checksum (slicing-by-8).
+    /// Adds `data` to the checksum (on the CPU's carry-less multiply or CRC instructions
+    /// when present, see `akio_crypto::crc`; else slicing-by-8 tables).
     pub fn update(&mut self, data: &[u8]) {
-        let mut c = !self.v;
-        let mut words = data.chunks_exact(8);
-        for w in &mut words {
-            let lo = c ^ u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-            c = CRC[7][(lo & 0xff) as usize]
-                ^ CRC[6][((lo >> 8) & 0xff) as usize]
-                ^ CRC[5][((lo >> 16) & 0xff) as usize]
-                ^ CRC[4][(lo >> 24) as usize]
-                ^ CRC[3][usize::from(w[4])]
-                ^ CRC[2][usize::from(w[5])]
-                ^ CRC[1][usize::from(w[6])]
-                ^ CRC[0][usize::from(w[7])];
-        }
-        for &b in words.remainder() {
-            c = (c >> 8) ^ CRC[0][((c ^ u32::from(b)) & 0xff) as usize];
-        }
-        self.v = !c;
+        let mut c = akio_crypto::crc::Crc32::from_value(self.v);
+        c.update(data);
+        self.v = c.finalize();
     }
 
     /// The checksum of everything added so far.

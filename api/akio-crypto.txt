@@ -191,6 +191,7 @@ pub mod akio_crypto::crc
 pub struct akio_crypto::crc::Crc32
 impl akio_crypto::crc::Crc32
 pub fn akio_crypto::crc::Crc32::finalize(&self) -> u32
+pub const fn akio_crypto::crc::Crc32::from_value(u32) -> Self
 pub const fn akio_crypto::crc::Crc32::new() -> Self
 pub fn akio_crypto::crc::Crc32::update(&mut self, &[u8])
 impl core::clone::Clone for akio_crypto::crc::Crc32
@@ -207,6 +208,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_crypto::crc::Crc32
 pub struct akio_crypto::crc::Crc32c
 impl akio_crypto::crc::Crc32c
 pub fn akio_crypto::crc::Crc32c::finalize(&self) -> u32
+pub const fn akio_crypto::crc::Crc32c::from_value(u32) -> Self
 pub const fn akio_crypto::crc::Crc32c::new() -> Self
 pub fn akio_crypto::crc::Crc32c::update(&mut self, &[u8])
 impl core::clone::Clone for akio_crypto::crc::Crc32c

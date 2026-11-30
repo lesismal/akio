@@ -103,6 +103,13 @@ macro_rules! crc_type {
                 $name { state: 0 }
             }
 
+            /// Continues from the checksum `value` of the data so far (what `finalize`
+            /// returned).
+            #[must_use]
+            pub const fn from_value(value: u32) -> Self {
+                $name { state: value }
+            }
+
             /// Absorbs `data`.
             pub fn update(&mut self, data: &[u8]) {
                 self.state = !$update(!self.state, data);

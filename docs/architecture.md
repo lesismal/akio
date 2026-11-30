@@ -77,6 +77,7 @@ flowchart BT
     wasm -.->|feature wasm| facade
     tls --> facade
     facade --> ws
+    crypto --> deflate
     deflate --> ws
     deflate --> http
     deflate --> grpc

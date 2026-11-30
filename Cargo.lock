@@ -142,6 +142,7 @@ dependencies = [
 name = "akio-deflate"
 version = "1.0.0-rc.1"
 dependencies = [
+ "akio-crypto",
  "flate2",
 ]
 

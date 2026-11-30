@@ -3,7 +3,7 @@
 [English](README.md)
 
 [`akio`](https://github.com/lesismal/akio) 的 DEFLATE（RFC 1951）、zlib（RFC 1950）与 gzip（RFC 1952）
-实现：纯安全 Rust（`#![forbid(unsafe_code)]`），没有任何依赖。它是 `akio-ws` 中 permessage-deflate、
+实现：纯安全 Rust（`#![forbid(unsafe_code)]`），除 `akio-crypto`（CRC-32）外没有依赖。它是 `akio-ws` 中 permessage-deflate、
 `akio-http` 压缩中间件以及 `akio-grpc` gzip 消息背后的压缩实现。这是内部 crate
 （见 docs/api-stability.zh-CN.md）：请通过上述 crate 使用。
 
@@ -20,8 +20,10 @@
   8 字节；级别 0 为存储块。每个块在动态 Huffman 编码（码长限制为 15 位，码长编码限制为 7 位）、
   固定编码与存储块中选最小者输出。支持 `Flush::Sync`（`00 00 ff ff` 标记）、`Flush::Full`、
   `Flush::Finish`；窗口大小 2^8..2^15（8 按 9 布局，距离最多 250，因此输出对 256 字节窗口有效）；
-  `reset` 用于不保留上下文（no context takeover），短流之后只清空该流用过的哈希槽。
-- `compress` / `decompress`：一次性辅助函数；`Adler32` / `Crc32`（slicing-by-8）。
+  `reset` 用于不保留上下文（no context takeover）：下一个流在窗口中接着上一个流开始，不清空哈希表，
+  输出与新建的压缩器相同。
+- `compress` / `decompress`：一次性辅助函数；`Adler32`；`Crc32` 使用 akio-crypto 的 CRC-32
+  （运行时选择 x86-64 的 PCLMULQDQ 或 aarch64 的 CRC32 指令，否则用 slicing-by-8）。
 
 ```rust
 use akio_deflate::{Deflater, Flush, Format, Inflater, Level};

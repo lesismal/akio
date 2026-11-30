@@ -269,8 +269,7 @@ pub struct Deflater {
     hash_bits: u32,
     /// The bytes hashed: four, or three at level 9 (whose search finds three-byte matches).
     hash_mask: u32,
-    /// `2 * w_size` bytes plus padding; positions in `head`/`prev` are indices into it (0 =
-    /// none).
+    /// `2 * w_size` bytes plus padding; positions in `head`/`prev` are indices into it.
     window: Vec<u8>,
     prev: Vec<u16>,
     head: Vec<u16>,
@@ -279,15 +278,21 @@ pub struct Deflater {
     lookahead: usize,
     /// Positions before `strstart` not yet inserted into the hash table (end of input).
     insert: usize,
-    /// The window slid since the last reset (positions of the stream are no longer all in
-    /// `window[..strstart + lookahead]`).
-    slid: bool,
+    /// Where the stream starts in the window (0 for a fresh compressor). A reset starts the
+    /// next stream after the previous one instead of clearing the hash table; `fill_window`
+    /// moves it to the beginning before its data could reach past `w_size`, so that from then
+    /// on positions are the same as a fresh compressor's (ADR-206).
+    base: usize,
+    /// Candidates at or before this position are none: the hash table's entries from earlier
+    /// streams, or from before a full flush (and 0, the empty slot).
+    floor: usize,
     match_start: usize,
     match_length: usize,
     prev_length: usize,
     prev_match: usize,
     match_available: bool,
-    /// Pending symbols of the current block: `dist << 16 | lit` or `dist << 16 | (len - 3)`.
+    /// Pending symbols of the current block: a literal `lit`, or a match
+    /// `dist << 16 | dist_code << 8 | (len - 3)`.
     syms: Vec<u32>,
     lfreq: [u32; 286],
     dfreq: [u32; 30],
@@ -350,7 +355,8 @@ impl Deflater {
             block_start: 0,
             lookahead: 0,
             insert: 0,
-            slid: false,
+            base: 0,
+            floor: 0,
             match_start: 0,
             match_length: 0,
             prev_length: 0,
@@ -375,9 +381,8 @@ impl Deflater {
 
     /// Starts a new stream: the history is forgotten, buffers are kept.
     pub fn reset(&mut self) {
-        self.clear_hash();
-        self.strstart = 0;
-        self.block_start = 0;
+        self.forget_history();
+        self.block_start = self.strstart as isize;
         self.lookahead = 0;
         self.insert = 0;
         self.match_start = 0;
@@ -452,12 +457,9 @@ impl Deflater {
             Flush::Sync | Flush::Full => {
                 self.bits.stored(&[], false, out);
                 if flush == Flush::Full && self.level != 0 {
-                    self.clear_hash();
-                    if self.lookahead == 0 {
-                        self.strstart = 0;
-                        self.block_start = 0;
-                        self.insert = 0;
-                    }
+                    // Everything was taken (`lookahead` is 0): later data starts a new history.
+                    self.floor = self.strstart;
+                    self.insert = 0;
                 }
             }
             Flush::Finish => {
@@ -534,21 +536,23 @@ impl Deflater {
 
     // ---- LZ77 ---------------------------------------------------------------------------------
 
-    /// Empties the hash table. After a short stream only the slots of its positions are
-    /// cleared (permessage-deflate without context takeover resets after every message). A
-    /// slot missed because its string changed after it was inserted only leaves a stale
-    /// candidate, which the match search checks against the window like any other.
-    fn clear_hash(&mut self) {
+    /// Forgets the history before a new stream. The hash table is not cleared: the stream
+    /// starts after the end of the previous one, whose positions are then none (`base`); only
+    /// when there is no room left before `w_size` is the table cleared and the stream started
+    /// at the beginning of the window.
+    fn forget_history(&mut self) {
         let end = self.strstart + self.lookahead;
-        if self.slid || end >= self.head.len() / 8 {
-            self.head.fill(0);
+        if end < self.w_size {
+            self.base = end;
+            self.floor = end;
+            self.strstart = end;
         } else {
-            let (bits, mask) = (self.hash_bits, self.hash_mask);
-            for pos in 0..end {
-                self.head[hash4(load32(&self.window, pos) & mask, bits)] = 0;
-            }
+            self.head.fill(0);
+            self.base = 0;
+            self.floor = 0;
+            self.strstart = 0;
         }
-        self.slid = false;
+        self.lookahead = 0;
     }
 
     fn max_dist(&self) -> usize {
@@ -592,6 +596,18 @@ impl Deflater {
     /// Moves input into the window (sliding it by `w_size` when the position gets too far).
     fn fill_window(&mut self, input: &mut &[u8]) {
         let w = self.w_size;
+        if self.base > 0 && self.strstart + self.lookahead + input.len() > w {
+            if self.strstart == self.base && self.lookahead == 0 && self.floor == self.base {
+                // Nothing of this stream yet: start it at the beginning on an empty table.
+                self.head.fill(0);
+                self.strstart = 0;
+                self.block_start = 0;
+                self.base = 0;
+                self.floor = 0;
+            } else {
+                self.rebase();
+            }
+        }
         loop {
             let mut more = 2 * w - self.lookahead - self.strstart;
             if self.strstart >= w + self.max_dist() {
@@ -601,7 +617,7 @@ impl Deflater {
                 self.strstart -= w;
                 self.block_start -= w as isize;
                 self.insert = self.insert.min(self.strstart);
-                self.slid = true;
+                self.floor = self.floor.saturating_sub(w);
                 let wu = w as u16;
                 for h in &mut self.head {
                     *h = h.saturating_sub(wu);
@@ -634,6 +650,30 @@ impl Deflater {
         }
     }
 
+    /// Moves the stream (from `base`) to the beginning of the window, where a fresh compressor
+    /// has it: positions, `prev` slots and the window contents shift down by `base`.
+    #[cold]
+    fn rebase(&mut self) {
+        let b = self.base;
+        let end = self.strstart + self.lookahead;
+        self.window.copy_within(b..end, 0);
+        self.match_start = self.match_start.saturating_sub(b);
+        self.strstart -= b;
+        self.block_start -= b as isize;
+        self.insert = self.insert.min(self.strstart);
+        let bu = b as u16;
+        for h in &mut self.head {
+            *h = h.saturating_sub(bu);
+        }
+        // Slot `p & (w_size - 1)` of position `p` becomes slot `(p - b) & (w_size - 1)`.
+        self.prev.rotate_left(b & (self.w_size - 1));
+        for p in &mut self.prev {
+            *p = p.saturating_sub(bu);
+        }
+        self.floor = self.floor.saturating_sub(b);
+        self.base = 0;
+    }
+
     /// Longest match at `strstart` along the chain starting at `cur`, longer than
     /// `prev_length`; sets `match_start`. With `early_exit`, stops at the first candidate that
     /// matches without improving.
@@ -650,7 +690,7 @@ impl Deflater {
             chain = (chain >> 2).max(1);
         }
         let nice = usize::from(self.cfg.nice).min(max_len);
-        let limit = scan.saturating_sub(self.max_dist());
+        let limit = scan.saturating_sub(self.max_dist()).max(self.floor);
         let wmask = self.w_size - 1;
         let w = &self.window[..];
         let prev = &self.prev[..];
@@ -720,7 +760,7 @@ impl Deflater {
             chain = (chain >> 2).max(1);
         }
         let nice = usize::from(self.cfg.nice).min(max_len);
-        let limit_base = scan.saturating_sub(self.max_dist());
+        let limit_base = scan.saturating_sub(self.max_dist()).max(self.floor);
         let wmask = self.w_size - 1;
         let (bits, mask) = (self.hash_bits, self.hash_mask);
         let w = &self.window[..];
@@ -830,9 +870,11 @@ impl Deflater {
     #[inline(always)]
     fn tally_match(&mut self, dist: usize, len: usize) -> bool {
         let lc = (len - MIN_MATCH) & 0xff;
-        self.syms.push(((dist as u32) << 16) | lc as u32);
+        let dc = dist_code(dist);
+        self.syms
+            .push(((dist as u32) << 16) | (dc as u32) << 8 | lc as u32);
         self.lfreq[257 + usize::from(LEN_CODE[lc])] += 1;
-        self.dfreq[dist_code(dist)] += 1;
+        self.dfreq[dc] += 1;
         self.syms.len() == SYMS_PER_BLOCK
     }
 
@@ -843,7 +885,7 @@ impl Deflater {
 
     /// Closes the input of a symbol-buffer strategy: the last block, or the pending symbols.
     fn finish_input(&mut self, out: &mut Vec<u8>, flush: Flush) {
-        self.insert = self.strstart.min(WANT_MIN_MATCH - 1);
+        self.insert = (self.strstart - self.floor).min(WANT_MIN_MATCH - 1);
         if flush == Flush::Finish {
             self.end_block(true, out);
         } else if !self.syms.is_empty() {
@@ -852,14 +894,14 @@ impl Deflater {
     }
 
     /// The head of the chain for the string at `strstart` (inserting it), or 0 when there is
-    /// no usable candidate.
+    /// no usable candidate (positions up to `base` are none).
     #[inline(always)]
     fn candidate(&mut self) -> usize {
         if self.lookahead < WANT_MIN_MATCH {
             return 0;
         }
         let head = self.insert_string(self.strstart);
-        if head != 0 && head < self.strstart && self.strstart - head <= self.max_dist() {
+        if head > self.floor && head < self.strstart && self.strstart - head <= self.max_dist() {
             head
         } else {
             0
@@ -949,7 +991,7 @@ impl Deflater {
                 self.prev[pos & (self.w_size - 1)] = head as u16;
                 self.head[h] = pos as u16;
                 let dist = pos.wrapping_sub(head);
-                if head != 0 && dist <= self.max_dist() && dist > 0 && load32(w, head) == val {
+                if head > self.floor && dist <= self.max_dist() && load32(w, head) == val {
                     let len = common_len(cmp_window(w, pos), cmp_window(w, head), 4)
                         .min(MAX_MATCH)
                         .min(self.lookahead);
@@ -973,7 +1015,7 @@ impl Deflater {
             self.strstart += 1;
             self.lookahead -= 1;
         }
-        self.insert = self.strstart.min(WANT_MIN_MATCH - 1);
+        self.insert = (self.strstart - self.floor).min(WANT_MIN_MATCH - 1);
         self.quick_end(flush == Flush::Finish, out);
     }
 
@@ -1134,14 +1176,14 @@ impl Deflater {
             return;
         }
         let w = &self.window[..];
-        let limit = next.pos.saturating_sub(self.max_dist());
+        let limit = next.pos.saturating_sub(self.max_dist()).max(self.floor);
         let (mut c, mut n) = (*cur, *next);
         let mut changed = false;
         while c.len > 1
             && n.pos > limit
             && n.pos > c.pos + 1
             && n.len < MAX_MATCH - 2
-            && n.start > 1
+            && n.start > self.floor + 1
             && w[n.start - 1] == w[n.pos - 1]
         {
             n.pos -= 1;
@@ -1257,22 +1299,22 @@ impl Deflater {
                 .find(|&i| cllens[CL_ORDER[i]] != 0)
                 .map_or(0, |i| i + 1 - 4);
 
-        let data_bits = |ll: &[u8], dl: &[u8]| -> u64 {
-            let mut bits = 0u64;
-            for (s, &f) in self.lfreq.iter().enumerate() {
-                if f != 0 {
-                    let extra = if s >= 257 { LEN_EXTRA[s - 257] } else { 0 };
-                    bits += u64::from(f) * u64::from(ll[s] + extra);
-                }
+        // The symbols' bits under the dynamic and under the fixed code, in one pass.
+        let (mut data_dyn, mut data_fixed) = (0u64, 0u64);
+        for (s, &f) in self.lfreq.iter().enumerate() {
+            if f != 0 {
+                let extra = if s >= 257 { LEN_EXTRA[s - 257] } else { 0 };
+                data_dyn += u64::from(f) * u64::from(llens[s] + extra);
+                data_fixed += u64::from(f) * u64::from(FIXED_LIT_LENS[s] + extra);
             }
-            for (s, &f) in self.dfreq.iter().enumerate() {
-                if f != 0 {
-                    bits += u64::from(f) * u64::from(dl[s] + DIST_EXTRA[s]);
-                }
+        }
+        for (s, &f) in self.dfreq.iter().enumerate() {
+            if f != 0 {
+                data_dyn += u64::from(f) * u64::from(dlens[s] + DIST_EXTRA[s]);
+                data_fixed += u64::from(f) * u64::from(5 + DIST_EXTRA[s]);
             }
-            bits
-        };
-        let mut dyn_bits = 3 + 14 + 3 * ncl as u64 + data_bits(&llens, &dlens);
+        }
+        let mut dyn_bits = 3 + 14 + 3 * ncl as u64 + data_dyn;
         for &(s, _) in &rle[..nrle] {
             dyn_bits += u64::from(cllens[usize::from(s)])
                 + match s {
@@ -1282,7 +1324,7 @@ impl Deflater {
                     _ => 0,
                 };
         }
-        let fixed_bits = 3 + data_bits(&FIXED_LIT_LENS, &[5u8; 30]);
+        let fixed_bits = 3 + data_fixed;
 
         if self.block_start >= 0
             && stored_cost(self.bits.cnt, stored_len) <= fixed_bits.min(dyn_bits)
@@ -1374,15 +1416,21 @@ impl Deflater {
                 }
             }};
         }
+        // Code and length of each literal in one word.
+        let mut lit_tab = [0u32; 256];
+        for (c, e) in lit_tab.iter_mut().enumerate() {
+            *e = u32::from(lcodes[c]) | u32::from(llens[c]) << 16;
+        }
         for &s in &syms {
             let dist = (s >> 16) as usize;
             let lc = (s & 0xff) as usize;
             if dist == 0 {
-                put!(u32::from(lcodes[lc]), u32::from(llens[lc]));
+                let e = lit_tab[lc];
+                put!(e & 0xffff, e >> 16);
             } else {
                 let (lv, ln) = if use_tab { len_tab[lc] } else { len_bits(lc) };
                 put!(lv, u32::from(ln));
-                let dc = dist_code(dist);
+                let dc = ((s >> 8) & 0x1f) as usize;
                 let dxv = (dist - usize::from(DIST_BASE[dc])) as u32;
                 put!(
                     u32::from(dcodes[dc]) | (dxv << dlens[dc]),

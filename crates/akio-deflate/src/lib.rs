@@ -1,17 +1,16 @@
 #![forbid(unsafe_code)]
-//! DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) in pure, safe Rust, without
-//! dependencies: the compression behind permessage-deflate in `akio-ws`, the HTTP compression
-//! middleware of `akio-http` and gzip messages in `akio-grpc`.
+//! DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) in pure, safe Rust, with no
+//! dependency but akio-crypto (CRC-32): the compression behind permessage-deflate in
+//! `akio-ws`, the HTTP compression middleware of `akio-http` and gzip messages in `akio-grpc`.
 //!
 //! - [`Inflater`]: streaming decompression with input split anywhere, output taken in pieces of
 //!   any size, a size limit for decompression bombs ([`Inflater::decompress_vec`]) and window
 //!   sizes from 2⁸ to 2¹⁵ bytes.
 //! - [`Deflater`]: streaming compression (LZ77 with hash chains and zlib-ng's quick, fast,
-//!   medium or lazy match finder by level; dynamic Huffman codes limited to 15 bits, fixed
-//!   codes or stored blocks, whichever is smallest)
-//!   with zlib's levels 0..=9, [`Flush::Sync`] / [`Flush::Full`] / [`Flush::Finish`], window
-//!   sizes from 2⁸ to 2¹⁵ bytes and [`Deflater::reset`] for permessage-deflate without context
-//!   takeover.
+//!   medium or lazy match finder by level; dynamic Huffman codes limited
+//!   to 15 bits, fixed codes or stored blocks, whichever is smallest) with zlib's levels 0..=9,
+//!   [`Flush::Sync`] / [`Flush::Full`] / [`Flush::Finish`], window sizes from 2⁸ to 2¹⁵ bytes
+//!   and [`Deflater::reset`] for permessage-deflate without context takeover.
 //! - [`compress`] / [`decompress`]: one-shot helpers.
 //! - [`Adler32`] / [`Crc32`]: the checksums of the zlib and gzip formats.
 //!

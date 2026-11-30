@@ -1720,6 +1720,40 @@ level 6, context takeover, JSON-like messages):
 | 4 KiB | 17,166 | 17,147 | 1.00 | 481 |
 | 64 KiB | 1,375 | 1,404 | 0.98 | 6,897 |
 
+### gzip on HttpArena's JSON bodies (ADR-206, same-run A/B, gpu51, 2026-11-30)
+
+The `json-comp` bodies (25, 40 and 50 items of its dataset, serialized as the akio entry does),
+gzip level 1, compressor reused and reset between bodies, against libdeflate 1.26 (the
+`libdeflater` crate), all built with `-C target-cpu=native`; µs per body on CPU 2, median of
+three alternating rounds of 20,000 bodies (best of five passes each):
+
+| Body | main µs | now µs | libdeflate µs / bytes | akio bytes | CRC-32 main / now / libdeflate (ns) |
+|---|---:|---:|---:|---:|---:|
+| 25 items, 4,190 B | 7.37 | 3.79 | 8.30 / 1,012 | 1,266 | 1,469 / 79 / 57 |
+| 40 items, 6,707 B | 11.18 | 5.44 | 10.90 / 1,421 | 1,828 | 2,352 / 103 / 90 |
+| 50 items, 8,372 B | 10.15 | 6.53 | 12.68 / 1,696 | 2,198 | 2,938 / 130 / 111 |
+
+main's 50-item body is cheaper than its 40-item one because its reset zeroed the whole hash
+table after bodies over 8 KiB instead of hashing each position again. Now (CRC-32 on akio-crypto, a reset that
+keeps the table, level 1 still `quick` with byte-identical output) a body takes 36–51% less than
+on main and about half of libdeflate's time, for 25–30% more bytes.
+
+HttpArena `json-comp`, akio-steal (main 4eedcbd6) against copies built with each change, three
+rounds in rotating order; req/s at 4096 / 16384 connections (median of rounds, best of three
+runs each) and bytes per response from the reported bandwidth:
+
+| Entry | req/s | vs akio-steal | bytes per response |
+|---|---|---|---|
+| akio-steal | 220.4k / 213.3k | | 1.83 KB |
+| **+ ADR-206 as merged (CRC-32 and reset)** | **274.2k / 262.6k** | **+23.2% / +22.0%** | 1.83 KB |
+| + CRC-32 on akio-crypto (`quick` kept) | 239.4k / 232.8k | +8.6% / +9.1% | 1.83 KB |
+| + greedy level 1, 1 candidate, matches ≤ 8, 14-bit table | 229.0k / 223.1k | +3.9% / +4.6% | 1.51 KB |
+| + greedy level 1, 2 candidates, matches ≤ 16 | 204.7k / 200.3k | −7.1% / −6.1% | 1.46 KB |
+
+The greedy variants (dynamic Huffman codes, libdeflate's approach) were not kept; ADR-206 has
+their microbenchmark. The ADR-206 row is a separate run (akio-steal 222.5k / 215.3k in it, three alternating rounds);
+the others are one four-way run. Logs: gpu51 `/root/arena/logs/wsjc-ab1`, `wsjc-ab2`, `wsjc-abf`.
+
 ### Brotli and Zstandard (`akio-brotli`, `akio-zstd`, `tools/codec-bench`, CPU 2, 2026-11-19)
 
 Against the C reference libraries in the same process: libzstd 1.5.7 (the `zstd` crate, one-shot

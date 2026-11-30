@@ -27,6 +27,20 @@ async and the skewed-load balance checks unchanged. No API change.
 `io_uring_setup` failed with `ENOMEM` (`Cannot allocate memory` from `Engine::add_listener` or `build`) under load on a host with plenty of free memory. The kernel allocates a ring's 64 KiB of submission entries and its ~70 KiB of completion rings (the default 1024 / 4096 entries) as blocks of order 4 and 5. It gives up on blocks that large when memory is fragmented, and its page-by-page fallback (Linux 7.0) returns short under contention without reclaiming. A loop now takes a 256-entry ring when that happens, with a warning: its blocks are of order 2 and 3, which the page allocator does not give up on. A final `ENOMEM` says the ring's size and where ring memory is charged.
 
 Each io_uring loop's provided buffers (1024 x the read size, 16 MiB by default) were written whole when the loop started. They are now an anonymous mapping that the kernel fills in as buffers are first received into. Sixteen engines of 16 loops took 4.3 GB of RSS at idle and now take 100 MB.
+### Changed: gzip's CRC-32 on CPU instructions and a reset that keeps the hash table (akio-deflate)
+
+ADR-206, item 8 of the 2026-11-30 HttpArena report (`json-comp`, 9% behind aegon's libdeflate).
+akio-deflate stays safe Rust and its output is unchanged at every level:
+- `Crc32` runs on akio-crypto's CRC-32 (PCLMULQDQ / ARMv8 CRC32, chosen at run time): 79–130 ns
+  instead of 1.5–3.0 µs for 4–8 KiB. akio-deflate now depends on akio-crypto, which gained
+  `crc::Crc32::from_value` and `crc::Crc32c::from_value`.
+- `Deflater::reset` no longer clears the hash table: the next stream starts after the previous one
+  in the window, and the output is still the same as a new compressor's.
+
+HttpArena `json-comp`: +23% req/s (274.2k against 222.5k at 4096 connections); a 4–8 KiB body
+takes 3.8–6.5 µs instead of 7.4–11.2 µs, about half of libdeflate's level 1. A level 1 with
+dynamic Huffman codes as libdeflate's was measured and not kept (−7% req/s for 20% smaller
+responses; ADR-206).
 
 ### Added: LZ4 and Snappy codecs (akio-lz4, akio-snappy)
 
