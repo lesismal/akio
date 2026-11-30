@@ -56,6 +56,8 @@ pub use akio_pool::{
 pub use akio_pool::{Job, Pool, PoolConfig, PoolStats, Rejected, blocking, on_pool_thread};
 pub use config::{Config, SlowCallback, SlowHook};
 pub use conn::HoldBy;
+#[doc(hidden)]
+pub use conn::InlineScope;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub use conn::KernelRead;

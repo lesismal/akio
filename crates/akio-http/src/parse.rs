@@ -45,16 +45,16 @@ pub(crate) fn parse_head(
     const MAX_HEADERS: usize = 100;
     if resume.fields() < FEW_HEADERS {
         let mut few = [Header::EMPTY; FEW_HEADERS];
-        match http1::parse_request(buf, &mut few, resume) {
-            Ok(http1::Status::Complete(r)) => return head(r),
+        match http1::parse_request_text(buf, &mut few, resume) {
+            Ok(http1::Status::Complete((r, text))) => return head(buf, text, r),
             Ok(http1::Status::Partial) => return Ok(None),
             Err(http1::Error::TooManyHeaders) => {}
             Err(e) => return Err(parse_error(e)),
         }
     }
     let mut storage = [Header::EMPTY; MAX_HEADERS];
-    match http1::parse_request(buf, &mut storage, resume) {
-        Ok(http1::Status::Complete(r)) => head(r),
+    match http1::parse_request_text(buf, &mut storage, resume) {
+        Ok(http1::Status::Complete((r, text))) => head(buf, text, r),
         Ok(http1::Status::Partial) => Ok(None),
         Err(e) => Err(parse_error(e)),
     }
@@ -68,7 +68,12 @@ fn parse_error(e: http1::Error) -> ParseError {
     }
 }
 
-fn head(req: http1::Request<'_, '_>) -> Result<Option<(Head, usize)>, ParseError> {
+/// `text`: the head as text, which the parser gives when it is UTF-8.
+fn head(
+    buf: &[u8],
+    text: Option<&str>,
+    req: http1::Request<'_, '_>,
+) -> Result<Option<(Head, usize)>, ParseError> {
     let version = if req.minor == 0 {
         Version::Http10
     } else {
@@ -79,10 +84,15 @@ fn head(req: http1::Request<'_, '_>) -> Result<Option<(Head, usize)>, ParseError
         .iter()
         .map(|h| h.name.len() + h.value.len())
         .sum();
+    // Header values must be text we can hand out as `&str`. The method, target and names are
+    // ASCII, so the head is UTF-8 exactly when every value is: the parser's one check of the
+    // whole head says (a check per value cost ~3% of pipelined throughput), and the values are
+    // sliced from it.
+    let text = text.ok_or(ParseError::Bad)?;
     let mut headers = Headers::spare(Spare::Req, req.headers.len(), bytes);
     for h in req.headers {
-        // Header values must be text we can hand out as `&str`.
-        let v = std::str::from_utf8(h.value).map_err(|_| ParseError::Bad)?;
+        let at = h.value.as_ptr().addr() - buf.as_ptr().addr();
+        let v = text.get(at..at + h.value.len()).ok_or(ParseError::Bad)?;
         headers.append(h.name, v);
     }
     let method = Method::parse(req.method);

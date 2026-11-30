@@ -547,12 +547,17 @@ impl Request {
 
     /// The path of the target, without the query.
     pub fn path(&self) -> &str {
-        self.target.split('?').next().unwrap_or("")
+        // A byte loop: a target is short, and the router asks for every request (`split`'s
+        // searcher cost ~2% of pipelined throughput).
+        match query_at(&self.target) {
+            Some(i) => &self.target[..i],
+            None => &self.target,
+        }
     }
 
     /// The query string, without the `?`.
     pub fn query(&self) -> Option<&str> {
-        self.target.split_once('?').map(|(_, q)| q)
+        query_at(&self.target).map(|i| &self.target[i + 1..])
     }
 
     /// The value of query parameter `key` (not percent-decoded).
@@ -750,24 +755,33 @@ impl Response {
         head_only: bool,
         out: &mut Vec<u8>,
     ) -> bool {
-        out.extend_from_slice(b"HTTP/1.1 ");
-        push_uint(out, u64::from(self.status));
-        out.push(b' ');
-        out.extend_from_slice(reason(self.status).as_bytes());
-        out.extend_from_slice(b"\r\n");
+        match status_line(self.status) {
+            Some(line) => out.extend_from_slice(line),
+            None => {
+                out.extend_from_slice(b"HTTP/1.1 ");
+                push_uint(out, u64::from(self.status));
+                out.push(b' ');
+                out.extend_from_slice(reason(self.status).as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+        }
         let (mut has_len, mut has_date, mut has_conn) = (false, false, false);
         let mut close = false;
         for (n, v) in self.headers.iter() {
-            has_len |= n.eq_ignore_ascii_case("content-length");
-            has_date |= n.eq_ignore_ascii_case("date");
-            if n.eq_ignore_ascii_case("connection") {
-                has_conn = true;
-                close |= v.split(',').any(|t| t.trim().eq_ignore_ascii_case("close"));
+            // By length first: most names are none of the three.
+            match n.len() {
+                4 => has_date |= n.eq_ignore_ascii_case("date"),
+                10 if n.eq_ignore_ascii_case("connection") => {
+                    has_conn = true;
+                    close |= v.split(',').any(|t| t.trim().eq_ignore_ascii_case("close"));
+                }
+                14 => has_len |= n.eq_ignore_ascii_case("content-length"),
+                _ => {}
             }
             out.extend_from_slice(n.as_bytes());
             out.extend_from_slice(b": ");
             // Header injection guard: a value cannot contain a line break.
-            if v.contains(['\r', '\n']) {
+            if v.bytes().any(|b| b == b'\r' || b == b'\n') {
                 out.extend(v.bytes().filter(|b| *b != b'\r' && *b != b'\n'));
             } else {
                 out.extend_from_slice(v.as_bytes());
@@ -782,7 +796,11 @@ impl Response {
         }
         if !has_date {
             out.extend_from_slice(b"Date: ");
-            with_http_date(|d| out.extend_from_slice(d.as_bytes()));
+            with_http_date(|d| match <&[u8; IMF_FIXDATE_LEN]>::try_from(d.as_bytes()) {
+                // The usual length: a copy of known size, done inline.
+                Ok(d) => out.extend_from_slice(d),
+                Err(_) => out.extend_from_slice(d.as_bytes()),
+            });
             out.extend_from_slice(b"\r\n");
         }
         if !has_conn {
@@ -798,6 +816,33 @@ impl Response {
         }
         close
     }
+}
+
+/// The length of an IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) of a four-digit year.
+const IMF_FIXDATE_LEN: usize = 29;
+
+/// The index of a target's `?`, if it has one.
+#[inline]
+fn query_at(target: &str) -> Option<usize> {
+    target.bytes().position(|b| b == b'?')
+}
+
+/// The whole status line of the usual codes, so encoding one is a single copy.
+#[inline]
+fn status_line(status: u16) -> Option<&'static [u8]> {
+    Some(match status {
+        200 => b"HTTP/1.1 200 OK\r\n",
+        201 => b"HTTP/1.1 201 Created\r\n",
+        204 => b"HTTP/1.1 204 No Content\r\n",
+        206 => b"HTTP/1.1 206 Partial Content\r\n",
+        301 => b"HTTP/1.1 301 Moved Permanently\r\n",
+        302 => b"HTTP/1.1 302 Found\r\n",
+        304 => b"HTTP/1.1 304 Not Modified\r\n",
+        400 => b"HTTP/1.1 400 Bad Request\r\n",
+        404 => b"HTTP/1.1 404 Not Found\r\n",
+        500 => b"HTTP/1.1 500 Internal Server Error\r\n",
+        _ => return None,
+    })
 }
 
 /// The standard reason phrase of a status code: every code IANA registers, in the words Go's
@@ -939,6 +984,15 @@ impl Drop for DatePin {
 
 /// Appends `n` in decimal.
 pub(crate) fn push_uint(out: &mut Vec<u8>, mut n: u64) {
+    // Small numbers (most body lengths) without the buffer and its variable-length copy.
+    if n < 10 {
+        out.push(b'0' + n as u8);
+        return;
+    }
+    if n < 100 {
+        out.extend_from_slice(&[b'0' + (n / 10) as u8, b'0' + (n % 10) as u8]);
+        return;
+    }
     let mut b = [0u8; 20];
     let mut i = b.len();
     loop {
@@ -1356,6 +1410,23 @@ mod tests {
         assert_eq!(r.query_param("y"), Some(""));
         assert_eq!(r.query_param("z"), Some("3"));
         assert_eq!(r.query_param("w"), None);
+    }
+
+    #[test]
+    fn status_lines_match_the_reason_phrases() {
+        for status in 100..=999 {
+            if let Some(line) = status_line(status) {
+                assert_eq!(
+                    line,
+                    format!("HTTP/1.1 {status} {}\r\n", reason(status)).as_bytes()
+                );
+            }
+        }
+        for n in [0, 9, 10, 99, 100, 12_345, u64::MAX] {
+            let mut out = Vec::new();
+            push_uint(&mut out, n);
+            assert_eq!(out, n.to_string().as_bytes());
+        }
     }
 
     #[test]

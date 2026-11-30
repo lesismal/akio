@@ -943,6 +943,73 @@ struct Ordered {
     /// reads; this copy is only touched under the lock, so the per-response check needs no
     /// atomic).
     paused: bool,
+    /// The number the inline position was given when it was put in line (`INLINE_IN`, see
+    /// [`ConnInner::reserve_inline`]).
+    inline_seq: u64,
+}
+
+/// The [`ResponseSlot::seq`] stand-in of an inline position ([`Conn::reserve_inline_response`]):
+/// it has no number until it is put in line.
+const INLINE_SEQ: u64 = u64::MAX;
+/// `ConnInner::inline`: no inline position is out.
+const INLINE_NONE: u8 = 0;
+/// An inline position is out and not in `ordered`: every earlier response has gone, and none
+/// was reserved after it.
+const INLINE_OUT: u8 = 1;
+/// The inline position was put in line, as `Ordered::inline_seq`, by the first lock of
+/// `ordered` taken after it (another position reserved, or the slot filled on another thread):
+/// it is an ordinary position from then on.
+const INLINE_IN: u8 = 2;
+
+thread_local! {
+    /// The connection (its `ConnInner`'s address) whose inline position this thread may send
+    /// directly: set while a callback runs the handler that answers it ([`InlineScope`]).
+    static INLINE_CONN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// While alive, the inline position [`Conn::reserve_inline_response`] gave may be filled
+/// straight onto the connection from this thread (ADR-215). Drop it when the handler returns:
+/// after that the position is filled through the ordered queue, from any thread.
+#[derive(Debug)]
+#[doc(hidden)]
+#[must_use = "the inline position is sent directly only while the scope lives"]
+pub struct InlineScope(usize);
+
+impl Drop for InlineScope {
+    fn drop(&mut self) {
+        let _ = INLINE_CONN.try_with(|c| {
+            if c.get() == self.0 {
+                c.set(0);
+            }
+        });
+    }
+}
+
+/// [`ConnInner::ordered_lock`]'s guard: it records whether the queue is empty as it unlocks
+/// (`ConnInner::ordered_empty`), so the I/O thread can tell without the lock.
+struct OrderedGuard<'a> {
+    g: MutexGuard<'a, Option<Box<Ordered>>>,
+    c: &'a ConnInner,
+}
+
+impl std::ops::Deref for OrderedGuard<'_> {
+    type Target = Option<Box<Ordered>>;
+    fn deref(&self) -> &Self::Target {
+        &self.g
+    }
+}
+
+impl std::ops::DerefMut for OrderedGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.g
+    }
+}
+
+impl Drop for OrderedGuard<'_> {
+    fn drop(&mut self) {
+        let empty = self.g.as_ref().is_none_or(|o| o.entries.is_empty());
+        self.c.ordered_empty.store(empty, Ordering::Release);
+    }
 }
 
 /// `Config::max_pending_responses` as a count (0 would pause before every response: it means 1).
@@ -1041,6 +1108,11 @@ pub struct ConnInner {
     /// Allocated by the first `reserve_response` (HTTP), so plain TCP connections, idle ones
     /// above all, do not carry it.
     ordered: Mutex<Option<Box<Ordered>>>,
+    /// `ordered` holds no position, as of its last unlock: positions are added on the I/O
+    /// thread only, so there it may take an inline one without the lock (ADR-215).
+    ordered_empty: AtomicBool,
+    /// The inline position's state: `INLINE_NONE`, `INLINE_OUT` or `INLINE_IN`.
+    inline: AtomicU8,
     sock: Sock,
     link: Arc<dyn LoopLink>,
     cfg: Arc<Config>,
@@ -1085,6 +1157,8 @@ impl ConnInner {
             }),
             drained: Mutex::new(Drained::default()),
             ordered: Mutex::new(None),
+            ordered_empty: AtomicBool::new(true),
+            inline: AtomicU8::new(INLINE_NONE),
             sock: Sock::Tcp(stream),
             link,
             cfg,
@@ -1133,6 +1207,8 @@ impl ConnInner {
             }),
             drained: Mutex::new(Drained::default()),
             ordered: Mutex::new(None),
+            ordered_empty: AtomicBool::new(true),
+            inline: AtomicU8::new(INLINE_NONE),
             sock: Sock::Udp {
                 sock,
                 peer,
@@ -1183,6 +1259,8 @@ impl ConnInner {
             }),
             drained: Mutex::new(Drained::default()),
             ordered: Mutex::new(None),
+            ordered_empty: AtomicBool::new(true),
+            inline: AtomicU8::new(INLINE_NONE),
             sock: Sock::Virtual { datagram },
             link,
             cfg,
@@ -2967,9 +3045,84 @@ impl ConnInner {
         }
     }
 
+    /// Locks `ordered`. An inline position still out goes in line first (`INLINE_IN`): whatever
+    /// the lock is taken for (reserving after it, filling it from another thread) sees it
+    /// in its place.
+    fn ordered_lock(&self) -> OrderedGuard<'_> {
+        let mut g = OrderedGuard {
+            g: self.ordered.lock().unwrap_or_else(|p| p.into_inner()),
+            c: self,
+        };
+        if self.inline.load(Ordering::Acquire) == INLINE_OUT
+            && self
+                .inline
+                .compare_exchange(INLINE_OUT, INLINE_IN, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        {
+            let o: &mut Ordered = g.get_or_insert_with(Box::default);
+            // Taken while nothing was in line, and anything since went through this lock.
+            debug_assert!(o.entries.is_empty());
+            o.inline_seq = o.next;
+            o.entries.push_back(Entry::Empty);
+            o.next += 1;
+            self.ordered_limit(o);
+        }
+        g
+    }
+
+    /// Takes the next response position as an inline one, when nothing is in line (ADR-215):
+    /// a position for the response that the callback now running will most likely send
+    /// itself, before it returns. It costs no lock: while `scope` lives, filling it on this
+    /// thread sends it straight away, as the first in line would be; anything else (another
+    /// position reserved, the slot moved to another thread, `scope` dropped first) puts it in
+    /// line first, where it is an ordinary position. On the I/O thread, in request order, as
+    /// [`reserve`](Self::reserve). `None`: something is in line, reserve as usual.
+    pub(crate) fn reserve_inline(&self) -> Option<InlineScope> {
+        if !self.ordered_empty.load(Ordering::Acquire)
+            || self.inline.load(Ordering::Acquire) != INLINE_NONE
+        {
+            return None;
+        }
+        self.inline.store(INLINE_OUT, Ordering::Release);
+        let me = std::ptr::from_ref(self).addr();
+        INLINE_CONN.with(|c| c.set(me));
+        Some(InlineScope(me))
+    }
+
+    /// Whether the inline position may be sent straight away (see
+    /// [`reserve_inline`](Self::reserve_inline)): this thread runs the callback that took it
+    /// (its scope is alive) and it was not put in line since. Takes it out of `INLINE_OUT`.
+    #[inline]
+    fn inline_direct(&self) -> bool {
+        INLINE_CONN.with(std::cell::Cell::get) == std::ptr::from_ref(self).addr()
+            && self
+                .inline
+                .compare_exchange(INLINE_OUT, INLINE_NONE, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+    }
+
+    /// The number the inline position got when it was put in line (`ordered_lock` puts it
+    /// there if it was still out): with `take`, the position is being filled, and the next
+    /// inline one may be taken once the queue is empty again.
+    fn inline_seq(&self, o: &Ordered, take: bool) -> u64 {
+        debug_assert_eq!(self.inline.load(Ordering::Acquire), INLINE_IN);
+        if take {
+            self.inline.store(INLINE_NONE, Ordering::Release);
+        }
+        o.inline_seq
+    }
+
+    /// The number of the inline position, put in line (`take`: as it is being used up, see
+    /// [`inline_seq`](Self::inline_seq)).
+    fn inline_number(&self, take: bool) -> u64 {
+        let mut g = self.ordered_lock();
+        let o: &mut Ordered = g.get_or_insert_with(Box::default);
+        self.inline_seq(o, take)
+    }
+
     /// Reserves the next response position. Call in request order (on the I/O thread).
     pub fn reserve(&self) -> u64 {
-        let mut g = self.ordered.lock().unwrap_or_else(|p| p.into_inner());
+        let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
         o.entries.push_back(Entry::Empty);
         o.next += 1;
@@ -2979,8 +3132,23 @@ impl ConnInner {
 
     /// Fills reserved position `seq`; everything now contiguous from the front is sent in order.
     pub fn fill(&self, seq: u64, data: Vec<u8>, close_after: bool) {
-        let mut g = self.ordered.lock().unwrap_or_else(|p| p.into_inner());
+        if seq == INLINE_SEQ && self.inline_direct() {
+            // The inline position, on the callback that took it, with nothing in line: what
+            // `fill` does for the first in line below, without the queue (ADR-215).
+            let r = self.send_owned(data);
+            self.ordered_sent(r);
+            if close_after {
+                self.close_after_send();
+            }
+            return;
+        }
+        let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
+        let seq = if seq == INLINE_SEQ {
+            self.inline_seq(o, true)
+        } else {
+            seq
+        };
         if seq == o.head {
             // First in line (the usual case): send now, without building a part list.
             o.entries.pop_front();
@@ -3005,8 +3173,13 @@ impl ConnInner {
 
     /// Like [`fill`](Self::fill) with several parts, some of which may be files.
     pub fn fill_parts(&self, seq: u64, parts: Vec<Part>, close_after: bool) {
-        let mut g = self.ordered.lock().unwrap_or_else(|p| p.into_inner());
+        let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
+        let seq = if seq == INLINE_SEQ {
+            self.inline_seq(o, true)
+        } else {
+            seq
+        };
         let i = (seq - o.head) as usize;
         // Counted even when first in line: `advance` takes it off as it sends the parts.
         o.held += parts_len(&parts);
@@ -3019,7 +3192,7 @@ impl ConnInner {
 
     /// Opens position `seq` for streaming with `head` as its first bytes.
     pub fn stream_open(&self, seq: u64, head: Vec<u8>) {
-        let mut g = self.ordered.lock().unwrap_or_else(|p| p.into_inner());
+        let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
         let i = (seq - o.head) as usize;
         o.held += head.len();
@@ -3035,7 +3208,7 @@ impl ConnInner {
     /// Writes to a streaming position. Written straight to the socket when it is first in line,
     /// held in memory (up to `max_queued_bytes`) until earlier responses are out otherwise.
     pub fn stream_write(&self, seq: u64, data: Vec<u8>) -> Result<()> {
-        let mut g = self.ordered.lock().unwrap_or_else(|p| p.into_inner());
+        let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
         let i = (seq - o.head) as usize;
         match o.entries.get_mut(i) {
@@ -3057,7 +3230,7 @@ impl ConnInner {
 
     /// Ends a streaming position; later responses may go out.
     pub fn stream_finish(&self, seq: u64, close_after: bool) {
-        let mut g = self.ordered.lock().unwrap_or_else(|p| p.into_inner());
+        let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
         let i = (seq - o.head) as usize;
         if let Some(Entry::Stream(s)) = o.entries.get_mut(i) {
@@ -3163,7 +3336,7 @@ impl ConnInner {
     /// Reserved responses not yet written, and the bytes held in memory behind the first of
     /// them (for tests and the connection table).
     pub fn pending_responses(&self) -> (usize, usize) {
-        let g = self.ordered.lock().unwrap_or_else(|p| p.into_inner());
+        let g = self.ordered_lock();
         g.as_ref().map_or((0, 0), |o| (o.entries.len(), o.held))
     }
 
@@ -4027,6 +4200,28 @@ impl<H: Handler> Conn<H> {
             inner: Some(self.inner.clone()),
         })
     }
+
+    /// [`reserve_response`](Self::reserve_response) for a response the callback now running
+    /// will most likely send before it returns (ADR-215): when nothing is in line, the position
+    /// costs no lock, and filled on this thread while the scope lives it goes straight to the
+    /// connection, with no queue. Drop the scope when the handler returns. The slot is an
+    /// ordinary one in every other respect: moved to another thread, or kept past the scope,
+    /// it keeps its place in the order. The scope is `None` when the position is an ordinary
+    /// one already (something was in line).
+    #[doc(hidden)]
+    pub fn reserve_inline_response(&self) -> Result<(ResponseSlot, Option<InlineScope>)> {
+        if !self.inner.is_open() {
+            return Err(Error::Closed);
+        }
+        if let Some(scope) = self.inner.reserve_inline() {
+            let slot = ResponseSlot {
+                seq: INLINE_SEQ,
+                inner: Some(self.inner.clone()),
+            };
+            return Ok((slot, Some(scope)));
+        }
+        Ok((self.reserve_response()?, None))
+    }
 }
 
 /// A reserved, ordered response position; see [`Conn::reserve_response`].
@@ -4045,10 +4240,13 @@ impl ResponseSlot {
     }
 
     /// This position's number on its connection (unique per connection, in reservation
-    /// order).
+    /// order). An inline position ([`Conn::reserve_inline_response`]) is put in line for it.
     #[doc(hidden)]
     pub fn seq(&self) -> u64 {
-        self.seq
+        match (self.seq, &self.inner) {
+            (INLINE_SEQ, Some(inner)) => inner.inline_number(false),
+            _ => self.seq,
+        }
     }
 
     /// Supplies the response bytes. Safe to call from any thread.
@@ -4077,10 +4275,15 @@ impl ResponseSlot {
     /// [`ResponseStream::write`] appends as the body is produced.
     pub fn stream(mut self, head: Vec<u8>) -> ResponseStream {
         let inner = self.inner.take().expect("slot not yet used");
-        inner.stream_open(self.seq, head);
+        let seq = if self.seq == INLINE_SEQ {
+            inner.inline_number(true)
+        } else {
+            self.seq
+        };
+        inner.stream_open(seq, head);
         ResponseStream {
             inner: Some(inner),
-            seq: self.seq,
+            seq,
         }
     }
 }
@@ -4492,5 +4695,152 @@ mod coalesce_tests {
         // Not corked: a send goes straight to the socket, as before.
         c.send_owned(b"direct".to_vec()).unwrap();
         assert!(c.lock().queue.is_empty());
+    }
+}
+
+/// Inline response positions (ADR-215) keep the order of ordinary ones whichever way they are
+/// filled.
+#[cfg(all(test, not(loom)))]
+mod inline_tests {
+    use super::*;
+
+    struct NullLink;
+
+    impl LoopLink for NullLink {
+        fn wake_conn(&self, _id: u64) {}
+        fn close_conn(&self, _id: u64, _err: Option<io::Error>) {}
+        fn post_task(&self, _id: u64, _task: Task) {}
+    }
+
+    struct H;
+
+    impl Handler for H {
+        fn on_data(&mut self, _c: &Conn<Self>, _data: &[u8]) {}
+    }
+
+    fn conn() -> Conn<H> {
+        let a = SocketAddr::from(([127, 0, 0, 1], 1));
+        Conn::new(ConnInner::new_virtual(
+            1,
+            false,
+            a,
+            a,
+            Arc::new(NullLink),
+            Arc::new(Config::default()),
+        ))
+    }
+
+    /// Everything written so far.
+    fn out(c: &Conn<H>) -> Vec<u8> {
+        let mut v = Vec::new();
+        c.inner()
+            .drain_output(&mut |d| {
+                v.extend_from_slice(d);
+                d.len()
+            })
+            .expect("a virtual connection drains");
+        v
+    }
+
+    fn queued(c: &Conn<H>) -> usize {
+        c.inner().pending_responses().0
+    }
+
+    #[test]
+    fn filled_in_its_scope_it_skips_the_queue() {
+        let c = conn();
+        for i in 0..3u8 {
+            let (slot, scope) = c.reserve_inline_response().unwrap();
+            assert!(scope.is_some());
+            slot.fill(vec![b'a' + i]);
+            drop(scope);
+            assert_eq!(queued(&c), 0);
+        }
+        assert_eq!(out(&c), b"abc");
+        // Nothing was ever in line: the queue was not even allocated.
+        assert!(c.inner().ordered.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_position_reserved_after_it_waits_for_it() {
+        let c = conn();
+        let (first, scope) = c.reserve_inline_response().unwrap();
+        // The handler kept its slot (detached): the next request's position goes behind it.
+        drop(scope);
+        let (second, s2) = c.reserve_inline_response().unwrap();
+        assert!(s2.is_none(), "something is in line: an ordinary position");
+        second.fill(b"2".to_vec());
+        assert_eq!(out(&c), b"");
+        assert_eq!(queued(&c), 2);
+        first.fill(b"1".to_vec());
+        assert_eq!(out(&c), b"12");
+        assert_eq!(queued(&c), 0);
+        // Inline again once the queue is empty.
+        let (third, s3) = c.reserve_inline_response().unwrap();
+        assert!(s3.is_some());
+        third.fill(b"3".to_vec());
+        assert_eq!(out(&c), b"3");
+    }
+
+    #[test]
+    fn filled_after_its_scope_or_elsewhere_it_goes_through_the_queue() {
+        let c = conn();
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        drop(scope);
+        std::thread::scope(|s| {
+            s.spawn(move || slot.fill(b"x".to_vec()));
+        });
+        assert_eq!(out(&c), b"x");
+        // Filled on another thread while the scope lives: put in line, and sent from there.
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(move || slot.fill(b"y".to_vec()));
+        });
+        drop(scope);
+        assert_eq!(out(&c), b"y");
+        assert_eq!(queued(&c), 0);
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        assert!(scope.is_some(), "usable again");
+        slot.fill(b"z".to_vec());
+        assert_eq!(out(&c), b"z");
+    }
+
+    #[test]
+    fn its_number_streams_and_parts_put_it_in_line() {
+        let c = conn();
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        let n = slot.seq();
+        assert_eq!(slot.seq(), n, "the same number each time");
+        assert_eq!(queued(&c), 1);
+        slot.fill(b"a".to_vec());
+        drop(scope);
+        assert_eq!((out(&c), queued(&c)), (b"a".to_vec(), 0));
+        // Streamed: a position behind it waits for the stream's end.
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        let st = slot.stream(b"h".to_vec());
+        drop(scope);
+        let (after, _) = c.reserve_inline_response().unwrap();
+        after.fill(b"z".to_vec());
+        st.write(b"b".to_vec()).unwrap();
+        assert_eq!(out(&c), b"hb");
+        st.finish(false);
+        assert_eq!(out(&c), b"z");
+        // Parts, closing after them.
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        assert!(scope.is_some());
+        slot.fill_parts(vec![Part::Bytes(b"p".to_vec())], true);
+        assert_eq!(out(&c), b"p");
+        assert!(c.inner().close_after_send_requested());
+    }
+
+    #[test]
+    fn close_after_responses_waits_for_it() {
+        let c = conn();
+        let (slot, _scope) = c.reserve_inline_response().unwrap();
+        c.inner().close_after_responses();
+        assert!(!c.inner().close_after_send_requested());
+        slot.fill(b"last".to_vec());
+        assert_eq!(out(&c), b"last");
+        assert!(c.inner().close_after_send_requested());
     }
 }
