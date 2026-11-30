@@ -10,6 +10,24 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：WebDAV 服务端（akio-webdav）
+
+ADR-212。基于 akio-http 的新 crate，实现 RFC 4918 的第 1 类和第 2 类。`WebDav` 是一个 `Service`，存储是
+`FileSystem` trait，随附本地目录（`LocalFs`）和内存目录树（`MemFs`）两种实现。它支持：
+- `OPTIONS`、`GET`/`HEAD`（条件请求、单个范围）、`PUT`、`DELETE`、`MKCOL`；
+- `COPY` 和 `MOVE`（`Destination`、`Overwrite`、`Depth`）；
+- `PROPFIND`（深度 0、1 或 infinity；`allprop`、`propname`、`prop`）和 `PROPPATCH`（死属性，全有或全无）；
+- `LOCK` 和 `UNLOCK`：独占和共享写锁，带令牌、超时和刷新，并依据 `If` 头检查。
+
+请求路径经过规范化，`..` 无法离开目录树；`LocalFs` 拒绝指向根目录外的符号链接。锁和死属性保存在内存中。
+`examples/webdav-serve.rs` 可以把一个目录作为 WebDAV 服务。
+
+### 修复：启用 HTTP/2 的服务器能接受以扩展方法开头的连接（akio-http）
+
+ADR-212。启用 HTTP/2 时（默认如此），如果连接的第一个请求使用 RFC 9110 九个方法之外的方法（WebDAV 的
+`PROPFIND`、`MKCOL`、`LOCK` 等），收到 24 个字节后就会得到 HTTP/2 的 `GOAWAY`。现在任何方法 token 后跟空格都
+被当作 HTTP/1。
+
 ### 变更：工作窃取的 worker 在第一次读时才分配读缓冲（akio-epoll）
 
 ADR-210，2026-11-30 HttpArena 报告第 7 项（常驻内存）。工作窃取的 worker 不再在启动时分配

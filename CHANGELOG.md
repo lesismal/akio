@@ -10,6 +10,28 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a WebDAV server (akio-webdav)
+
+ADR-212. A new crate on akio-http answering RFC 4918's classes 1 and 2. `WebDav` is a `Service`
+over a `FileSystem` trait, with a local directory (`LocalFs`) and an in-memory tree (`MemFs`).
+It answers:
+- `OPTIONS`, `GET`/`HEAD` (conditional, single ranges), `PUT`, `DELETE`, `MKCOL`;
+- `COPY` and `MOVE` (`Destination`, `Overwrite`, `Depth`);
+- `PROPFIND` (depth 0, 1 or infinity; `allprop`, `propname`, `prop`) and `PROPPATCH` (dead
+  properties, all or none);
+- `LOCK` and `UNLOCK`: exclusive and shared write locks with tokens, timeouts and refresh,
+  checked against the `If` header.
+
+Request paths are normalized so `..` cannot leave the tree, and `LocalFs` refuses symbolic links
+that lead out of its root. Locks and dead properties are kept in memory.
+`examples/webdav-serve.rs` serves a directory.
+
+### Fixed: extension methods open a connection on servers that speak HTTP/2 (akio-http)
+
+ADR-212. With HTTP/2 enabled (the default), a connection whose first request used a method
+other than RFC 9110's nine (WebDAV's `PROPFIND`, `MKCOL`, `LOCK`, ...) got an HTTP/2 `GOAWAY`
+once 24 bytes had arrived. Any method token followed by a space is now taken as HTTP/1.
+
 ### Changed: a work-stealing worker allocates its read buffer at its first read (akio-epoll)
 
 ADR-210, item 7 of the 2026-11-30 HttpArena report (resident memory). A work-stealing worker no

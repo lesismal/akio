@@ -1,0 +1,197 @@
+pub mod akio_webdav
+#[non_exhaustive] pub enum akio_webdav::Content
+pub akio_webdav::Content::Bytes(alloc::rcs::arc::Arc<alloc::vec::Vec<u8>>)
+pub akio_webdav::Content::File
+pub akio_webdav::Content::File::file: std::fs::File
+pub akio_webdav::Content::File::len: u64
+impl core::fmt::Debug for akio_webdav::Content
+pub fn akio_webdav::Content::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_webdav::Content
+impl core::marker::Sync for akio_webdav::Content
+impl core::marker::Unpin for akio_webdav::Content
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::Content
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::Content
+#[non_exhaustive] pub enum akio_webdav::PathError
+pub akio_webdav::PathError::Invalid
+pub akio_webdav::PathError::OutsidePrefix
+pub akio_webdav::PathError::Traversal
+impl core::clone::Clone for akio_webdav::PathError
+pub fn akio_webdav::PathError::clone(&self) -> Self
+impl core::cmp::Eq for akio_webdav::PathError
+impl core::cmp::PartialEq for akio_webdav::PathError
+pub fn akio_webdav::PathError::eq(&self, &Self) -> bool
+impl core::error::Error for akio_webdav::PathError
+impl core::fmt::Debug for akio_webdav::PathError
+pub fn akio_webdav::PathError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for akio_webdav::PathError
+pub fn akio_webdav::PathError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for akio_webdav::PathError
+impl core::marker::StructuralPartialEq for akio_webdav::PathError
+impl core::marker::Send for akio_webdav::PathError
+impl core::marker::Sync for akio_webdav::PathError
+impl core::marker::Unpin for akio_webdav::PathError
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::PathError
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::PathError
+pub struct akio_webdav::DavPath(_)
+impl akio_webdav::DavPath
+pub fn akio_webdav::DavPath::as_str(&self) -> &str
+pub fn akio_webdav::DavPath::contains(&self, &akio_webdav::DavPath) -> bool
+pub fn akio_webdav::DavPath::href(&self, &str, bool) -> alloc::string::String
+pub fn akio_webdav::DavPath::is_root(&self) -> bool
+pub fn akio_webdav::DavPath::join(&self, &str) -> core::option::Option<akio_webdav::DavPath>
+pub fn akio_webdav::DavPath::name(&self) -> &str
+pub fn akio_webdav::DavPath::parent(&self) -> core::option::Option<akio_webdav::DavPath>
+pub fn akio_webdav::DavPath::parse(&str, &str) -> core::result::Result<akio_webdav::DavPath, akio_webdav::PathError>
+pub fn akio_webdav::DavPath::rebase(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::option::Option<akio_webdav::DavPath>
+pub fn akio_webdav::DavPath::root() -> akio_webdav::DavPath
+pub fn akio_webdav::DavPath::segments(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
+impl core::clone::Clone for akio_webdav::DavPath
+pub fn akio_webdav::DavPath::clone(&self) -> Self
+impl core::cmp::Eq for akio_webdav::DavPath
+impl core::cmp::Ord for akio_webdav::DavPath
+pub fn akio_webdav::DavPath::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for akio_webdav::DavPath
+pub fn akio_webdav::DavPath::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for akio_webdav::DavPath
+pub fn akio_webdav::DavPath::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for akio_webdav::DavPath
+pub fn akio_webdav::DavPath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for akio_webdav::DavPath
+pub fn akio_webdav::DavPath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for akio_webdav::DavPath
+pub fn akio_webdav::DavPath::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for akio_webdav::DavPath
+impl core::marker::Send for akio_webdav::DavPath
+impl core::marker::Sync for akio_webdav::DavPath
+impl core::marker::Unpin for akio_webdav::DavPath
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::DavPath
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::DavPath
+pub struct akio_webdav::LocalFs
+impl akio_webdav::LocalFs
+pub fn akio_webdav::LocalFs::new(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<akio_webdav::LocalFs>
+pub fn akio_webdav::LocalFs::root(&self) -> &std::path::Path
+impl akio_webdav::FileSystem for akio_webdav::LocalFs
+pub fn akio_webdav::LocalFs::copy_file(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::create_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::metadata(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Metadata>
+pub fn akio_webdav::LocalFs::read(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Content>
+pub fn akio_webdav::LocalFs::read_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+pub fn akio_webdav::LocalFs::remove_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::remove_file(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::rename(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::write(&self, &akio_webdav::DavPath, &[u8]) -> core::io::error::Result<()>
+impl core::fmt::Debug for akio_webdav::LocalFs
+pub fn akio_webdav::LocalFs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_webdav::LocalFs
+impl core::marker::Sync for akio_webdav::LocalFs
+impl core::marker::Unpin for akio_webdav::LocalFs
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::LocalFs
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::LocalFs
+pub struct akio_webdav::MemFs
+impl akio_webdav::MemFs
+pub fn akio_webdav::MemFs::new() -> akio_webdav::MemFs
+pub fn akio_webdav::MemFs::with_capacity(u64) -> akio_webdav::MemFs
+impl akio_webdav::FileSystem for akio_webdav::MemFs
+pub fn akio_webdav::MemFs::copy_file(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::create_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::metadata(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Metadata>
+pub fn akio_webdav::MemFs::read(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Content>
+pub fn akio_webdav::MemFs::read_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+pub fn akio_webdav::MemFs::remove_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::remove_file(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::rename(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::write(&self, &akio_webdav::DavPath, &[u8]) -> core::io::error::Result<()>
+impl core::default::Default for akio_webdav::MemFs
+pub fn akio_webdav::MemFs::default() -> akio_webdav::MemFs
+impl core::fmt::Debug for akio_webdav::MemFs
+pub fn akio_webdav::MemFs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_webdav::MemFs
+impl core::marker::Sync for akio_webdav::MemFs
+impl core::marker::Unpin for akio_webdav::MemFs
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::MemFs
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::MemFs
+#[non_exhaustive] pub struct akio_webdav::Metadata
+pub akio_webdav::Metadata::created: core::option::Option<std::time::SystemTime>
+pub akio_webdav::Metadata::etag: core::option::Option<alloc::string::String>
+pub akio_webdav::Metadata::is_dir: bool
+pub akio_webdav::Metadata::len: u64
+pub akio_webdav::Metadata::modified: core::option::Option<std::time::SystemTime>
+impl akio_webdav::Metadata
+pub fn akio_webdav::Metadata::dir(core::option::Option<std::time::SystemTime>) -> akio_webdav::Metadata
+pub fn akio_webdav::Metadata::etag(&self) -> alloc::string::String
+pub fn akio_webdav::Metadata::file(u64, core::option::Option<std::time::SystemTime>) -> akio_webdav::Metadata
+pub fn akio_webdav::Metadata::with_created(self, core::option::Option<std::time::SystemTime>) -> akio_webdav::Metadata
+pub fn akio_webdav::Metadata::with_etag(self, impl core::convert::Into<alloc::string::String>) -> akio_webdav::Metadata
+impl core::clone::Clone for akio_webdav::Metadata
+pub fn akio_webdav::Metadata::clone(&self) -> Self
+impl core::cmp::Eq for akio_webdav::Metadata
+impl core::cmp::PartialEq for akio_webdav::Metadata
+pub fn akio_webdav::Metadata::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_webdav::Metadata
+pub fn akio_webdav::Metadata::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_webdav::Metadata
+impl core::marker::Send for akio_webdav::Metadata
+impl core::marker::Sync for akio_webdav::Metadata
+impl core::marker::Unpin for akio_webdav::Metadata
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::Metadata
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::Metadata
+pub struct akio_webdav::WebDav
+impl akio_webdav::WebDav
+pub fn akio_webdav::WebDav::allow_infinite_depth(self, bool) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::handle(&self, &akio_http::message::Request) -> akio_http::message::Response
+pub fn akio_webdav::WebDav::lock_timeouts(self, core::time::Duration, core::time::Duration) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::mime_types(self, alloc::rcs::arc::Arc<akio_http::files::mime::MimeTypes>) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::new(impl akio_webdav::FileSystem) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::prefix(self, &str) -> akio_webdav::WebDav
+impl akio_http::context::Service for akio_webdav::WebDav
+pub fn akio_webdav::WebDav::call(&self, &mut akio_http::context::Context)
+pub fn akio_webdav::WebDav::streams_bodies(&self) -> bool
+impl core::clone::Clone for akio_webdav::WebDav
+pub fn akio_webdav::WebDav::clone(&self) -> Self
+impl core::fmt::Debug for akio_webdav::WebDav
+pub fn akio_webdav::WebDav::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_webdav::WebDav
+impl core::marker::Sync for akio_webdav::WebDav
+impl core::marker::Unpin for akio_webdav::WebDav
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_webdav::WebDav
+impl !core::panic::unwind_safe::UnwindSafe for akio_webdav::WebDav
+pub trait akio_webdav::FileSystem: core::marker::Send + core::marker::Sync + 'static
+pub fn akio_webdav::FileSystem::copy_file(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::FileSystem::create_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::FileSystem::metadata(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Metadata>
+pub fn akio_webdav::FileSystem::read(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Content>
+pub fn akio_webdav::FileSystem::read_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+pub fn akio_webdav::FileSystem::remove_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::FileSystem::remove_file(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::FileSystem::rename(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::FileSystem::write(&self, &akio_webdav::DavPath, &[u8]) -> core::io::error::Result<()>
+impl akio_webdav::FileSystem for akio_webdav::LocalFs
+pub fn akio_webdav::LocalFs::copy_file(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::create_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::metadata(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Metadata>
+pub fn akio_webdav::LocalFs::read(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Content>
+pub fn akio_webdav::LocalFs::read_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+pub fn akio_webdav::LocalFs::remove_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::remove_file(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::rename(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::LocalFs::write(&self, &akio_webdav::DavPath, &[u8]) -> core::io::error::Result<()>
+impl akio_webdav::FileSystem for akio_webdav::MemFs
+pub fn akio_webdav::MemFs::copy_file(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::create_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::metadata(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Metadata>
+pub fn akio_webdav::MemFs::read(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Content>
+pub fn akio_webdav::MemFs::read_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+pub fn akio_webdav::MemFs::remove_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::remove_file(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::rename(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn akio_webdav::MemFs::write(&self, &akio_webdav::DavPath, &[u8]) -> core::io::error::Result<()>
+impl<F: akio_webdav::FileSystem + ?core::marker::Sized> akio_webdav::FileSystem for alloc::rcs::arc::Arc<F>
+pub fn alloc::rcs::arc::Arc<F>::copy_file(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn alloc::rcs::arc::Arc<F>::create_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn alloc::rcs::arc::Arc<F>::metadata(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Metadata>
+pub fn alloc::rcs::arc::Arc<F>::read(&self, &akio_webdav::DavPath) -> core::io::error::Result<akio_webdav::Content>
+pub fn alloc::rcs::arc::Arc<F>::read_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+pub fn alloc::rcs::arc::Arc<F>::remove_dir(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn alloc::rcs::arc::Arc<F>::remove_file(&self, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn alloc::rcs::arc::Arc<F>::rename(&self, &akio_webdav::DavPath, &akio_webdav::DavPath) -> core::io::error::Result<()>
+pub fn alloc::rcs::arc::Arc<F>::write(&self, &akio_webdav::DavPath, &[u8]) -> core::io::error::Result<()>
