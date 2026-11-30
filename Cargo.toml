@@ -42,6 +42,7 @@ members = [
     "crates/akio-webrtc",
     "crates/akio-media",
     "crates/akio-bittorrent",
+    "crates/akio-webdav",
     "crates/akio-wasm",
     "crates/akio",
     "tools/ct-dudect",

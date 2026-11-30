@@ -721,6 +721,19 @@ fn h2_only_without_h2_serves_nothing_and_http1_stays_the_default() {
         b"GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
     );
     assert!(got.starts_with(b"HTTP/1.1 200"), "{got:?}");
+    // An extension method (WebDAV's, ADR-212) opening the connection is HTTP/1 too, not a
+    // mangled preface.
+    for m in ["PROPFIND", "MKCOL", "LOCK", "X-CUSTOM_1"] {
+        let req = format!("{m} /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        let got = h2_only_answer(&e, req.as_bytes());
+        assert!(got.starts_with(b"HTTP/1.1 "), "{m}: {got:?}");
+    }
+    // Bytes that are no request line still get the GOAWAY.
+    let got = h2_only_answer(
+        &e,
+        b"\x00\x00\x12\x04\x00\x00\x00\x00\x00 and the rest of the frame",
+    );
+    assert_eq!(got, GOAWAY_PROTOCOL_ERROR);
     let (c, base) = connect(&e, H2Options::default());
     let r = c
         .send(ClientRequest::get(&format!("{base}/hello")))
