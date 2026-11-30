@@ -64,3 +64,5 @@ WorkStealing 下 6.69M req/s，EventLoops 下 6.92M，viltrum 是 9.37M（低 26
   `baseline` 0.995 倍（0.987–1.004；同一路径在之前一次运行里测得 0.998–1.006，属于噪声）。与 viltrum 剩下的
   差距在用户态：每请求的内核开销相同，akio 的用户态周期约是 viltrum 的 2.1 倍（头部解析、分发、编码）。详见
   [BENCHMARKS](../BENCHMARKS.zh-CN.md)。
+- 事件循环下的测量（2026-12-01，HttpArena `akio-evloop` 条目，`ab1ab533` 对 `76cb736f`，3 轮）：`pipelined`
+  1.075 倍（1.073–1.082），`baseline` 0.998 倍（0.989–1.007，噪声）。
