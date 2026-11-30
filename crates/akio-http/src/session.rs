@@ -534,7 +534,7 @@ impl<S: Service> Session<S> {
                     }
                     return;
                 }
-                // Neither the HTTP/2 preface nor the start of a known HTTP/1 method after a whole
+                // Neither the HTTP/2 preface nor the start of an HTTP/1 request line after a whole
                 // preface's worth of bytes: a client that meant HTTP/2 and got it wrong. Say so in
                 // HTTP/2 terms (GOAWAY PROTOCOL_ERROR) and hang up. So is any client of a server
                 // of HTTP/2 alone (`http1: false`) as soon as its bytes leave the preface.
@@ -1120,19 +1120,15 @@ fn h2c_settings(req: &Request) -> Option<Vec<u8>> {
 }
 
 fn starts_with_http1_method(b: &[u8]) -> bool {
-    [
-        &b"GET "[..],
-        b"HEAD ",
-        b"POST ",
-        b"PUT ",
-        b"DELETE ",
-        b"PATCH ",
-        b"OPTIONS ",
-        b"CONNECT ",
-        b"TRACE ",
-    ]
-    .iter()
-    .any(|m| b.starts_with(m))
+    // A request line starts with a method token (RFC 9110's tchar) and a space. Any token
+    // counts, not only the methods RFC 9110 defines: WebDAV's (PROPFIND, MKCOL, LOCK, ...) and
+    // other extension methods are HTTP/1 requests too (ADR-212). The token must end within a
+    // preface's worth of bytes.
+    let is_tchar = |c: u8| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c);
+    match b.iter().take(PREFACE.len()).position(|&c| c == b' ') {
+        Some(sp) => sp > 0 && b[..sp].iter().all(|&c| is_tchar(c)),
+        None => false,
+    }
 }
 
 #[cfg(test)]

@@ -446,6 +446,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "akio-webdav"
+version = "1.0.0-rc.1"
+dependencies = [
+ "akio",
+ "akio-crypto",
+ "akio-http",
+]
+
+[[package]]
 name = "akio-webrtc"
 version = "1.0.0-rc.1"
 dependencies = [

@@ -1,0 +1,23 @@
+[package]
+name = "akio-webdav"
+description = "akio WebDAV: an RFC 4918 server (classes 1 and 2) on akio-http, over a pluggable file system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+homepage.workspace = true
+documentation = "https://docs.rs/akio-webdav"
+keywords = ["webdav", "http", "server", "rfc4918", "filesystem"]
+categories = ["network-programming", "web-programming::http-server", "filesystem"]
+
+[dependencies]
+akio-http = { workspace = true }
+akio-crypto = { workspace = true }
+
+[dev-dependencies]
+akio = { workspace = true }
+
+[lints]
+workspace = true
