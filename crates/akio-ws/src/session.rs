@@ -781,8 +781,10 @@ impl WsSender {
         BATCH.with(|b| {
             let mut b = b.borrow_mut();
             if !b.buf.is_empty() {
-                // Within the batch's reservation: only a closing connection refuses it.
-                let _ = self.tcp().send_admitted(&b.buf);
+                // Within the batch's reservation: only a closing connection refuses it. It is
+                // the read's last output, so with nothing queued it goes out now, without the
+                // copy into the queue (ADR-207).
+                let _ = self.tcp().send_admitted_last(&b.buf);
                 b.buf.clear();
             }
             b.owner = 0;

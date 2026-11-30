@@ -2222,7 +2222,15 @@ impl ConnInner {
                     *slot = IoSlice::new(c.rest());
                     k += 1;
                 }
-                match self.tcp().write_vectored(&iov[..k]) {
+                // One chunk (an echo's or a batch's answer): `send`, which skips what `writev`
+                // adds on a socket (the file write path, the iovec import, the modify
+                // notification). ADR-207.
+                let r = if k == 1 {
+                    self.tcp().write(&iov[0])
+                } else {
+                    self.tcp().write_vectored(&iov[..k])
+                };
+                match r {
                     Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                     Ok(n) => {
                         // The slices borrow `w.queue`; account after they are gone.
@@ -2473,7 +2481,7 @@ impl ConnInner {
     }
 
     pub fn send(&self, data: &[u8]) -> Result<()> {
-        self.send_bounded(data, true)
+        self.send_bounded(data, true, false)
     }
 
     /// Sends bytes the caller already counted against the queue's bound (`max_queued_bytes`)
@@ -2482,11 +2490,22 @@ impl ConnInner {
     /// whose messages were refused or accepted against [`send_room`](Self::send_room) as they
     /// were sent; a transport's framing may take the queue a little past the bound.
     pub fn send_admitted(&self, data: &[u8]) -> Result<()> {
-        self.send_bounded(data, false)
+        self.send_bounded(data, false, false)
+    }
+
+    /// [`send_admitted`](Self::send_admitted) for the last output of the loop's callback on this
+    /// connection (akio-ws's batch at the end of `on_data`): with nothing queued it is written
+    /// now rather than copied into the queue for the flush that follows the callback. The loop's
+    /// cork only gathers what one callback sends, and this is the rest of it; a cork the
+    /// application set is kept. Call it only from the connection's loop thread, inside its
+    /// callback. ADR-207.
+    #[doc(hidden)]
+    pub fn send_admitted_last(&self, data: &[u8]) -> Result<()> {
+        self.send_bounded(data, false, true)
     }
 
     #[inline]
-    fn send_bounded(&self, data: &[u8], bounded: bool) -> Result<()> {
+    fn send_bounded(&self, data: &[u8], bounded: bool, last: bool) -> Result<()> {
         if data.is_empty() {
             return Ok(());
         }
@@ -2509,8 +2528,10 @@ impl ConnInner {
         }
         let was_empty = w.queue.is_empty();
         let corked = self.corked(&w);
-        // Fast path: nothing queued and not corked -> write straight to the socket.
-        if was_empty && !corked {
+        // Fast path: nothing queued and not corked -> write straight to the socket. The last
+        // output of a callback ignores the loop's cork; a ring send must stay the only writer.
+        let write_now = if last { !w.corked && !w.ring } else { !corked };
+        if was_empty && write_now {
             loop {
                 match self.raw_write(data) {
                     Ok(n) if n == data.len() => {
