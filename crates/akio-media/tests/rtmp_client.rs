@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -55,6 +55,10 @@ fn video_count(flv: &[u8]) -> usize {
     decode(flv).1.iter().filter(|p| p.track == 0).count()
 }
 
+fn audio_count(flv: &[u8]) -> usize {
+    decode(flv).1.iter().filter(|p| p.track != 0).count()
+}
+
 /// Publishes `flv` at `path` in one go.
 fn publish_all(hub: &Hub, path: &str, flv: &[u8]) -> Publisher {
     let (tracks, pkts) = decode(flv);
@@ -95,6 +99,10 @@ struct Counts {
     video: AtomicUsize,
     audio: AtomicUsize,
     closed: AtomicBool,
+    /// The tracks of the packets, in the order they came.
+    order: Mutex<Vec<usize>>,
+    /// Signalled on every packet and on close ([`Counts::wait`]).
+    changed: (Mutex<()>, Condvar),
 }
 
 struct Count(Arc<Counts>);
@@ -109,9 +117,12 @@ impl Sink for Count {
         } else {
             self.0.audio.fetch_add(1, Ordering::Relaxed);
         }
+        self.0.order.lock().unwrap().push(p.track);
+        self.0.signal();
     }
     fn on_close(&mut self, _err: HubError) {
         self.0.closed.store(true, Ordering::Relaxed);
+        self.0.signal();
     }
 }
 
@@ -124,6 +135,37 @@ fn count(hub: &Hub, path: &str) -> (Arc<Counts>, Subscription) {
 }
 
 impl Counts {
+    fn signal(&self) {
+        let _g = self.changed.0.lock().unwrap();
+        self.changed.1.notify_all();
+    }
+
+    /// Waits on the sink's own packets until it holds exactly `video` and `audio` packets (at
+    /// most `secs`): fails with what it holds, also when it got more.
+    fn wait(&self, what: &str, secs: u64, video: usize, audio: usize) {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        let mut g = self.changed.0.lock().unwrap();
+        loop {
+            let (v, a) = (
+                self.video.load(Ordering::Relaxed),
+                self.audio.load(Ordering::Relaxed),
+            );
+            assert!(
+                v <= video && a <= audio,
+                "{what}: {v} video / {a} audio, more than the source's {video} / {audio}"
+            );
+            if (v, a) == (video, audio) {
+                return;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "{what}: {v} video / {a} audio of the source's {video} / {audio}"
+            );
+            g = self.changed.1.wait_timeout(g, left).unwrap().0;
+        }
+    }
+
     fn codecs(&self) -> Vec<Codec> {
         self.tracks
             .lock()
@@ -187,18 +229,19 @@ fn loopback_push_and_pull_through_only_server() {
         wait_for("push subscribed", 10, || {
             streaming(&pusher) && hub_a.stream_info("src").is_some_and(|s| s.subscribers == 1)
         });
-        let want = video_count(flv);
+        let (video_n, audio_n) = (video_count(flv), audio_count(flv));
+        assert!(audio_n > 0);
         let source = publish_all(&hub_a, "src", flv);
-        wait_for("video in C", 10, || {
-            in_c.video.load(Ordering::Relaxed) >= want
-        });
-        assert_eq!(in_b.video.load(Ordering::Relaxed), want);
-        assert_eq!(in_c.video.load(Ordering::Relaxed), want);
-        assert_eq!(
-            in_b.audio.load(Ordering::Relaxed),
-            in_c.audio.load(Ordering::Relaxed)
-        );
-        assert!(in_c.audio.load(Ordering::Relaxed) > 0);
+        // Every packet of the source, in B and then in C. (Waiting for the video alone and then
+        // comparing the audio raced: the file ends with audio after its last video, which C
+        // could still be receiving.)
+        in_b.wait("B", 10, video_n, audio_n);
+        in_c.wait("C", 10, video_n, audio_n);
+        // In the source's order, audio and video interleaved as published, through the server
+        // and the pull.
+        let order: Vec<usize> = decode(flv).1.iter().map(|p| p.track).collect();
+        assert_eq!(*in_b.order.lock().unwrap(), order, "B's order");
+        assert_eq!(*in_c.order.lock().unwrap(), order, "C's order");
         assert_eq!(in_c.codecs(), [video, Codec::Aac]);
         assert_eq!(
             hub_b.stream_info("live/s").unwrap().publisher.query,
