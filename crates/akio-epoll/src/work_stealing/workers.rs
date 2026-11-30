@@ -420,6 +420,12 @@ impl Workers {
         }
     }
 
+    /// Every worker but the caller is parked or blocked in a driver's `epoll_wait`.
+    fn others_idle(&self) -> bool {
+        self.sleeping.load(Ordering::SeqCst) + self.in_poll.load(Ordering::SeqCst) + 1
+            >= self.shards.len()
+    }
+
     fn any_queued(&self) -> bool {
         self.shards
             .iter()
@@ -560,6 +566,17 @@ impl Workers {
             // holds back other workers' wake-ups). Skipping it after a single round saved 0.6 µs
             // per request at 10k requests/s but cost 7% on echo with 64 connections (ADR-104).
             since_poll = 0;
+            // The last one awake (every other worker parked or blocked in a driver): nobody
+            // else can queue a round, so the non-blocking poll and the spin below would only
+            // delay the blocking wait, which returns at once if events are ready (ADR-205).
+            if driving && self.others_idle() {
+                if self.any_queued() {
+                    continue;
+                }
+                if !self.drivers_done() && self.poll_drivers(me, true, &mut next_driver) {
+                    continue;
+                }
+            }
             if driving
                 && self.poll_drivers(me, false, &mut next_driver)
                 && self.shards[me].len.load(Ordering::SeqCst) != 0
