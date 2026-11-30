@@ -17,12 +17,13 @@ choose.
   - `basic_auth` or `authenticate` names the user;
   - ACLs come from the `ACL` method, `set_acl` and `default_acl`, and are inherited down the
     tree;
-  - owners, and the ACL properties.
-- RFC 3253's core versioning:
-  - `VERSION-CONTROL`, `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`;
-  - automatic versions on `PUT`;
-  - the `DAV:version-tree` report, and versions at `?version=N`.
-- RFC 5323 `SEARCH` with `DAV:basicsearch`, and RFC 4331 quota properties.
+  - owners, and the ACL properties;
+  - principal resources and groups (`directory`), and RFC 3744's reports.
+- All of RFC 3253 (DeltaV): version control and automatic versions on `PUT`, version histories,
+  workspaces, `UPDATE`, `LABEL`, working resources, `MERGE`, baselines, activities, and
+  version-controlled collections. These resources live under `<prefix>/.webdav/`.
+- RFC 5323 `SEARCH` with `DAV:basicsearch` and its query schema, and RFC 4331 quota
+  properties.
 - `persist(dir)` keeps locks, dead properties, ACLs, owners and versions across restarts.
 - Storage is the `FileSystem` trait. `LocalFs` serves a directory and refuses symbolic links
   that lead out of it. `MemFs` is an in-memory tree with an optional capacity. Request paths are
@@ -47,5 +48,5 @@ engine.run()?;
 
 `cargo run -p akio-webdav --example webdav-serve -- DIR ADDR STATE` serves a directory.
 
-Not supported: principal resources, RFC 3253 beyond its core (workspaces, baselines, labels),
-and SEARCH schema discovery. Design: ADR-212, ADR-213.
+`LOCK` with `Depth: 1` is refused (400), as RFC 4918 requires. Not supported: DeltaV fork
+control, subactivities, and merging contents. Design: ADR-212, ADR-213, ADR-214.

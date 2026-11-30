@@ -19,13 +19,12 @@ use crate::props::{Patch, PropStore};
 use crate::region::{Region, Regions};
 use crate::search::{self, Select, Subject};
 use crate::state::{Parts, StateFile};
-use crate::version::{History, VersionStore};
+use crate::version::VersionStore;
 use crate::xml::{self, DAV, Element, Name, escape};
 
 pub(crate) const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, \
-     PROPPATCH, LOCK, UNLOCK, ACL, SEARCH, REPORT, VERSION-CONTROL, CHECKOUT, CHECKIN, UNCHECKOUT";
-
-const VERSION_ALLOW: &str = "OPTIONS, GET, HEAD, PROPFIND";
+     PROPPATCH, LOCK, UNLOCK, ACL, SEARCH, REPORT, VERSION-CONTROL, CHECKOUT, CHECKIN, UNCHECKOUT, \
+     UPDATE, LABEL, MERGE, MKWORKSPACE, MKACTIVITY, BASELINE-CONTROL";
 
 /// The live properties `allprop` and `propname` return.
 const LIVE: [&str; 8] = [
@@ -40,7 +39,7 @@ const LIVE: [&str; 8] = [
 ];
 
 /// Live properties returned only when asked for by name.
-const LIVE_NAMED: [&str; 19] = [
+const LIVE_NAMED: [&str; 36] = [
     "quota-available-bytes",
     "quota-used-bytes",
     "owner",
@@ -60,9 +59,31 @@ const LIVE_NAMED: [&str; 19] = [
     "successor-set",
     "supported-report-set",
     "supported-query-grammar-set",
+    "supported-method-set",
+    "supported-live-property-set",
+    "merge-set",
+    "auto-merge-set",
+    "activity-set",
+    "workspace",
+    "workspace-checkout-set",
+    "version-controlled-configuration",
+    "checkout-set",
+    "label-name-set",
+    "version-set",
+    "root-version",
+    "version-controlled-binding-set",
+    "baseline-collection",
+    "baseline-controlled-collection",
+    "activity-version-set",
+    "activity-checkout-set",
 ];
 
-fn is_live(n: &Name) -> bool {
+/// Every live property name this server knows.
+pub(crate) fn all_live_names() -> Vec<&'static str> {
+    LIVE.iter().chain(LIVE_NAMED.iter()).copied().collect()
+}
+
+pub(crate) fn is_live(n: &Name) -> bool {
     n.ns == DAV && (LIVE.contains(&n.local.as_str()) || LIVE_NAMED.contains(&n.local.as_str()))
 }
 
@@ -102,17 +123,17 @@ pub(crate) struct Inner {
     pub(crate) versions: VersionStore,
     pub(crate) state: Option<StateFile>,
     pub(crate) regions: Regions,
-    mime: Arc<MimeTypes>,
-    default_timeout: Duration,
-    max_timeout: Duration,
-    infinite_depth: bool,
-    auth: Option<Arc<Authenticator>>,
-    realm: String,
-    principals: String,
-    auto_version: bool,
+    pub(crate) mime: Arc<MimeTypes>,
+    pub(crate) default_timeout: Duration,
+    pub(crate) max_timeout: Duration,
+    pub(crate) infinite_depth: bool,
+    pub(crate) auth: Option<Arc<Authenticator>>,
+    pub(crate) realm: String,
+    pub(crate) principals: String,
+    pub(crate) auto_version: bool,
     pub(crate) max_put: Option<u64>,
-    max_ranges: usize,
-    search_content_max: u64,
+    pub(crate) max_ranges: usize,
+    pub(crate) search_content_max: u64,
 }
 
 impl std::fmt::Debug for WebDav {
@@ -169,6 +190,7 @@ impl Inner {
         i.auto_version = o.auto_version;
         i.max_put = o.max_put;
         i.acls.default.clone_from(&o.acls.default);
+        i.acls.directory.clone_from(&o.acls.directory);
         i
     }
 }
@@ -268,6 +290,13 @@ impl WebDav {
                 }
             }));
         })
+    }
+
+    /// The users and groups served as principal resources, and whose groups ACLs may name
+    /// ([`Principal::Group`](crate::Principal::Group)).
+    #[must_use]
+    pub fn directory(self, dir: acl::Directory) -> WebDav {
+        self.with(|i| i.acls.directory = dir)
     }
 
     /// The URL path under which users' principal URLs are named in ACLs (`<prefix><user>`,
@@ -382,11 +411,11 @@ pub(crate) fn status(code: u16) -> Response {
     Response::new(code)
 }
 
-fn xml_response(code: u16, body: String) -> Response {
+pub(crate) fn xml_response(code: u16, body: String) -> Response {
     Response::with_body(code, "application/xml; charset=utf-8", body.into_bytes())
 }
 
-fn xml_head() -> String {
+pub(crate) fn xml_head() -> String {
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n".to_owned()
 }
 
@@ -397,7 +426,7 @@ pub(crate) fn dav_error(code: u16, inner: &str) -> Response {
     xml_response(code, s)
 }
 
-fn status_line(code: u16) -> String {
+pub(crate) fn status_line(code: u16) -> String {
     format!("HTTP/1.1 {code} {}", reason(code))
 }
 
@@ -414,7 +443,7 @@ pub(crate) fn io_status(e: &io::Error) -> u16 {
     }
 }
 
-fn multistatus(prefix: &str, failed: &[(DavPath, u16)]) -> Response {
+pub(crate) fn multistatus(prefix: &str, failed: &[(DavPath, u16)]) -> Response {
     let mut s = xml_head();
     s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
     for (p, code) in failed {
@@ -430,7 +459,7 @@ fn multistatus(prefix: &str, failed: &[(DavPath, u16)]) -> Response {
 }
 
 /// `2026-12-01T10:00:00Z`.
-fn rfc3339(t: SystemTime) -> Option<String> {
+pub(crate) fn rfc3339(t: SystemTime) -> Option<String> {
     let secs = t.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
     let days = i64::try_from(secs / 86400).ok()?;
     let rem = secs % 86400;
@@ -452,13 +481,13 @@ fn rfc3339(t: SystemTime) -> Option<String> {
     ))
 }
 
-fn unix_secs(t: SystemTime) -> Option<u64> {
+pub(crate) fn unix_secs(t: SystemTime) -> Option<u64> {
     t.duration_since(SystemTime::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs())
 }
 
-fn weak_eq(a: &str, b: &str) -> bool {
+pub(crate) fn weak_eq(a: &str, b: &str) -> bool {
     a.trim_start_matches("W/") == b.trim_start_matches("W/")
 }
 
@@ -475,7 +504,11 @@ fn etag_list_matches(list: &str, etag: &str, weak: bool) -> bool {
 
 /// RFC 9110's preconditions (`If-Match`, `If-Unmodified-Since`, `If-None-Match`,
 /// `If-Modified-Since`) against the resource's state; `safe` for GET and HEAD.
-fn preconditions(req: &Request, meta: Option<&Metadata>, safe: bool) -> Option<Response> {
+pub(crate) fn preconditions(
+    req: &Request,
+    meta: Option<&Metadata>,
+    safe: bool,
+) -> Option<Response> {
     let etag = meta.map(Metadata::etag);
     let modified = meta.and_then(|m| m.modified).and_then(unix_secs);
     if let Some(im) = req.headers.get("if-match") {
@@ -587,7 +620,7 @@ fn byte_ranges(h: &str, len: u64, max: usize) -> Result<Option<Vec<(u64, u64)>>,
     ))
 }
 
-fn read_span(content: &mut Content, off: u64, n: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_span(content: &mut Content, off: u64, n: u64) -> io::Result<Vec<u8>> {
     match content {
         Content::Bytes(b) => Ok(b[off as usize..(off + n) as usize].to_vec()),
         Content::File { file, .. } => {
@@ -600,7 +633,7 @@ fn read_span(content: &mut Content, off: u64, n: u64) -> io::Result<Vec<u8>> {
     }
 }
 
-fn random_hex(n: usize) -> String {
+pub(crate) fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
     if akio_crypto::rand::fill_random(&mut b).is_err() {
         let t = SystemTime::now()
@@ -624,23 +657,25 @@ pub(crate) struct Call<'a> {
     pub(crate) version: Option<u32>,
     /// The lock tokens the `If` header submitted.
     pub(crate) tokens: Vec<String>,
+    /// The `Label` header: the version of a version-controlled resource it selects.
+    pub(crate) label: Option<String>,
 }
 
-enum Depth {
+pub(crate) enum Depth {
     Zero,
     One,
     Infinity,
 }
 
 #[derive(Clone)]
-enum Find {
+pub(crate) enum Find {
     AllProp,
     PropName,
     Prop(Vec<Name>),
 }
 
 /// A live property's value for one resource.
-enum Live {
+pub(crate) enum Live {
     /// Its content, as XML.
     Value(String),
     /// The requester may not read it.
@@ -665,6 +700,12 @@ fn mutating(method: &str) -> bool {
             | "CHECKOUT"
             | "CHECKIN"
             | "UNCHECKOUT"
+            | "UPDATE"
+            | "LABEL"
+            | "MERGE"
+            | "MKWORKSPACE"
+            | "MKACTIVITY"
+            | "BASELINE-CONTROL"
     )
 }
 
@@ -690,6 +731,9 @@ impl Inner {
         if req.method.as_str() == "OPTIONS" && req.path() == "*" {
             return options();
         }
+        if let Some(r) = self.principal_request(req) {
+            return r;
+        }
         let mut call = tri!(self.begin(req));
         let regions = self.regions_for(&call);
         let held = self.regions.take(regions);
@@ -709,27 +753,31 @@ impl Inner {
             Err(PathError::Traversal) => return Err(Box::new(status(403))),
             Err(_) => return Err(Box::new(status(400))),
         };
-        let user = match &self.auth {
-            None => None,
-            Some(a) => match a(req) {
-                Ok(u) => u,
-                Err(()) => return Err(Box::new(self.unauthorized())),
-            },
-        };
+        let user = self.user_of(req)?;
         let version = match req.query_param("version") {
             None => None,
             Some(v) => Some(v.parse::<u32>().map_err(|_| status(400))?),
         };
+        let label = req.headers.get("label").map(|l| l.trim().to_owned());
         Ok(Call {
             req,
             path,
             user,
             version,
             tokens: Vec::new(),
+            label,
         })
     }
 
-    fn unauthorized(&self) -> Response {
+    /// The user of `req` (401 for wrong credentials).
+    pub(crate) fn user_of(&self, req: &Request) -> Result<Option<String>, Refusal> {
+        match &self.auth {
+            None => Ok(None),
+            Some(a) => a(req).map_err(|()| Box::new(self.unauthorized())),
+        }
+    }
+
+    pub(crate) fn unauthorized(&self) -> Response {
         status(401).header(
             "www-authenticate",
             format!("Basic realm=\"{}\", charset=\"UTF-8\"", self.realm),
@@ -752,18 +800,48 @@ impl Inner {
                 .get("destination")
                 .and_then(|d| self.uri_to_path(call.req, d).ok())
         };
-        match call.req.method.as_str() {
+        let method = call.req.method.as_str();
+        if crate::res::is_meta(p) || call.version.is_some() {
+            let meta_root = DavPath::root()
+                .join(crate::res::META)
+                .unwrap_or_else(DavPath::root);
+            return match method {
+                "OPTIONS" | "GET" | "HEAD" | "PROPFIND" | "REPORT" => {
+                    vec![Region::read(p), Region::read(&meta_root)]
+                }
+                _ => vec![Region::write_tree(&meta_root)],
+            };
+        }
+        match method {
             "GET" | "HEAD" | "REPORT" | "UNLOCK" => vec![Region::read(p)],
             "PROPFIND" => match call.req.headers.get("depth").map(str::trim) {
                 Some("0") => vec![Region::read(p)],
                 _ => vec![Region::read_tree(p)],
             },
-            "SEARCH" => vec![Region::read_tree(&DavPath::root())],
+            "SEARCH" => {
+                // The scopes the query names, read deeply; the whole tree when they cannot
+                // be told.
+                let scopes = xml::parse(&call.req.body)
+                    .ok()
+                    .and_then(|r| search::parse(&r))
+                    .map(|q| {
+                        q.scopes
+                            .iter()
+                            .map(|sc| self.scope_path(call, &sc.href))
+                            .collect::<Option<Vec<_>>>()
+                    });
+                match scopes {
+                    Some(Some(v)) if !v.is_empty() => v.iter().map(Region::read_tree).collect(),
+                    _ => vec![Region::read_tree(&DavPath::root())],
+                }
+            }
             "PUT" | "MKCOL" => vec![Region::write(p), parent()],
             "DELETE" => vec![Region::write_tree(p), parent()],
-            "PROPPATCH" | "ACL" | "VERSION-CONTROL" | "CHECKOUT" | "CHECKIN" | "UNCHECKOUT" => {
+            "PROPPATCH" | "ACL" | "CHECKOUT" | "CHECKIN" | "UNCHECKOUT" | "LABEL" => {
                 vec![Region::write(p)]
             }
+            "VERSION-CONTROL" | "MKWORKSPACE" => vec![Region::write_tree(p), parent()],
+            "UPDATE" | "MERGE" | "BASELINE-CONTROL" => vec![Region::write_tree(p)],
             "LOCK" => {
                 if deep_header() {
                     vec![Region::write_tree(p), parent()]
@@ -790,7 +868,7 @@ impl Inner {
         }
     }
 
-    fn dispatch(&self, call: &mut Call<'_>) -> Response {
+    pub(crate) fn dispatch(&self, call: &mut Call<'_>) -> Response {
         if let Some(h) = call.req.headers.get("if") {
             call.tokens = match self.eval_if(call.req, h, &call.path) {
                 Ok(t) => t,
@@ -798,12 +876,21 @@ impl Inner {
             };
         }
         let method = call.req.method.as_str();
-        if call.version.is_some() && !matches!(method, "GET" | "HEAD" | "PROPFIND" | "OPTIONS") {
-            return dav_error(405, "<D:cannot-modify-version/>").header("allow", VERSION_ALLOW);
+        // A `Label` on a read of a version-controlled resource reads the labelled version.
+        if let (Some(l), "GET" | "HEAD" | "PROPFIND") = (&call.label, method) {
+            if let Some((_, h)) = self.versions.of(&call.path) {
+                match h.by_label(l) {
+                    Some(n) => call.version = Some(n),
+                    None => return dav_error(409, "<D:must-select-version-in-history/>"),
+                }
+            }
         }
         let call = &*call;
+        if call.version.is_some() || crate::res::is_meta(&call.path) {
+            return self.meta_dispatch(call);
+        }
         match method {
-            "OPTIONS" => options(),
+            "OPTIONS" => self.options_for(call),
             "GET" | "HEAD" => self.get(call),
             "PUT" => self.put(call),
             "DELETE" => self.delete(call),
@@ -821,6 +908,12 @@ impl Inner {
             "CHECKOUT" => self.checkout(call),
             "CHECKIN" => self.checkin(call),
             "UNCHECKOUT" => self.uncheckout(call),
+            "UPDATE" => self.update(call),
+            "LABEL" => self.label(call),
+            "MERGE" => self.merge(call),
+            "MKWORKSPACE" => self.mkworkspace(call),
+            "BASELINE-CONTROL" => self.baseline_control(call),
+            "MKACTIVITY" => status(403),
             _ => status(405).header("allow", ALLOW),
         }
     }
@@ -895,7 +988,7 @@ impl Inner {
         )
     }
 
-    fn can_read(&self, call: &Call<'_>, path: &DavPath) -> bool {
+    pub(crate) fn can_read(&self, call: &Call<'_>, path: &DavPath) -> bool {
         self.acls.open()
             || self
                 .acls
@@ -920,7 +1013,12 @@ impl Inner {
 
     /// Evaluates an `If` header: 400 when malformed, 412 when no list holds. Otherwise the
     /// lock tokens of the lists that hold, which the request has thereby submitted.
-    fn eval_if(&self, req: &Request, h: &str, path: &DavPath) -> Result<Vec<String>, u16> {
+    pub(crate) fn eval_if(
+        &self,
+        req: &Request,
+        h: &str,
+        path: &DavPath,
+    ) -> Result<Vec<String>, u16> {
         let lists = parse_if(h).ok_or(400u16)?;
         let mut tokens = Vec::new();
         let mut any = false;
@@ -954,7 +1052,7 @@ impl Inner {
 
     /// The path a `Destination` or tagged `If` URI names: 400 when it is not a URI, 502 when
     /// it is another server's or outside the prefix, 403 when it climbs above the root.
-    fn uri_to_path(&self, req: &Request, uri: &str) -> Result<DavPath, u16> {
+    pub(crate) fn uri_to_path(&self, req: &Request, uri: &str) -> Result<DavPath, u16> {
         let (auth, raw) = uri_path(uri.trim()).ok_or(400u16)?;
         if let (Some(a), Some(host)) = (auth, req.headers.get("host")) {
             if !a.eq_ignore_ascii_case(host) {
@@ -968,7 +1066,50 @@ impl Inner {
         })
     }
 
-    fn content_type(&self, path: &DavPath) -> String {
+    /// The path a SEARCH scope's href names (relative to the request URI, or absolute).
+    pub(crate) fn scope_path(&self, call: &Call<'_>, href: &str) -> Option<DavPath> {
+        if href.starts_with('/') || href.contains("://") {
+            self.uri_to_path(call.req, href).ok()
+        } else {
+            let mut b = self.href(&call.path, true);
+            b.push_str(href);
+            self.uri_to_path(call.req, &b).ok()
+        }
+    }
+
+    /// RFC 5323's query schema discovery for `DAV:basicsearch`: the properties a query may
+    /// use, their types, and the operators.
+    fn query_schema(&self, call: &Call<'_>) -> Response {
+        let mut s = xml_head();
+        let _ = write!(
+            s,
+            "<D:multistatus xmlns:D=\"DAV:\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><D:response><D:href>{}</D:href><D:status>{}</D:status><D:query-schema><D:basicsearchschema><D:properties>",
+            escape(&self.href(&call.path, true)),
+            status_line(200)
+        );
+        for (p, ty, caseless) in search::SCHEMA {
+            let _ = write!(
+                s,
+                "<D:propdesc><D:prop><D:{p}/></D:prop><D:datatype><xs:{ty}/></D:datatype><D:searchable/><D:selectable/><D:sortable/>{}</D:propdesc>",
+                if *caseless { "<D:caseless/>" } else { "" }
+            );
+        }
+        s.push_str(
+            "<D:any-other-property><D:searchable/><D:selectable/><D:sortable/><D:caseless/></D:any-other-property></D:properties><D:operators>",
+        );
+        for (op, operands) in search::OPERATORS {
+            let _ = write!(
+                s,
+                "<D:opdesc allow-pcdata=\"yes\"><D:{op}/>{operands}</D:opdesc>"
+            );
+        }
+        s.push_str(
+            "</D:operators></D:basicsearchschema></D:query-schema></D:response></D:multistatus>",
+        );
+        xml_response(207, s)
+    }
+
+    pub(crate) fn content_type(&self, path: &DavPath) -> String {
         path.name()
             .rsplit_once('.')
             .and_then(|(_, ext)| self.mime.get(&ext.to_ascii_lowercase()))
@@ -976,22 +1117,15 @@ impl Inner {
             .to_owned()
     }
 
-    fn href(&self, path: &DavPath, collection: bool) -> String {
+    pub(crate) fn href(&self, path: &DavPath, collection: bool) -> String {
         path.href(&self.prefix, collection)
-    }
-
-    fn version_href(&self, path: &DavPath, n: u32) -> String {
-        format!("{}?version={n}", self.href(path, false))
     }
 
     // --- GET, HEAD ---------------------------------------------------------------------------
 
-    fn get(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn get(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
         tri!(self.need(call, path, Privilege::Read));
-        if let Some(n) = call.version {
-            return self.version_get(call, n);
-        }
         let meta = match self.meta(path) {
             Ok(Some(m)) => m,
             Ok(None) => return status(404),
@@ -1015,7 +1149,7 @@ impl Inner {
     }
 
     /// `content` answered whole, as one range, or as `multipart/byteranges`.
-    fn send_content(
+    pub(crate) fn send_content(
         &self,
         req: &Request,
         mut content: Content,
@@ -1105,7 +1239,7 @@ impl Inner {
         resp
     }
 
-    fn listing(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn listing(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
         let mut names = match self.fs.read_dir(path) {
             Ok(n) => n,
@@ -1125,6 +1259,9 @@ impl Inner {
             );
         }
         for n in names {
+            if path.is_root() && n == crate::res::META {
+                continue;
+            }
             let Some(child) = path.join(&n) else { continue };
             if !self.can_read(call, &child) {
                 continue;
@@ -1174,8 +1311,8 @@ impl Inner {
         if !self.auto_version
             && self
                 .versions
-                .get(path)
-                .is_some_and(|h| h.checked_out.is_none())
+                .vcr(path)
+                .is_some_and(|v| v.checked_out.is_none())
         {
             return Err(Box::new(dav_error(
                 409,
@@ -1191,14 +1328,21 @@ impl Inner {
         if !existed {
             self.set_owner(call, path);
         }
-        if self
-            .versions
-            .get(path)
-            .is_some_and(|h| h.checked_out.is_none())
-        {
+        if let Some(v) = self.versions.vcr(path).filter(|v| v.checked_out.is_none()) {
             // A checked-in file written to: a new version (auto-versioning).
             if let Ok(c) = self.fs.read(path) {
-                let _ = self.versions.add(path, c, call.user.as_deref(), None);
+                let added = self.versions.add(
+                    v.history,
+                    crate::version::NewVersion {
+                        content: Some(c),
+                        preds: vec![v.checked_in],
+                        creator: call.user.clone(),
+                        ..crate::version::NewVersion::default()
+                    },
+                );
+                if let Ok(n) = added {
+                    self.versions.update_vcr(path, |x| x.checked_in = n);
+                }
             }
         }
         let mut r = status(if existed { 204 } else { 201 });
@@ -1208,7 +1352,7 @@ impl Inner {
         r
     }
 
-    fn put(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn put(&self, call: &Call<'_>) -> Response {
         let existed = tri!(self.put_prepare(call));
         if self.max_put.is_some_and(|m| call.req.body.len() as u64 > m) {
             return status(413);
@@ -1223,7 +1367,12 @@ impl Inner {
 
     /// Deletes `path` and all below it, members first; a member that fails is reported in
     /// `failed` and keeps its ancestors. Returns whether `path` is gone.
-    fn delete_tree(&self, path: &DavPath, dir: bool, failed: &mut Vec<(DavPath, u16)>) -> bool {
+    pub(crate) fn delete_tree(
+        &self,
+        path: &DavPath,
+        dir: bool,
+        failed: &mut Vec<(DavPath, u16)>,
+    ) -> bool {
         if dir {
             let names = match self.fs.read_dir(path) {
                 Ok(n) => n,
@@ -1269,7 +1418,7 @@ impl Inner {
         }
     }
 
-    fn delete(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn delete(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
         let meta = match self.meta(path) {
             Ok(Some(m)) => m,
@@ -1311,7 +1460,7 @@ impl Inner {
 
     // --- MKCOL -------------------------------------------------------------------------------
 
-    fn mkcol(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn mkcol(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
         if !call.req.body.is_empty() {
             return status(415);
@@ -1348,7 +1497,7 @@ impl Inner {
 
     /// Copies `from` (and, with `deep`, all below it) to `to`, which does not exist; failures
     /// go to `failed`.
-    fn copy_tree(
+    pub(crate) fn copy_tree(
         &self,
         call: &Call<'_>,
         from: &DavPath,
@@ -1389,7 +1538,7 @@ impl Inner {
         }
     }
 
-    fn copy_move(&self, call: &Call<'_>, moving: bool) -> Response {
+    pub(crate) fn copy_move(&self, call: &Call<'_>, moving: bool) -> Response {
         let src = &call.path;
         let req = call.req;
         let Some(dest) = req.headers.get("destination") else {
@@ -1490,7 +1639,7 @@ impl Inner {
 
     // --- PROPFIND ----------------------------------------------------------------------------
 
-    fn parse_find(body: &[u8]) -> Option<Find> {
+    pub(crate) fn parse_find(body: &[u8]) -> Option<Find> {
         if body.iter().all(u8::is_ascii_whitespace) {
             return Some(Find::AllProp);
         }
@@ -1519,7 +1668,7 @@ impl Inner {
         }
     }
 
-    fn propfind(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn propfind(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
         let depth = match call.req.headers.get("depth").map(str::trim) {
             Some("0") => Depth::Zero,
@@ -1535,9 +1684,6 @@ impl Inner {
             return status(400);
         };
         tri!(self.need(call, path, Privilege::Read));
-        if let Some(n) = call.version {
-            return self.version_propfind(call, n, &find);
-        }
         let meta = match self.meta(path) {
             Ok(Some(m)) => m,
             Ok(None) => return status(404),
@@ -1573,7 +1719,7 @@ impl Inner {
 
     /// Adds the members below `path`, `depth` levels down, to `out` (members whose metadata
     /// cannot be read are left out).
-    fn walk(&self, path: &DavPath, depth: usize, out: &mut Vec<(DavPath, Metadata)>) {
+    pub(crate) fn walk(&self, path: &DavPath, depth: usize, out: &mut Vec<(DavPath, Metadata)>) {
         if depth == 0 {
             return;
         }
@@ -1582,6 +1728,9 @@ impl Inner {
         };
         names.sort();
         for n in names {
+            if path.is_root() && n == crate::res::META {
+                continue;
+            }
             let Some(child) = path.join(&n) else { continue };
             let Ok(m) = self.fs.metadata(&child) else {
                 continue;
@@ -1595,7 +1744,7 @@ impl Inner {
     }
 
     /// A scalar live property as plain text (for SEARCH and the XML of those properties).
-    fn live_text(&self, local: &str, path: &DavPath, m: &Metadata) -> Option<String> {
+    pub(crate) fn live_text(&self, local: &str, path: &DavPath, m: &Metadata) -> Option<String> {
         match local {
             "creationdate" => m.created.and_then(rfc3339),
             "getlastmodified" => m.modified.and_then(unix_secs).map(format_http_date),
@@ -1606,7 +1755,7 @@ impl Inner {
         }
     }
 
-    fn hrefs(&self, paths: impl IntoIterator<Item = String>) -> String {
+    pub(crate) fn hrefs(&self, paths: impl IntoIterator<Item = String>) -> String {
         let mut s = String::new();
         for h in paths {
             let _ = write!(s, "<D:href>{}</D:href>", escape(&h));
@@ -1614,7 +1763,7 @@ impl Inner {
         s
     }
 
-    fn live_value(
+    pub(crate) fn live_value(
         &self,
         call: &Call<'_>,
         local: &str,
@@ -1731,35 +1880,20 @@ impl Inner {
                 Some(u) => self.hrefs([acl::user_href(&self.principals, u)]),
                 None => "<D:unauthenticated/>".to_owned(),
             }),
-            "checked-in" | "checked-out" | "auto-version" | "version-history" => {
-                let Some(h) = self.versions.get(path) else {
-                    return Live::Absent;
-                };
-                match local {
-                    "checked-in" if h.checked_out.is_none() => {
-                        v(self.hrefs([self.version_href(path, h.latest())]))
-                    }
-                    "checked-out" => match h.checked_out {
-                        Some(n) => v(self.hrefs([self.version_href(path, n)])),
-                        None => Live::Absent,
-                    },
-                    "auto-version" if self.auto_version => v("<D:checkout-checkin/>".to_owned()),
-                    _ => Live::Absent,
-                }
-            }
-            "supported-report-set" => {
-                if self.versions.get(path).is_some() {
-                    v("<D:supported-report><D:report><D:version-tree/></D:report></D:supported-report>".to_owned())
-                } else {
-                    v(String::new())
-                }
-            }
             "supported-query-grammar-set" if m.is_dir => v(search::GRAMMARS.to_owned()),
-            _ => Live::Absent,
+            _ => match self.vcr_live(local, path, m.is_dir) {
+                Some(l) => l,
+                None => self.res_live(
+                    call,
+                    &crate::res::Res::Fs(path.clone(), m.clone()),
+                    local,
+                    now,
+                ),
+            },
         }
     }
 
-    fn write_activelock(&self, s: &mut String, l: &Lock, now: Instant) {
+    pub(crate) fn write_activelock(&self, s: &mut String, l: &Lock, now: Instant) {
         let collection = self.fs.metadata(&l.root).is_ok_and(|m| m.is_dir);
         let _ = write!(
             s,
@@ -1784,7 +1918,7 @@ impl Inner {
     }
 
     /// One `DAV:response` with the properties `find` asks for.
-    fn write_response(
+    pub(crate) fn write_response(
         &self,
         s: &mut String,
         call: &Call<'_>,
@@ -1868,7 +2002,7 @@ impl Inner {
 
     // --- PROPPATCH ---------------------------------------------------------------------------
 
-    fn proppatch(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn proppatch(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
         let meta = match self.meta(path) {
             Ok(Some(m)) => m,
@@ -1962,7 +2096,7 @@ impl Inner {
 
     // --- LOCK, UNLOCK ------------------------------------------------------------------------
 
-    fn lock_body(&self, lock: &Lock) -> String {
+    pub(crate) fn lock_body(&self, lock: &Lock) -> String {
         let mut s = xml_head();
         s.push_str("<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>");
         self.write_activelock(&mut s, lock, Instant::now());
@@ -1970,7 +2104,7 @@ impl Inner {
         s
     }
 
-    fn lock(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn lock(&self, call: &Call<'_>) -> Response {
         let (req, path) = (call.req, &call.path);
         let timeout = parse_timeout(
             req.headers.get("timeout"),
@@ -2056,7 +2190,7 @@ impl Inner {
         xml_response(code, self.lock_body(&lock)).header("lock-token", format!("<{}>", lock.token))
     }
 
-    fn unlock(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn unlock(&self, call: &Call<'_>) -> Response {
         let Some(token) = call
             .req
             .headers
@@ -2077,7 +2211,7 @@ impl Inner {
 
     // --- ACL ---------------------------------------------------------------------------------
 
-    fn acl(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn acl(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
         match self.meta(path) {
             Ok(Some(_)) => {}
@@ -2101,7 +2235,7 @@ impl Inner {
             }
             let Some(principal) = el
                 .child(DAV, "principal")
-                .and_then(|p| acl::parse_principal(p, &self.principals))
+                .and_then(|p| acl::parse_principal(p, &self.principals, &self.acls.directory))
             else {
                 return dav_error(403, "<D:recognized-principal/>");
             };
@@ -2156,10 +2290,16 @@ impl Inner {
 
     // --- SEARCH ------------------------------------------------------------------------------
 
-    fn search(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn search(&self, call: &Call<'_>) -> Response {
         let Ok(root) = xml::parse(&call.req.body) else {
             return status(400);
         };
+        if root.is(DAV, "query-schema-discovery") {
+            if root.child(DAV, "basicsearch").is_none() {
+                return dav_error(422, "<D:search-grammar-discovery-supported/>");
+            }
+            return self.query_schema(call);
+        }
         let Some(q) = search::parse(&root) else {
             return dav_error(422, "<D:search-grammar-supported/>");
         };
@@ -2170,14 +2310,7 @@ impl Inner {
         let mut hits: Vec<(DavPath, Metadata)> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
         for sc in &q.scopes {
-            let base = if sc.href.starts_with('/') || sc.href.contains("://") {
-                self.uri_to_path(call.req, &sc.href)
-            } else {
-                let mut b = self.href(&call.path, true);
-                b.push_str(&sc.href);
-                self.uri_to_path(call.req, &b)
-            };
-            let Ok(base) = base else {
+            let Some(base) = self.scope_path(call, &sc.href) else {
                 return dav_error(400, "<D:scope-in-range/>");
             };
             let Ok(Some(m)) = self.meta(&base) else {
@@ -2256,264 +2389,6 @@ impl Inner {
         s.push_str("</D:multistatus>");
         xml_response(207, s)
     }
-
-    // --- Versioning --------------------------------------------------------------------------
-
-    fn history(&self, path: &DavPath) -> Result<History, Refusal> {
-        self.versions
-            .get(path)
-            .ok_or_else(|| Box::new(dav_error(409, "<D:must-be-version-controlled-resource/>")))
-    }
-
-    fn version_get(&self, call: &Call<'_>, n: u32) -> Response {
-        let h = tri!(self.history(&call.path));
-        let Some(v) = h.get(n) else {
-            return status(404);
-        };
-        let content = match self.versions.read(h.id, n) {
-            Ok(c) => c,
-            Err(e) => return status(io_status(&e)),
-        };
-        let etag = format!("\"v{:x}-{n}\"", h.id);
-        let mut r = self.send_content(call.req, content, &self.content_type(&call.path), &etag);
-        if let Some(m) = unix_secs(v.created) {
-            r.headers.set("last-modified", format_http_date(m));
-        }
-        r
-    }
-
-    fn version_propfind(&self, call: &Call<'_>, n: u32, find: &Find) -> Response {
-        let path = &call.path;
-        let h = tri!(self.history(path));
-        let Some(v) = h.get(n) else {
-            return status(404);
-        };
-        let mut s = xml_head();
-        s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
-        self.write_version(&mut s, path, &h, n, find);
-        let _ = v;
-        s.push_str("</D:multistatus>");
-        xml_response(207, s)
-    }
-
-    /// One `DAV:response` for version `n` of `path`.
-    fn write_version(&self, s: &mut String, path: &DavPath, h: &History, n: u32, find: &Find) {
-        let Some(v) = h.get(n) else { return };
-        let value = |local: &str| -> Option<String> {
-            match local {
-                "version-name" => Some(n.to_string()),
-                "creator-displayname" => {
-                    Some(escape(v.creator.as_deref().unwrap_or("")).into_owned())
-                }
-                "comment" => Some(escape(v.comment.as_deref().unwrap_or("")).into_owned()),
-                "getcontentlength" => Some(v.len.to_string()),
-                "getlastmodified" => unix_secs(v.created).map(format_http_date),
-                "creationdate" => rfc3339(v.created),
-                "getcontenttype" => Some(escape(&self.content_type(path)).into_owned()),
-                "getetag" => Some(escape(&format!("\"v{:x}-{n}\"", h.id)).into_owned()),
-                "resourcetype" => Some(String::new()),
-                "predecessor-set" => Some(if n > 1 {
-                    self.hrefs([self.version_href(path, n - 1)])
-                } else {
-                    String::new()
-                }),
-                "successor-set" => Some(if h.get(n + 1).is_some() {
-                    self.hrefs([self.version_href(path, n + 1)])
-                } else {
-                    String::new()
-                }),
-                "checkout-set" => Some(if h.checked_out == Some(n) {
-                    self.hrefs([self.href(path, false)])
-                } else {
-                    String::new()
-                }),
-                _ => None,
-            }
-        };
-        const ALL: [&str; 12] = [
-            "version-name",
-            "creator-displayname",
-            "comment",
-            "getcontentlength",
-            "getlastmodified",
-            "creationdate",
-            "getcontenttype",
-            "getetag",
-            "resourcetype",
-            "predecessor-set",
-            "successor-set",
-            "checkout-set",
-        ];
-        let mut ok = String::new();
-        let mut missing = String::new();
-        let names: Vec<Name> = match find {
-            Find::Prop(p) => p.clone(),
-            _ => ALL.iter().map(|l| Name::new(DAV, *l)).collect(),
-        };
-        for name in names {
-            let val = if name.ns == DAV {
-                value(&name.local)
-            } else {
-                None
-            };
-            match val {
-                Some(x) if matches!(find, Find::PropName) || x.is_empty() => {
-                    let _ = write!(ok, "<D:{}/>", name.local);
-                }
-                Some(x) => {
-                    let _ = write!(ok, "<D:{0}>{x}</D:{0}>", name.local);
-                }
-                None if name.ns == DAV => {
-                    let _ = write!(missing, "<D:{}/>", name.local);
-                }
-                None => xml::write_element(&mut missing, &Element::new(name), ""),
-            }
-        }
-        let _ = write!(
-            s,
-            "<D:response><D:href>{}</D:href>",
-            escape(&self.version_href(path, n))
-        );
-        for (props, code) in [(ok, 200), (missing, 404)] {
-            if !props.is_empty() {
-                let _ = write!(
-                    s,
-                    "<D:propstat><D:prop>{props}</D:prop><D:status>{}</D:status></D:propstat>",
-                    status_line(code)
-                );
-            }
-        }
-        s.push_str("</D:response>");
-    }
-
-    fn report(&self, call: &Call<'_>) -> Response {
-        let path = &call.path;
-        tri!(self.need(call, path, Privilege::Read));
-        let Ok(root) = xml::parse(&call.req.body) else {
-            return status(400);
-        };
-        if !root.is(DAV, "version-tree") {
-            return dav_error(403, "<D:supported-report/>");
-        }
-        let Some(h) = self.versions.get(path) else {
-            return dav_error(403, "<D:supported-report/>");
-        };
-        let find = match root.child(DAV, "prop") {
-            Some(p) => Find::Prop(p.elements().map(|e| e.name.clone()).collect()),
-            None => Find::AllProp,
-        };
-        let mut s = xml_head();
-        s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
-        for v in &h.versions {
-            self.write_version(&mut s, path, &h, v.n, &find);
-        }
-        s.push_str("</D:multistatus>");
-        xml_response(207, s)
-    }
-
-    fn version_checks(&self, call: &Call<'_>) -> Result<Metadata, Refusal> {
-        let meta = match self.meta(&call.path) {
-            Ok(Some(m)) => m,
-            Ok(None) => return Err(Box::new(status(404))),
-            Err(c) => return Err(Box::new(status(c))),
-        };
-        self.need(call, &call.path, Privilege::WriteContent)?;
-        if let Err(root) = self.locks.check(&call.path, false, &call.tokens) {
-            return Err(Box::new(self.locked(&root)));
-        }
-        Ok(meta)
-    }
-
-    fn version_control(&self, call: &Call<'_>) -> Response {
-        let meta = tri!(self.version_checks(call));
-        if meta.is_dir {
-            return dav_error(403, "<D:cannot-version-collection/>");
-        }
-        if self.versions.get(&call.path).is_some() {
-            return status(200);
-        }
-        let content = match self.fs.read(&call.path) {
-            Ok(c) => c,
-            Err(e) => return status(io_status(&e)),
-        };
-        match self
-            .versions
-            .start(&call.path, content, call.user.as_deref())
-        {
-            Ok(_) => status(200),
-            Err(e) => status(io_status(&e)),
-        }
-    }
-
-    fn checkout(&self, call: &Call<'_>) -> Response {
-        tri!(self.version_checks(call));
-        let h = tri!(self.history(&call.path));
-        if h.checked_out.is_some() {
-            return dav_error(409, "<D:must-be-checked-in/>");
-        }
-        self.versions.set_checked_out(&call.path, Some(h.latest()));
-        status(200)
-    }
-
-    fn checkin(&self, call: &Call<'_>) -> Response {
-        tri!(self.version_checks(call));
-        let h = tri!(self.history(&call.path));
-        if h.checked_out.is_none() {
-            return dav_error(409, "<D:must-be-checked-out/>");
-        }
-        let content = match self.fs.read(&call.path) {
-            Ok(c) => c,
-            Err(e) => return status(io_status(&e)),
-        };
-        // A `DAV:comment` set on the file goes with the version.
-        let comment_name = Name::new(DAV, "comment");
-        let comment = self
-            .props
-            .get(&call.path)
-            .into_iter()
-            .find(|e| e.name == comment_name)
-            .map(|e| e.text_deep());
-        match self
-            .versions
-            .add(&call.path, content, call.user.as_deref(), comment.clone())
-        {
-            Ok(n) => {
-                if comment.is_some() {
-                    self.props
-                        .patch(&call.path, vec![Patch::Remove(comment_name)]);
-                }
-                status(201).header("location", self.version_href(&call.path, n))
-            }
-            Err(e) => status(io_status(&e)),
-        }
-    }
-
-    fn uncheckout(&self, call: &Call<'_>) -> Response {
-        tri!(self.version_checks(call));
-        let h = tri!(self.history(&call.path));
-        let Some(base) = h.checked_out else {
-            return dav_error(409, "<D:must-be-checked-out/>");
-        };
-        let content = match self.versions.read(h.id, base) {
-            Ok(c) => c,
-            Err(e) => return status(io_status(&e)),
-        };
-        let data = match content {
-            Content::Bytes(b) => b.to_vec(),
-            Content::File { mut file, .. } => {
-                let mut v = Vec::new();
-                if let Err(e) = io::Read::read_to_end(&mut file, &mut v) {
-                    return status(io_status(&e));
-                }
-                v
-            }
-        };
-        if let Err(e) = self.fs.write(&call.path, &data) {
-            return status(io_status(&e));
-        }
-        self.versions.set_checked_out(&call.path, None);
-        status(200)
-    }
 }
 
 /// One candidate of a SEARCH, as its condition sees it.
@@ -2566,9 +2441,14 @@ impl Subject for Hit<'_> {
     }
 }
 
-fn options() -> Response {
+pub(crate) fn options() -> Response {
     status(200)
-        .header("dav", "1, 2, access-control, version-control")
+        .header(
+            "dav",
+            "1, 2, access-control, version-control, checkout-in-place, version-history, \
+             workspace, update, label, working-resource, merge, baseline, activity, \
+             version-controlled-collection",
+        )
         .header("allow", ALLOW)
         .header("dasl", "<DAV:basicsearch>")
         .header("ms-author-via", "DAV")

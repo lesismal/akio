@@ -24,6 +24,9 @@ pub enum Principal {
     Unauthenticated,
     /// One user, by the name the authenticator gives (`DAV:href` to its principal URL).
     User(String),
+    /// The members of a group of the [`Directory`] (`DAV:href` to its principal URL), and of
+    /// the groups in it.
+    Group(String),
     /// The user who made the resource (`DAV:property` `DAV:owner`).
     Owner,
 }
@@ -151,14 +154,108 @@ impl Ace {
         self
     }
 
-    fn matches(&self, user: Option<&str>, owner: Option<&str>) -> bool {
+    fn matches(&self, user: Option<&str>, owner: Option<&str>, groups: &[String]) -> bool {
         match &self.principal {
+            Principal::Group(g) => groups.contains(g),
             Principal::All => true,
             Principal::Authenticated => user.is_some(),
             Principal::Unauthenticated => user.is_none(),
             Principal::User(u) => user == Some(u.as_str()),
             Principal::Owner => user.is_some() && user == owner,
         }
+    }
+}
+
+/// The users and groups the server knows: served as principal resources (RFC 3744 section
+/// 2), and the groups [`Principal::Group`] ACEs name. Users and groups share one namespace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Directory {
+    users: BTreeMap<String, Option<String>>,
+    groups: BTreeMap<String, (Option<String>, Vec<String>)>,
+}
+
+impl Directory {
+    /// An empty directory.
+    pub fn new() -> Directory {
+        Directory::default()
+    }
+
+    /// Adds user `name`, shown as `display` (`DAV:displayname`) when given.
+    #[must_use]
+    pub fn user(mut self, name: &str, display: Option<&str>) -> Directory {
+        self.users
+            .insert(name.to_owned(), display.map(str::to_owned));
+        self
+    }
+
+    /// Adds group `name` with `members` (users or other groups).
+    #[must_use]
+    pub fn group(mut self, name: &str, display: Option<&str>, members: &[&str]) -> Directory {
+        self.groups.insert(
+            name.to_owned(),
+            (
+                display.map(str::to_owned),
+                members.iter().map(|m| (*m).to_owned()).collect(),
+            ),
+        );
+        self
+    }
+
+    pub(crate) fn is_group(&self, name: &str) -> bool {
+        self.groups.contains_key(name)
+    }
+
+    pub(crate) fn knows(&self, name: &str) -> bool {
+        self.users.contains_key(name) || self.groups.contains_key(name)
+    }
+
+    /// Every principal's name, users then groups.
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.users
+            .keys()
+            .chain(self.groups.keys())
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn display(&self, name: &str) -> Option<String> {
+        self.users
+            .get(name)
+            .cloned()
+            .flatten()
+            .or_else(|| self.groups.get(name).and_then(|g| g.0.clone()))
+    }
+
+    /// The direct members of group `name`.
+    pub(crate) fn members(&self, name: &str) -> Vec<String> {
+        self.groups
+            .get(name)
+            .map(|g| g.1.clone())
+            .unwrap_or_default()
+    }
+
+    /// The groups `name` is directly in.
+    pub(crate) fn parents(&self, name: &str) -> Vec<String> {
+        self.groups
+            .iter()
+            .filter(|(_, g)| g.1.iter().any(|m| m == name))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// The groups `name` is in, directly or through other groups.
+    pub(crate) fn groups_of(&self, name: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut todo = vec![name.to_owned()];
+        while let Some(n) = todo.pop() {
+            for g in self.parents(&n) {
+                if !out.contains(&g) {
+                    out.push(g.clone());
+                    todo.push(g);
+                }
+            }
+        }
+        out
     }
 }
 
@@ -171,6 +268,7 @@ pub(crate) struct AclStore {
     acls: Mutex<BTreeMap<DavPath, Vec<Ace>>>,
     owners: Mutex<BTreeMap<DavPath, String>>,
     pub(crate) default: Vec<Ace>,
+    pub(crate) directory: Directory,
 }
 
 impl Default for AclStore {
@@ -179,6 +277,7 @@ impl Default for AclStore {
             acls: Mutex::default(),
             owners: Mutex::default(),
             default: vec![Ace::grant(Principal::All, &[Privilege::All])],
+            directory: Directory::default(),
         }
     }
 }
@@ -227,8 +326,11 @@ impl AclStore {
     /// Whether `user` (`None`: unauthenticated) holds `privilege` on `path`.
     pub(crate) fn allows(&self, path: &DavPath, user: Option<&str>, privilege: Privilege) -> bool {
         let owner = self.owner(path);
+        let groups = user
+            .map(|u| self.directory.groups_of(u))
+            .unwrap_or_default();
         for (ace, _) in self.effective(path) {
-            if ace.matches(user, owner.as_deref())
+            if ace.matches(user, owner.as_deref(), &groups)
                 && ace.privileges.iter().any(|p| p.covers(privilege))
             {
                 return ace.grant;
@@ -306,7 +408,11 @@ impl AclStore {
 }
 
 /// The principal named in an ACE's `DAV:principal` element, given how user hrefs look.
-pub(crate) fn parse_principal(el: &Element, principals: &str) -> Option<Principal> {
+pub(crate) fn parse_principal(
+    el: &Element,
+    principals: &str,
+    dir: &Directory,
+) -> Option<Principal> {
     let inner = el.elements().next()?;
     if inner.name.ns != DAV {
         return None;
@@ -322,7 +428,15 @@ pub(crate) fn parse_principal(el: &Element, principals: &str) -> Option<Principa
             let name = path.strip_prefix(principals)?.trim_end_matches('/');
             let name = DavPath::parse(&format!("/{name}"), "").ok()?;
             let seg: Vec<&str> = name.segments().collect();
-            (seg.len() == 1).then(|| Principal::User(seg[0].to_owned()))
+            if seg.len() != 1 {
+                return None;
+            }
+            let n = seg[0].to_owned();
+            Some(if dir.is_group(&n) {
+                Principal::Group(n)
+            } else {
+                Principal::User(n)
+            })
         }
         _ => None,
     }
@@ -335,7 +449,7 @@ pub(crate) fn principal_xml(p: &Principal, principals: &str) -> String {
         Principal::Authenticated => "<D:authenticated/>".to_owned(),
         Principal::Unauthenticated => "<D:unauthenticated/>".to_owned(),
         Principal::Owner => "<D:property><D:owner/></D:property>".to_owned(),
-        Principal::User(u) => format!(
+        Principal::User(u) | Principal::Group(u) => format!(
             "<D:href>{}</D:href>",
             crate::xml::escape(&user_href(principals, u))
         ),
@@ -436,6 +550,36 @@ mod tests {
     }
 
     #[test]
+    fn groups() {
+        let s = AclStore {
+            directory: Directory::new()
+                .user("ann", Some("Ann"))
+                .group("dev", None, &["ann"])
+                .group("staff", None, &["dev", "bob"]),
+            ..AclStore::default()
+        };
+        assert_eq!(
+            s.directory.groups_of("ann"),
+            vec!["dev".to_owned(), "staff".to_owned()]
+        );
+        s.set(
+            &p("/"),
+            vec![Ace::grant(
+                Principal::Group("staff".into()),
+                &[Privilege::Read],
+            )],
+        );
+        assert!(s.allows(&p("/x"), Some("ann"), Privilege::Read));
+        assert!(s.allows(&p("/x"), Some("bob"), Privilege::Read));
+        assert!(!s.allows(&p("/x"), Some("eve"), Privilege::Read));
+        assert_eq!(s.directory.display("ann").as_deref(), Some("Ann"));
+        assert_eq!(
+            s.directory.members("staff"),
+            vec!["dev".to_owned(), "bob".to_owned()]
+        );
+    }
+
+    #[test]
     fn tree_moves() {
         let s = AclStore::default();
         s.set(
@@ -458,7 +602,11 @@ mod tests {
                 format!("<D:principal xmlns:D=\"DAV:\">{x}</D:principal>").as_bytes(),
             )
             .unwrap();
-            parse_principal(&el, "/principals/")
+            parse_principal(
+                &el,
+                "/principals/",
+                &Directory::new().group("staff", None, &["ann"]),
+            )
         };
         assert_eq!(parse("<D:all/>"), Some(Principal::All));
         assert_eq!(
@@ -470,6 +618,10 @@ mod tests {
             Some(Principal::User("ann b".into()))
         );
         assert_eq!(parse("<D:href>/elsewhere/ann</D:href>"), None);
+        assert_eq!(
+            parse("<D:href>/principals/staff</D:href>"),
+            Some(Principal::Group("staff".into()))
+        );
         assert_eq!(parse("<D:self/>"), None);
         assert_eq!(user_href("/principals/", "ann b"), "/principals/ann%20b");
         assert!(Privilege::Write.covers(Privilege::Bind));

@@ -8,10 +8,13 @@
 //!   (exclusive and shared write locks, checked against the `If` header);
 //! - RFC 3744 access control: the `ACL` method, inherited ACLs, owners, and the `DAV:acl`,
 //!   `DAV:current-user-privilege-set` and related properties, with users named by
-//!   [`WebDav::authenticate`] or [`WebDav::basic_auth`];
-//! - RFC 3253's core versioning: `VERSION-CONTROL`, `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`,
-//!   automatic versions on `PUT`, the `DAV:version-tree` report, versions at `?version=N`;
-//! - RFC 5323 `SEARCH` with `DAV:basicsearch`, and RFC 4331's quota properties.
+//!   [`WebDav::authenticate`] or [`WebDav::basic_auth`], and
+//!   principal resources and groups ([`Directory`]), and RFC 3744's reports;
+//! - all of RFC 3253 (DeltaV): version control with automatic versions on `PUT`, version
+//!   histories, workspaces, `UPDATE`, `LABEL`, working resources, `MERGE`, baselines,
+//!   activities and version-controlled collections, under `<prefix>/.webdav/`;
+//! - RFC 5323 `SEARCH` with `DAV:basicsearch` and its query schema, and RFC 4331's quota
+//!   properties.
 //!
 //! The storage is a [`FileSystem`]: [`LocalFs`] serves a directory, [`MemFs`] a tree in
 //! memory. Request paths are percent-decoded and normalized ([`DavPath`]) before a file system
@@ -41,18 +44,21 @@
 
 mod acl;
 mod dav;
+mod deltav;
 mod fs;
 mod lock;
 mod path;
+mod principal;
 mod props;
 mod region;
+mod res;
 mod search;
 mod state;
 mod upload;
 mod version;
 mod xml;
 
-pub use acl::{Ace, Principal, Privilege};
+pub use acl::{Ace, Directory, Principal, Privilege};
 pub use dav::WebDav;
 pub use fs::{Content, FileSystem, FileWriter, LocalFs, MemFs, Metadata, Quota};
 pub use path::{DavPath, PathError};

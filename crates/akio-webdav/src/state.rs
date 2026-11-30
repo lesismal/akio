@@ -8,12 +8,25 @@
 //! ```text
 //! akio-webdav-state 1
 //! prop <path> <xml>
-//! lock <token> <path> <deep> <exclusive> <timeout-secs|-> <until-unix-ms|-> <owner-xml|->
+//! lock <token> <path> <deep> <exclusive> <timeout-secs|-> <until-unix-ns|-> <owner-xml|->
 //! acl <path> <principal> <grant> <protected> <privilege,...>
 //! owner <path> <user>
-//! hist <path> <id> <checked-out|->
-//! ver <path> <n> <created-unix-ms> <len> <creator|-> <comment|->
+//! hist <id> <collection>
+//! ver <hist> <n> <created-unix-ns> <len> <creator|-> <comment|-> <preds|-> <labels|->
+//!     <activity|-> <members|->
+//! vcr <path> <hist> <checked-in> <checked-out|-> <merge-set|-> <activity|->
+//! work <id> <hist> <base> <activity|-> <created-unix-ns>
+//! wspace <path>
+//! act <name> <created-unix-ns> <creator|->
+//! vcc <id> <root> <checked-out>
+//! base <vcc> <n> <created-unix-ns> <entries|->
 //! next <id>
+//! ```
+//!
+//! Lists are comma-separated; their items are percent-encoded with `,` and `=` too
+//! (`name=history` for members, `path=history:version` for baseline entries).
+//!
+//! ```text
 //! ```
 
 use std::collections::BTreeMap;
@@ -26,7 +39,9 @@ use crate::acl::{Ace, AclStore, Principal, Privilege};
 use crate::lock::{Lock, LockManager};
 use crate::path::DavPath;
 use crate::props::PropStore;
-use crate::version::{History, Version, VersionStore};
+use crate::version::{
+    Activity, Baseline, History, Model, Vcc, Vcr, Version, VersionStore, Working,
+};
 use crate::xml::{self, Element};
 
 const MAGIC: &str = "akio-webdav-state 1";
@@ -69,6 +84,26 @@ fn dec(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// A list item: percent-encoded, with `,` and `=` too.
+fn item(s: &str) -> String {
+    enc(s).replace(',', "%2C").replace('=', "%3D")
+}
+
+fn list<T>(xs: &[T], f: impl Fn(&T) -> String) -> String {
+    if xs.is_empty() {
+        "-".to_owned()
+    } else {
+        xs.iter().map(f).collect::<Vec<_>>().join(",")
+    }
+}
+
+fn unlist<T>(s: &str, f: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+    if s == "-" {
+        return Some(Vec::new());
+    }
+    s.split(',').map(f).collect()
+}
+
 fn opt(s: Option<&str>) -> String {
     s.map_or_else(|| "-".to_owned(), enc)
 }
@@ -81,13 +116,13 @@ fn unopt(s: &str) -> Option<Option<String>> {
     }
 }
 
-fn ms(t: SystemTime) -> u128 {
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis())
+fn ns(t: SystemTime) -> u128 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
 
-fn from_ms(s: &str) -> Option<SystemTime> {
+fn from_ns(s: &str) -> Option<SystemTime> {
     let v: u64 = s.parse().ok()?;
-    Some(UNIX_EPOCH + Duration::from_millis(v))
+    Some(UNIX_EPOCH + Duration::from_nanos(v))
 }
 
 fn principal_str(p: &Principal) -> String {
@@ -97,6 +132,7 @@ fn principal_str(p: &Principal) -> String {
         Principal::Unauthenticated => "unauthenticated".to_owned(),
         Principal::Owner => "owner".to_owned(),
         Principal::User(u) => format!("user:{}", enc(u)),
+        Principal::Group(g) => format!("group:{}", enc(g)),
     }
 }
 
@@ -106,7 +142,10 @@ fn principal_from(s: &str) -> Option<Principal> {
         "authenticated" => Principal::Authenticated,
         "unauthenticated" => Principal::Unauthenticated,
         "owner" => Principal::Owner,
-        _ => Principal::User(dec(s.strip_prefix("user:")?)?),
+        _ => match s.strip_prefix("group:") {
+            Some(g) => Principal::Group(dec(g)?),
+            None => Principal::User(dec(s.strip_prefix("user:")?)?),
+        },
     })
 }
 
@@ -170,7 +209,7 @@ impl StateFile {
                 u8::from(l.exclusive),
                 l.timeout
                     .map_or_else(|| "-".to_owned(), |d| d.as_secs().to_string()),
-                until.map_or_else(|| "-".to_owned(), |u| ms(u).to_string()),
+                until.map_or_else(|| "-".to_owned(), |u| ns(u).to_string()),
                 opt(l.owner.as_deref()),
             ));
         }
@@ -191,28 +230,83 @@ impl StateFile {
         for (path, user) in owners {
             s.push_str(&format!("owner {} {}\n", enc(path.as_str()), enc(&user)));
         }
-        let (hists, next) = parts.versions.snapshot();
-        for (path, h) in hists {
-            s.push_str(&format!(
-                "hist {} {} {}\n",
-                enc(path.as_str()),
-                h.id,
-                h.checked_out
-                    .map_or_else(|| "-".to_owned(), |n| n.to_string())
-            ));
-            for v in h.versions {
+        let m = parts.versions.model();
+        for h in m.histories.values() {
+            s.push_str(&format!("hist {} {}\n", h.id, u8::from(h.collection)));
+            for v in &h.versions {
                 s.push_str(&format!(
-                    "ver {} {} {} {} {} {}\n",
-                    enc(path.as_str()),
+                    "ver {} {} {} {} {} {} {} {} {} {}\n",
+                    h.id,
                     v.n,
-                    ms(v.created),
+                    ns(v.created),
                     v.len,
                     opt(v.creator.as_deref()),
                     opt(v.comment.as_deref()),
+                    list(&v.preds, u32::to_string),
+                    list(&v.labels, |l| item(l)),
+                    opt(v.activity.as_deref()),
+                    match &v.members {
+                        None => "-".to_owned(),
+                        Some(ms) if ms.is_empty() => "=".to_owned(),
+                        Some(ms) => list(ms, |(n, mh)| format!("{}={mh}", item(n))),
+                    },
                 ));
             }
         }
-        s.push_str(&format!("next {next}\n"));
+        for (p, v) in &m.vcrs {
+            s.push_str(&format!(
+                "vcr {} {} {} {} {} {}\n",
+                enc(p.as_str()),
+                v.history,
+                v.checked_in,
+                v.checked_out
+                    .map_or_else(|| "-".to_owned(), |n| n.to_string()),
+                list(&v.merge_set, u32::to_string),
+                opt(v.activity.as_deref()),
+            ));
+        }
+        for w in m.working.values() {
+            s.push_str(&format!(
+                "work {} {} {} {} {}\n",
+                w.id,
+                w.history,
+                w.base,
+                opt(w.activity.as_deref()),
+                ns(w.created)
+            ));
+        }
+        for p in &m.workspaces {
+            s.push_str(&format!("wspace {}\n", enc(p.as_str())));
+        }
+        for (name, a) in &m.activities {
+            s.push_str(&format!(
+                "act {} {} {}\n",
+                enc(name),
+                ns(a.created),
+                opt(a.creator.as_deref())
+            ));
+        }
+        for c in m.vccs.values() {
+            s.push_str(&format!(
+                "vcc {} {} {}\n",
+                c.id,
+                enc(c.root.as_str()),
+                u8::from(c.checked_out)
+            ));
+            for b in &c.baselines {
+                s.push_str(&format!(
+                    "base {} {} {} {}\n",
+                    c.id,
+                    b.n,
+                    ns(b.created),
+                    list(&b.entries, |(p, h, x)| format!(
+                        "{}={h}:{x}",
+                        item(p.as_str())
+                    )),
+                ));
+            }
+        }
+        s.push_str(&format!("next {}\n", m.next_id));
         let tmp = self.file.with_extension("tmp");
         std::fs::write(&tmp, s)?;
         std::fs::rename(tmp, &self.file)
@@ -243,8 +337,10 @@ impl StateFile {
         let mut props: BTreeMap<DavPath, Vec<Element>> = BTreeMap::new();
         let mut locks = Vec::new();
         let mut acls: BTreeMap<DavPath, Vec<Ace>> = BTreeMap::new();
-        let mut hists: BTreeMap<DavPath, History> = BTreeMap::new();
-        let mut next = 1;
+        let mut model = Model {
+            next_id: 1,
+            ..Model::default()
+        };
         for (i, line) in lines {
             let f: Vec<&str> = line.split(' ').collect();
             let ok = (|| -> Option<()> {
@@ -261,7 +357,7 @@ impl StateFile {
                         };
                         let until = match f[6] {
                             "-" => None,
-                            t => Some(from_ms(t)?),
+                            t => Some(from_ns(t)?),
                         };
                         let l = Lock::saved(
                             dec(f[1])?,
@@ -293,31 +389,103 @@ impl StateFile {
                             parts.acls.set_owner(&p, &dec(f[2])?);
                         }
                     }
-                    "hist" if f.len() == 4 => {
-                        let checked_out = match f[3] {
-                            "-" => None,
-                            n => Some(n.parse().ok()?),
-                        };
-                        hists.insert(
-                            path_of(f[1])?,
+                    "hist" if f.len() == 3 => {
+                        let id: u64 = f[1].parse().ok()?;
+                        model.histories.insert(
+                            id,
                             History {
-                                id: f[2].parse().ok()?,
+                                id,
+                                collection: f[2] == "1",
                                 versions: Vec::new(),
-                                checked_out,
                             },
                         );
                     }
-                    "ver" if f.len() == 7 => {
-                        let h = hists.get_mut(&path_of(f[1])?)?;
+                    "ver" if f.len() == 11 => {
+                        let h = model.histories.get_mut(&f[1].parse().ok()?)?;
                         h.versions.push(Version {
                             n: f[2].parse().ok()?,
-                            created: from_ms(f[3])?,
+                            created: from_ns(f[3])?,
                             len: f[4].parse().ok()?,
                             creator: unopt(f[5])?,
                             comment: unopt(f[6])?,
+                            preds: unlist(f[7], |x| x.parse().ok())?,
+                            labels: unlist(f[8], dec)?,
+                            activity: unopt(f[9])?,
+                            members: match f[10] {
+                                "-" => None,
+                                "=" => Some(Vec::new()),
+                                x => Some(unlist(x, |it| {
+                                    let (n, h) = it.split_once('=')?;
+                                    Some((dec(n)?, h.parse().ok()?))
+                                })?),
+                            },
                         });
                     }
-                    "next" if f.len() == 2 => next = f[1].parse().ok()?,
+                    "vcr" if f.len() == 7 => {
+                        model.vcrs.insert(
+                            path_of(f[1])?,
+                            Vcr {
+                                history: f[2].parse().ok()?,
+                                checked_in: f[3].parse().ok()?,
+                                checked_out: match f[4] {
+                                    "-" => None,
+                                    n => Some(n.parse().ok()?),
+                                },
+                                merge_set: unlist(f[5], |x| x.parse().ok())?,
+                                activity: unopt(f[6])?,
+                            },
+                        );
+                    }
+                    "work" if f.len() == 6 => {
+                        let id: u64 = f[1].parse().ok()?;
+                        model.working.insert(
+                            id,
+                            Working {
+                                id,
+                                history: f[2].parse().ok()?,
+                                base: f[3].parse().ok()?,
+                                activity: unopt(f[4])?,
+                                created: from_ns(f[5])?,
+                            },
+                        );
+                    }
+                    "wspace" if f.len() == 2 => {
+                        model.workspaces.insert(path_of(f[1])?);
+                    }
+                    "act" if f.len() == 4 => {
+                        model.activities.insert(
+                            dec(f[1])?,
+                            Activity {
+                                created: from_ns(f[2])?,
+                                creator: unopt(f[3])?,
+                            },
+                        );
+                    }
+                    "vcc" if f.len() == 4 => {
+                        let id: u64 = f[1].parse().ok()?;
+                        model.vccs.insert(
+                            id,
+                            Vcc {
+                                id,
+                                root: path_of(f[2])?,
+                                checked_out: f[3] == "1",
+                                baselines: Vec::new(),
+                            },
+                        );
+                    }
+                    "base" if f.len() == 5 => {
+                        let c = model.vccs.get_mut(&f[1].parse().ok()?)?;
+                        c.baselines.push(Baseline {
+                            n: f[2].parse().ok()?,
+                            created: from_ns(f[3])?,
+                            entries: unlist(f[4], |it| {
+                                let (p, hx) = it.split_once('=')?;
+                                let (h, x) = hx.split_once(':')?;
+                                Some((path_of(p)?, h.parse().ok()?, x.parse().ok()?))
+                            })?,
+                        });
+                    }
+                    "next" if f.len() == 2 => model.next_id = f[1].parse().ok()?,
                     _ => return None,
                 }
                 Some(())
@@ -337,9 +505,10 @@ impl StateFile {
                 parts.acls.set(&p, aces);
             }
         }
-        parts
-            .versions
-            .restore(hists.into_iter().filter(|(p, _)| exists(p)).collect(), next);
+        model.vcrs.retain(|p, _| exists(p));
+        model.workspaces.retain(|p| exists(p));
+        model.vccs.retain(|_, c| exists(&c.root));
+        parts.versions.restore(model);
         Ok(())
     }
 }
@@ -393,13 +562,44 @@ mod tests {
             ],
         );
         acls.set_owner(&p("/sp ace/f"), "a b");
-        versions
+        let h = versions
             .start(
                 &p("/sp ace/f"),
-                crate::fs::Content::Bytes(std::sync::Arc::new(b"x".to_vec())),
+                Some(crate::fs::Content::Bytes(std::sync::Arc::new(
+                    b"x".to_vec(),
+                ))),
+                None,
                 Some("a b"),
             )
             .unwrap();
+        versions
+            .add(
+                h,
+                crate::version::NewVersion {
+                    members: Some(vec![("x,y=z".into(), 7)]),
+                    preds: vec![1],
+                    activity: Some("fix 1".into()),
+                    ..crate::version::NewVersion::default()
+                },
+            )
+            .unwrap();
+        versions
+            .label(h, 1, crate::version::LabelOp::Add, "v 1,0")
+            .unwrap();
+        versions
+            .new_working(h, 1, None, Some("fix 1".into()))
+            .unwrap();
+        versions.with(|m| {
+            m.workspaces.insert(p("/sp ace"));
+            m.activities.insert(
+                "fix 1".into(),
+                Activity {
+                    created: SystemTime::now(),
+                    creator: None,
+                },
+            );
+        });
+        versions.new_vcc(&p("/sp ace"));
         let parts = Parts {
             props: &props,
             locks: &locks,
@@ -432,7 +632,13 @@ mod tests {
         assert!(l2.remaining(std::time::Instant::now()).unwrap() > Duration::from_secs(590));
         assert_eq!(acls2.own(&p("/sp ace")), acls.own(&p("/sp ace")));
         assert_eq!(acls2.owner(&p("/sp ace/f")).as_deref(), Some("a b"));
-        assert_eq!(versions2.get(&p("/sp ace/f")).unwrap().versions.len(), 1);
+        let (m1, m2) = (versions.model(), versions2.model());
+        assert_eq!(m1.histories, m2.histories);
+        assert_eq!(m1.vcrs, m2.vcrs);
+        assert_eq!(m1.working, m2.working);
+        assert_eq!(m1.workspaces, m2.workspaces);
+        assert_eq!(m1.vccs.len(), m2.vccs.len());
+        assert_eq!(m1.next_id, m2.next_id);
         std::fs::write(dir.join("state"), "akio-webdav-state 1\nbogus line\n").unwrap();
         assert!(sf.load(&parts2, |_| true).is_err());
         let _ = std::fs::remove_dir_all(&dir);

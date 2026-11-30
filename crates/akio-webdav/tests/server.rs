@@ -150,10 +150,18 @@ fn options() {
     let s = mem();
     let r = s.req("OPTIONS", "/", &[], b"");
     assert_eq!(r.status, 200);
-    assert_eq!(
-        r.header("dav"),
-        Some("1, 2, access-control, version-control")
-    );
+    let dav = r.header("dav").unwrap();
+    for class in [
+        "1",
+        "2",
+        "access-control",
+        "version-control",
+        "workspace",
+        "baseline",
+        "activity",
+    ] {
+        assert!(dav.split(", ").any(|c| c == class), "{dav}");
+    }
     assert_eq!(r.header("dasl"), Some("<DAV:basicsearch>"));
     for m in [
         "PROPFIND",

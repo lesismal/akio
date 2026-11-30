@@ -1,10 +1,14 @@
-//! Versioning (RFC 3253's core): a file under version control keeps a linear history of
-//! versions, each a copy of its content when it was checked in.
+//! Versioning state (RFC 3253): version histories and their versions, the version-controlled
+//! resources that track them, working resources, workspaces, activities, and baselines of
+//! version-controlled configurations.
 //!
-//! A version is addressed as its resource's URL with `?version=N`. Contents are kept in
-//! memory, or in files under the state directory when the server persists its state.
+//! A history belongs to no path: version-controlled resources point at one (several, from
+//! different workspaces, may share it), and it outlives them. Versions form a tree (a
+//! version's predecessors), labelled within their history. Contents (of versions and working
+//! resources) are kept in memory, or in files under the state directory when the server
+//! persists its state.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,23 +17,30 @@ use std::time::SystemTime;
 use crate::fs::Content;
 use crate::path::DavPath;
 
-/// One version of a history.
+/// One version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Version {
     pub(crate) n: u32,
     pub(crate) created: SystemTime,
+    /// The content's length (files); the number of bindings (collections).
     pub(crate) len: u64,
     pub(crate) creator: Option<String>,
     pub(crate) comment: Option<String>,
+    /// Versions of the same history this one came from.
+    pub(crate) preds: Vec<u32>,
+    pub(crate) labels: Vec<String>,
+    /// The activity it was made in.
+    pub(crate) activity: Option<String>,
+    /// A collection's version: its version-controlled members, by name, and their histories.
+    pub(crate) members: Option<Vec<(String, u64)>>,
 }
 
-/// The history of one version-controlled file.
+/// A version history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct History {
     pub(crate) id: u64,
+    pub(crate) collection: bool,
     pub(crate) versions: Vec<Version>,
-    /// The version checked out from, while checked out.
-    pub(crate) checked_out: Option<u32>,
 }
 
 impl History {
@@ -40,29 +51,150 @@ impl History {
     pub(crate) fn get(&self, n: u32) -> Option<&Version> {
         self.versions.iter().find(|v| v.n == n)
     }
+
+    fn get_mut(&mut self, n: u32) -> Option<&mut Version> {
+        self.versions.iter_mut().find(|v| v.n == n)
+    }
+
+    /// The versions made from `n`.
+    pub(crate) fn successors(&self, n: u32) -> Vec<u32> {
+        self.versions
+            .iter()
+            .filter(|v| v.preds.contains(&n))
+            .map(|v| v.n)
+            .collect()
+    }
+
+    /// Whether `a` is `b` or one of the versions `b` descends from.
+    pub(crate) fn is_ancestor(&self, a: u32, b: u32) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![b];
+        while let Some(x) = todo.pop() {
+            if x == a {
+                return true;
+            }
+            if seen.insert(x) {
+                if let Some(v) = self.get(x) {
+                    todo.extend(v.preds.iter().copied());
+                }
+            }
+        }
+        false
+    }
+
+    pub(crate) fn by_label(&self, label: &str) -> Option<u32> {
+        self.versions
+            .iter()
+            .find(|v| v.labels.iter().any(|l| l == label))
+            .map(|v| v.n)
+    }
 }
 
-/// A history's id and a version number.
-type VersionKey = (u64, u32);
+/// A version-controlled resource: the history it tracks and its state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Vcr {
+    pub(crate) history: u64,
+    pub(crate) checked_in: u32,
+    /// The version checked out from, while checked out.
+    pub(crate) checked_out: Option<u32>,
+    /// Versions a MERGE left to be merged in at the next checkin.
+    pub(crate) merge_set: Vec<u32>,
+    /// The activity of the checkout.
+    pub(crate) activity: Option<String>,
+}
+
+/// A working resource: a checked-out copy of a version at a URL of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Working {
+    pub(crate) id: u64,
+    pub(crate) history: u64,
+    pub(crate) base: u32,
+    pub(crate) activity: Option<String>,
+    pub(crate) created: SystemTime,
+}
+
+/// An activity: a set of changes made together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Activity {
+    pub(crate) created: SystemTime,
+    pub(crate) creator: Option<String>,
+}
+
+/// A baseline: the versions selected under a configuration's root when it was checked in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Baseline {
+    pub(crate) n: u32,
+    pub(crate) created: SystemTime,
+    /// Path below the root (`/` for the root itself) → (history, version).
+    pub(crate) entries: Vec<(DavPath, u64, u32)>,
+}
+
+/// A version-controlled configuration: the baselines of a collection's tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Vcc {
+    pub(crate) id: u64,
+    pub(crate) root: DavPath,
+    pub(crate) checked_out: bool,
+    pub(crate) baselines: Vec<Baseline>,
+}
+
+impl Vcc {
+    pub(crate) fn latest(&self) -> u32 {
+        self.baselines.last().map_or(0, |b| b.n)
+    }
+
+    pub(crate) fn get(&self, n: u32) -> Option<&Baseline> {
+        self.baselines.iter().find(|b| b.n == n)
+    }
+}
+
+/// Everything but contents.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Model {
+    pub(crate) histories: BTreeMap<u64, History>,
+    pub(crate) vcrs: BTreeMap<DavPath, Vcr>,
+    pub(crate) working: BTreeMap<u64, Working>,
+    pub(crate) workspaces: BTreeSet<DavPath>,
+    pub(crate) activities: BTreeMap<String, Activity>,
+    pub(crate) vccs: BTreeMap<u64, Vcc>,
+    pub(crate) next_id: u64,
+}
+
+impl Model {
+    fn id(&mut self) -> u64 {
+        self.next_id = self.next_id.max(1);
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+}
+
+/// Where contents live: a version's, or a working resource's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Key {
+    Version(u64, u32),
+    Working(u64),
+}
 
 #[derive(Debug)]
 enum Contents {
-    Mem(Mutex<HashMap<VersionKey, Arc<Vec<u8>>>>),
+    Mem(Mutex<HashMap<Key, Arc<Vec<u8>>>>),
     Dir(PathBuf),
 }
 
 #[derive(Debug)]
 pub(crate) struct VersionStore {
-    map: Mutex<BTreeMap<DavPath, History>>,
-    next_id: Mutex<u64>,
+    model: Mutex<Model>,
     contents: Contents,
 }
 
 impl Default for VersionStore {
     fn default() -> VersionStore {
         VersionStore {
-            map: Mutex::default(),
-            next_id: Mutex::new(1),
+            model: Mutex::new(Model {
+                next_id: 1,
+                ..Model::default()
+            }),
             contents: Contents::Mem(Mutex::default()),
         }
     }
@@ -70,6 +202,42 @@ impl Default for VersionStore {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn nf() -> io::Error {
+    io::Error::from(io::ErrorKind::NotFound)
+}
+
+/// Reads a whole content into memory.
+pub(crate) fn bytes_of(c: Content) -> io::Result<Vec<u8>> {
+    match c {
+        Content::Bytes(b) => Ok(b.to_vec()),
+        Content::File { mut file, .. } => {
+            let mut v = Vec::new();
+            io::Read::read_to_end(&mut file, &mut v)?;
+            Ok(v)
+        }
+    }
+}
+
+/// A version to add: its content (a file's) or members (a collection's), where it came
+/// from, and who made it.
+#[derive(Debug, Default)]
+pub(crate) struct NewVersion {
+    pub(crate) content: Option<Content>,
+    pub(crate) members: Option<Vec<(String, u64)>>,
+    pub(crate) preds: Vec<u32>,
+    pub(crate) creator: Option<String>,
+    pub(crate) comment: Option<String>,
+    pub(crate) activity: Option<String>,
+}
+
+/// What LABEL does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LabelOp {
+    Add,
+    Set,
+    Remove,
 }
 
 impl VersionStore {
@@ -82,36 +250,60 @@ impl VersionStore {
         })
     }
 
-    pub(crate) fn get(&self, path: &DavPath) -> Option<History> {
-        lock(&self.map).get(path).cloned()
+    /// Runs `f` with the model.
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Model) -> R) -> R {
+        f(&mut lock(&self.model))
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        lock(&self.map).is_empty()
+    /// A copy of the model.
+    pub(crate) fn model(&self) -> Model {
+        lock(&self.model).clone()
     }
 
-    fn file(dir: &std::path::Path, id: u64, n: u32) -> PathBuf {
-        dir.join(id.to_string()).join(n.to_string())
+    pub(crate) fn restore(&self, m: Model) {
+        let mut cur = lock(&self.model);
+        let next = cur.next_id.max(m.next_id);
+        *cur = m;
+        cur.next_id = next;
     }
 
-    fn store(&self, id: u64, n: u32, content: Content) -> io::Result<u64> {
+    pub(crate) fn vcr(&self, path: &DavPath) -> Option<Vcr> {
+        lock(&self.model).vcrs.get(path).cloned()
+    }
+
+    pub(crate) fn history(&self, id: u64) -> Option<History> {
+        lock(&self.model).histories.get(&id).cloned()
+    }
+
+    /// The VCR at `path` and its history.
+    pub(crate) fn of(&self, path: &DavPath) -> Option<(Vcr, History)> {
+        let m = lock(&self.model);
+        let v = m.vcrs.get(path)?.clone();
+        let h = m.histories.get(&v.history)?.clone();
+        Some((v, h))
+    }
+
+    fn file(dir: &std::path::Path, key: Key) -> PathBuf {
+        match key {
+            Key::Version(h, n) => dir.join(h.to_string()).join(n.to_string()),
+            Key::Working(w) => dir.join("working").join(w.to_string()),
+        }
+    }
+
+    /// Stores `content` under `key`; its length.
+    pub(crate) fn put(&self, key: Key, content: Content) -> io::Result<u64> {
         match &self.contents {
             Contents::Mem(m) => {
                 let data = match content {
                     Content::Bytes(b) => b,
-                    Content::File { mut file, .. } => {
-                        let mut v = Vec::new();
-                        io::Read::read_to_end(&mut file, &mut v)?;
-                        Arc::new(v)
-                    }
+                    other => Arc::new(bytes_of(other)?),
                 };
                 let len = data.len() as u64;
-                lock(m).insert((id, n), data);
+                lock(m).insert(key, data);
                 Ok(len)
             }
             Contents::Dir(d) => {
-                let f = Self::file(d, id, n);
+                let f = Self::file(d, key);
                 if let Some(parent) = f.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
@@ -131,134 +323,336 @@ impl VersionStore {
         }
     }
 
-    /// The content of version `n` of history `id`.
-    pub(crate) fn read(&self, id: u64, n: u32) -> io::Result<Content> {
+    pub(crate) fn read(&self, key: Key) -> io::Result<Content> {
         match &self.contents {
             Contents::Mem(m) => lock(m)
-                .get(&(id, n))
+                .get(&key)
                 .cloned()
                 .map(Content::Bytes)
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound)),
+                .ok_or_else(nf),
             Contents::Dir(d) => {
-                let file = std::fs::File::open(Self::file(d, id, n))?;
+                let file = std::fs::File::open(Self::file(d, key))?;
                 let len = file.metadata()?.len();
                 Ok(Content::File { file, len })
             }
         }
     }
 
-    /// Puts `path` under version control with `content` as version 1.
+    pub(crate) fn drop_content(&self, key: Key) {
+        match &self.contents {
+            Contents::Mem(m) => {
+                lock(m).remove(&key);
+            }
+            Contents::Dir(d) => {
+                let _ = std::fs::remove_file(Self::file(d, key));
+            }
+        }
+    }
+
+    /// Puts `path` under version control: a new history whose version 1 holds `content`
+    /// (a file) or `members` (a collection).
     pub(crate) fn start(
         &self,
         path: &DavPath,
-        content: Content,
+        content: Option<Content>,
+        members: Option<Vec<(String, u64)>>,
         creator: Option<&str>,
-    ) -> io::Result<History> {
-        let id = {
-            let mut n = lock(&self.next_id);
-            let id = *n;
-            *n += 1;
-            id
+    ) -> io::Result<u64> {
+        let id = lock(&self.model).id();
+        let len = match content {
+            Some(c) => self.put(Key::Version(id, 1), c)?,
+            None => members.as_ref().map_or(0, |m| m.len() as u64),
         };
-        let len = self.store(id, 1, content)?;
-        let h = History {
+        let mut m = lock(&self.model);
+        m.histories.insert(
             id,
-            versions: vec![Version {
-                n: 1,
-                created: SystemTime::now(),
-                len,
-                creator: creator.map(str::to_owned),
-                comment: None,
-            }],
-            checked_out: None,
-        };
-        lock(&self.map).insert(path.clone(), h.clone());
-        Ok(h)
+            History {
+                id,
+                collection: members.is_some(),
+                versions: vec![Version {
+                    n: 1,
+                    created: SystemTime::now(),
+                    len,
+                    creator: creator.map(str::to_owned),
+                    comment: None,
+                    preds: Vec::new(),
+                    labels: Vec::new(),
+                    activity: None,
+                    members,
+                }],
+            },
+        );
+        m.vcrs.insert(
+            path.clone(),
+            Vcr {
+                history: id,
+                checked_in: 1,
+                checked_out: None,
+                merge_set: Vec::new(),
+                activity: None,
+            },
+        );
+        Ok(id)
     }
 
-    /// Adds a version of `path` holding `content`; checks it in.
-    pub(crate) fn add(
-        &self,
-        path: &DavPath,
-        content: Content,
-        creator: Option<&str>,
-        comment: Option<String>,
-    ) -> io::Result<u32> {
-        let (id, n) = {
-            let m = lock(&self.map);
-            let h = m
-                .get(path)
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-            (h.id, h.latest() + 1)
+    /// Adds a version to history `h`.
+    pub(crate) fn add(&self, h: u64, v: NewVersion) -> io::Result<u32> {
+        let n = {
+            let m = lock(&self.model);
+            m.histories.get(&h).ok_or_else(nf)?.latest() + 1
         };
-        let len = self.store(id, n, content)?;
-        let mut m = lock(&self.map);
-        if let Some(h) = m.get_mut(path) {
-            h.versions.push(Version {
-                n,
-                created: SystemTime::now(),
-                len,
-                creator: creator.map(str::to_owned),
-                comment,
-            });
-            h.checked_out = None;
-        }
+        let len = match v.content {
+            Some(c) => self.put(Key::Version(h, n), c)?,
+            None => v.members.as_ref().map_or(0, |m| m.len() as u64),
+        };
+        let mut m = lock(&self.model);
+        let hist = m.histories.get_mut(&h).ok_or_else(nf)?;
+        hist.versions.push(Version {
+            n,
+            created: SystemTime::now(),
+            len,
+            creator: v.creator,
+            comment: v.comment,
+            preds: v.preds,
+            labels: Vec::new(),
+            activity: v.activity,
+            members: v.members,
+        });
         Ok(n)
     }
 
-    pub(crate) fn set_checked_out(&self, path: &DavPath, from: Option<u32>) {
-        if let Some(h) = lock(&self.map).get_mut(path) {
-            h.checked_out = from;
+    /// Changes the VCR at `path`; `false` when there is none.
+    pub(crate) fn update_vcr(&self, path: &DavPath, f: impl FnOnce(&mut Vcr)) -> bool {
+        match lock(&self.model).vcrs.get_mut(path) {
+            Some(v) => {
+                f(v);
+                true
+            }
+            None => false,
         }
     }
 
-    fn drop_contents(&self, id: u64) {
-        match &self.contents {
-            Contents::Mem(m) => lock(m).retain(|(i, _), _| *i != id),
-            Contents::Dir(d) => {
-                let _ = std::fs::remove_dir_all(d.join(id.to_string()));
+    pub(crate) fn bind_vcr(&self, path: &DavPath, vcr: Vcr) {
+        lock(&self.model).vcrs.insert(path.clone(), vcr);
+    }
+
+    /// Adds, sets or removes `label` on version `n` of `h`. `Err` names the precondition that
+    /// failed.
+    pub(crate) fn label(
+        &self,
+        h: u64,
+        n: u32,
+        op: LabelOp,
+        label: &str,
+    ) -> Result<(), &'static str> {
+        let mut m = lock(&self.model);
+        let hist = m.histories.get_mut(&h).ok_or("label-must-exist")?;
+        if hist.get(n).is_none() {
+            return Err("label-must-exist");
+        }
+        let holder = hist.by_label(label);
+        match op {
+            LabelOp::Add if holder.is_some() => return Err("must-be-new-label"),
+            LabelOp::Add => {}
+            LabelOp::Set => {
+                if let Some(o) = holder {
+                    if let Some(v) = hist.get_mut(o) {
+                        v.labels.retain(|l| l != label);
+                    }
+                }
+            }
+            LabelOp::Remove => {
+                if holder != Some(n) {
+                    return Err("label-must-exist");
+                }
+                if let Some(v) = hist.get_mut(n) {
+                    v.labels.retain(|l| l != label);
+                }
+                return Ok(());
             }
         }
+        if let Some(v) = hist.get_mut(n) {
+            v.labels.push(label.to_owned());
+        }
+        Ok(())
     }
 
-    pub(crate) fn remove_tree(&self, path: &DavPath) {
-        let gone: Vec<u64> = {
-            let mut m = lock(&self.map);
-            let keys: Vec<DavPath> = m.keys().filter(|k| path.contains(k)).cloned().collect();
-            keys.into_iter()
-                .filter_map(|k| m.remove(&k).map(|h| h.id))
-                .collect()
-        };
-        for id in gone {
-            self.drop_contents(id);
+    /// A working resource from version `n` of `h`, holding `content`.
+    pub(crate) fn new_working(
+        &self,
+        h: u64,
+        n: u32,
+        content: Option<Content>,
+        activity: Option<String>,
+    ) -> io::Result<u64> {
+        let id = lock(&self.model).id();
+        if let Some(c) = content {
+            self.put(Key::Working(id), c)?;
         }
+        lock(&self.model).working.insert(
+            id,
+            Working {
+                id,
+                history: h,
+                base: n,
+                activity,
+                created: SystemTime::now(),
+            },
+        );
+        Ok(id)
+    }
+
+    pub(crate) fn working(&self, id: u64) -> Option<Working> {
+        lock(&self.model).working.get(&id).cloned()
+    }
+
+    pub(crate) fn remove_working(&self, id: u64) {
+        lock(&self.model).working.remove(&id);
+        self.drop_content(Key::Working(id));
+    }
+
+    /// Removes history `h` with its versions' contents; `false` when a VCR or working
+    /// resource still uses it.
+    pub(crate) fn remove_history(&self, h: u64) -> bool {
+        let gone = {
+            let mut m = lock(&self.model);
+            if m.vcrs.values().any(|v| v.history == h) || m.working.values().any(|w| w.history == h)
+            {
+                return false;
+            }
+            m.histories.remove(&h)
+        };
+        if let Some(hist) = gone {
+            for v in hist.versions {
+                self.drop_content(Key::Version(h, v.n));
+            }
+        }
+        true
+    }
+
+    /// VCRs, workspaces and configurations at or below `path` are gone (their histories
+    /// stay).
+    pub(crate) fn remove_tree(&self, path: &DavPath) {
+        let mut m = lock(&self.model);
+        m.vcrs.retain(|k, _| !path.contains(k));
+        m.workspaces.retain(|k| !path.contains(k));
+        m.vccs.retain(|_, v| !path.contains(&v.root));
     }
 
     pub(crate) fn move_tree(&self, from: &DavPath, to: &DavPath) {
-        let mut m = lock(&self.map);
-        let keys: Vec<DavPath> = m.keys().filter(|k| from.contains(k)).cloned().collect();
+        let mut m = lock(&self.model);
+        let keys: Vec<DavPath> = m
+            .vcrs
+            .keys()
+            .filter(|k| from.contains(k))
+            .cloned()
+            .collect();
         for k in keys {
-            if let (Some(v), Some(nk)) = (m.remove(&k), from.rebase(&k, to)) {
-                m.insert(nk, v);
+            if let (Some(v), Some(nk)) = (m.vcrs.remove(&k), from.rebase(&k, to)) {
+                m.vcrs.insert(nk, v);
+            }
+        }
+        let ws: Vec<DavPath> = m
+            .workspaces
+            .iter()
+            .filter(|k| from.contains(k))
+            .cloned()
+            .collect();
+        for k in ws {
+            m.workspaces.remove(&k);
+            if let Some(nk) = from.rebase(&k, to) {
+                m.workspaces.insert(nk);
+            }
+        }
+        for v in m.vccs.values_mut() {
+            if let Some(nr) = from.rebase(&v.root, to) {
+                v.root = nr;
             }
         }
     }
 
-    pub(crate) fn snapshot(&self) -> (Vec<(DavPath, History)>, u64) {
-        let m = lock(&self.map)
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        (m, *lock(&self.next_id))
+    /// The workspace `path` lies in: the nearest workspace at or above it.
+    pub(crate) fn workspace_of(&self, path: &DavPath) -> Option<DavPath> {
+        let m = lock(&self.model);
+        let mut at = Some(path.clone());
+        while let Some(p) = at {
+            if m.workspaces.contains(&p) {
+                return Some(p);
+            }
+            at = p.parent();
+        }
+        None
     }
 
-    pub(crate) fn restore(&self, histories: Vec<(DavPath, History)>, next_id: u64) {
-        let mut m = lock(&self.map);
-        for (k, v) in histories {
-            m.insert(k, v);
+    pub(crate) fn vcc_of_root(&self, root: &DavPath) -> Option<Vcc> {
+        lock(&self.model)
+            .vccs
+            .values()
+            .find(|v| v.root == *root)
+            .cloned()
+    }
+
+    pub(crate) fn vcc(&self, id: u64) -> Option<Vcc> {
+        lock(&self.model).vccs.get(&id).cloned()
+    }
+
+    /// A configuration for the tree at `root`, with baseline 1 recorded now.
+    pub(crate) fn new_vcc(&self, root: &DavPath) -> u64 {
+        let mut m = lock(&self.model);
+        let id = m.id();
+        let entries = Self::select(&m, root);
+        m.vccs.insert(
+            id,
+            Vcc {
+                id,
+                root: root.clone(),
+                checked_out: false,
+                baselines: vec![Baseline {
+                    n: 1,
+                    created: SystemTime::now(),
+                    entries,
+                }],
+            },
+        );
+        id
+    }
+
+    /// The versions selected under `root` now: each VCR's checked-in version.
+    fn select(m: &Model, root: &DavPath) -> Vec<(DavPath, u64, u32)> {
+        m.vcrs
+            .iter()
+            .filter(|(k, _)| root.contains(k))
+            .filter_map(|(k, v)| {
+                let rel = root.rebase(k, &DavPath::root())?;
+                Some((rel, v.history, v.checked_in))
+            })
+            .collect()
+    }
+
+    /// Records a new baseline of configuration `id`; its number.
+    pub(crate) fn add_baseline(&self, id: u64) -> Option<u32> {
+        let mut m = lock(&self.model);
+        let root = m.vccs.get(&id)?.root.clone();
+        let entries = Self::select(&m, &root);
+        let vcc = m.vccs.get_mut(&id)?;
+        let n = vcc.latest() + 1;
+        vcc.baselines.push(Baseline {
+            n,
+            created: SystemTime::now(),
+            entries,
+        });
+        vcc.checked_out = false;
+        Some(n)
+    }
+
+    pub(crate) fn set_vcc_checked_out(&self, id: u64, on: bool) -> bool {
+        match lock(&self.model).vccs.get_mut(&id) {
+            Some(v) => {
+                v.checked_out = on;
+                true
+            }
+            None => false,
         }
-        let mut n = lock(&self.next_id);
-        *n = (*n).max(next_id);
     }
 }
 
@@ -270,48 +664,54 @@ mod tests {
         DavPath::parse(s, "").unwrap()
     }
 
-    fn bytes(c: Content) -> Vec<u8> {
-        match c {
-            Content::Bytes(b) => b.to_vec(),
-            Content::File { mut file, .. } => {
-                let mut v = Vec::new();
-                io::Read::read_to_end(&mut file, &mut v).unwrap();
-                v
-            }
-        }
+    fn b(s: &[u8]) -> Option<Content> {
+        Some(Content::Bytes(Arc::new(s.to_vec())))
     }
 
     fn exercise(s: &VersionStore) {
-        let h = s
-            .start(
-                &p("/f"),
-                Content::Bytes(Arc::new(b"one".to_vec())),
-                Some("ann"),
-            )
-            .unwrap();
-        assert_eq!(h.latest(), 1);
-        s.set_checked_out(&p("/f"), Some(1));
-        let n = s
-            .add(
-                &p("/f"),
-                Content::Bytes(Arc::new(b"two!".to_vec())),
-                None,
-                Some("c".into()),
-            )
-            .unwrap();
+        let h = s.start(&p("/f"), b(b"one"), None, Some("ann")).unwrap();
+        let nv = |c: &[u8]| NewVersion {
+            content: b(c),
+            preds: vec![1],
+            ..NewVersion::default()
+        };
+        let n = s.add(h, nv(b"two!")).unwrap();
         assert_eq!(n, 2);
-        let h = s.get(&p("/f")).unwrap();
-        assert_eq!(h.checked_out, None);
-        assert_eq!(h.get(2).unwrap().len, 4);
-        assert_eq!(h.get(1).unwrap().creator.as_deref(), Some("ann"));
-        assert_eq!(bytes(s.read(h.id, 1).unwrap()), b"one");
-        assert_eq!(bytes(s.read(h.id, 2).unwrap()), b"two!");
+        let n3 = s.add(h, nv(b"branch")).unwrap();
+        let hist = s.history(h).unwrap();
+        assert_eq!(hist.successors(1), vec![2, 3]);
+        assert!(hist.is_ancestor(1, n3));
+        assert!(!hist.is_ancestor(2, n3));
+        assert_eq!(
+            bytes_of(s.read(Key::Version(h, 2)).unwrap()).unwrap(),
+            b"two!"
+        );
+        // Labels.
+        s.label(h, 2, LabelOp::Add, "stable").unwrap();
+        assert_eq!(
+            s.label(h, 3, LabelOp::Add, "stable"),
+            Err("must-be-new-label")
+        );
+        s.label(h, 3, LabelOp::Set, "stable").unwrap();
+        assert_eq!(s.history(h).unwrap().by_label("stable"), Some(3));
+        assert_eq!(
+            s.label(h, 2, LabelOp::Remove, "stable"),
+            Err("label-must-exist")
+        );
+        s.label(h, 3, LabelOp::Remove, "stable").unwrap();
+        // Working resources.
+        let w = s.new_working(h, 2, b(b"w"), None).unwrap();
+        assert_eq!(s.working(w).unwrap().base, 2);
+        assert!(!s.remove_history(h));
+        s.remove_working(w);
+        assert!(s.read(Key::Working(w)).is_err());
+        // VCRs move; histories outlive them.
         s.move_tree(&p("/f"), &p("/g"));
-        assert!(s.get(&p("/f")).is_none());
-        let id = s.get(&p("/g")).unwrap().id;
+        assert!(s.vcr(&p("/f")).is_none() && s.vcr(&p("/g")).is_some());
         s.remove_tree(&p("/"));
-        assert!(s.is_empty());
-        assert!(s.read(id, 1).is_err());
+        assert!(s.history(h).is_some());
+        assert!(s.remove_history(h));
+        assert!(s.read(Key::Version(h, 1)).is_err());
     }
 
     #[test]
@@ -325,5 +725,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         exercise(&VersionStore::on_disk(d.clone()).unwrap());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn baselines_and_workspaces() {
+        let s = VersionStore::default();
+        let h1 = s.start(&p("/proj/a"), b(b"a"), None, None).unwrap();
+        let h2 = s.start(&p("/proj/d/b"), b(b"b"), None, None).unwrap();
+        s.start(&p("/other"), b(b"o"), None, None).unwrap();
+        let id = s.new_vcc(&p("/proj"));
+        let vcc = s.vcc(id).unwrap();
+        let mut e = vcc.get(1).unwrap().entries.clone();
+        e.sort();
+        assert_eq!(e, vec![(p("/a"), h1, 1), (p("/d/b"), h2, 1)]);
+        s.update_vcr(&p("/proj/a"), |v| v.checked_in = 5);
+        assert_eq!(s.add_baseline(id), Some(2));
+        assert!(
+            s.vcc(id)
+                .unwrap()
+                .get(2)
+                .unwrap()
+                .entries
+                .contains(&(p("/a"), h1, 5))
+        );
+        s.with(|m| m.workspaces.insert(p("/ws")));
+        assert_eq!(s.workspace_of(&p("/ws/x/y")), Some(p("/ws")));
+        assert_eq!(s.workspace_of(&p("/x")), None);
     }
 }
