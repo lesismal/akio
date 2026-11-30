@@ -518,11 +518,13 @@ struct WriteState {
     ring_inflight: usize,
 }
 
-/// With ring sends, owned buffers up to this size that are queued are copied into the queue's
-/// tail and returned to the pool at once instead of being held until the send completes.
+/// Owned buffers up to this size that are queued (with ring sends, or inside a callback: the
+/// loop corked the connection) are copied into the queue's tail and returned to the pool at
+/// once instead of being held until the send (ADR-211).
 const RING_COALESCE: usize = 1024;
-/// With ring sends, the smallest tail buffer `push_copy` allocates (one `akio_buf` size class),
-/// so that a batch's small answers to one connection share one buffer.
+/// The smallest tail buffer `push_copy` allocates for such a buffer (one `akio_buf` size class),
+/// so that a batch's small answers to one connection share one buffer: the 16 responses to a
+/// read of 16 pipelined requests go out as one chunk, not 16.
 const RING_TAIL: usize = 4 << 10;
 
 #[doc(hidden)]
@@ -609,17 +611,34 @@ impl WriteState {
     }
 
     fn push_copy(&mut self, data: &[u8]) {
+        self.push_copy_tail(data, self.ring);
+    }
+
+    /// [`push_copy`](Self::push_copy); a new tail buffer is at least [`RING_TAIL`] when `batch`.
+    fn push_copy_tail(&mut self, data: &[u8], batch: bool) {
         self.add_queued(data.len());
         // Coalesce small writes into the tail buffer: fewer iovecs per writev.
         if self.datagram {
             // Datagram boundaries must survive.
         } else if let Some(Chunk {
             bytes: Bytes::Owned(v),
-            ..
+            off,
         }) = self.queue.back_mut()
         {
             if v.capacity() - v.len() >= data.len() {
                 v.extend_from_slice(data);
+                return;
+            }
+            // A batch's first answer, queued as it was, is too small for the next ones: its
+            // bytes move into a tail of `RING_TAIL` with them (ADR-211), so a read's answers
+            // stay one chunk (one `send`, ADR-207). Not with ring sends: the kernel may be
+            // reading the tail.
+            if batch && !self.ring && v.len() - *off <= RING_COALESCE {
+                let mut t = akio_buf::get((v.len() - *off + data.len()).max(RING_TAIL));
+                t.extend_from_slice(&v[*off..]);
+                t.extend_from_slice(data);
+                akio_buf::put(std::mem::replace(v, t));
+                *off = 0;
                 return;
             }
         }
@@ -627,7 +646,7 @@ impl WriteState {
         // With ring sends the tail collects a batch's small answers (`RING_COALESCE`).
         let mut v = if self.datagram {
             Vec::with_capacity(data.len())
-        } else if self.ring {
+        } else if batch {
             akio_buf::get(data.len().max(RING_TAIL))
         } else {
             akio_buf::get(data.len())
@@ -2684,11 +2703,16 @@ impl ConnInner {
             }
         }
         let need_wake = was_empty && !corked;
-        if w.ring && data.len() - off <= RING_COALESCE {
+        let batch = corked && !was_empty && !w.datagram;
+        if (w.ring || batch) && data.len() - off <= RING_COALESCE {
             // Ring sends hold queued buffers until the send's completion, after the whole
             // batch: a small one is copied into the tail and goes back to the pool now (so a
-            // batch of answers does not drain the pool), and the send has fewer pieces.
-            w.push_copy(&data[off..]);
+            // batch of answers does not drain the pool), and the send has fewer pieces. Inside
+            // a callback the same holds for the loop's write at its end (ADR-211): from the
+            // second one on, the answers to a read of pipelined requests are copied into one
+            // tail with the first, and each answer's buffer is back in the pool for the next
+            // one. The first is queued as it is: a read with one request copies nothing.
+            w.push_copy_tail(&data[off..], true);
             drop(w);
             akio_buf::put(data);
         } else {
@@ -4379,5 +4403,94 @@ mod loom_tests {
             assert!(link.wakes.load(StdOrd::SeqCst) >= 1);
             assert!(matches!(c.send(b"x"), Err(Error::Closed)));
         });
+    }
+}
+
+#[cfg(all(test, not(loom)))]
+#[allow(clippy::unwrap_used)]
+mod coalesce_tests {
+    use std::{
+        io::{self, Read},
+        net::{TcpListener, TcpStream},
+        sync::Arc,
+    };
+
+    use super::*;
+
+    struct NoLink;
+
+    impl LoopLink for NoLink {
+        fn wake_conn(&self, _id: u64) {}
+        fn close_conn(&self, _id: u64, _err: Option<io::Error>) {}
+        fn post_task(&self, _id: u64, _task: Task) {}
+    }
+
+    fn conn() -> (Arc<ConnInner>, TcpStream) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        s.set_nonblocking(true).unwrap();
+        let a = s.local_addr().unwrap();
+        let c = ConnInner::new(1, s, a, a, Arc::new(NoLink), Arc::new(Config::default()));
+        (c, peer)
+    }
+
+    /// The answers to a read of 16 pipelined requests, sent as owned buffers inside the loop's
+    /// callback, share one queued buffer (one chunk, not 16), and the copied ones are back in
+    /// the pool (ADR-211); a large one keeps its own buffer, uncopied, and so does a lone one.
+    #[test]
+    fn small_owned_sends_inside_a_callback_share_one_buffer() {
+        let (c, mut peer) = conn();
+        c.set_corked(true);
+        let lone = akio_buf::get(120);
+        let p0 = lone.as_ptr();
+        c.send_owned({
+            let mut v = lone;
+            v.extend_from_slice(&[b'0'; 120]);
+            v
+        })
+        .unwrap();
+        {
+            let mut w = c.lock();
+            let head = &w.queue.back_mut().unwrap().bytes;
+            assert!(
+                matches!(head, Bytes::Owned(v) if v.as_ptr() == p0),
+                "a lone answer is not copied"
+            );
+        }
+        assert_eq!(c.uncork_flush().unwrap(), 0);
+        let mut lone = [0u8; 120];
+        peer.read_exact(&mut lone).unwrap();
+        c.set_corked(true);
+        let mut want = Vec::new();
+        for i in 0..16u8 {
+            let mut v = akio_buf::get(120);
+            v.extend_from_slice(&[b'a' + i; 120]);
+            want.extend_from_slice(&v);
+            c.send_owned(v).unwrap();
+        }
+        // The first answer's 512-byte buffer takes the next three; then the four move into a
+        // 4 KiB tail with the rest.
+        assert_eq!(c.lock().queue.len(), 1, "one buffer for 16 answers");
+        let big = vec![b'z'; RING_COALESCE + 1];
+        want.extend_from_slice(&big);
+        let p = big.as_ptr();
+        c.send_owned(big).unwrap();
+        {
+            let mut w = c.lock();
+            assert_eq!(w.queue.len(), 2);
+            let tail = &w.queue.back_mut().unwrap().bytes;
+            assert!(
+                matches!(tail, Bytes::Owned(v) if v.as_ptr() == p),
+                "not copied"
+            );
+        }
+        assert_eq!(c.uncork_flush().unwrap(), 0);
+        let mut got = vec![0u8; want.len()];
+        peer.read_exact(&mut got).unwrap();
+        assert_eq!(got, want);
+        // Not corked: a send goes straight to the socket, as before.
+        c.send_owned(b"direct".to_vec()).unwrap();
+        assert!(c.lock().queue.is_empty());
     }
 }

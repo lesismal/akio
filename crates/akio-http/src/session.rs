@@ -558,6 +558,8 @@ impl<S: Service> Session<S> {
         if matches!(self.state, State::Closed) {
             return;
         }
+        // The responses to this read's requests read the clock once for their `Date`.
+        let _date = crate::message::DatePin::new();
         // Common case: nothing carried over, so parse straight from the borrowed read buffer.
         let mut owned = std::mem::take(&mut self.buf);
         if owned.is_empty() {

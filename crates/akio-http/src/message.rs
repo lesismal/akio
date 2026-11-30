@@ -870,8 +870,19 @@ pub fn reason(status: u16) -> &'static str {
     }
 }
 
+/// This thread's IMF-fixdate cache: the second it is for, its text, and whether the clock was
+/// read under the current [`DatePin`].
+struct DateCache {
+    secs: u64,
+    text: String,
+    pinned: bool,
+    checked: bool,
+}
+
 thread_local! {
-    static DATE: std::cell::RefCell<(u64, String)> = const { std::cell::RefCell::new((0, String::new())) };
+    static DATE: std::cell::RefCell<DateCache> = const {
+        std::cell::RefCell::new(DateCache { secs: 0, text: String::new(), pinned: false, checked: false })
+    };
 }
 
 /// The current time as an IMF-fixdate, cached for the current second.
@@ -880,18 +891,50 @@ pub fn http_date_now() -> String {
 }
 
 /// Calls `f` with the current IMF-fixdate (cached per thread for the current second, so a
-/// response costs no formatting and no allocation for it).
+/// response costs no formatting and no allocation for it). Under a [`DatePin`] the clock is read
+/// once for all the responses of the pin (ADR-211).
 pub(crate) fn with_http_date<R>(f: impl FnOnce(&str) -> R) -> R {
-    let secs = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
     DATE.with(|c| {
         let mut c = c.borrow_mut();
-        if c.0 != secs || c.1.is_empty() {
-            *c = (secs, format_http_date(secs));
+        if !c.checked {
+            let secs = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            if c.secs != secs || c.text.is_empty() {
+                c.secs = secs;
+                c.text = format_http_date(secs);
+            }
+            c.checked = c.pinned;
         }
-        f(&c.1)
+        f(&c.text)
     })
+}
+
+/// While alive, the `Date` of every response this thread encodes reads the clock once (ADR-211):
+/// HTTP/1.1 holds one around the requests of one read, so the 16 answers to a read of 16
+/// pipelined requests cost one clock read, not 16. The read's requests are answered within the
+/// same callback, microseconds apart, so they share their second, as they would within one
+/// second anyway. Nested pins are the outer one's.
+pub(crate) struct DatePin(bool);
+
+impl DatePin {
+    #[inline]
+    pub(crate) fn new() -> DatePin {
+        DatePin(DATE.with(|c| !std::mem::replace(&mut c.borrow_mut().pinned, true)))
+    }
+}
+
+impl Drop for DatePin {
+    #[inline]
+    fn drop(&mut self) {
+        if self.0 {
+            DATE.with(|c| {
+                let mut c = c.borrow_mut();
+                c.pinned = false;
+                c.checked = false;
+            });
+        }
+    }
 }
 
 /// Appends `n` in decimal.
@@ -1171,6 +1214,31 @@ mod tests {
         assert_eq!(spare_cap(), 0, "the big body took the spare");
         recycle_body(big.body);
         assert_eq!(spare_cap(), 0);
+    }
+
+    /// Under a pin the clock is read by the first response only; nested pins are the outer
+    /// one's, and once the outer one goes the next response reads the clock again (ADR-211).
+    #[test]
+    fn a_date_pin_reads_the_clock_once() {
+        let checked = || DATE.with(|c| c.borrow().checked);
+        let first = with_http_date(str::to_owned);
+        assert!(!checked(), "unpinned: every response reads the clock");
+        {
+            let _p = DatePin::new();
+            assert!(!checked());
+            let a = with_http_date(str::to_owned);
+            assert!(checked(), "read once");
+            {
+                let _inner = DatePin::new();
+                assert_eq!(with_http_date(str::to_owned), a);
+            }
+            assert!(checked(), "the inner pin does not end the outer one");
+            assert_eq!(
+                parse_http_date(&a).map(|s| s >= parse_http_date(&first).unwrap()),
+                Some(true)
+            );
+        }
+        assert!(!checked());
     }
 
     #[test]
