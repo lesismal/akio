@@ -4,7 +4,7 @@
 //! The wheel is single-threaded and clock-agnostic: the owner maps wall time to integer ticks
 //! (`akio` uses milliseconds), calls [`Wheel::advance`], and sleeps until [`Wheel::next_deadline`].
 //!
-//! Costs (ADR-205): scheduling and cancelling are O(1) and allocate nothing once the wheel has
+//! Costs (ADR-208): scheduling and cancelling are O(1) and allocate nothing once the wheel has
 //! held as many timers as it holds now: the timers live in one slab, and each slot is an
 //! intrusive doubly linked list through it (a cancelled timer leaves its list at once). A bitmap
 //! per level says which slots hold timers, so [`Wheel::next_deadline`] is O(1) and

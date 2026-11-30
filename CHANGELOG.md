@@ -80,6 +80,18 @@ takes 3.8–6.5 µs instead of 7.4–11.2 µs, about half of libdeflate's level 
 dynamic Huffman codes as libdeflate's was measured and not kept (−7% req/s for 20% smaller
 responses; ADR-206).
 
+### Changed: the timer wheel's slots are intrusive lists (akio-timer, akio-core)
+
+ADR-208, item 6 of the 2026-11-30 HttpArena report. `akio-timer::Wheel` keeps each slot as a
+doubly linked list through its slab, with a bitmap per level: scheduling allocates nothing once the
+slab has grown, a cancelled timer gives its entry back at once (it used to hold it until its slot
+came up, so a per-request deadline cancelled early held memory for the whole deadline),
+`next_deadline` is O(1), `advance` skips empty ticks, and timers due on the same tick fire in the
+order they were scheduled. Loop timers (`akio::timer::after`) no longer free and regrow their
+buffer of due jobs on every iteration that fires nothing. The profile showed the timers are not
+what HttpArena's `async` measures: under work stealing every worker runs at 100%, and the timer
+code is under 0.5% of the CPU against 79% in the kernel's TCP work. No API change.
+
 ### Added: LZ4 and Snappy codecs (akio-lz4, akio-snappy)
 
 ADR-204, akit A330. Two new internal crates in safe Rust with no dependencies, for Kafka's and

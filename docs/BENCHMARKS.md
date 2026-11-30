@@ -3849,6 +3849,39 @@ echo-ws-pipeline 15.78 M / 16.50 M messages/s, one `writev` per read becomes one
 unmask tail in one word, which a microbenchmark then showed slower than the byte loop for 3–7
 bytes (4.6–7.0 ns against 1.6–2.4 ns: two `memcpy` calls); it was taken out before landing.
 
+### Loop timers: the timer wheel's slots as intrusive lists (ADR-208, same-run A/B, 2026-11-30)
+
+Item 6 of the 2026-11-30 HttpArena run (`async`: `GET /delay/10`, each request answered from a
+`Context::after` loop timer, 32,000 connections). gpu51, HttpArena's own `benchmark.sh` with the
+settings of that run (server cpuset `0-3,8-11`, load generators on `4-7,12-15`, 8 threads, best of
+3 runs of 5 s), `akio-steal` (4eedcbd6, work stealing) against `akio-wsasync` (the same entry built
+from this change, work stealing), 3 rounds with the order alternating, each round its own
+`quiet.sh` window.
+
+| Profile | Metric | akio-steal r1 / r2 / r3 | akio-wsasync r1 / r2 / r3 | Per-round ratio (median) |
+|---|---|---:|---:|---:|
+| async (32000c) | req/s | 702,202 / 694,477 / 687,639 | 705,932 / 695,457 / 689,512 | 1.005 / 1.001 / 1.003 (**1.003**) |
+| baseline (4096c) | req/s | 1,011,668 / 1,008,602 / 1,003,747 | 1,021,656 / 1,006,782 / 1,001,183 | 1.010 / 0.998 / 0.997 (**0.998**) |
+| latency-10k (1024c) | CPU µs per request | 12.74 / 11.78 / 11.76 | 12.06 / 11.76 / 11.98 | 0.947 / 0.998 / 1.019 (**0.998**) |
+| latency-10k | p99 µs | 59 / 56 / 56 | 58 / 56 / 57 | |
+
+No measurable change end to end: the profile showed why (ADR-208): under work stealing every
+worker runs at 100% in `async`, the timer code is under 0.5% of the server's CPU and the kernel's
+TCP work 79%.
+
+The wheel alone (`cargo run --release -p akio-timer --example wheel-bench`, pinned to one CPU,
+median of 5 passes, rounds 2 and 3 of the same windows; ns per operation):
+
+| Pattern | Old wheel r2 / r3 | New wheel r2 / r3 |
+|---|---:|---:|
+| `request`: arm 10 ticks out + fire, ~4,000 pending | 4.2 / 4.0 | 4.9 / 4.6 |
+| `reset`: cancel + re-arm a 60 s timer, 32,000 pending | 19.5 / 19.2 | 13.2 / 13.1 |
+| `next`: `next_deadline` with the `request` load | 1.1 / 1.1 | 0.8 / 0.8 |
+
+Arm-and-fire costs 0.6 ns more (the list links are written on schedule and release); cancelling
+is 32% cheaper and frees the entry at once, where the old wheel kept a cancelled timer's entry
+until its slot came up.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

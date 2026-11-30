@@ -63,6 +63,15 @@ HttpArena `json-comp` 提高 23%（4096 连接 274.2k 对比 222.5k req/s）；4
 3.8–6.5 µs，约为 libdeflate 级别 1 的一半。与 libdeflate 相同思路、
 使用动态 Huffman 编码的级别 1 也测过，没有保留（req/s −7%，响应小 20%；见 ADR-206）。
 
+### 变更：时间轮的槽改为侵入式链表（akio-timer、akio-core）
+
+ADR-208，对应 2026-11-30 HttpArena 报告第 6 条。`akio-timer::Wheel` 把每个槽改为穿过 slab 的双向链表，
+并给每级加一个位图：slab 长好之后挂定时器不再分配内存；取消的定时器立即归还它的项（以前要等到它所在的槽
+轮到时才归还，所以提前取消的单请求截止时间会在整个截止时间内占着内存）；`next_deadline` 变成 O(1)；
+`advance` 跳过空 tick；同一个 tick 到期的定时器按挂的顺序触发。循环定时器（`akio::timer::after`）不再在
+每次没有任务到期的循环里释放、再重新分配到期任务的缓冲区。剖析表明 HttpArena 的 `async` 测的并不是定时器：
+work stealing 下每个 worker 都是 100%，定时器代码不到 CPU 的 0.5%，而内核的 TCP 工作占 79%。API 不变。
+
 ### 新增：LZ4 与 Snappy 编解码（akio-lz4、akio-snappy）
 
 ADR-204，akit A330。为 Kafka 和 Pulsar 用到的编解码新增两个内部 crate，用安全 Rust 编写，不依赖其他 crate：

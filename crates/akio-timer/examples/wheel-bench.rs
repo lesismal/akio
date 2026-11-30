@@ -1,4 +1,4 @@
-//! Micro-benchmark of the timer wheel (ADR-205): the per-timer cost of the three patterns the
+//! Micro-benchmark of the timer wheel (ADR-208): the per-timer cost of the three patterns the
 //! I/O loops use. Run on the quiet benchmark host:
 //!
 //! ```text
