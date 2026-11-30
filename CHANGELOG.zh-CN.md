@@ -10,6 +10,17 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：epoll 上的 WebSocket 回显每次读少一次复制、系统调用更便宜（akio-core、akio-ws）
+
+ADR-207，HttpArena 2026-11-30 第 5 条。两处改动都在两种调度共用的路径上：
+- 发送队列只有一个字节块时用 `send` 代替 `writev`（epoll 和 kqueue 上的所有协议）。
+- 普通 WebSocket 会话的批量数据（ADR-114）在 `on_data` 结束时、队列为空的情况下直接写出，不再复制进队列等事件循环刷新
+  （`ConnInner::send_admitted_last`，文档隐藏）。应用自己的 `cork` 和 io_uring 的 ring 发送仍和以前一样进队列。
+
+gpu51 上的 HttpArena，工作窃取，3 轮：echo-ws +4–6%，echo-ws-pipeline +3–4%，echo-ws-limited +0–2%；每条消息的周期数少 4–5%。
+工作窃取下不会用到 io_uring 后端（它总是用事件循环），所以经由 ring 发送对工作窃取不适用；工作窃取和事件循环剩下的差距来自
+worker 停放，不在 WebSocket 路径上。
+
 ### 变更：工作窃取在低负载时少花 CPU（akio-epoll）
 
 ADR-205。worker 没有工作、而本池其他 worker 都已 park 或阻塞在 driver 里时，现在直接到 driver 里等待，

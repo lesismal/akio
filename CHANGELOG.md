@@ -10,6 +10,21 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: fewer copies and a cheaper system call per read for WebSocket echo on epoll (akio-core, akio-ws)
+
+ADR-207, HttpArena 2026-11-30 item 5. Two changes on the path both schedulings share:
+- A send queue of one byte chunk is written with `send` instead of `writev` (all protocols on
+  epoll and kqueue).
+- A plain WebSocket session's batch (ADR-114) is written at the end of `on_data` when nothing is
+  queued, instead of being copied into the queue for the loop's flush
+  (`ConnInner::send_admitted_last`, doc-hidden). An application's `cork` and io_uring ring sends
+  keep it queued as before.
+
+HttpArena on gpu51 with work stealing, 3 rounds: echo-ws +4–6%, echo-ws-pipeline +3–4%,
+echo-ws-limited +0–2%; per message 4–5% fewer cycles. Under work stealing the io_uring backend
+is never used (it always runs event loops), so sending through its ring does not apply there; the rest of work stealing's gap
+to event loops is worker parking, not the WebSocket path.
+
 ### Changed: work stealing spends less CPU at light load (akio-epoll)
 
 ADR-205. A worker that runs out of work while every other worker of its pool is parked or blocked

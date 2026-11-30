@@ -3815,6 +3815,40 @@ alternated. Before: the run's `httparena-akio-steal` image (akio `4eedcbd6`, ret
 - Balance under skewed load (`skew-bench`, 4 cases with a few heavy connections): throughput,
   p99, requests per connection and per-worker CPU (cv ≤ 0.002) unchanged (table in ADR-205).
 
+### WebSocket echo on epoll (ADR-207, same-run A/B, 2026-11-30)
+
+Measured on gpu51 with HttpArena's `benchmark.sh` (gcannon `--ws`, server on CPUs 0-3,8-11, load
+generator on 4-7,12-15, `tune.sh` applied and the `/etc/sysctl.d` values restored after each
+round), 3 rounds with the order of the two entries rotated, each under `quiet.sh`; each cell is
+the median of the rounds' best-of-3 runs, messages/s. `main` is the `akio-steal` entry (akio
+4eedcbd6, no runtime change since), `ADR-207` the same entry built from the branch; both work
+stealing on epoll.
+
+| Profile, connections | main | ADR-207 | ratio (median) | per round |
+|---|---:|---:|---:|---:|
+| echo-ws 512 | 1,069,223 | 1,124,816 | 1.052 | 1.038–1.071 |
+| echo-ws 4096 | 1,143,325 | 1,193,971 | 1.044 | 1.042–1.046 |
+| echo-ws 16384 | 958,876 | 1,015,920 | 1.059 | 1.059–1.087 |
+| echo-ws-pipeline 512 | 15,738,310 | 16,402,144 | 1.042 | 1.015–1.052 |
+| echo-ws-pipeline 4096 | 16,489,484 | 16,910,406 | 1.026 | 1.023–1.027 |
+| echo-ws-pipeline 16384 | 14,040,133 | 14,537,150 | 1.035 | 1.033–1.044 |
+| echo-ws-limited 512 | 791,139 | 794,629 | 1.004 | 1.004–1.019 |
+| echo-ws-limited 4096 | 796,331 | 808,799 | 1.016 | 1.016–1.026 |
+
+echo-ws (one ~5-byte message per read) gains 4–6%, echo-ws-pipeline (16 per read) 3–4%,
+echo-ws-limited (a reconnect every 10 messages; held by the load generator) 0–2%. Before the
+change, `perf` during echo-ws-pipeline 512c: one `recvfrom` and one `writev` per read in both
+schedulings, 1853 instructions per message with work stealing against 1795 with event loops, and
+work stealing busy on ~7.4 of 8 CPUs (45 k `futex` calls in 4 s against 100): the rest of the
+gap to event loops is worker parking, not the WebSocket path.
+
+`perf stat` on the server's CPUs (4 s, 512 connections, the same two images, `main` / ADR-207):
+echo-ws-pipeline 15.78 M / 16.50 M messages/s, one `writev` per read becomes one `sendto`,
+2359 / 2260 cycles and 1855 / 1814 instructions per message; echo-ws 1.09 M / 1.11 M, 34.3 k /
+32.6 k cycles and 22.7 k / 21.7 k instructions per message. The branch measured here also did the
+unmask tail in one word, which a microbenchmark then showed slower than the byte loop for 3–7
+bytes (4.6–7.0 ns against 1.6–2.4 ns: two `memcpy` calls); it was taken out before landing.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

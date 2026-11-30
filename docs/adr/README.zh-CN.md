@@ -170,3 +170,4 @@
 - [ADR-204：LZ4 与 Snappy 编解码](204-lz4-snappy.zh-CN.md)（2026-11-30 采纳；akit A330）
 - [ADR-205：工作窃取：最后一个醒着的 worker 直接到 driver 里等待](205-work-stealing-lone-worker-waits.zh-CN.md)（2026-11-30 采纳；HttpArena 2026-11-30 第 2 条）
 - [ADR-206：gzip 的 CRC-32 使用 CPU 指令，重置时保留哈希表](206-deflate-crc-and-reset.zh-CN.md)（2026-11-30 采纳；HttpArena 2026-11-30 第 8 项）
+- [ADR-207：epoll 上的 WebSocket 回显：读结束时写出批量数据，单块数据用 `send`](207-ws-echo-epoll-writes.zh-CN.md)（2026-11-30 采纳；HttpArena 2026-11-30 第 5 条）
