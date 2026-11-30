@@ -1643,6 +1643,14 @@ impl Loop {
             if lc.eof || !lc.reg_read || !lc.inner.is_open() {
                 return;
             }
+            // A hold taken from another thread is only posted here (its wake is handled after
+            // this batch of events): the read interest is still armed, but the hold is in force
+            // from the moment `hold_reads` returned. Drop the interest now; the release's wake
+            // re-arms it, and the poller then reports what arrived meanwhile.
+            if lc.inner.read_held() {
+                self.refresh(id);
+                return;
+            }
             for _ in 0..MAX_READS_PER_EVENT {
                 let r = match lc.inner.stream().read(&mut self.scratch) {
                     // Kernel TLS: a control record is next (an alert, a post-handshake

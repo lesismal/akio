@@ -506,6 +506,77 @@ fn read_holds_stack_by_reason() {
     assert_eq!(drx.recv_timeout(T).unwrap(), b"x");
 }
 
+/// A hold taken from another thread is in force once `hold_reads` returns, even if the loop
+/// learns of it only after its next poll, in the same batch as the data that arrives after the
+/// hold. The loop is kept busy in another connection's `on_close` (its idle timeout, run after
+/// the loop's commands) while the hold is taken and the data is written, so both are pending
+/// when it polls again: before the fix the epoll loop read on the readiness event, its read
+/// interest still armed, ahead of the wake that would have dropped it.
+#[test]
+fn a_hold_from_another_thread_is_in_force_when_it_returns() {
+    enum Side {
+        Blocker(mpsc::Sender<()>, Arc<Mutex<mpsc::Receiver<()>>>),
+        Sink(mpsc::Sender<Vec<u8>>),
+    }
+    impl Handler for Side {
+        fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
+            if let Side::Sink(tx) = self {
+                let _ = tx.send(data.to_vec());
+            }
+        }
+        fn on_close(&mut self, _c: &Conn<Self>, _err: Option<akio::Error>) {
+            if let Side::Blocker(entered, gate) = self {
+                let _ = entered.send(());
+                let _ = gate.lock().unwrap().recv_timeout(T);
+            }
+        }
+    }
+    let (ctx, crx) = mpsc::channel();
+    let ctx = Mutex::new(ctx);
+    let (dtx, drx) = mpsc::channel::<Vec<u8>>();
+    let (etx, erx) = mpsc::channel();
+    let (gtx, grx) = mpsc::channel();
+    let grx = Arc::new(Mutex::new(grx));
+    let first = Mutex::new(Some((etx, grx)));
+    let dtx = Mutex::new(dtx);
+    let e = Engine::builder()
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+                .backend(common::backend())
+                .threads(1)
+                .serve(fn_acceptor(move |c: &Conn<Side>| {
+                    let _ = ctx.lock().unwrap().send(c.clone());
+                    let first = first.lock().unwrap().take();
+                    match first {
+                        Some((entered, gate)) => Side::Blocker(entered, gate),
+                        None => Side::Sink(dtx.lock().unwrap().clone()),
+                    }
+                })),
+        )
+        .build()
+        .unwrap();
+    e.start().unwrap();
+    let addr = e.local_addrs()[0];
+    let _blocker_client = TcpStream::connect(addr).unwrap();
+    let blocker = crx.recv_timeout(T).unwrap();
+    let mut client = TcpStream::connect(addr).unwrap();
+    let c = crx.recv_timeout(T).unwrap();
+    blocker
+        .set_idle_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    erx.recv_timeout(T).expect("the blocker's on_close");
+    // The loop is inside the blocker's `on_close`: the hold's wake and the data both wait.
+    c.hold_reads(true);
+    client.write_all(b"x").unwrap();
+    gtx.send(()).unwrap();
+    assert!(
+        drx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "read after hold_reads(true) returned"
+    );
+    c.hold_reads(false);
+    assert_eq!(drx.recv_timeout(T).unwrap(), b"x");
+}
+
 /// Reads until end of stream (`T` at most).
 fn read_all(s: &mut TcpStream) -> Vec<u8> {
     let mut got = Vec::new();

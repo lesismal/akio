@@ -2841,6 +2841,12 @@ impl ConnInner {
     /// stack: reads resume once no reason holds them (nor the engine's own limits), so a relay's
     /// release does not lift the application's hold. The I/O thread is woken only when that
     /// changes whether reads are held.
+    ///
+    /// A hold is in force once this returns, from any thread: the connection's thread starts no
+    /// read after it, even one for which the poller already reported data (the backends check
+    /// the hold before each read, not only the interest they registered). Taken from another
+    /// thread while that thread is reading the connection, the read under way (one `on_data`)
+    /// may still be delivered.
     pub fn hold_reads_for(&self, by: HoldBy, hold: bool) {
         let bit = by.bit();
         let old = if hold {
@@ -3649,7 +3655,9 @@ impl<H> Conn<H> {
     }
 
     /// Pauses (`true`) or resumes (`false`) reading from the peer
-    /// ([`HoldBy::User`](crate::HoldBy::User)).
+    /// ([`HoldBy::User`](crate::HoldBy::User)). A hold is in force once this returns, from any
+    /// thread: no read starts after it (a read already under way on the connection's thread
+    /// may still be delivered; see [`ConnInner::hold_reads_for`]).
     pub fn hold_reads(&self, hold: bool) {
         self.inner.hold_reads(hold);
     }

@@ -10,6 +10,10 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a read hold taken from another thread is in force once the call returns, on epoll / kqueue event loops
+
+`Conn::hold_reads(true)` (and `hold_reads_for`) called from another thread could let one read through on epoll / kqueue event loops: the loop learned of the hold from a wake it handled after the batch of I/O events in which the data arrived. The loop now checks the hold before each read. Documented: a hold is in force once the call returns, from any thread; a read already under way on the connection's thread may still be delivered.
+
 ### Fixed: io_uring loops when the kernel has no memory for a ring; provided buffers resident only once used
 
 `io_uring_setup` failed with `ENOMEM` (`Cannot allocate memory` from `Engine::add_listener` or `build`) under load on a host with plenty of free memory. The kernel allocates a ring's 64 KiB of submission entries and its ~70 KiB of completion rings (the default 1024 / 4096 entries) as blocks of order 4 and 5. It gives up on blocks that large when memory is fragmented, and its page-by-page fallback (Linux 7.0) returns short under contention without reclaiming. A loop now takes a 256-entry ring when that happens, with a warning: its blocks are of order 2 and 3, which the page allocator does not give up on. A final `ENOMEM` says the ring's size and where ring memory is charged.
