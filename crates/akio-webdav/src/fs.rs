@@ -136,6 +136,48 @@ pub trait FileSystem: Send + Sync + 'static {
             }
         }
     }
+
+    /// A writer that streams a `PUT`'s body into the file at `path`: the file is replaced only
+    /// when the writer is committed, and a writer dropped uncommitted leaves it as it was.
+    /// `None` (the default) makes the server gather the body in memory and call
+    /// [`write`](Self::write) at the end.
+    fn create_writer(&self, path: &DavPath) -> io::Result<Option<Box<dyn FileWriter>>> {
+        let _ = path;
+        Ok(None)
+    }
+
+    /// The space the tree at `path` may use (RFC 4331's `quota-used-bytes` and
+    /// `quota-available-bytes`); `None` (the default) when there is no such figure.
+    fn quota(&self, path: &DavPath) -> io::Result<Option<Quota>> {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+/// The body of a `PUT` on its way into a file; see [`FileSystem::create_writer`].
+pub trait FileWriter: Send {
+    /// Appends `data`.
+    fn write(&mut self, data: &[u8]) -> io::Result<()>;
+
+    /// Puts what was written in place of the file's content, all at once.
+    fn commit(self: Box<Self>) -> io::Result<()>;
+}
+
+/// Space used and left, in bytes (RFC 4331).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Quota {
+    /// Bytes counted against the quota.
+    pub used: u64,
+    /// Bytes that may still be written, `None` when unbounded.
+    pub available: Option<u64>,
+}
+
+impl Quota {
+    /// `used` bytes used, `available` left.
+    pub fn new(used: u64, available: Option<u64>) -> Quota {
+        Quota { used, available }
+    }
 }
 
 impl<F: FileSystem + ?Sized> FileSystem for Arc<F> {
@@ -165,6 +207,12 @@ impl<F: FileSystem + ?Sized> FileSystem for Arc<F> {
     }
     fn copy_file(&self, from: &DavPath, to: &DavPath) -> io::Result<()> {
         (**self).copy_file(from, to)
+    }
+    fn create_writer(&self, path: &DavPath) -> io::Result<Option<Box<dyn FileWriter>>> {
+        (**self).create_writer(path)
+    }
+    fn quota(&self, path: &DavPath) -> io::Result<Option<Quota>> {
+        (**self).quota(path)
     }
 }
 
@@ -270,7 +318,9 @@ impl FileSystem for LocalFs {
             let ent = ent?;
             // Names that are not UTF-8 cannot be addressed and are left out.
             if let Ok(n) = ent.file_name().into_string() {
-                names.push(n);
+                if !n.starts_with(TEMP_PREFIX) {
+                    names.push(n);
+                }
             }
         }
         Ok(names)
@@ -326,6 +376,73 @@ impl FileSystem for LocalFs {
         let b = self.resolve(to)?;
         std::fs::copy(a, b).map(drop)
     }
+
+    fn create_writer(&self, path: &DavPath) -> io::Result<Option<Box<dyn FileWriter>>> {
+        let target = self.resolve(path)?;
+        let dir = target
+            .parent()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::IsADirectory))?;
+        let mut r = [0u8; 8];
+        akio_crypto::rand::fill_random(&mut r)?;
+        let name: String = r.iter().map(|b| format!("{b:02x}")).collect();
+        let temp = dir.join(format!("{TEMP_PREFIX}{name}"));
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        Ok(Some(Box::new(LocalWriter {
+            file: Some(io::BufWriter::with_capacity(256 << 10, file)),
+            temp,
+            target,
+        })))
+    }
+
+    fn quota(&self, path: &DavPath) -> io::Result<Option<Quota>> {
+        let p = self.resolve(path)?;
+        let s = akio_sys::fs::space(&p)?;
+        Ok(Some(Quota::new(
+            s.total.saturating_sub(s.free),
+            Some(s.available),
+        )))
+    }
+}
+
+/// Names `LocalFs` gives the files a `PUT` streams into before they replace their target;
+/// listings leave them out.
+const TEMP_PREFIX: &str = ".~akio-put-";
+
+struct LocalWriter {
+    file: Option<io::BufWriter<std::fs::File>>,
+    temp: PathBuf,
+    target: PathBuf,
+}
+
+impl FileWriter for LocalWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        match &mut self.file {
+            Some(f) => io::Write::write_all(f, data),
+            None => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+        }
+    }
+
+    fn commit(mut self: Box<Self>) -> io::Result<()> {
+        let f = self
+            .file
+            .take()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        let f = f.into_inner().map_err(io::IntoInnerError::into_error)?;
+        drop(f);
+        std::fs::rename(&self.temp, &self.target)
+    }
+}
+
+impl Drop for LocalWriter {
+    fn drop(&mut self) {
+        // Uncommitted (or failed): the partial file goes.
+        if self.file.take().is_some() || self.temp.exists() {
+            let _ = std::fs::remove_file(&self.temp);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -352,7 +469,7 @@ struct MemState {
 /// its files hold; a write past it fails with `StorageFull` (507).
 #[derive(Debug)]
 pub struct MemFs {
-    state: Mutex<MemState>,
+    shared: Arc<Mutex<MemState>>,
     capacity: Option<u64>,
 }
 
@@ -382,11 +499,11 @@ impl MemFs {
             },
         );
         MemFs {
-            state: Mutex::new(MemState {
+            shared: Arc::new(Mutex::new(MemState {
                 nodes,
                 used: 0,
                 next_version: 1,
-            }),
+            })),
             capacity: None,
         }
     }
@@ -400,38 +517,47 @@ impl MemFs {
     }
 
     fn lock(&self) -> MutexGuard<'_, MemState> {
-        self.state
+        self.shared
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn put(&self, st: &mut MemState, key: &str, data: Arc<Vec<u8>>) -> io::Result<()> {
-        let old = match st.nodes.get(key) {
-            Some(n) if n.dir => return Err(io::Error::from(io::ErrorKind::IsADirectory)),
-            Some(n) => n.data.len() as u64,
-            None => 0,
-        };
-        let used = st.used - old + data.len() as u64;
-        if self.capacity.is_some_and(|c| used > c) {
-            return Err(io::Error::from(io::ErrorKind::StorageFull));
-        }
-        st.used = used;
-        let now = SystemTime::now();
-        let version = st.next_version;
-        st.next_version += 1;
-        let created = st.nodes.get(key).map_or(now, |n| n.created);
-        st.nodes.insert(
-            key.to_owned(),
-            MemNode {
-                dir: false,
-                data,
-                modified: now,
-                created,
-                version,
-            },
-        );
-        Ok(())
+        put_node(st, self.capacity, key, data)
     }
+}
+
+fn put_node(
+    st: &mut MemState,
+    capacity: Option<u64>,
+    key: &str,
+    data: Arc<Vec<u8>>,
+) -> io::Result<()> {
+    let old = match st.nodes.get(key) {
+        Some(n) if n.dir => return Err(io::Error::from(io::ErrorKind::IsADirectory)),
+        Some(n) => n.data.len() as u64,
+        None => 0,
+    };
+    let used = st.used - old + data.len() as u64;
+    if capacity.is_some_and(|c| used > c) {
+        return Err(io::Error::from(io::ErrorKind::StorageFull));
+    }
+    st.used = used;
+    let now = SystemTime::now();
+    let version = st.next_version;
+    st.next_version += 1;
+    let created = st.nodes.get(key).map_or(now, |n| n.created);
+    st.nodes.insert(
+        key.to_owned(),
+        MemNode {
+            dir: false,
+            data,
+            modified: now,
+            created,
+            version,
+        },
+    );
+    Ok(())
 }
 
 fn below(key: &str) -> String {
@@ -592,6 +718,67 @@ impl FileSystem for MemFs {
         }
         let data = n.data.clone();
         self.put(&mut st, to.as_str(), data)
+    }
+
+    fn create_writer(&self, path: &DavPath) -> io::Result<Option<Box<dyn FileWriter>>> {
+        Ok(Some(Box::new(MemWriter {
+            fs: self.shared.clone(),
+            capacity: self.capacity,
+            path: path.clone(),
+            buf: Vec::new(),
+        })))
+    }
+
+    fn quota(&self, _path: &DavPath) -> io::Result<Option<Quota>> {
+        let used = self.lock().used;
+        Ok(Some(Quota::new(
+            used,
+            self.capacity.map(|c| c.saturating_sub(used)),
+        )))
+    }
+}
+
+struct MemWriter {
+    fs: Arc<Mutex<MemState>>,
+    capacity: Option<u64>,
+    path: DavPath,
+    buf: Vec<u8>,
+}
+
+impl FileWriter for MemWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        if let Some(c) = self.capacity {
+            let used = self
+                .fs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .used;
+            if used + (self.buf.len() + data.len()) as u64 > c {
+                return Err(io::Error::from(io::ErrorKind::StorageFull));
+            }
+        }
+        self.buf.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn commit(self: Box<Self>) -> io::Result<()> {
+        let mut st = self
+            .fs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::IsADirectory))?;
+        if !st.nodes.get(parent.as_str()).is_some_and(|n| n.dir) {
+            return Err(not_found());
+        }
+        put_node(
+            &mut st,
+            self.capacity,
+            self.path.as_str(),
+            Arc::new(self.buf),
+        )
     }
 }
 

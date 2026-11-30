@@ -2,31 +2,42 @@
 
 [中文](README.zh-CN.md)
 
-A WebDAV server (RFC 4918, classes 1 and 2) for [`akio`](https://github.com/lesismal/akio), on
-akio-http, over a storage you choose.
+A WebDAV server for [`akio`](https://github.com/lesismal/akio), on akio-http, over a storage you
+choose.
 
 - `WebDav` is an `akio_http::Service`. Serve it alone (`serve(dav)`) or under a router with
   `prefix("/dav")`.
-- Methods:
-  - `OPTIONS` (`DAV: 1, 2`);
-  - `GET`/`HEAD` (conditional, single byte ranges), `PUT`, `DELETE`, `MKCOL`;
-  - `COPY`/`MOVE` (`Destination`, `Overwrite`, `Depth`);
-  - `PROPFIND` (depth 0, 1 or infinity; `allprop`, `propname`, `prop`);
-  - `PROPPATCH` (dead properties, applied all or none);
-  - `LOCK`/`UNLOCK` (exclusive and shared write locks, tokens, timeouts, refresh, the `If`
-    header).
-- Storage: the `FileSystem` trait (nine single-resource calls). `LocalFs` serves a directory
-  and refuses symbolic links that lead out of it. `MemFs` is an in-memory tree with an optional
-  capacity.
-- Request paths are percent-decoded and normalized (`DavPath`); a `..` that would leave the tree
-  answers 403.
+- RFC 4918, classes 1 and 2:
+  - `OPTIONS`, `GET`/`HEAD` (conditional; single and multiple byte ranges);
+  - `PUT`, streamed into the file system and replacing the file whole at the end;
+  - `DELETE`, `MKCOL`, `COPY`/`MOVE`;
+  - `PROPFIND` and `PROPPATCH`;
+  - `LOCK`/`UNLOCK` (exclusive and shared write locks and the `If` header).
+- RFC 3744 access control:
+  - `basic_auth` or `authenticate` names the user;
+  - ACLs come from the `ACL` method, `set_acl` and `default_acl`, and are inherited down the
+    tree;
+  - owners, and the ACL properties.
+- RFC 3253's core versioning:
+  - `VERSION-CONTROL`, `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`;
+  - automatic versions on `PUT`;
+  - the `DAV:version-tree` report, and versions at `?version=N`.
+- RFC 5323 `SEARCH` with `DAV:basicsearch`, and RFC 4331 quota properties.
+- `persist(dir)` keeps locks, dead properties, ACLs, owners and versions across restarts.
+- Storage is the `FileSystem` trait. `LocalFs` serves a directory and refuses symbolic links
+  that lead out of it. `MemFs` is an in-memory tree with an optional capacity. Request paths are
+  normalized, and a `..` that would leave the tree answers 403.
+- Requests on unrelated parts of the tree run at once (region locks).
 
 ```rust,no_run
 use akio::{Engine, Listener};
 use akio_http::serve;
-use akio_webdav::{LocalFs, WebDav};
+use akio_webdav::{Ace, LocalFs, Principal, Privilege, WebDav};
 
-let dav = WebDav::new(LocalFs::new("/srv/dav")?);
+let dav = WebDav::new(LocalFs::new("/srv/dav")?)
+    .basic_auth("files", |user, pass| user == "ann" && pass == "secret")
+    .default_acl(vec![Ace::grant(Principal::Authenticated, &[Privilege::All])])
+    .persist("/var/lib/dav-state")?;
 let engine = Engine::builder()
     .listen(Listener::tcp("127.0.0.1:8080".parse().unwrap()).serve(serve(dav)))
     .build()?;
@@ -34,8 +45,7 @@ engine.run()?;
 # Ok::<(), std::io::Error>(())
 ```
 
-`cargo run -p akio-webdav --example webdav-serve -- DIR` serves a directory on port 8080.
+`cargo run -p akio-webdav --example webdav-serve -- DIR ADDR STATE` serves a directory.
 
-Locks and dead properties are kept in memory for the life of the `WebDav` value. Request bodies
-are buffered, so `HttpConfig::max_body_bytes` bounds a `PUT`. Not supported: multiple ranges,
-ACL, versioning, quotas, `SEARCH`. Design: ADR-212.
+Not supported: principal resources, RFC 3253 beyond its core (workspaces, baselines, labels),
+and SEARCH schema discovery. Design: ADR-212, ADR-213.

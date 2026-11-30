@@ -28,6 +28,26 @@ pub(crate) struct Lock {
 }
 
 impl Lock {
+    /// A lock as saved, to be [restored](LockManager::restore).
+    pub(crate) fn saved(
+        token: String,
+        root: DavPath,
+        deep: bool,
+        exclusive: bool,
+        owner: Option<String>,
+        timeout: Option<Duration>,
+    ) -> Lock {
+        Lock {
+            token,
+            root,
+            deep,
+            exclusive,
+            owner,
+            timeout,
+            expires: None,
+        }
+    }
+
     /// Whether this lock covers `path`: it is the root, or below a deep lock's root.
     pub(crate) fn covers(&self, path: &DavPath) -> bool {
         self.root == *path || (self.deep && self.root.contains(path))
@@ -191,6 +211,34 @@ impl LockManager {
         match path.parent() {
             Some(parent) => self.check(&parent, false, submitted),
             None => Ok(()),
+        }
+    }
+
+    /// The live locks, each with when it expires by the wall clock (`None`: never), for
+    /// saving.
+    pub(crate) fn snapshot(&self) -> Vec<(Lock, Option<std::time::SystemTime>)> {
+        let now = Instant::now();
+        let wall = std::time::SystemTime::now();
+        self.table()
+            .values()
+            .map(|l| (l.clone(), l.remaining(now).map(|d| wall + d)))
+            .collect()
+    }
+
+    /// Puts saved locks back; those expired meanwhile are left out.
+    pub(crate) fn restore(&self, locks: Vec<(Lock, Option<std::time::SystemTime>)>) {
+        let now = Instant::now();
+        let wall = std::time::SystemTime::now();
+        let mut t = self.table();
+        for (mut l, until) in locks {
+            l.expires = match until {
+                None => None,
+                Some(u) => match u.duration_since(wall) {
+                    Ok(d) if !d.is_zero() => Some(now + d),
+                    _ => continue,
+                },
+            };
+            t.insert(l.token.clone(), l);
         }
     }
 

@@ -1,13 +1,17 @@
 #![forbid(unsafe_code)]
-//! WebDAV (RFC 4918) for akio: a server answering classes 1 and 2 on top of akio-http, over a
-//! storage you choose.
+//! WebDAV for akio: a server on akio-http over a storage you choose.
 //!
-//! [`WebDav`] is an [`akio_http::Service`]. It answers `OPTIONS` (`DAV: 1, 2`), `GET`/`HEAD`
-//! (conditional, with single byte ranges), `PUT`, `DELETE`, `MKCOL`, `COPY` and `MOVE`
-//! (`Destination`, `Overwrite`, `Depth`), `PROPFIND` (`Depth` 0, 1 or infinity; `allprop`,
-//! `propname` and `prop`), `PROPPATCH` (dead properties, applied all or none), and `LOCK` /
-//! `UNLOCK` (exclusive and shared write locks with tokens, timeouts and refresh, checked
-//! against the `If` header). Failures inside a collection come back as `207 Multi-Status`.
+//! [`WebDav`] is an [`akio_http::Service`]. It answers:
+//! - RFC 4918, classes 1 and 2: `OPTIONS`, `GET`/`HEAD` (conditional; single and multiple byte
+//!   ranges), `PUT` (streamed into the file system), `DELETE`, `MKCOL`, `COPY`/`MOVE`,
+//!   `PROPFIND` (`allprop` with `include`, `propname`, `prop`), `PROPPATCH`, `LOCK`/`UNLOCK`
+//!   (exclusive and shared write locks, checked against the `If` header);
+//! - RFC 3744 access control: the `ACL` method, inherited ACLs, owners, and the `DAV:acl`,
+//!   `DAV:current-user-privilege-set` and related properties, with users named by
+//!   [`WebDav::authenticate`] or [`WebDav::basic_auth`];
+//! - RFC 3253's core versioning: `VERSION-CONTROL`, `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`,
+//!   automatic versions on `PUT`, the `DAV:version-tree` report, versions at `?version=N`;
+//! - RFC 5323 `SEARCH` with `DAV:basicsearch`, and RFC 4331's quota properties.
 //!
 //! The storage is a [`FileSystem`]: [`LocalFs`] serves a directory, [`MemFs`] a tree in
 //! memory. Request paths are percent-decoded and normalized ([`DavPath`]) before a file system
@@ -17,9 +21,12 @@
 //! ```no_run
 //! use akio::{Engine, Listener};
 //! use akio_http::serve;
-//! use akio_webdav::{LocalFs, WebDav};
+//! use akio_webdav::{Ace, LocalFs, Principal, Privilege, WebDav};
 //!
-//! let dav = WebDav::new(LocalFs::new("/srv/dav")?);
+//! let dav = WebDav::new(LocalFs::new("/srv/dav")?)
+//!     .basic_auth("files", |user, pass| user == "ann" && pass == "secret")
+//!     .default_acl(vec![Ace::grant(Principal::Authenticated, &[Privilege::All])])
+//!     .persist("/var/lib/dav-state")?;
 //! let engine = Engine::builder()
 //!     .listen(Listener::tcp("127.0.0.1:8080".parse().unwrap()).serve(serve(dav)))
 //!     .build()?;
@@ -27,17 +34,25 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
-//! Locks and dead properties live in memory: they last as long as the `WebDav` value. Request
-//! bodies are buffered, so `HttpConfig::max_body_bytes` bounds a `PUT`.
+//! Requests on unrelated parts of the tree run at once; requests touching the same part run
+//! one after the other. Without [`WebDav::persist`], locks, dead properties, ACLs and versions
+//! last as long as the `WebDav` value.
 #![warn(clippy::unwrap_used)]
 
+mod acl;
 mod dav;
 mod fs;
 mod lock;
 mod path;
 mod props;
+mod region;
+mod search;
+mod state;
+mod upload;
+mod version;
 mod xml;
 
+pub use acl::{Ace, Principal, Privilege};
 pub use dav::WebDav;
-pub use fs::{Content, FileSystem, LocalFs, MemFs, Metadata};
+pub use fs::{Content, FileSystem, FileWriter, LocalFs, MemFs, Metadata, Quota};
 pub use path::{DavPath, PathError};
