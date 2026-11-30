@@ -50,6 +50,7 @@ flowchart BT
     turn["akio-turn<br/>STUN, TURN"]
     webrtc["akio-webrtc<br/>SDP、peer、RtcServer、Endpoint"]
     media["akio-media<br/>hub, RTMP, RTSP, SRT,<br/>HTTP-FLV, HLS, WHIP"]
+    webdav["akio-webdav<br/>WebDAV 服务端"]
 
     buf --> core
     pool --> core
@@ -98,6 +99,7 @@ flowchart BT
     facade --> turn
     turn --> webrtc
     http --> media
+    http --> webdav
     sys --> crypto
     crypto --> x509
     x509 --> dtls
@@ -117,6 +119,7 @@ flowchart BT
     crypto --> turn
     crypto --> webrtc
     crypto --> media
+    crypto --> webdav
 ```
 
 - **依赖方向是单向的**：`sys → buf/timer/pool → core → 后端 → akio → 协议`。协议 crate 依赖

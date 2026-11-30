@@ -175,3 +175,4 @@
 - [ADR-209：HTTP/1 客户端的 `Expect: 100-continue`，以及服务端按顺序发送的 `100 Continue`](209-expect-continue.zh-CN.md)（2026-11-30 采纳；akit A332）
 - [ADR-210：空载服务端的内存去了哪里；worker 的读缓冲改为第一次读时分配](210-resident-memory.zh-CN.md)（2026-11-30 采纳；HttpArena 报告第 7 项）
 - [ADR-211：一次读到的流水线请求，其响应共用一个缓冲区，只读一次时钟](211-pipelined-answers-per-read.zh-CN.md)（2026-11-30 采纳；HttpArena 报告第 4 条）
+- [ADR-212：WebDAV 服务端，以及 HTTP/2 服务器上的扩展方法](212-webdav.zh-CN.md)（2026-12-01 采纳）
