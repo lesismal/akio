@@ -560,6 +560,8 @@ const WRITE_TIMER: u64 = 1 << 63;
 const CONNECT_TIMER: u64 = 1 << 62;
 /// Timer ids with this bit set are handshake deadlines (`Transport::handshake_timeout`).
 const HANDSHAKE_TIMER: u64 = 1 << 61;
+/// Within one poll batch, due loop timers are checked after every this many events (ADR-216).
+const TIMER_CHECK_EVENTS: usize = 64;
 
 fn panic_error() -> Error {
     Error::Io(io::Error::other("handler panicked"))
@@ -665,11 +667,20 @@ impl Loop {
             self.shared.stats.iterations.add_local(1);
             self.shared.stats.events.add_local(events.len() as u64);
             self.clock = Instant::now();
-            for ev in &events {
+            for (i, ev) in events.iter().enumerate() {
                 match ev.token {
                     WAKER => self.shared.waker.drain(),
                     t if t & LISTEN_BIT != 0 => self.accept(Sock::of_token(t)),
                     id => self.on_event(id, *ev),
+                }
+                // A large batch takes milliseconds: loop timers due meanwhile run within it,
+                // every `TIMER_CHECK_EVENTS` events, as a work-stealing worker runs them between
+                // jobs (ADR-216). What they send is drained at once, not after the batch.
+                if (i + 1) % TIMER_CHECK_EVENTS == 0
+                    && i + 1 < events.len()
+                    && akio_core::timer::fire() > 0
+                {
+                    self.drain_cmds();
                 }
             }
             // Loop timers (ADR-103) before the commands: what they send posts wakes here.
