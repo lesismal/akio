@@ -743,7 +743,8 @@ impl<S: Service> Session<S> {
                         req.trailers = dec.trailers();
                     }
                     req.body = body;
-                    self.dispatch(c, *req, keep_alive);
+                    let upgrade = req.headers.get("upgrade").is_some();
+                    self.dispatch(c, *req, keep_alive, upgrade);
                 }
                 State::Stream {
                     ctx, kind, scratch, ..
@@ -834,8 +835,8 @@ impl<S: Service> Session<S> {
         let h = &head.headers;
         // One pass over the fields for everything framing needs (a lookup per header name
         // cost ~4% of pipelined throughput).
-        let (mut hosts, mut close, mut keep, mut te, mut te_n, mut expect) =
-            (0u32, false, false, None, 0, None);
+        let (mut hosts, mut close, mut keep, mut te, mut te_n, mut expect, mut upgrade) =
+            (0u32, false, false, None, 0, None, false);
         // Content-Length: every value must parse and agree.
         let (mut cl, mut cl_bad) = (None::<usize>, false);
         for (n, v) in h.iter() {
@@ -845,6 +846,7 @@ impl<S: Service> Session<S> {
                 6 if n.eq_ignore_ascii_case("expect") => {
                     expect = expect.or(Some(v));
                 }
+                7 if n.eq_ignore_ascii_case("upgrade") => upgrade = true,
                 10 if n.eq_ignore_ascii_case("connection") => {
                     close |= token("close");
                     keep |= token("keep-alive");
@@ -915,7 +917,7 @@ impl<S: Service> Session<S> {
             peer_certificates: peer_chain(&mut self.peer_known, &mut self.peer_chain, c.inner()),
         };
         let Some(kind) = kind else {
-            return self.dispatch(c, req, keep_alive);
+            return self.dispatch(c, req, keep_alive, upgrade);
         };
         let stream =
             self.service.streams_bodies() && self.service.body_mode(&req) == BodyMode::Stream;
@@ -1001,8 +1003,10 @@ impl<S: Service> Session<S> {
         };
     }
 
-    fn dispatch(&mut self, c: &Conn<Self>, req: Request, keep_alive: bool) {
-        if self.cfg.h2.is_some() && req.body.is_empty() {
+    /// `upgrade`: the request has an `Upgrade` field (only such a request may switch to `h2c`;
+    /// most have none, which spares them the look for one).
+    fn dispatch(&mut self, c: &Conn<Self>, req: Request, keep_alive: bool, upgrade: bool) {
+        if upgrade && self.cfg.h2.is_some() && req.body.is_empty() {
             if let Some(settings) = h2c_settings(&req) {
                 // HTTP/2 takes the connection over: no HTTP/1 response slot is needed.
                 let _ = c.send(
@@ -1024,8 +1028,15 @@ impl<S: Service> Session<S> {
                 return;
             }
         }
-        let pooled = self.cfg.handlers_on_logical_pool && !may_take_over(&req);
-        let Ok(slot) = c.reserve_response() else {
+        let pooled = self.cfg.handlers_on_logical_pool && !may_take_over(&req, upgrade);
+        // A handler run here usually answers before it returns: its position is an inline one,
+        // sent straight away without the ordered queue's lock (ADR-215).
+        let reserved = if pooled {
+            c.reserve_response().map(|s| (s, None))
+        } else {
+            c.reserve_inline_response()
+        };
+        let Ok((slot, inline)) = reserved else {
             self.state = State::Closed;
             return;
         };
@@ -1046,6 +1057,7 @@ impl<S: Service> Session<S> {
         if !ctx.responded() && !ctx.is_detached() {
             ctx.respond(Response::text(500, "handler did not respond"));
         }
+        drop(inline);
         ctx.recycle_request();
         if let Some(mut h) = ctx.take_raw() {
             let rc = crate::raw::RawConn(c.inner().clone());
@@ -1098,8 +1110,8 @@ fn stop_body<S: Service>(c: &Conn<Session<S>>, ctx: Box<Context>, gone: u64) {
 
 /// Whether the handler of `req` may take the connection over (`upgrade_raw`,
 /// `upgrade_websocket`): such requests run on the I/O thread even with `handlers_on_logical_pool`.
-fn may_take_over(req: &Request) -> bool {
-    req.method == crate::message::Method::Connect || req.headers.get("upgrade").is_some()
+fn may_take_over(req: &Request, upgrade: bool) -> bool {
+    req.method == crate::message::Method::Connect || upgrade
 }
 
 /// The decoded `HTTP2-Settings` of an `Upgrade: h2c` request, if it is one.

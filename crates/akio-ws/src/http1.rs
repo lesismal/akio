@@ -320,8 +320,17 @@ fn version(b: &[u8], i: usize) -> Step<(u8, usize)> {
     }
 }
 
-/// `method SP request-target SP HTTP-version CRLF`: (method, target, minor, index after).
-fn request_line(b: &[u8]) -> Step<(&str, &str, u8, usize)> {
+/// Where the parts of a request line are: `method` and `target` as ranges of the buffer.
+struct RequestLine {
+    method: (usize, usize),
+    target: (usize, usize),
+    minor: u8,
+    /// The index after the line.
+    next: usize,
+}
+
+/// `method SP request-target SP HTTP-version CRLF`.
+fn request_line(b: &[u8]) -> Step<RequestLine> {
     let Some(m0) = skip_empty_lines(b)? else {
         return Ok(None);
     };
@@ -346,7 +355,12 @@ fn request_line(b: &[u8]) -> Step<(&str, &str, u8, usize)> {
     let Some(next) = eol(b, v1, Error::StartLine)? else {
         return Ok(None);
     };
-    Ok(Some((ascii(&b[m0..m1])?, ascii(&b[t0..t1])?, minor, next)))
+    Ok(Some(RequestLine {
+        method: (m0, m1),
+        target: (t0, t1),
+        minor,
+        next,
+    }))
 }
 
 /// `HTTP-version SP status-code [SP reason-phrase] CRLF`: (minor, code, reason, index after).
@@ -402,7 +416,10 @@ enum Fields {
 }
 
 /// Field lines from `b[i]` up to the empty line. `count` fields came before; at most `max` in
-/// all. With `out` non-empty the fields are stored there (`out.len() >= max`).
+/// all. With `out` non-empty the fields are stored there (`out.len() >= max`), each as its line
+/// from the name to the end of the value in `value`, and in `name` a stand-in as long as the
+/// name ([`name_len`]): [`split_fields`] makes names and values of them once the head is
+/// complete, so the names are checked as text once per head rather than once each.
 fn fields<'b>(
     b: &'b [u8],
     mut i: usize,
@@ -451,13 +468,81 @@ fn fields<'b>(
                 e -= 1;
             }
             out[count] = Header {
-                name: std::str::from_utf8(&b[i..n1]).map_err(|_| Error::HeaderName)?,
-                value: &b[v0..e],
+                name: name_len(n1 - i),
+                value: &b[i..e],
             };
         }
         count += 1;
         i = next;
     }
+}
+
+/// The head `buf[..len]` as text, when it is UTF-8 (it is unless a field value holds obs-text):
+/// one check for the whole head, from which its ASCII parts (method, target, names) are sliced.
+#[inline]
+fn head_text(buf: &[u8], len: usize) -> Option<&str> {
+    std::str::from_utf8(&buf[..len]).ok()
+}
+
+/// `b[r.0..r.1]`, ASCII validated as such, as text: sliced from `text` when the head is UTF-8,
+/// else checked on its own.
+#[inline]
+fn ascii_at<'b>(b: &'b [u8], text: Option<&'b str>, r: (usize, usize)) -> Result<&'b str, Error> {
+    match text {
+        Some(t) => t.get(r.0..r.1).ok_or(Error::StartLine),
+        None => ascii(&b[r.0..r.1]),
+    }
+}
+
+/// Stand-ins for the names [`fields`] stores before [`split_fields`] runs: a slice of this as
+/// long as the name, or the whole of it for a longer name.
+const NAME_LENS: &str = concat!(
+    "................................................................",
+    "................................................................",
+);
+
+/// A stand-in for a name of `n` bytes (see [`NAME_LENS`]).
+#[inline]
+fn name_len(n: usize) -> &'static str {
+    NAME_LENS.get(..n).unwrap_or(NAME_LENS)
+}
+
+/// Turns the lines [`fields`] stored into names and values: a line is `name ":" OWS value`, its
+/// trailing whitespace already trimmed. Names are sliced from `text` (the head as text, when it
+/// is UTF-8; their position in `buf` is the line's) or checked one by one otherwise.
+fn split_fields<'b>(
+    buf: &'b [u8],
+    text: Option<&'b str>,
+    out: &mut [Header<'b>],
+) -> Result<(), Error> {
+    for h in out {
+        let line = h.value;
+        // A name is a token, so the first colon ends it; the stand-in says where for all but
+        // very long names.
+        let colon = if h.name.len() < NAME_LENS.len() {
+            h.name.len()
+        } else {
+            line.iter()
+                .position(|&c| c == b':')
+                .ok_or(Error::HeaderName)?
+        };
+        let mut v0 = colon + 1;
+        while v0 < line.len() && matches!(line[v0], b' ' | b'\t') {
+            v0 += 1;
+        }
+        let name = match text {
+            Some(t) => {
+                let at = line.as_ptr().addr() - buf.as_ptr().addr();
+                t.get(at..at + colon).ok_or(Error::HeaderName)?
+            }
+            None => std::str::from_utf8(&line[..colon]).map_err(|_| Error::HeaderName)?,
+        };
+        *h = Header {
+            name,
+            value: &line[v0..],
+        };
+    }
+    Ok(())
 }
 
 impl Resume {
@@ -525,6 +610,23 @@ pub fn parse_request<'b, 'h>(
     resume: &mut Resume,
 ) -> Result<Status<Request<'b, 'h>>, Error> {
     let r = parse_request_inner(buf, headers, resume);
+    reset_on_error(r, resume).map(|s| match s {
+        Status::Complete((r, _)) => Status::Complete(r),
+        Status::Partial => Status::Partial,
+    })
+}
+
+/// [`parse_request`], with the head (`buf[..len]`) as text too when it is UTF-8, which it is
+/// unless a field value holds obs-text: the parser checks it once anyway, and a server that
+/// needs the values as text slices them from it rather than checking each again. Not part of
+/// the stable API (akio-http's).
+#[doc(hidden)]
+pub fn parse_request_text<'b, 'h>(
+    buf: &'b [u8],
+    headers: &'h mut [Header<'b>],
+    resume: &mut Resume,
+) -> Result<Status<(Request<'b, 'h>, Option<&'b str>)>, Error> {
+    let r = parse_request_inner(buf, headers, resume);
     reset_on_error(r, resume)
 }
 
@@ -532,26 +634,29 @@ fn parse_request_inner<'b, 'h>(
     buf: &'b [u8],
     headers: &'h mut [Header<'b>],
     resume: &mut Resume,
-) -> Result<Status<Request<'b, 'h>>, Error> {
+) -> Result<Status<(Request<'b, 'h>, Option<&'b str>)>, Error> {
     if resume.still_partial(buf, headers.len())? {
         return Ok(Status::Partial);
     }
-    let Some((method, target, minor, i)) = request_line(buf)? else {
+    let Some(line) = request_line(buf)? else {
         resume.partial(buf, 0, 0);
         return Ok(Status::Partial);
     };
     let max = headers.len();
-    match fields(buf, i, 0, max, headers)? {
+    match fields(buf, line.next, 0, max, headers)? {
         Fields::Done(len, n) => {
             *resume = Resume::default();
+            let text = head_text(buf, len);
+            split_fields(buf, text, &mut headers[..n])?;
             let headers: &'h [Header<'b>] = headers;
-            Ok(Status::Complete(Request {
-                method,
-                target,
-                minor,
+            let r = Request {
+                method: ascii_at(buf, text, line.method)?,
+                target: ascii_at(buf, text, line.target)?,
+                minor: line.minor,
                 headers: &headers[..n],
                 len,
-            }))
+            };
+            Ok(Status::Complete((r, text)))
         }
         Fields::Partial(line, count) => {
             resume.partial(buf, line, count);
@@ -587,6 +692,7 @@ fn parse_response_inner<'b, 'h>(
     match fields(buf, i, 0, max, headers)? {
         Fields::Done(len, n) => {
             *resume = Resume::default();
+            split_fields(buf, head_text(buf, len), &mut headers[..n])?;
             let headers: &'h [Header<'b>] = headers;
             Ok(Status::Complete(Response {
                 minor,
@@ -611,6 +717,7 @@ pub fn parse_fields<'b, 'h>(
     let max = headers.len();
     match fields(buf, 0, 0, max, headers)? {
         Fields::Done(len, n) => {
+            split_fields(buf, head_text(buf, len), &mut headers[..n])?;
             let headers: &'h [Header<'b>] = headers;
             Ok(Status::Complete((len, &headers[..n])))
         }
@@ -639,6 +746,59 @@ mod tests {
                 r.len,
             )),
         })
+    }
+
+    /// The names and values of one head, whether it is text (sliced from one check of the
+    /// whole head) or holds obs-text (each name checked on its own); a name longer than the
+    /// stand-ins `fields` stores; and the text `parse_request_text` gives.
+    #[test]
+    fn names_from_text_and_not() {
+        let long = "X".repeat(NAME_LENS.len() + 7);
+        let text = format!("GET / HTTP/1.1\r\nHost: h\r\n{long}:\t v \r\nA:b\r\n\r\n");
+        let mut raw = text.clone().into_bytes();
+        let Status::Complete((_, _, _, h, n)) = req(&raw).unwrap() else {
+            panic!()
+        };
+        assert_eq!(n, raw.len());
+        let want = vec![
+            ("Host".to_owned(), b"h".to_vec()),
+            (long, b"v".to_vec()),
+            ("A".to_owned(), b"b".to_vec()),
+        ];
+        assert_eq!(h, want);
+        {
+            let mut st = [Header::EMPTY; 8];
+            let Ok(Status::Complete((_, t))) =
+                parse_request_text(&raw, &mut st, &mut Resume::default())
+            else {
+                panic!()
+            };
+            assert_eq!(t, Some(text.as_str()));
+        }
+        // obs-text in a value: the same fields, and no text.
+        let at = raw.len() - 5;
+        raw[at] = 0xff;
+        let Status::Complete((_, _, _, h, _)) = req(&raw).unwrap() else {
+            panic!()
+        };
+        assert_eq!(h[..2], want[..2]);
+        assert_eq!(h[2], ("A".to_owned(), b"\xff".to_vec()));
+        let mut st = [Header::EMPTY; 8];
+        let Ok(Status::Complete((_, t))) =
+            parse_request_text(&raw, &mut st, &mut Resume::default())
+        else {
+            panic!()
+        };
+        assert_eq!(t, None);
+        // Responses and trailer sections split their lines the same way.
+        let mut st = [Header::EMPTY; 8];
+        let Ok(Status::Complete((_, f))) = parse_fields(b"A: 1\r\nBb:2 \r\n\r\n", &mut st) else {
+            panic!()
+        };
+        assert_eq!(
+            (f[0].name, f[0].value, f[1].name, f[1].value),
+            ("A", &b"1"[..], "Bb", &b"2"[..])
+        );
     }
 
     fn err(b: &[u8]) -> Error {
