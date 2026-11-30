@@ -17,6 +17,9 @@ use crate::{
     parse::{ChunkDecoder, ChunkError, Head, ParseError, parse_head},
 };
 
+/// The interim answer to `Expect: 100-continue`.
+const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+
 /// Limits and options of the HTTP server.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -917,10 +920,23 @@ impl<S: Service> Session<S> {
         if !stream && declared > self.cfg.max_body_bytes {
             return self.fail(c, 413);
         }
-        if expect_continue {
-            let _ = c.send(b"HTTP/1.1 100 Continue\r\n\r\n");
-        }
+        // `100 Continue` takes a response position of its own (A332), so that it follows the
+        // responses of earlier pipelined requests and precedes this one's.
+        let continue_slot = if expect_continue {
+            match c.reserve_response() {
+                Ok(s) => Some(s),
+                Err(_) => {
+                    self.state = State::Closed;
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         if !stream {
+            if let Some(s) = continue_slot {
+                s.fill(CONTINUE.to_vec());
+            }
             self.state = State::Body {
                 req: Box::new(req),
                 kind,
@@ -942,6 +958,14 @@ impl<S: Service> Session<S> {
         let g = crate::trace::begin(&mut ctx);
         self.service.call(&mut ctx);
         drop(g);
+        // The handler has seen the head: `100 Continue` only if it still wants the body. One
+        // that answered (a redirect, say), refused the body or closes the connection asks for
+        // nothing (RFC 9110 §10.1.1): what the client sends anyway is read and dropped, or the
+        // connection closes.
+        if let Some(s) = continue_slot {
+            let wants = !(ctx.responded() || ctx.body_stopped() || ctx.closes());
+            s.fill(if wants { CONTINUE.to_vec() } else { Vec::new() });
+        }
         if ctx.body_stopped() || ctx.closes() {
             // Refused before its body (a declared length past `Context::limit_body`), or
             // answered with `Connection: close`: the body is not read (akit A24, A49).

@@ -468,6 +468,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | akio-socks 的隧道传递半关闭；上游连上时发出早到数据 | akio-socks、akio-http（ADR-191，akit A312） | 否 | 否 | 与 main 的同次 A/B：SOCKS 和 HTTP `CONNECT` 隧道的大块传输与 64 B echo（`relay-bench`），在工作窃取、事件循环和 io_uring 上，以及每条隧道的内存（slot 增加了早到数据缓冲的互斥锁和一个标志）；中继路径每次客户端读取锁一次 slot，与之前相同。 |
 | LZ4 与 Snappy 编解码（Kafka、Pulsar） | akio-lz4、akio-snappy（ADR-204，akit A330） | 否 | 否 | 在 `tools/codec-bench` 中对比 liblz4（以及 `lz4_flex`）和参考 Snappy（`snap`）：在 Kafka 大小的批次和 Silesia 上的压缩、解压速度与压缩率。 |
 | epoll 上的 WebSocket 回显：读结束时写出批量数据，单块数据用 `send` | akio-core、akio-ws（ADR-207） | 是（BENCHMARKS“epoll 上的 WebSocket 回显”：HttpArena，工作窃取，3 轮，echo-ws 为 `main` 的 1.044–1.059 倍，echo-ws-pipeline 1.026–1.042 倍，echo-ws-limited 1.004–1.016 倍） | 是（改动前的 perf：每次读 1 次 `recvfrom` + 1 次 `writev`，每条消息 1853 条指令，事件循环 1795 条） | 工作窃取在 echo-ws 上仍落后于事件循环（worker 停放，属于调度器那一项）；aegon 的 io_uring 发送不适用于只跑在 epoll 上的工作窃取。 |
+| HTTP/1 客户端的 `Expect: 100-continue`；服务端按顺序发送 `100 Continue` | akio-http `client`、`session`（ADR-209，akit A332） | 否 | 否 | 无需测量：客户端的新路径只在请求带该字段且设置了等待时运行（否则每个请求只多读一次选项），服务端的只在 `Expect: 100-continue` 请求时运行。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和

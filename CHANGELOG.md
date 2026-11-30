@@ -25,6 +25,18 @@ echo-ws-limited +0–2%; per message 4–5% fewer cycles. Under work stealing th
 is never used (it always runs event loops), so sending through its ring does not apply there; the rest of work stealing's gap
 to event loops is worker parking, not the WebSocket path.
 
+### Added: `Expect: 100-continue` in the HTTP/1 client; the server's `100 Continue` in its turn
+
+ADR-209, akit A332. `ClientOptions::expect_continue_timeout` (default `None`) and
+`ClientRequest::expect_continue_timeout`: a request whose body is given whole and that has an
+`Expect: 100-continue` field sends its head alone, holds the body until `100 Continue` or the wait's
+end (then sends it, RFC 9110 §10.1.1), and on a final answer first ends with it, the body unsent and
+the connection closed (a `307` then carries the body to its target once).
+
+The server's `100 Continue` takes its own response position, after the answers of earlier pipelined
+requests. A streaming handler now runs on the head first: no `100` is sent when it answers, refuses
+the body or closes the connection.
+
 ### Changed: work stealing spends less CPU at light load (akio-epoll)
 
 ADR-205. A worker that runs out of work while every other worker of its pool is parked or blocked

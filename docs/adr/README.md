@@ -171,3 +171,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-205: Work stealing: the last worker awake waits in the driver at once](205-work-stealing-lone-worker-waits.md) (accepted 2026-11-30; HttpArena 2026-11-30 item 2)
 - [ADR-206: gzip's CRC-32 on CPU instructions and a reset that keeps the hash table](206-deflate-crc-and-reset.md) (accepted 2026-11-30; HttpArena 2026-11-30 item 8)
 - [ADR-207: WebSocket echo on epoll: the batch written at the end of the read, `send` for one chunk](207-ws-echo-epoll-writes.md) (accepted 2026-11-30; HttpArena 2026-11-30 item 5)
+- [ADR-209: `Expect: 100-continue` in the HTTP/1 client, and the server's `100 Continue` in its turn](209-expect-continue.md) (accepted 2026-11-30; akit A332)

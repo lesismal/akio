@@ -105,6 +105,7 @@ impl core::marker::Unpin for akio_http::client::ClientConn
 impl !core::panic::unwind_safe::RefUnwindSafe for akio_http::client::ClientConn
 impl !core::panic::unwind_safe::UnwindSafe for akio_http::client::ClientConn
 #[non_exhaustive] pub struct akio_http::client::ClientOptions
+pub akio_http::client::ClientOptions::expect_continue_timeout: core::option::Option<core::time::Duration>
 pub akio_http::client::ClientOptions::happy_eyeballs: akio::dns::HappyEyeballs
 pub akio_http::client::ClientOptions::idle_timeout: core::option::Option<core::time::Duration>
 pub akio_http::client::ClientOptions::max_body_bytes: usize
@@ -127,6 +128,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_http::client::ClientOptions
 #[non_exhaustive] pub struct akio_http::client::ClientRequest
 pub akio_http::client::ClientRequest::body: alloc::vec::Vec<u8>
 pub akio_http::client::ClientRequest::cancel: core::option::Option<akio_http::client::CancelToken>
+pub akio_http::client::ClientRequest::expect_continue_timeout: core::option::Option<core::time::Duration>
 pub akio_http::client::ClientRequest::headers: akio_http::message::Headers
 pub akio_http::client::ClientRequest::method: akio_http::message::Method
 pub akio_http::client::ClientRequest::response_header_timeout: core::option::Option<core::time::Duration>
@@ -137,6 +139,7 @@ pub akio_http::client::ClientRequest::url: alloc::string::String
 impl akio_http::client::ClientRequest
 pub fn akio_http::client::ClientRequest::body(self, alloc::vec::Vec<u8>) -> akio_http::client::ClientRequest
 pub fn akio_http::client::ClientRequest::cancel_with(self, &akio_http::client::CancelToken) -> akio_http::client::ClientRequest
+pub fn akio_http::client::ClientRequest::expect_continue_timeout(self, core::time::Duration) -> akio_http::client::ClientRequest
 pub fn akio_http::client::ClientRequest::get(&str) -> akio_http::client::ClientRequest
 pub fn akio_http::client::ClientRequest::header(self, &str, &str) -> akio_http::client::ClientRequest
 pub fn akio_http::client::ClientRequest::new(akio_http::message::Method, &str) -> akio_http::client::ClientRequest

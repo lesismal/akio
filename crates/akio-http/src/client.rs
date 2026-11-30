@@ -112,6 +112,11 @@ pub struct ClientRequest {
     /// [`H2Client`]: crate::h2client::H2Client
     /// [`H2Stream::hold_reads`]: crate::h2client::H2Stream::hold_reads
     pub response_idle_timeout: Option<Duration>,
+    /// For a body given whole with an `Expect: 100-continue` field (A332): how long to hold the
+    /// body after the head for the server's `100 Continue`; `None` uses the client's
+    /// ([`ClientOptions::expect_continue_timeout`]), and with neither the body goes with the
+    /// head as for any request. See [`ClientOptions::expect_continue_timeout`].
+    pub expect_continue_timeout: Option<Duration>,
     /// Cancels the request when cancelled ([`CancelToken::cancel`], ADR-108). `None` by
     /// default. [`H2Client`](crate::h2client::H2Client) heeds it too (ADR-111): the stream is
     /// reset (`CANCEL`), or a request still waiting for one dropped unsent.
@@ -141,6 +146,7 @@ impl ClientRequest {
             streamed: None,
             response_header_timeout: None,
             response_idle_timeout: None,
+            expect_continue_timeout: None,
             cancel: None,
         }
     }
@@ -200,6 +206,15 @@ impl ClientRequest {
     #[must_use]
     pub fn response_idle_timeout(mut self, d: Duration) -> ClientRequest {
         self.response_idle_timeout = Some(d);
+        self
+    }
+
+    /// Sets this request's wait for `100 Continue`
+    /// ([`expect_continue_timeout`](Self::expect_continue_timeout)); the request needs an
+    /// `Expect: 100-continue` field for it to apply.
+    #[must_use]
+    pub fn expect_continue_timeout(mut self, d: Duration) -> ClientRequest {
+        self.expect_continue_timeout = Some(d);
         self
     }
 
@@ -358,6 +373,17 @@ pub struct ClientOptions {
     /// Default [`ClientRequest::response_idle_timeout`]. `None` by default (the request
     /// timeout, if any, bounds the body).
     pub response_idle_timeout: Option<Duration>,
+    /// Default [`ClientRequest::expect_continue_timeout`] (A332): a request whose body is given
+    /// whole and that has an `Expect: 100-continue` field sends its head alone and holds the
+    /// body until the server answers `100 Continue`, or until this much time has passed with
+    /// no answer, when the body is sent anyway (RFC 9110 §10.1.1: a server may not know the
+    /// expectation; Go's `ExpectContinueTimeout`). A final response first ends the request with
+    /// that response, the body unsent, and the connection is closed (the server may still wait
+    /// for the body it was told of): a redirect then goes to its target with the body, which
+    /// crossed the network once. The response header timeout starts once the body is sent. A
+    /// streamed body ([`ClientRequest::streamed`]) and [`H2Client`](crate::h2client::H2Client)
+    /// do not wait. `None` by default: the body goes with the head, whatever the fields say.
+    pub expect_continue_timeout: Option<Duration>,
 }
 
 impl Default for ClientOptions {
@@ -371,6 +397,7 @@ impl Default for ClientOptions {
             happy_eyeballs: akio::dns::HappyEyeballs::default(),
             response_header_timeout: None,
             response_idle_timeout: None,
+            expect_continue_timeout: None,
         }
     }
 }
@@ -1234,6 +1261,9 @@ const PHASE_NONE: u8 = 0;
 const PHASE_HEAD: u8 = 1;
 /// The next read of the response's body ([`ClientRequest::response_idle_timeout`]).
 const PHASE_IDLE: u8 = 2;
+/// The wait for `100 Continue` before a held body is sent anyway
+/// ([`ClientRequest::expect_continue_timeout`]).
+const PHASE_CONTINUE: u8 = 3;
 
 /// A connection's response header and idle deadline (ADR-108), registered the first time a
 /// request on it has either timeout. Armed from the I/O thread, and from the threads that
@@ -1278,6 +1308,9 @@ struct Pending {
     /// The request asks to switch protocols (`Connection: upgrade`): a `101` hands its
     /// connection over ([`ResponseHandler::on_upgrade`]).
     upgrade: bool,
+    /// A body held after the head (`bytes`) until `100 Continue`, and the longest wait for it
+    /// ([`ClientRequest::expect_continue_timeout`]).
+    held: Option<(Vec<u8>, Duration)>,
 }
 
 #[derive(Clone, Default)]
@@ -1674,7 +1707,17 @@ impl Client {
             }
         }
         bytes.extend_from_slice(b"\r\n");
-        if streamed.is_none() {
+        // `Expect: 100-continue` with a wait set: the body is held after the head (A332).
+        let held = req
+            .expect_continue_timeout
+            .or(opts.expect_continue_timeout)
+            .filter(|_| {
+                streamed.is_none()
+                    && !req.body.is_empty()
+                    && req.headers.has_token("expect", "100-continue")
+            })
+            .map(|d| (req.body.clone(), d));
+        if streamed.is_none() && held.is_none() {
             bytes.extend_from_slice(&req.body);
         }
         let mut key = pu.key;
@@ -1698,6 +1741,7 @@ impl Client {
                 header_timeout,
                 idle_timeout,
                 upgrade,
+                held,
             });
         }
         // The request is kept only when a redirect may need it again.
@@ -1752,6 +1796,7 @@ impl Client {
             header_timeout,
             idle_timeout,
             upgrade,
+            held,
         });
     }
 
@@ -2162,6 +2207,10 @@ pub struct ClientConn {
     timer: Option<Arc<ConnTimer>>,
     /// The response idle timeout of the request in flight.
     idle_timeout: Option<Duration>,
+    /// The response header timeout of the request in flight.
+    header_timeout: Option<Duration>,
+    /// The request's body, held after its head until `100 Continue` or the wait's end (A332).
+    held_body: Option<Vec<u8>>,
     /// The server's certificate chain, once the handshake is done.
     peer: PeerCerts,
 }
@@ -2189,6 +2238,8 @@ impl ClientConn {
             relayed: false,
             timer: None,
             idle_timeout: None,
+            header_timeout: None,
+            held_body: None,
             peer: PeerCerts::default(),
         }
     }
@@ -2236,6 +2287,7 @@ impl ClientConn {
             header_timeout,
             idle_timeout,
             upgrade,
+            held,
         } = p;
         {
             let mut slot = ex.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -2263,9 +2315,11 @@ impl ClientConn {
             header_timeout,
             idle_timeout,
             upgrade,
+            held: held.clone(),
         });
         self.ex = Some(ex);
         self.state = RState::Head;
+        self.held_body = None;
         self.buf.clear();
         self.head = http1::Resume::default();
         self.head_seen = 0;
@@ -2273,8 +2327,15 @@ impl ClientConn {
         self.client = Some(client);
         self.key = Some(key);
         self.idle_timeout = idle_timeout;
+        self.header_timeout = header_timeout;
+        let wait = held.as_ref().map(|(_, d)| *d);
         if self.timer.is_none() {
-            if let Some(t) = header_timeout.into_iter().chain(idle_timeout).min() {
+            if let Some(t) = header_timeout
+                .into_iter()
+                .chain(idle_timeout)
+                .chain(wait)
+                .min()
+            {
                 self.timer = Some(Arc::new(ConnTimer {
                     watch: Watch::register(c, t),
                     phase: AtomicU8::new(PHASE_NONE),
@@ -2315,9 +2376,15 @@ impl ClientConn {
         if c.send_owned(bytes).is_err() {
             return self.fail(c, ClientError::Closed);
         }
-        // A body given whole is written with the head: the wait for the response's head starts
-        // now. A streamed one starts it from `RequestBody::finish`.
-        if let (None, Some((t, d))) = (&req_body, &header) {
+        if let Some((body, d)) = held {
+            // The head alone went: the body waits for `100 Continue`, at most `d` (A332).
+            self.held_body = Some(body);
+            if let Some(t) = &self.timer {
+                t.arm(PHASE_CONTINUE, d);
+            }
+        } else if let (None, Some((t, d))) = (&req_body, &header) {
+            // A body given whole is written with the head: the wait for the response's head
+            // starts now. A streamed one starts it from `RequestBody::finish`.
             t.arm(PHASE_HEAD, *d);
         }
         if let Some(shared) = req_body {
@@ -2331,6 +2398,23 @@ impl ClientConn {
             }) = &mut self.active
             {
                 h.on_request_body(body);
+            }
+        }
+    }
+
+    /// Sends the body held for `100 Continue` (it came, or the wait ended): the request is now
+    /// written whole, and the wait for the response's head starts.
+    fn send_held(&mut self, c: &Conn<Self>) {
+        let Some(body) = self.held_body.take() else {
+            return;
+        };
+        if c.send_owned(body).is_err() {
+            return self.fail(c, ClientError::Closed);
+        }
+        if let Some(t) = &self.timer {
+            match self.header_timeout {
+                Some(d) => t.arm(PHASE_HEAD, d),
+                None => t.disarm(),
             }
         }
     }
@@ -2355,6 +2439,7 @@ impl ClientConn {
 
     fn fail(&mut self, c: &Conn<Self>, e: ClientError) {
         self.state = RState::Idle;
+        self.held_body = None;
         // A proxy that refused the tunnel says why.
         let refused = self.refusal.as_ref().and_then(|r| {
             r.lock()
@@ -2545,8 +2630,18 @@ impl ClientConn {
                         // head limit, so endless 1xx responses end too).
                         self.head_seen += n;
                         self.head = http1::Resume::default();
+                        if status == 100 && self.held_body.is_some() {
+                            self.send_held(c);
+                            if self.active.is_none() {
+                                return; // the send failed
+                            }
+                        }
                         continue;
                     }
+                    // A final answer before `100 Continue`: the held body is not sent, and the
+                    // server may still wait for the body it was told of, so the connection is
+                    // not reused (RFC 9110 §10.1.1).
+                    let withheld = self.held_body.take().is_some();
                     if status == 101 {
                         let head = ResponseHead {
                             status,
@@ -2585,7 +2680,7 @@ impl ClientConn {
                             None => Some(RState::UntilClose),
                         }
                     };
-                    let conn_close = headers.has_token("connection", "close");
+                    let conn_close = withheld || headers.has_token("connection", "close");
                     // The head is in: the header timeout ends, the idle one starts with the body.
                     let idle = self
                         .idle_timeout
@@ -2825,6 +2920,8 @@ impl OnDeadline for ClientConn {
         }
         match (&self.state, phase) {
             (RState::Head, PHASE_HEAD) => self.fail(c, ClientError::HeaderTimeout),
+            // No `100 Continue` in time: the server may not know the expectation; the body goes.
+            (RState::Head, PHASE_CONTINUE) => self.send_held(c),
             (RState::Body { .. } | RState::Chunked(_) | RState::UntilClose, PHASE_IDLE)
                 if !c.inner().read_held() =>
             {

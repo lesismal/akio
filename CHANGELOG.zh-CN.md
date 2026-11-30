@@ -21,6 +21,13 @@ gpu51 上的 HttpArena，工作窃取，3 轮：echo-ws +4–6%，echo-ws-pipeli
 工作窃取下不会用到 io_uring 后端（它总是用事件循环），所以经由 ring 发送对工作窃取不适用；工作窃取和事件循环剩下的差距来自
 worker 停放，不在 WebSocket 路径上。
 
+### 新增：HTTP/1 客户端的 `Expect: 100-continue`；服务端按顺序发送 `100 Continue`
+
+ADR-209，akit A332。新增 `ClientOptions::expect_continue_timeout`（默认 `None`）和
+`ClientRequest::expect_continue_timeout`。请求体整体给出且带 `Expect: 100-continue` 字段的请求会先只发请求头，暂扣请求体，直到收到 `100 Continue` 或等待结束（届时照样发送，RFC 9110 §10.1.1）。若先收到最终响应，请求以该响应结束，请求体不发送，连接关闭（随后的 `307` 会把请求体只发一次到目标）。
+
+服务端的 `100 Continue` 占用自己的响应位置，排在更早的流水线请求的响应之后。流式处理函数现在先根据请求头运行：它已作答、拒绝请求体或要关闭连接时不发送 `100`。
+
 ### 变更：工作窃取在低负载时少花 CPU（akio-epoll）
 
 ADR-205。worker 没有工作、而本池其他 worker 都已 park 或阻塞在 driver 里时，现在直接到 driver 里等待，
