@@ -10,6 +10,23 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: WebDAV access control, versioning, SEARCH, quotas and saved state; streamed uploads (akio-webdav)
+
+ADR-213 lifts the limits ADR-212 listed:
+- `PUT` bodies stream into the file system through the new `FileSystem::create_writer` and
+  replace the file whole at the end. `LocalFs` writes a temporary file and renames it.
+  `HttpConfig::max_body_bytes` no longer bounds uploads; `WebDav::max_put_bytes` does.
+- Requests lock only the parts of the tree they touch (region locks), not the whole tree.
+- `WebDav::persist(dir)` keeps locks, dead properties, ACLs, owners and versions across
+  restarts.
+- Multiple byte ranges answer `multipart/byteranges`. `FileSystem::quota` feeds RFC 4331's
+  quota properties.
+- Access control (RFC 3744): `authenticate` / `basic_auth`, `Ace`, `Principal`, `Privilege`,
+  the `ACL` method, `default_acl` / `set_acl`, inherited ACLs, owners, and the ACL properties.
+- Versioning (RFC 3253's core): `VERSION-CONTROL`, `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`,
+  auto-versioning on `PUT`, `REPORT DAV:version-tree`, versions at `?version=N`.
+- `SEARCH` (RFC 5323) with `DAV:basicsearch`: conditions, ordering and limits.
+
 ### Added: a WebDAV server (akio-webdav)
 
 ADR-212. A new crate on akio-http answering RFC 4918's classes 1 and 2. `WebDav` is a `Service`

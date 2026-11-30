@@ -10,6 +10,20 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：WebDAV 的访问控制、版本控制、SEARCH、配额和持久化状态；流式上传（akio-webdav）
+
+ADR-213 解除了 ADR-212 列出的限制：
+- `PUT` 请求体通过新增的 `FileSystem::create_writer` 流式写入文件系统，结束时整体替换文件。`LocalFs` 先写临时
+  文件再重命名。上传不再受 `HttpConfig::max_body_bytes` 限制，改由 `WebDav::max_put_bytes` 限制。
+- 请求只锁住它涉及的那部分目录树（区域锁），不再锁整棵树。
+- `WebDav::persist(dir)` 让锁、死属性、ACL、所有者和版本在重启后保留。
+- 多个字节范围应答 `multipart/byteranges`。`FileSystem::quota` 提供 RFC 4331 的配额属性。
+- 访问控制（RFC 3744）：`authenticate` / `basic_auth`、`Ace`、`Principal`、`Privilege`、`ACL` 方法、
+  `default_acl` / `set_acl`、继承的 ACL、所有者，以及 ACL 相关属性。
+- 版本控制（RFC 3253 核心）：`VERSION-CONTROL`、`CHECKOUT`、`CHECKIN`、`UNCHECKOUT`、`PUT` 时自动版本化、
+  `REPORT DAV:version-tree`，版本地址为 `?version=N`。
+- 支持 `DAV:basicsearch` 的 `SEARCH`（RFC 5323）：条件、排序和数量限制。
+
 ### 新增：WebDAV 服务端（akio-webdav）
 
 ADR-212。基于 akio-http 的新 crate，实现 RFC 4918 的第 1 类和第 2 类。`WebDav` 是一个 `Service`，存储是
