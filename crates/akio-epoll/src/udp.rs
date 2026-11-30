@@ -821,6 +821,11 @@ impl UdpLoop {
         p.last_active = now;
         p.bytes_in += len as u64;
         self.shared.stats.datagram_in(len);
+        // Held (`hold_reads`): a listener's socket is shared with other peers and cannot pause
+        // for one, so a held connection's datagram is dropped, as a full receive buffer would.
+        if p.inner.reads_held_by_any() {
+            return;
+        }
         if !p.in_batch {
             // `on_batch_end` follows at the end of the receive batch (see `flush_touched`), and
             // on Linux the replies wait for it, to leave together in few `sendmmsg` calls.

@@ -2970,6 +2970,10 @@ impl ConnInner {
     /// the hold before each read, not only the interest they registered). Taken from another
     /// thread while that thread is reading the connection, the read under way (one `on_data`)
     /// may still be delivered.
+    ///
+    /// UDP connections (a listener's peers, which share its socket, and `dial_udp`'s) are not
+    /// paused: the datagrams that arrive for one while it is held are dropped, as a full receive
+    /// buffer would drop them (they still count as received).
     pub fn hold_reads_for(&self, by: HoldBy, hold: bool) {
         let bit = by.bit();
         let old = if hold {
@@ -2981,6 +2985,14 @@ impl ConnInner {
         if (old == 0) != (new == 0) {
             self.link.wake_conn(self.id);
         }
+    }
+
+    /// Whether any reason ([`HoldBy`]) holds this connection's reads; unlike
+    /// [`read_held`](Self::read_held), not the engine's own limits. The UDP loop drops a held
+    /// UDP connection's datagrams.
+    #[inline]
+    pub fn reads_held_by_any(&self) -> bool {
+        self.hold.load(Ordering::Acquire) != 0
     }
 
     /// Whether `by` holds this connection's reads (other reasons may hold them too: see
@@ -3875,7 +3887,8 @@ impl<H> Conn<H> {
     /// Pauses (`true`) or resumes (`false`) reading from the peer
     /// ([`HoldBy::User`](crate::HoldBy::User)). A hold is in force once this returns, from any
     /// thread: no read starts after it (a read already under way on the connection's thread
-    /// may still be delivered; see [`ConnInner::hold_reads_for`]).
+    /// may still be delivered; see [`ConnInner::hold_reads_for`]). A UDP connection's
+    /// datagrams that arrive while it is held are dropped.
     pub fn hold_reads(&self, hold: bool) {
         self.inner.hold_reads(hold);
     }
