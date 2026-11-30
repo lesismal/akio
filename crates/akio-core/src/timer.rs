@@ -223,10 +223,16 @@ pub fn fire() -> usize {
         if t.wheel.is_empty() {
             return Vec::new();
         }
-        let mut due = std::mem::take(&mut t.due);
         let now = t.epoch.elapsed().as_millis() as u64;
+        let due = &mut t.due;
         t.wheel.advance(now, |j| due.push(j));
-        due
+        // The buffer stays with the wheel when nothing was due (most calls): taking it every
+        // time freed it on every empty call and grew it again on the next busy one.
+        if t.due.is_empty() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut t.due)
+        }
     });
     let n = due.len();
     if n == 0 {
