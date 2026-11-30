@@ -178,3 +178,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-212: A WebDAV server, and extension methods on servers that speak HTTP/2](212-webdav.md) (accepted 2026-12-01)
 - [ADR-213: WebDAV beyond class 2: streamed uploads, region locks, saved state, ACL, versioning, SEARCH](213-webdav-beyond-class-2.md) (accepted 2026-12-01)
 - [ADR-214: WebDAV: all of RFC 3253, principal resources, SEARCH's query schema](214-webdav-deltav-principals.md) (accepted 2026-12-01)
+- [ADR-215: Less user-space work per HTTP/1.1 request](215-h1-user-path.md) (accepted 2026-12-01; follow-up of ADR-211)

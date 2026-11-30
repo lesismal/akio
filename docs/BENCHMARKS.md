@@ -3999,6 +3999,34 @@ same tests they ran within ±1.2% of 11-30.
   - echo-ws: 0.87 of aegon.
   - baseline: 0.90 of aegon.
   - pipelined: 0.79 of viltrum (not scored).
+### HTTP/1.1 user-space path (ADR-215, same-run A/B, 2026-12-01)
+
+The follow-up of ADR-211: after it, akio and viltrum made the same system calls with the same kernel
+cost per request, and the gap was akio's user cycles. Same setup as the ADR-211 A/B above (gpu51,
+HttpArena's `benchmark.sh`, best of 3 runs per round, 3 rounds in alternating order, each window
+under `quiet.sh`, epoll). `main` is the entry built from `main` at `5870998b`, `ADR-215` the same
+entry built from the change on top of it, under each scheduling; req/s.
+
+| Scheduling, profile (4096 connections) | main | ADR-215 | ratio (median) | per round |
+|---|---:|---:|---:|---:|
+| work stealing, pipelined | 7,172,009 | 7,475,984 | **1.043** | 1.042–1.045 |
+| work stealing, baseline | 1,052,262 | 1,062,059 | 1.010 | 0.997–1.012 |
+| event loops, pipelined | 7,391,030 | 7,769,910 | **1.051** | 1.050–1.058 |
+| event loops, baseline | 1,105,742 | 1,113,857 | 1.012 | 0.999–1.012 |
+
+Profiles in the same window (work stealing, `pipelined`, 10 s plain run, then `perf stat` and
+`perf record` under load): `main` 7.12M req/s, 2,182,876 `recvfrom` and 2,182,870 `sendto` in 5 s;
+ADR-215 7.42M req/s, 2,278,575 and 2,278,564. Still one read and one write per 16 requests. akio's own
+code went from 42.5% to 40.4% of the server's cycles, about 9% fewer user cycles per request; kernel
+time per request is unchanged. Top user symbols after the change: `Session::process` 4.5%,
+`Response::encode` 4.3%, `Session::dispatch` 3.2%, `parse_request_text` 2.0%, `parse::head` 2.0%,
+`Router::call` 1.7%, `fields` 1.7%, `Router::find` 1.6%. `from_utf8` fell to 0.6%.
+
+The local loop `crates/akio-http/tests/h1_user_path.rs` (the whole HTTP/1.1 session on a connection
+with no kernel socket, 16 pipelined requests per read, Apple M-series): 257 → 218 ns per request in
+alternating runs of the two builds. Each step's share of that: one UTF-8 check per head about 5%,
+encoding and `path` about 8%, the `h2c` check only with `Upgrade` included; inline response
+positions about 2%.
 
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 

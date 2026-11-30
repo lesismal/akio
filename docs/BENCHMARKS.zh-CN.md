@@ -3379,6 +3379,30 @@ akio 的用户态周期约是 viltrum 的 2.1 倍，所以剩下的差距在 HTT
   - echo-ws：aegon 的 0.87。
   - baseline：aegon 的 0.90。
   - pipelined：viltrum 的 0.79（不计分）。
+### HTTP/1.1 用户态路径（ADR-215，同次运行 A/B，2026-12-01）
+
+ADR-211 的后续：在它之后，akio 和 viltrum 的系统调用相同，每请求内核开销相同，差距在 akio 的用户态周期。
+设置同上面 ADR-211 的 A/B（gpu51，HttpArena 的 `benchmark.sh`，每轮取 3 次中最好的，3 轮顺序交替，每个窗口都在
+`quiet.sh` 下，epoll）。`main` 是用 `main` 的 `5870998b` 构建的条目，`ADR-215` 是在它上面加这次改动构建的同一个
+条目，两种调度各测一遍；单位 req/s。
+
+| 调度，profile（4096 连接） | main | ADR-215 | 比值（中位数） | 各轮 |
+|---|---:|---:|---:|---:|
+| 工作窃取，pipelined | 7,172,009 | 7,475,984 | **1.043** | 1.042–1.045 |
+| 工作窃取，baseline | 1,052,262 | 1,062,059 | 1.010 | 0.997–1.012 |
+| 事件循环，pipelined | 7,391,030 | 7,769,910 | **1.051** | 1.050–1.058 |
+| 事件循环，baseline | 1,105,742 | 1,113,857 | 1.012 | 0.999–1.012 |
+
+同一窗口里的剖析（工作窃取，`pipelined`，先单独跑 10 秒，再在负载下做 `perf stat` 和 `perf record`）：`main`
+7.12M req/s，5 秒内 `recvfrom` 2,182,876 次、`sendto` 2,182,870 次；ADR-215 7.42M req/s，2,278,575 次和
+2,278,564 次。仍是每 16 个请求一次读、一次写。akio 自身代码占服务端周期的比例从 42.5% 降到 40.4%，每个请求的
+用户态周期约少 9%；每请求内核时间不变。改动后用户态排前面的符号：`Session::process` 4.5%，`Response::encode`
+4.3%，`Session::dispatch` 3.2%，`parse_request_text` 2.0%，`parse::head` 2.0%，`Router::call` 1.7%，`fields`
+1.7%，`Router::find` 1.6%。`from_utf8` 降到 0.6%。
+
+本地循环 `crates/akio-http/tests/h1_user_path.rs`（在没有内核 socket 的连接上跑完整的 HTTP/1.1 会话，每次读 16 个
+流水线请求，Apple M 系列）：两个构建交替运行，每请求 257 → 218 ns。各步所占：每个头部只校验一次 UTF-8 约 5%；
+编码和 `path`（含只在有 `Upgrade` 时检查 `h2c`）约 8%；内联响应位置约 2%。
 
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 

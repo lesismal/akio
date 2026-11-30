@@ -93,6 +93,20 @@ peer waited out its 30 s dial backoff: a torrent asked for again at once (akit's
 got no metadata for 30 s. Simultaneous dials, the other way, still keep the one the lower peer
 ID started.
 
+### Changed: less user-space work per HTTP/1.1 request (akio-ws, akio-http, akio-core)
+
+ADR-215, follow-up of ADR-211. akio-ws's request parser checks a complete head as UTF-8 once and
+slices the method, the target and the names from it (it used to check each one). akio-http takes
+the values from the same text instead of checking each again. A head that is not UTF-8 is still a
+400. Encoding a response copies whole status lines for the usual codes, matches header names by
+length first and copies `Date` with a fixed size. `Request::path` and `query` look for `?` with a
+byte loop. The `h2c` upgrade check runs only for requests with an `Upgrade` field. A handler on
+the I/O thread that answers before it returns sends its response without the ordered queue's lock.
+Its position is an inline one (`Conn::reserve_inline_response`, hidden from the docs), and anything
+else puts it back in line, so pipelined responses keep their order. No public API changes. HttpArena,
+3 rounds against `main`: `pipelined` 1.043× under work stealing and 1.051× under event loops;
+`baseline` 1.010× and 1.012×.
+
 ### Changed: pipelined HTTP/1.1 answers share a buffer and one clock read (akio-core, akio-http)
 
 ADR-211, follow-up 4 of the 2026-11-30 HttpArena run. Inside a loop callback, a small owned
