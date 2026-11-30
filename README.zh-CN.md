@@ -22,7 +22,7 @@ API 参考：`cargo doc --workspace --no-deps --open`
 | TLS | 自研 TLS 1.3 / 1.2（`akio-tls`，无第三方代码）作为连接 transport：服务端与客户端、ALPN、SNI、客户端证书、会话恢复 |
 | HTTP | 同一端口上的 HTTP/1.1 与 HTTP/2（h2spec 147/147），流水线，双向流式，Router（静态/正则/参数/通配），9 个中间件，基于 `sendfile` 的静态文件，HTTP/1 与 HTTP/2 客户端 |
 | WebSocket | 服务端与客户端，permessage-deflate，Autobahn 100%（服务端与客户端） |
-| WebDAV | akio-webdav：RFC 4918 服务端（第 1 类和第 2 类），存储可以是本地目录、内存目录树或自定义的 `FileSystem`：PROPFIND/PROPPATCH、MKCOL、COPY/MOVE、独占和共享锁以及 `If` 头 |
+| WebDAV | akio-webdav：RFC 4918 服务端（第 1 类和第 2 类），存储可以是本地目录、内存目录树或自定义的 `FileSystem`，支持流式上传、RFC 3744 访问控制、RFC 3253 版本控制、RFC 5323 SEARCH、配额，以及重启后保留的状态 |
 | HTTP/3 与 QUIC | 自研 QUIC v1（RFC 9000/9001/9002，数据报、迁移、Retry、密钥更新、GSO），HTTP/3 提供同一个 `Router`（QPACK 动态表、HTTP/3 上的 WebSocket、流式请求 body），H3 客户端（流式上传与流式响应）；与 quic-go、fib、curl（ngtcp2、OpenSSL）互通 |
 | RPC | gRPC（unary 与流式，与 grpc-go 互通），arpc（与 lesismal/arpc 和 fib 线路兼容） |
 | 代理 | SOCKS5/4/4a（用户名/密码或 GSS-API 认证）、HTTP CONNECT、按首字节嗅探的端口复用（akio-mux） |

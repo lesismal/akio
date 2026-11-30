@@ -2,7 +2,7 @@
 
 English | [简体中文](212-webdav.zh-CN.md)
 
-Status: accepted (2026-12-01).
+Status: accepted (2026-12-01). The limits under Consequences are lifted by ADR-213.
 
 ## Context
 
