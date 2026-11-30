@@ -10,6 +10,30 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: all of RFC 3253, principal resources and groups, SEARCH's query schema (akio-webdav)
+
+ADR-214:
+- RFC 3253's features beyond its core:
+  - version histories, with `locate-by-history` and `expand-property`;
+  - workspaces (`MKWORKSPACE`, and `VERSION-CONTROL` from an existing version);
+  - `UPDATE` and `LABEL`, with the `Label` header;
+  - working resources, and `MERGE` with merge sets;
+  - baselines (`BASELINE-CONTROL`, configuration checkin, baseline collections,
+    `compare-baseline`, `UPDATE` to a baseline);
+  - activities (`MKACTIVITY`, `activity-set`);
+  - version-controlled collections;
+  - the `DAV:options` body.
+
+  These resources live under `<prefix>/.webdav/`.
+- Principal resources at `<principals>/<name>`, from `WebDav::directory(Directory)`. Group
+  principals (`Principal::Group`) match members of nested groups too. RFC 3744's
+  `acl-principal-prop-set`, `principal-match`, `principal-property-search` and
+  `principal-search-property-set` reports.
+- SEARCH's `query-schema-discovery` for `DAV:basicsearch`. A SEARCH now locks only its scopes.
+
+Changed: versions are at `/.webdav/history/<h>/<n>` (`?version=N` still reads them). A deleted
+version-controlled resource keeps its history.
+
 ### Added: WebDAV access control, versioning, SEARCH, quotas and saved state; streamed uploads (akio-webdav)
 
 ADR-213 lifts the limits ADR-212 listed:

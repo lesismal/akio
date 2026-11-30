@@ -35,6 +35,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_webdav::PathError
 #[non_exhaustive] pub enum akio_webdav::Principal
 pub akio_webdav::Principal::All
 pub akio_webdav::Principal::Authenticated
+pub akio_webdav::Principal::Group(alloc::string::String)
 pub akio_webdav::Principal::Owner
 pub akio_webdav::Principal::Unauthenticated
 pub akio_webdav::Principal::User(alloc::string::String)
@@ -145,6 +146,26 @@ impl core::marker::Sync for akio_webdav::DavPath
 impl core::marker::Unpin for akio_webdav::DavPath
 impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::DavPath
 impl core::panic::unwind_safe::UnwindSafe for akio_webdav::DavPath
+pub struct akio_webdav::Directory
+impl akio_webdav::Directory
+pub fn akio_webdav::Directory::group(self, &str, core::option::Option<&str>, &[&str]) -> akio_webdav::Directory
+pub fn akio_webdav::Directory::new() -> akio_webdav::Directory
+pub fn akio_webdav::Directory::user(self, &str, core::option::Option<&str>) -> akio_webdav::Directory
+impl core::clone::Clone for akio_webdav::Directory
+pub fn akio_webdav::Directory::clone(&self) -> Self
+impl core::cmp::Eq for akio_webdav::Directory
+impl core::cmp::PartialEq for akio_webdav::Directory
+pub fn akio_webdav::Directory::eq(&self, &Self) -> bool
+impl core::default::Default for akio_webdav::Directory
+pub fn akio_webdav::Directory::default() -> Self
+impl core::fmt::Debug for akio_webdav::Directory
+pub fn akio_webdav::Directory::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_webdav::Directory
+impl core::marker::Send for akio_webdav::Directory
+impl core::marker::Sync for akio_webdav::Directory
+impl core::marker::Unpin for akio_webdav::Directory
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::Directory
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::Directory
 pub struct akio_webdav::LocalFs
 impl akio_webdav::LocalFs
 pub fn akio_webdav::LocalFs::new(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<akio_webdav::LocalFs>
@@ -244,6 +265,7 @@ pub fn akio_webdav::WebDav::authenticate(self, impl core::ops::function::Fn(&aki
 pub fn akio_webdav::WebDav::auto_version(self, bool) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::basic_auth(self, &str, impl core::ops::function::Fn(&str, &str) -> bool + core::marker::Send + core::marker::Sync + 'static) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::default_acl(self, alloc::vec::Vec<akio_webdav::Ace>) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::directory(self, akio_webdav::Directory) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::handle(&self, &akio_http::message::Request) -> akio_http::message::Response
 pub fn akio_webdav::WebDav::lock_timeouts(self, core::time::Duration, core::time::Duration) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::max_put_bytes(self, u64) -> akio_webdav::WebDav
