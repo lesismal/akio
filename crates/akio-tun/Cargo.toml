@@ -23,5 +23,9 @@ akio = { workspace = true, features = ["tun"] }
 # tests/device.rs lists the interface's addresses.
 akio-sys = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# tests/device.rs: a network namespace per test (`unshare`).
+libc = "0.2"
+
 [lints]
 workspace = true

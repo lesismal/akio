@@ -411,6 +411,7 @@ dependencies = [
  "akio",
  "akio-core",
  "akio-sys",
+ "libc",
 ]
 
 [[package]]
