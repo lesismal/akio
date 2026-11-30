@@ -63,6 +63,10 @@ ADR-212。启用 HTTP/2 时（默认如此），如果连接的第一个请求�
 `PROPFIND`、`MKCOL`、`LOCK` 等），收到 24 个字节后就会得到 HTTP/2 的 `GOAWAY`。现在任何方法 token 后跟空格都
 被当作 HTTP/1。
 
+### 修复：UDP 连接上的 `hold_reads`
+
+对 UDP 连接调用 `Conn::hold_reads(true)` 会被忽略：数据报照常交给 `on_data`。一个监听器的对端共用它的套接字，无法单独暂停；现在处于暂停的 UDP 连接收到的数据报会被丢弃，就像接收缓冲区满时那样（仍计入已接收）。
+
 ### 变更：工作窃取的 worker 在第一次读时才分配读缓冲（akio-epoll）
 
 ADR-210，2026-11-30 HttpArena 报告第 7 项（常驻内存）。工作窃取的 worker 不再在启动时分配

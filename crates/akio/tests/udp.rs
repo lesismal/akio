@@ -766,8 +766,9 @@ fn dial_udp_from_sends_from_the_listener_port() {
         local,
         peer.local_addr().unwrap(),
         fn_acceptor(move |c: &Conn<Echo>| {
-            c.send(b"hello from the listener port").unwrap();
+            // Counted before the send: the test reads the count once the datagram is answered.
             o.fetch_add(1, Ordering::Relaxed);
+            c.send(b"hello from the listener port").unwrap();
             Echo
         }),
         |e| panic!("dial_udp_from: {e}"),
@@ -1000,5 +1001,51 @@ fn bound_socket_hears_icmp_errors() {
         assert!(icmp.lock().unwrap().is_empty());
     }
     b.close();
+    stop(&e);
+}
+
+/// A held UDP peer's datagrams are dropped (its socket is shared with other peers, so it cannot
+/// pause); released, it receives again. A second peer's datagram, sent after the held one to the
+/// same socket, shows the loop has handled the held one.
+#[test]
+fn a_held_peers_datagrams_are_dropped_until_it_is_released() {
+    struct Tell(std::sync::mpsc::Sender<Vec<u8>>);
+    impl Handler for Tell {
+        fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
+            let _ = self.0.send(data.to_vec());
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (ctx, crx) = std::sync::mpsc::channel::<Conn<Tell>>();
+    let (tx, ctx) = (Mutex::new(tx), Mutex::new(ctx));
+    let e =
+        Engine::builder()
+            .config(cfg())
+            .listen(Listener::udp(localhost()).threads(1).serve(fn_acceptor(
+                move |c: &Conn<Tell>| {
+                    let _ = ctx.lock().unwrap().send(c.clone());
+                    Tell(tx.lock().unwrap().clone())
+                },
+            )))
+            .build()
+            .unwrap();
+    e.start().unwrap();
+    let t = Duration::from_secs(10);
+    let a = client(e.local_addrs()[0]);
+    let b = client(e.local_addrs()[0]);
+    a.send(b"a-open").unwrap();
+    let ca = crx.recv_timeout(t).unwrap();
+    assert_eq!(rx.recv_timeout(t).unwrap(), b"a-open");
+    ca.hold_reads(true);
+    a.send(b"a-held").unwrap();
+    b.send(b"b-after").unwrap();
+    assert_eq!(
+        rx.recv_timeout(t).unwrap(),
+        b"b-after",
+        "a held peer's datagram was delivered"
+    );
+    ca.hold_reads(false);
+    a.send(b"a-released").unwrap();
+    assert_eq!(rx.recv_timeout(t).unwrap(), b"a-released");
     stop(&e);
 }

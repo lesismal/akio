@@ -809,11 +809,21 @@ mod tests {
                     .ok();
             });
         }
+        // The first call starts the lookup on a resolver thread; the lookup may end while the
+        // loop still runs (a hosts-file name), and the calls after it are then answered inline
+        // from the cache, here.
+        let me = std::thread::current().name().map(str::to_owned);
+        let mut on_resolver = 0;
         for _ in 0..16 {
             let (ok, name) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
             assert_eq!(ok, Some(true));
-            assert_eq!(name.as_deref(), Some("akio-dns"));
+            if name.as_deref() == Some("akio-dns") {
+                on_resolver += 1;
+            } else {
+                assert_eq!(name, me, "answered on a resolver thread or inline");
+            }
         }
+        assert!(on_resolver >= 1, "the lookup ran on a resolver thread");
         // Cached now: answered on this thread, with this port.
         let (tx, rx) = mpsc::channel();
         resolve("localhost", 9, move |r| {

@@ -73,6 +73,10 @@ ADR-212. With HTTP/2 enabled (the default), a connection whose first request use
 other than RFC 9110's nine (WebDAV's `PROPFIND`, `MKCOL`, `LOCK`, ...) got an HTTP/2 `GOAWAY`
 once 24 bytes had arrived. Any method token followed by a space is now taken as HTTP/1.
 
+### Fixed: `hold_reads` on UDP connections
+
+`Conn::hold_reads(true)` on a UDP connection was ignored: its datagrams kept coming to `on_data`. A listener's peers share its socket, so one cannot be paused; the datagrams that arrive for a held UDP connection are now dropped, as a full receive buffer would drop them (they still count as received).
+
 ### Changed: a work-stealing worker allocates its read buffer at its first read (akio-epoll)
 
 ADR-210, item 7 of the 2026-11-30 HttpArena report (resident memory). A work-stealing worker no
