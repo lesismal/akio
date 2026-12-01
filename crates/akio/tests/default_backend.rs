@@ -1,5 +1,6 @@
 //! `AKIO_DEFAULT_BACKEND` (ADR-029): TCP listeners that do not choose a backend follow it;
-//! listeners with an explicit backend and UDP listeners do not. The variable is read from the
+//! listeners with an explicit backend and UDP listeners do not. Unset, TCP listeners with event
+//! loops run on io_uring where the kernel has it (ADR-220); `epoll` keeps them on epoll. The variable is read from the
 //! environment when the engine is built and tests must not change their own environment, so
 //! each case runs this test binary again as a child process with the variable set.
 #![allow(missing_docs)]
@@ -124,25 +125,38 @@ fn child_report() {
     println!("BACKENDS {a} {b} {c}");
 }
 
+/// What a listener asking for io_uring without `strict` runs on here: io_uring, or epoll where
+/// the kernel (or sandbox) refuses it.
+fn uring_or_epoll() -> &'static str {
+    if uring_available() {
+        "io_uring"
+    } else {
+        "epoll"
+    }
+}
+
 #[test]
-fn unset_keeps_epoll() {
-    assert_eq!(run_child(None), ["epoll", "epoll", "udp"]);
+fn unset_runs_event_loops_on_uring() {
+    // ADR-220: where io_uring is missing the default listener quietly stays on epoll.
+    let want = uring_or_epoll();
+    assert_eq!(run_child(None), [want, "epoll", "udp"]);
+    assert_eq!(run_child(Some("")), [want, "epoll", "udp"]);
+}
+
+#[test]
+fn epoll_keeps_event_loops_on_epoll() {
     assert_eq!(run_child(Some("epoll")), ["epoll", "epoll", "udp"]);
 }
 
 #[test]
 fn uring_applies_only_to_listeners_without_an_explicit_backend() {
     // Where io_uring is missing the default listener falls back to epoll (with a warning).
-    let want = if uring_available() {
-        "io_uring"
-    } else {
-        "epoll"
-    };
+    let want = uring_or_epoll();
     assert_eq!(run_child(Some("uring")), [want, "epoll", "udp"]);
     assert_eq!(run_child(Some("io_uring")), [want, "epoll", "udp"]);
 }
 
 #[test]
 fn unknown_value_is_ignored() {
-    assert_eq!(run_child(Some("kqueue")), ["epoll", "epoll", "udp"]);
+    assert_eq!(run_child(Some("kqueue")), [uring_or_epoll(), "epoll", "udp"]);
 }
