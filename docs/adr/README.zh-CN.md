@@ -184,3 +184,4 @@
 - [ADR-218：单独停止 WebAssembly 实例池中的一个作业](218-wasm-pool-job-handles.zh-CN.md)（2026-12-01 采纳；akit A327；修订 ADR-125）
 - [ADR-219：接受的连接继承 `TCP_NODELAY`，并由 `accept4` 直接设为非阻塞](219-accept-path.zh-CN.md)（2026-12-01 采纳；2026-12-01 HttpArena EventLoops 后续第 2 项）
 - [ADR-220：Linux 上事件循环默认使用 io_uring](220-event-loops-default-to-io-uring.zh-CN.md)（2026-12-01 采纳；取代 ADR-217 的决定 2；可撤回）
+- [ADR-221：akio-http 中零依赖的 JSON 写出模块](221-json-writer.zh-CN.md)（2026-12-01 采纳；2026-12-01 HttpArena EventLoops 后续第 4 项）

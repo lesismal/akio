@@ -4188,6 +4188,37 @@ The TLS and HTTP/2 cases sit at the edge of the run-to-run noise (±1%); the oth
 ahead. Applications that want epoll keep it with `.backend(Backend::Epoll)` or
 `AKIO_DEFAULT_BACKEND=epoll`.
 
+### JSON writer (ADR-221, same-run A/B, 2026-12-01)
+
+EventLoops follow-up 4 of the 2026-12-01 run. The HttpArena entry writes its `/json/{count}` responses
+with `akio_http::json` (field names prepared at compile time, strings checked 8 bytes at a time,
+integers four digits at a time) in place of `#[derive(Serialize)]` and `serde_json::to_vec`; the bytes
+on the wire are the same (every `json` URI compared, plain, `h2c` and gzip). Same setup as the A/Bs
+above (gpu51, best of 3 runs per round, one `quiet.sh` window), 3 rounds in rotated order. `main` is
+`63e80bac`. req/s; ratios are the median of the per-round ratios; CPU and p99 are medians.
+
+| Scheduling | Profile (connections) | main | ADR-221 | ratio (median, range) | CPU % | p99 ms |
+|---|---|---:|---:|---:|---:|---:|
+| event loops, io_uring | json-h2c (1,024) | 1,161,226 | 1,980,017 | 1.702 (1.676–1.714) | 769 → 778 | 32.9 → 18.3 |
+| event loops, io_uring | json-h2c (4,096) | 1,153,027 | 1,925,435 | 1.675 (1.666–1.708) | 766 → 774 | 133.4 → 81.8 |
+| event loops, io_uring | json-comp (4,096) | 294,823 | 356,860 | 1.210 (1.206–1.225) | 802 → 846 | 17.1 → 14.5 |
+| event loops, io_uring | json-comp (16,384) | 280,172 | 335,405 | 1.197 (1.185–1.202) | 859 → 856 | 79.8 → 62.0 |
+| event loops, io_uring | json-tls (4,096) | 436,096 | 437,302 | 1.002 (1.002–1.008) | 589 → 495 | — |
+| work stealing | json-h2c (1,024) | 1,177,121 | 1,970,400 | 1.682 (1.664–1.685) | 809 → 775 | 85.9 → 54.3 |
+| work stealing | json-h2c (4,096) | 1,156,656 | 1,931,276 | 1.673 (1.666–1.693) | 811 → 770 | 425.5 → 239.9 |
+| work stealing | json-comp (4,096) | 278,217 | 331,112 | 1.195 (1.189–1.206) | 808 → 857 | 57.9 → 47.5 |
+| work stealing | json-comp (16,384) | 267,864 | 317,169 | 1.187 (1.182–1.187) | 871 → 807 | 350.9 → 369.7 |
+| work stealing | json-tls (4,096) | 435,721 | 441,976 | 1.012 (1.007–1.017) | 694 → 658 | — |
+
+Microbenchmark of the same responses (the seven `json-h2c` requests, 1 to 50 items, mean per request,
+one thread): `serde_json` 4.83 µs, `sonic-rs` about 4.5 µs, `akio_http::json` 1.98 µs, a writer
+hand-written for this response 1.85 µs.
+
+`json-h2c` was 0.861 of aegon's 1.37M in the 2026-12-01 run, with JSON 61% of akio's server samples; it
+is now about 1.98M. `json-comp` gains less because gzip is most of what is left. `json-tls` is capped by
+the load generator at about 437k; at that rate the server uses 5–16% less CPU. Container memory under
+load moved by at most 15 MiB, in both directions.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

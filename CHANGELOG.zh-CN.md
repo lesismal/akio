@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：零依赖的 JSON 写出模块（akio-http）
+
+ADR-221，2026-12-01 HttpArena 测试 EventLoops 后续的第 4 项。`akio_http::json` 把 JSON 写进 `Vec<u8>`：
+`ToJson` trait（字符串、数字、`bool`、`Option`、切片、`Vec` 等），用闭包写对象和数组、自动加逗号的
+`json::object` / `json::array`，在编译期准备并检查字段名的 `json_key!`，为结构体生成 `ToJson` 实现的
+`json_object!`，以及发送 `application/json` 响应的 `Context::json(status, &value)`。字符串每次检查 8 字节，
+整数每次写四位；没有 `unsafe`。写出 HttpArena entry 的响应用 1.98 µs，`serde_json` 是 4.83 µs；`json-h2c`
+1.67–1.70 倍，`json-comp` 1.19–1.21 倍，`json-tls` 速率相同、CPU 更少。fuzz 目标 `json_write` 检查写出的内容
+能解码回输入。
+
 ### 变更：Linux 上使用事件循环的 listener 默认运行在 io_uring 上（akio）
 
 ADR-220。使用 `Scheduling::EventLoops`、没有调用 `Listener::backend` 的 TCP 或 Unix 域 listener，

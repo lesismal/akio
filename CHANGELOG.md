@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: a JSON writer without dependencies (akio-http)
+
+ADR-221, EventLoops follow-up 4 of the 2026-12-01 HttpArena run. `akio_http::json` writes JSON into a
+`Vec<u8>`: the `ToJson` trait (strings, numbers, `bool`, `Option`, slices, `Vec` and more),
+`json::object` / `json::array` with closures that put in the commas, `json_key!` for field names
+prepared and checked at compile time, `json_object!` for the `ToJson` impl of a struct, and
+`Context::json(status, &value)` for an `application/json` response. Strings are checked 8 bytes at a
+time and integers written four digits at a time; no `unsafe`. Writing the HttpArena entry's responses
+takes 1.98 µs against `serde_json`'s 4.83 µs; `json-h2c` 1.67–1.70×, `json-comp` 1.19–1.21×, `json-tls`
+the same rate with less CPU. A fuzz target (`json_write`) checks the output decodes back to the input.
+
 ### Changed: listeners with event loops run on io_uring on Linux by default (akio)
 
 ADR-220. A TCP or Unix-domain listener with `Scheduling::EventLoops` that does not call
