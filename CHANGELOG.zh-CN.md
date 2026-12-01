@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：接受的 TCP 连接继承 `TCP_NODELAY`，并由 `accept4` 直接设为非阻塞（akio-sys、akio-epoll、akio-uring）
+
+ADR-219，2026-12-01 HttpArena 测试 EventLoops 后续的第 2 项。监听的 TCP 套接字设置 `TCP_NODELAY`，Linux 上
+它接受的连接会继承；连接以 `SOCK_NONBLOCK | SOCK_CLOEXEC` 接受（epoll 上用 `accept4`，io_uring 上用 multishot
+accept 的 SQE）：所有后端和调度方式下，每个接受的连接少两次系统调用。监听套接字不接受该选项时，它的连接，以及
+主动拨出的连接和 Unix 域套接字，仍按原来的方式设置。epoll 事件循环改为第一次读时才分配读缓冲区，和工作窃取的
+worker 一样（ADR-210）。HttpArena `limited-conn`（每 10 个请求重连一次）：工作窃取 1.012 倍，事件循环在 0.5% 以内；
+其余各项在两次构建之间的波动范围内。akio-sys 新增（Linux）：`accept_tcp`、`set_listener_nodelay`。
+
 ### 新增：单独停止实例池中的一个作业（akio-wasm）
 
 ADR-218，akit A327。`InstancePool::submit` 和 `submit_to` 返回 `JobHandle`（原先返回 `()`）。它的 `interrupt()`

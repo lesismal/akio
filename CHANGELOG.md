@@ -10,6 +10,18 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: accepted TCP connections inherit `TCP_NODELAY` and come non-blocking from `accept4` (akio-sys, akio-epoll, akio-uring)
+
+ADR-219, EventLoops follow-up 2 of the 2026-12-01 HttpArena run. Listening TCP sockets get
+`TCP_NODELAY`, which the connections they accept inherit on Linux, and connections are accepted
+with `SOCK_NONBLOCK | SOCK_CLOEXEC` (`accept4` on epoll, the multishot accept SQE on io_uring): two
+system calls fewer per accepted connection under every backend and scheduling. Connections from a
+listener that refused the option, dialed connections and Unix-domain sockets set up as before. The
+epoll event loop allocates its read buffer on first read, as work-stealing workers do (ADR-210).
+HttpArena `limited-conn` (a reconnect every 10 requests): work stealing 1.012×, event loops within
+0.5%; other profiles within the spread between builds. New in akio-sys (Linux): `accept_tcp`,
+`set_listener_nodelay`.
+
 ### Added: one job of an instance pool stopped alone (akio-wasm)
 
 ADR-218, akit A327. `InstancePool::submit` and `submit_to` return a `JobHandle` (they returned

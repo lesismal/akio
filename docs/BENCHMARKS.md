@@ -4142,6 +4142,32 @@ entries from `main` and with the change (epoll), 3 rounds in alternating order:
 The `static-h2` 1024c row is noise: the code path is the same for these connections, and
 `static-h2` varies by ±3% between rounds.
 
+### Accept path (ADR-219, same-run A/B, 2026-12-01)
+
+EventLoops follow-up 2 of the 2026-12-01 run (the HTTP/1.1 small-request path). Listening sockets get
+`TCP_NODELAY`, which accepted connections inherit, and connections come non-blocking from `accept4`
+(or the multishot accept SQE): two system calls fewer per accepted TCP connection. The epoll event
+loop also allocates its read buffer on first read. Same setup as the A/Bs above (gpu51, best of 3
+runs per round, one `quiet.sh` window), 3 rounds in rotated order. `main` is `2d769862`; both sides
+were built fresh in three modes. req/s; ratios are the median of the per-round ratios.
+
+| Scheduling, backend | Profile (4096c) | main | ADR-219 | ratio (median, range) |
+|---|---|---:|---:|---:|
+| event loops, epoll | baseline | 1,115,719 | 1,117,615 | 0.999 (0.996–1.002) |
+| event loops, epoll | limited-conn | 886,738 | 890,236 | 1.002 (1.000–1.004) |
+| event loops, epoll | pipelined | 7,683,369 | 7,789,155 | 1.014 (1.011–1.015) |
+| event loops, io_uring | baseline | 1,266,424 | 1,267,360 | 1.001 (0.998–1.001) |
+| event loops, io_uring | limited-conn | 879,341 | 878,481 | 1.003 (0.999–1.009) |
+| event loops, io_uring | pipelined | 8,302,537 | 8,250,121 | 0.995 (0.981–0.998) |
+| work stealing | baseline | 1,071,531 | 1,068,336 | 0.997 (0.995–0.997) |
+| work stealing | limited-conn | 841,853 | 852,064 | 1.012 (1.009–1.014) |
+| work stealing | pipelined | 7,533,494 | 7,516,278 | 1.002 (0.994–1.006) |
+
+Only `limited-conn` reconnects (every 10 requests), so only it can show the change: work stealing
+1.012×, event loops within 0.5%. `baseline` and `pipelined` accept each connection once; their
+spread (0.995–1.014×) is between the two builds. Container memory under load moved by at most
+2 MiB in every mode.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
