@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: SHA-512 and base64 encoding are faster (akio-crypto)
+
+ADR-222 addendum. The SHA-512 / SHA-384 compression function is unrolled sixteen rounds at a
+time, and `base64::Engine::encode` writes straight into a buffer of the final length, 24 input
+bytes per step. Same-run on gpu51: SHA-512 0.92× of RustCrypto `sha2` (was 0.66×), base64 encode
+0.98× of the `base64` crate (was 0.74×). Safe code, no API change.
+
 ### Added: HTTP/1 responses encoded straight into the send queue, an option off by default (akio-http, akio-core)
 
 ADR-223, follow-up of ADR-215. `HttpConfig::encode_into_send_queue` (default `false`). When on, a

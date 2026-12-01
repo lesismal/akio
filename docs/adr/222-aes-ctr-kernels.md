@@ -77,3 +77,36 @@ time), as they did when the old ratios were measured; at 16 KiB that is a small 
   once per 64 GiB.
 - **Scalar counters with the loop moved into the kernel** (step 1 alone). That was not enough:
   0.94× at 16 KiB.
+
+## Addendum (2026-12-01): SHA-512 and base64 encode
+
+The next two rows of the same DEV-PLAN line, in safe code (no `unsafe`, no new CPU paths):
+
+- **SHA-512**: the compression function is unrolled sixteen rounds at a time. The eight working
+  variables are renamed from round to round instead of shifted, and the message schedule is a
+  ring of sixteen words with constant indices, computed inside the rounds.
+- **base64 encode**: `Engine::encode` writes into a buffer of the exact encoded length and turns
+  it into the `String` once. It takes 24 input bytes per step, as four big-endian 8-byte loads of
+  which six bytes are used, with one bounds check on each side. Before, it built a `Vec` with
+  `extend_from_slice` per four symbols and then copied that into the `String`.
+  `Engine::encode_to` reuses `encode`.
+
+Same-run A/B on gpu51 through `quiet.sh`, three rounds, against RustCrypto `sha2` and the
+`base64` crate in the same process:
+
+| Row | `main` | this change |
+|---|---:|---:|
+| SHA-512, 16 KiB | 514–546 MB/s, 0.62–0.66× | 755–757 MB/s, 0.92× |
+| base64 encode, 1400 B | 2,065–2,104 MB/s, 0.73–0.74× | 2,694–2,700 MB/s, 0.98–0.99× |
+
+SHA-512 stays about 8% behind `sha2`, which computes the message schedule on AVX2 vectors on
+x86_64. A message schedule on SSSE3 vectors, two words per register, computed for a block before
+its rounds, was tried and measured: 0.64–0.66×, no better than `main`. The schedule then runs
+before the rounds instead of in their spare slots, and each pair of words waits for the previous
+one through memory. Matching `sha2` needs the vector schedule interleaved with the rounds in one
+AVX2 function. That is left for a later change, with MD5, HMAC-SHA1 and PBKDF2 (the rest of the
+row).
+
+Tests: `compat` compares SHA-512 and SHA-384 with `sha2`, and base64 with the `base64` crate,
+on lengths from 0 to 10,000 bytes. The unit tests cover the FIPS 180-4 and RFC 4648 vectors, and
+base64 encodes and decodes every length below 256 bytes on all four engines.

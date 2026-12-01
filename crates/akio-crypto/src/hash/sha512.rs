@@ -191,39 +191,97 @@ impl Sha384 {
 
 impl_hash!(Sha384, 128, 48);
 
+/// One round: `d` and `h` take the new values and the caller rotates the names (`h` becomes
+/// the next round's `a`), so no variables are shuffled.
+macro_rules! round {
+    ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $k:expr, $w:expr) => {
+        let t1 = $h
+            .wrapping_add($e.rotate_right(14) ^ $e.rotate_right(18) ^ $e.rotate_right(41))
+            .wrapping_add($g ^ ($e & ($f ^ $g)))
+            .wrapping_add($k)
+            .wrapping_add($w);
+        $d = $d.wrapping_add(t1);
+        $h = t1
+            .wrapping_add($a.rotate_right(28) ^ $a.rotate_right(34) ^ $a.rotate_right(39))
+            .wrapping_add(($a & $b) | ($c & ($a | $b)));
+    };
+}
+
+/// The message schedule in a ring of sixteen words: `w[j]` becomes the word of round
+/// `16 * pass + j` (FIPS 180-4, 6.4.2 step 1).
+macro_rules! sched {
+    ($w:ident, $j:literal) => {
+        let w15 = $w[($j + 1) & 15];
+        let w2 = $w[($j + 14) & 15];
+        let s0 = w15.rotate_right(1) ^ w15.rotate_right(8) ^ (w15 >> 7);
+        let s1 = w2.rotate_right(19) ^ w2.rotate_right(61) ^ (w2 >> 6);
+        $w[$j] = $w[$j]
+            .wrapping_add(s0)
+            .wrapping_add($w[($j + 9) & 15])
+            .wrapping_add(s1);
+    };
+}
+
+/// The compression function, unrolled sixteen rounds at a time so that every schedule index is
+/// a constant and the eight working variables stay in registers.
 fn compress(state: &mut [u64; 8], block: &[u8; 128]) {
-    let mut w = [0u64; 80];
+    let mut w = [0u64; 16];
     for (w, b) in w.iter_mut().zip(block.chunks_exact(8)) {
         *w = u64::from_be_bytes(b.try_into().unwrap_or_else(|_| unreachable!()));
     }
-    for i in 16..80 {
-        let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
-        let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
-        w[i] = w[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
-            .wrapping_add(s1);
-    }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-    for (k, w) in K.iter().zip(w) {
-        let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
-        let ch = g ^ (e & (f ^ g));
-        let t1 = h
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(*k)
-            .wrapping_add(w);
-        let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
-        let maj = (a & b) | (c & (a | b));
-        let t2 = s0.wrapping_add(maj);
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(t1);
-        d = c;
-        c = b;
-        b = a;
-        a = t1.wrapping_add(t2);
+    {
+        let k = &K[..16];
+        round!(a, b, c, d, e, f, g, h, k[0], w[0]);
+        round!(h, a, b, c, d, e, f, g, k[1], w[1]);
+        round!(g, h, a, b, c, d, e, f, k[2], w[2]);
+        round!(f, g, h, a, b, c, d, e, k[3], w[3]);
+        round!(e, f, g, h, a, b, c, d, k[4], w[4]);
+        round!(d, e, f, g, h, a, b, c, k[5], w[5]);
+        round!(c, d, e, f, g, h, a, b, k[6], w[6]);
+        round!(b, c, d, e, f, g, h, a, k[7], w[7]);
+        round!(a, b, c, d, e, f, g, h, k[8], w[8]);
+        round!(h, a, b, c, d, e, f, g, k[9], w[9]);
+        round!(g, h, a, b, c, d, e, f, k[10], w[10]);
+        round!(f, g, h, a, b, c, d, e, k[11], w[11]);
+        round!(e, f, g, h, a, b, c, d, k[12], w[12]);
+        round!(d, e, f, g, h, a, b, c, k[13], w[13]);
+        round!(c, d, e, f, g, h, a, b, k[14], w[14]);
+        round!(b, c, d, e, f, g, h, a, k[15], w[15]);
+    }
+    for k in K[16..].chunks_exact(16) {
+        sched!(w, 0);
+        round!(a, b, c, d, e, f, g, h, k[0], w[0]);
+        sched!(w, 1);
+        round!(h, a, b, c, d, e, f, g, k[1], w[1]);
+        sched!(w, 2);
+        round!(g, h, a, b, c, d, e, f, k[2], w[2]);
+        sched!(w, 3);
+        round!(f, g, h, a, b, c, d, e, k[3], w[3]);
+        sched!(w, 4);
+        round!(e, f, g, h, a, b, c, d, k[4], w[4]);
+        sched!(w, 5);
+        round!(d, e, f, g, h, a, b, c, k[5], w[5]);
+        sched!(w, 6);
+        round!(c, d, e, f, g, h, a, b, k[6], w[6]);
+        sched!(w, 7);
+        round!(b, c, d, e, f, g, h, a, k[7], w[7]);
+        sched!(w, 8);
+        round!(a, b, c, d, e, f, g, h, k[8], w[8]);
+        sched!(w, 9);
+        round!(h, a, b, c, d, e, f, g, k[9], w[9]);
+        sched!(w, 10);
+        round!(g, h, a, b, c, d, e, f, k[10], w[10]);
+        sched!(w, 11);
+        round!(f, g, h, a, b, c, d, e, k[11], w[11]);
+        sched!(w, 12);
+        round!(e, f, g, h, a, b, c, d, k[12], w[12]);
+        sched!(w, 13);
+        round!(d, e, f, g, h, a, b, c, k[13], w[13]);
+        sched!(w, 14);
+        round!(c, d, e, f, g, h, a, b, k[14], w[14]);
+        sched!(w, 15);
+        round!(b, c, d, e, f, g, h, a, k[15], w[15]);
     }
     for (s, v) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
         *s = s.wrapping_add(v);

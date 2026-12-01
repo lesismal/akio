@@ -117,47 +117,78 @@ impl Engine {
     /// Encodes `input`.
     #[must_use]
     pub fn encode(&self, input: impl AsRef<[u8]>) -> String {
-        let mut s = String::with_capacity(self.encoded_len(input.as_ref().len()));
-        self.encode_to(input, &mut s);
-        s
+        let input = input.as_ref();
+        let mut v = vec![0u8; self.encoded_len(input.len())];
+        self.encode_slice(input, &mut v);
+        // The alphabet and the padding are ASCII.
+        String::from_utf8(v).unwrap_or_else(|_| unreachable!())
     }
 
     /// Encodes `input`, appending to `out`.
     pub fn encode_to(&self, input: impl AsRef<[u8]>, out: &mut String) {
-        let input = input.as_ref();
-        let a = self.encode;
-        let mut buf = Vec::with_capacity(self.encoded_len(input.len()));
-        let mut chunks = input.chunks_exact(3);
-        for c in &mut chunks {
-            let n = u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
-            buf.extend_from_slice(&[
-                a[(n >> 18) as usize & 63],
-                a[(n >> 12) as usize & 63],
-                a[(n >> 6) as usize & 63],
-                a[n as usize & 63],
-            ]);
+        if out.is_empty() {
+            *out = self.encode(input);
+        } else {
+            out.push_str(&self.encode(input));
         }
-        match *chunks.remainder() {
-            [x] => {
-                buf.extend_from_slice(&[a[usize::from(x >> 2)], a[usize::from(x & 3) << 4]]);
-                if self.pad {
-                    buf.extend_from_slice(b"==");
+    }
+
+    /// Encodes `input` into `out`, which is exactly [`Engine::encoded_len`] bytes.
+    fn encode_slice(&self, input: &[u8], out: &mut [u8]) {
+        let a = self.encode;
+        let whole = input.len() / 3;
+        let (body, tail) = out.split_at_mut(whole * 4);
+        // 24 bytes per iteration, as four big-endian loads of eight bytes of which six are used
+        // (so 26 bytes must be readable): one bounds check per side, constant offsets inside.
+        // Then six bytes at a time, then the groups of three left.
+        let (mut i, mut o) = (0, 0);
+        while let (Some(src), Some(dst)) = (input.get(i..i + 26), body.get_mut(o..o + 32)) {
+            let src: &[u8; 26] = src.try_into().unwrap_or_else(|_| unreachable!());
+            let dst: &mut [u8; 32] = dst.try_into().unwrap_or_else(|_| unreachable!());
+            for g in 0..4 {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&src[6 * g..6 * g + 8]);
+                let v = u64::from_be_bytes(b);
+                for k in 0..8 {
+                    dst[8 * g + k] = a[(v >> (58 - 6 * k)) as usize & 63];
                 }
             }
-            [x, y] => {
-                buf.extend_from_slice(&[
-                    a[usize::from(x >> 2)],
-                    a[usize::from(x & 3) << 4 | usize::from(y >> 4)],
-                    a[usize::from(y & 15) << 2],
-                ]);
-                if self.pad {
-                    buf.push(b'=');
-                }
+            i += 24;
+            o += 32;
+        }
+        while let (Some(src), Some(dst)) = (input.get(i..i + 8), body.get_mut(o..o + 8)) {
+            let v = u64::from_be_bytes(src.try_into().unwrap_or_else(|_| unreachable!()));
+            for (k, d) in dst.iter_mut().enumerate() {
+                *d = a[(v >> (58 - 6 * k)) as usize & 63];
+            }
+            i += 6;
+            o += 8;
+        }
+        for (c, o) in input[i..whole * 3]
+            .chunks_exact(3)
+            .zip(body[o..].chunks_exact_mut(4))
+        {
+            let v = u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
+            o.copy_from_slice(&[
+                a[(v >> 18) as usize & 63],
+                a[(v >> 12) as usize & 63],
+                a[(v >> 6) as usize & 63],
+                a[v as usize & 63],
+            ]);
+        }
+        tail.fill(b'=');
+        match (&input[whole * 3..], tail) {
+            (&[x], [t0, t1, ..]) => {
+                *t0 = a[usize::from(x >> 2)];
+                *t1 = a[usize::from(x & 3) << 4];
+            }
+            (&[x, y], [t0, t1, t2, ..]) => {
+                *t0 = a[usize::from(x >> 2)];
+                *t1 = a[usize::from(x & 3) << 4 | usize::from(y >> 4)];
+                *t2 = a[usize::from(y & 15) << 2];
             }
             _ => {}
         }
-        // The alphabet is ASCII.
-        out.push_str(std::str::from_utf8(&buf).unwrap_or_else(|_| unreachable!()));
     }
 
     /// Decodes `input` strictly (see the module documentation).

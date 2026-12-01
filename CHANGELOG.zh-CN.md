@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：SHA-512 与 base64 编码更快（akio-crypto）
+
+ADR-222 补充。SHA-512 / SHA-384 的压缩函数每 16 轮展开一次；`base64::Engine::encode` 直接写进最终长度的缓冲区，
+每步处理 24 个输入字节。gpu51 上同轮对比：SHA-512 是 RustCrypto `sha2` 的 0.92 倍（此前 0.66 倍），base64 编码是
+`base64` crate 的 0.98 倍（此前 0.74 倍）。安全代码，API 不变。
+
 ### 新增：HTTP/1 响应直接编码进发送队列，配置项，默认关闭（akio-http、akio-core）
 
 ADR-223，ADR-215 的后续。`HttpConfig::encode_into_send_queue`（默认 `false`）。开启后，处理函数在返回前给出、

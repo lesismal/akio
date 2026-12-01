@@ -912,9 +912,9 @@ crc32fast for CRC-32) and ring 0.17 for public-key operations.
 | AES-256-GCM seal | 16 KiB | 13,335 | aes-gcm 2,002 | 6.66 |
 | ChaCha20-Poly1305 seal | 1400 B | 2,579 | 776 | 3.32 |
 | ChaCha20-Poly1305 seal | 16 KiB | 4,606 | 1,921 | 2.40 |
-| SHA-512 (portable) | 16 KiB | 540 | 823 | 0.66 |
+| SHA-512 (portable) | 16 KiB | 756 | 825 | 0.92 |
 | MD5 (portable) | 16 KiB | 686 | 815 | 0.84 |
-| base64 encode | 1400 B | 2,059 | 2,739 | 0.75 |
+| base64 encode | 1400 B | 2,696 | 2,744 | 0.98 |
 | PBKDF2-HMAC-SHA1, 4096 rounds (kcptun key) | – | 0.83 ms | 0.57 ms | – |
 
 | Operation (op/s) | akio-crypto | ring | ratio |
