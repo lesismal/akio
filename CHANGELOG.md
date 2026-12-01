@@ -97,6 +97,16 @@ peer waited out its 30 s dial backoff: a torrent asked for again at once (akit's
 got no metadata for 30 s. Simultaneous dials, the other way, still keep the one the lower peer
 ID started.
 
+### Changed: event loops fire due timers within a large poll batch (akio-epoll)
+
+ADR-216, item 1 of the 2026-12-01 HttpArena run's EventLoops batch. The epoll event loop fired loop
+timers (`Context::after`) once per poll batch, and under load a batch of 1,000 to 2,000 connections
+took about 14 ms, so a 10 ms timer could run up to a batch late. It now also fires due timers after
+every 64 events of a batch and sends what they wrote at once. That is one clock read per 64 events
+when timers are pending and none when there are none. Work stealing and the io_uring loop are
+unchanged. HttpArena, 3 rounds against `main`: `async` 1.079× under event loops; every other profile
+within ±1% under both schedulings, apart from a `json-comp` drop that both rebuilt images share.
+
 ### Changed: less user-space work per HTTP/1.1 request (akio-ws, akio-http, akio-core)
 
 ADR-215, follow-up of ADR-211. akio-ws's request parser checks a complete head as UTF-8 once and
