@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：单独停止实例池中的一个作业（akio-wasm）
+
+ADR-218，akit A327。`InstancePool::submit` 和 `submit_to` 返回 `JobHandle`（原先返回 `()`）。它的 `interrupt()`
+把等待中的作业从队列中取出、不运行，其完成回调得到新的 `JobError::Interrupted`；作业运行时，则让该作业的调用以
+`Trap::Interrupted` 陷入并重建实例，与 `close` 对所有作业所做的一样。池中其他作业以及该实例的下一个作业都不受
+影响。`PoolStats::withdrawn` 计数未运行就被取出的作业。
+
 ### 变更：io_uring 上排队的大块输出由循环立即写出（akio-core）
 
 ADR-217，2026-12-01 HttpArena 测试 EventLoops 后续的第 3 项。在用环形发送的连接上（io_uring，

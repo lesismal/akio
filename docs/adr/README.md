@@ -181,3 +181,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-215: Less user-space work per HTTP/1.1 request](215-h1-user-path.md) (accepted 2026-12-01; follow-up of ADR-211)
 - [ADR-216: Event loops fire due timers within a large poll batch](216-loop-timers-within-poll-batches.md) (accepted 2026-12-01; follow-up of ADR-208)
 - [ADR-217: WebSocket echo under event loops; large queues bypass ring sends](217-event-loop-ws-echo-ring-direct.md) (accepted 2026-12-01; EventLoops follow-up 3 of the 2026-12-01 HttpArena run)
+- [ADR-218: One job of a WebAssembly instance pool stopped alone](218-wasm-pool-job-handles.md) (accepted 2026-12-01; akit A327; amends ADR-125)

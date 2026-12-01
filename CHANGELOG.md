@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: one job of an instance pool stopped alone (akio-wasm)
+
+ADR-218, akit A327. `InstancePool::submit` and `submit_to` return a `JobHandle` (they returned
+`()`). Its `interrupt()` takes the job out of its queue unrun, with its completion told
+`JobError::Interrupted` (new); while the job runs, it traps that job's call with
+`Trap::Interrupted`, the instance remade, as `close` does for every job. The pool's other jobs, and
+the instance's next one, are not touched. `PoolStats::withdrawn` counts the jobs taken out unrun.
+
 ### Changed: large queued output on io_uring is written from the loop at once (akio-core)
 
 ADR-217, EventLoops follow-up 3 of the 2026-12-01 HttpArena run. On a connection with ring sends
