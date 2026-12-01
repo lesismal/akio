@@ -62,7 +62,6 @@ pub use net::{
     set_buffer_sizes, set_dont_fragment, set_multicast_hops_v6, set_unicast_hops_v6,
     stop_listening, unicast_hops_v6,
 };
-#[cfg(target_os = "linux")]
 pub use net::{accept_tcp, set_listener_nodelay};
 pub use poller::{Event, Poller, Registry};
 #[doc(hidden)]

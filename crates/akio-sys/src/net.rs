@@ -693,6 +693,21 @@ pub fn set_listener_nodelay(listener: &TcpListener) -> bool {
     .is_ok()
 }
 
+/// Elsewhere than Linux: `accept(2)`, then the stream made non-blocking (ADR-219).
+#[cfg(not(target_os = "linux"))]
+pub fn accept_tcp(listener: &TcpListener) -> io::Result<(TcpStream, SocketAddr)> {
+    let (stream, peer) = listener.accept()?;
+    stream.set_nonblocking(true)?;
+    Ok((stream, peer))
+}
+
+/// Elsewhere than Linux: `false`, accepted connections are not relied on to inherit
+/// `TCP_NODELAY` and set it themselves (ADR-219).
+#[cfg(not(target_os = "linux"))]
+pub fn set_listener_nodelay(_listener: &TcpListener) -> bool {
+    false
+}
+
 /// Accepts one connection of a listening socket without reading the peer's address (ADR-121):
 /// what a Unix-domain listener needs, whose peers have no `SocketAddr`. The stream is
 /// non-blocking and close-on-exec. `WouldBlock` when none is queued.
