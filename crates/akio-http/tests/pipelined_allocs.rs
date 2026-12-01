@@ -1,5 +1,6 @@
 //! Pipelined HTTP/1.1 requests (HttpArena's `pipelined` profile: 16 requests per write) cost no
-//! allocation in the steady state, under either scheduling (ADR-211). A binary of its own: the
+//! allocation in the steady state, under either scheduling (ADR-211), with responses encoded
+//! into the send queue or not (ADR-223). A binary of its own: the
 //! allocator counts every thread of the process.
 #![allow(missing_docs)]
 #![cfg(any(target_os = "linux", target_os = "macos"))]
@@ -58,7 +59,7 @@ const BODY: &[u8] = b"\r\n\r\nok";
 /// Serves the `pipelined` handler, sends `rounds` writes of [`DEPTH`] requests on one
 /// keep-alive connection after a warm-up, and returns the allocations per request (the whole
 /// process's, client included, which reads and writes with fixed buffers).
-fn allocs_per_request(scheduling: Option<Scheduling>, rounds: u64) -> f64 {
+fn allocs_per_request(scheduling: Option<Scheduling>, into_queue: bool, rounds: u64) -> f64 {
     let app = Router::new().get("/pipeline", |ctx: &mut Context| ctx.text(200, "ok"));
     let mut l = Listener::tcp("127.0.0.1:0".parse().unwrap())
         .backend(backend())
@@ -72,7 +73,14 @@ fn allocs_per_request(scheduling: Option<Scheduling>, rounds: u64) -> f64 {
             v.shutdown_timeout = Duration::from_millis(500);
             v
         })
-        .listen(l.serve(serve_with(HttpConfig::default(), app)))
+        .listen(l.serve(serve_with(
+            {
+                let mut c = HttpConfig::default();
+                c.encode_into_send_queue = into_queue;
+                c
+            },
+            app,
+        )))
         .build()
         .unwrap();
     e.start().unwrap();
@@ -112,11 +120,17 @@ fn allocs_per_request(scheduling: Option<Scheduling>, rounds: u64) -> f64 {
 
 #[test]
 fn pipelined_requests_allocate_nothing() {
-    for (name, s) in [
-        ("default", None),
-        ("event loops", Some(Scheduling::EventLoops)),
+    for (name, s, q) in [
+        ("default", None, false),
+        ("event loops", Some(Scheduling::EventLoops), false),
+        ("default, encoded into the queue", None, true),
+        (
+            "event loops, encoded into the queue",
+            Some(Scheduling::EventLoops),
+            true,
+        ),
     ] {
-        let per = allocs_per_request(s, 1000);
+        let per = allocs_per_request(s, q, 1000);
         eprintln!("{name}: {per} allocations per pipelined request");
         // Background threads (the deadline sweeper, the engine's, the workers) allocate now
         // and then; a request that allocates shows as 1 or more.

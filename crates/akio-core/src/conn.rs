@@ -3149,6 +3149,103 @@ impl ConnInner {
         o.next - 1
     }
 
+    /// Fills position `seq` with what `encode` writes (ADR-223); `encode` returns whether the
+    /// connection closes after it. The inline position, on the callback that took it, while the
+    /// loop corks the connection, is encoded straight into the send queue's tail buffer: no
+    /// buffer of its own, no copy into the queue. Anything else is encoded into a pooled buffer
+    /// of `hint` bytes and filled as [`fill`](Self::fill) does.
+    #[doc(hidden)]
+    pub fn fill_with(&self, seq: u64, hint: usize, encode: impl FnOnce(&mut Vec<u8>) -> bool) {
+        if seq == INLINE_SEQ && self.inline_direct() {
+            let (r, close_after) = self.send_encoded(hint, encode);
+            self.ordered_sent(r);
+            if close_after {
+                self.close_after_send();
+            }
+            return;
+        }
+        let mut v = akio_buf::get(hint);
+        let close_after = encode(&mut v);
+        self.fill(seq, v, close_after);
+    }
+
+    /// Sends what `encode` writes, as [`send_owned`](Self::send_owned) would, written into the
+    /// queue's tail when the loop corks the connection (it writes the queue once the callback
+    /// returns) and the bytes go out as they are: no transport, not datagrams, no kernel TLS.
+    /// The tail may grow (move) only while no ring send reads the queue: with one in flight the
+    /// answer is encoded apart and copied in, as before. Returns `encode`'s answer (`false`
+    /// when it did not run: the connection takes no more output).
+    fn send_encoded(
+        &self,
+        hint: usize,
+        encode: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> (Result<()>, bool) {
+        let mut w = self.lock();
+        #[cfg(target_os = "linux")]
+        let kernel_tx = w.kernel_tx;
+        #[cfg(not(target_os = "linux"))]
+        let kernel_tx = false;
+        if !self.corked(&w)
+            || w.transport.is_some()
+            || kernel_tx
+            || w.datagram
+            || w.ring_inflight > 0
+        {
+            drop(w);
+            let mut v = akio_buf::get(hint);
+            let close_after = encode(&mut v);
+            return (self.send_owned(v), close_after);
+        }
+        if let Err(e) = self.check_sendable(&w, hint) {
+            return (Err(e), false);
+        }
+        let ring = w.ring;
+        let (close_after, n) = match w.queue.back_mut() {
+            // Room in the tail (the usual case from a batch's second answer on): append.
+            Some(Chunk {
+                bytes: Bytes::Owned(v),
+                ..
+            }) if v.capacity() - v.len() >= hint => {
+                let before = v.len();
+                let c = encode(v);
+                (c, v.len() - before)
+            }
+            // A small tail (a batch's first answer, queued as it was): it moves into a tail of
+            // `RING_TAIL` with this one, as `push_copy_tail` does (not with ring sends).
+            Some(Chunk {
+                bytes: Bytes::Owned(v),
+                off,
+            }) if !ring && v.len() - *off <= RING_COALESCE => {
+                let kept = v.len() - *off;
+                let mut t = akio_buf::get((kept + hint).max(RING_TAIL));
+                t.extend_from_slice(&v[*off..]);
+                let c = encode(&mut t);
+                let n = t.len() - kept;
+                akio_buf::put(std::mem::replace(v, t));
+                *off = 0;
+                (c, n)
+            }
+            // Nothing queued, or a tail that cannot take it: a new tail, big enough for the
+            // batch's next answers too.
+            _ => {
+                let mut t = akio_buf::get(hint.max(RING_TAIL));
+                let c = encode(&mut t);
+                let n = t.len();
+                if n == 0 {
+                    akio_buf::put(t);
+                } else {
+                    w.queue.push_back(Chunk {
+                        bytes: Bytes::Owned(t),
+                        off: 0,
+                    });
+                }
+                (c, n)
+            }
+        };
+        w.add_queued(n);
+        (Ok(()), close_after)
+    }
+
     /// Fills reserved position `seq`; everything now contiguous from the front is sent in order.
     pub fn fill(&self, seq: u64, data: Vec<u8>, close_after: bool) {
         if seq == INLINE_SEQ && self.inline_direct() {
@@ -4276,6 +4373,22 @@ impl ResponseSlot {
         }
     }
 
+    /// Supplies the response as what `encode` writes, which returns whether the connection
+    /// closes after it; `hint` is the size it most likely needs. On the I/O thread, for an
+    /// inline position while the loop corks the connection, it is written straight into the
+    /// send queue's tail (see [`ConnInner::fill_with`]). Safe to call from any thread.
+    /// Returns the connection, for what the caller does after (`None` if already filled).
+    #[doc(hidden)]
+    pub fn fill_with(
+        mut self,
+        hint: usize,
+        encode: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> Option<Arc<ConnInner>> {
+        let inner = self.inner.take()?;
+        inner.fill_with(self.seq, hint, encode);
+        Some(inner)
+    }
+
     /// Like [`fill`](Self::fill), and the connection is closed once these bytes (and every
     /// earlier response) have been written. For `Connection: close` style endings.
     pub fn fill_close(mut self, data: Vec<u8>) {
@@ -4882,6 +4995,100 @@ mod inline_tests {
         slot.fill_parts(vec![Part::Bytes(b"p".to_vec())], true);
         assert_eq!(out(&c), b"p");
         assert!(c.inner().close_after_send_requested());
+    }
+
+    /// Chunks in the send queue.
+    fn chunks(c: &Conn<H>) -> usize {
+        c.inner().lock().queue.iter().count()
+    }
+
+    #[test]
+    fn encoded_into_the_tail_while_corked() {
+        let c = conn();
+        let i = c.inner();
+        i.set_corked(true);
+        for k in 0..3u8 {
+            let (slot, scope) = c.reserve_inline_response().unwrap();
+            assert!(scope.is_some());
+            let back = slot.fill_with(8, |out| {
+                out.extend_from_slice(&[b'a' + k; 2]);
+                false
+            });
+            assert!(back.is_some());
+            drop(scope);
+        }
+        // One tail of `RING_TAIL`, the three answers in it, counted as queued.
+        assert_eq!(chunks(&c), 1);
+        assert_eq!(i.queued_bytes(), 6);
+        assert!(i.lock().queue.back_mut().is_some_and(|ch| match &ch.bytes {
+            Bytes::Owned(v) => v.capacity() >= RING_TAIL,
+            _ => false,
+        }));
+        // An answer bigger than its hint grows the tail; nothing reads it meanwhile.
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        slot.fill_with(1, |out| {
+            out.extend_from_slice(&vec![b'z'; RING_TAIL * 2]);
+            false
+        });
+        drop(scope);
+        assert_eq!(chunks(&c), 1);
+        i.set_corked(false);
+        let mut want = b"aabbcc".to_vec();
+        want.extend_from_slice(&vec![b'z'; RING_TAIL * 2]);
+        assert_eq!(out(&c), want);
+        assert_eq!(i.queued_bytes(), 0);
+    }
+
+    #[test]
+    fn encoded_apart_when_it_cannot_go_into_the_tail() {
+        let c = conn();
+        let i = c.inner();
+        // Not corked: sent at once, as `fill` would.
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        slot.fill_with(8, |out| {
+            out.extend_from_slice(b"u");
+            false
+        });
+        drop(scope);
+        assert_eq!(out(&c), b"u");
+        // A ring send in flight: the tail does not move; the answer is copied in after it.
+        i.set_corked(true);
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        slot.fill(b"r".to_vec());
+        drop(scope);
+        {
+            let mut w = i.lock();
+            w.ring = true;
+            w.ring_inflight = 1;
+        }
+        let tail = |i: &ConnInner| match &i.lock().queue.front_mut().expect("queued").bytes {
+            Bytes::Owned(v) => v.as_ptr() as usize,
+            _ => 0,
+        };
+        let before = tail(i);
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        slot.fill_with(8, |out| {
+            out.extend_from_slice(b"s");
+            false
+        });
+        drop(scope);
+        assert_eq!(tail(i), before, "the chunk in flight stayed where it was");
+        assert_eq!(chunks(&c), 2);
+        {
+            let mut w = i.lock();
+            w.ring = false;
+            w.ring_inflight = 0;
+        }
+        // Not in its scope any more: in line, then sent from there; the close is honoured.
+        let (slot, scope) = c.reserve_inline_response().unwrap();
+        drop(scope);
+        slot.fill_with(8, |out| {
+            out.extend_from_slice(b"t");
+            true
+        });
+        i.set_corked(false);
+        assert_eq!(out(&c), b"rst");
+        assert!(i.close_after_send_requested());
     }
 
     #[test]

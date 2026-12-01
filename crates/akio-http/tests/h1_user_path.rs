@@ -22,13 +22,15 @@ impl LoopLink for NullLink {
     fn post_task(&self, _id: u64, _task: Task) {}
 }
 
-fn ns_per_request(rounds: u32) -> f64 {
+fn ns_per_request(into_queue: bool, rounds: u32) -> f64 {
     let app = Router::new()
         .get("/json/:count", |ctx: &mut Context| ctx.text(200, "j"))
         .get("/baseline11", |ctx: &mut Context| ctx.text(200, "b"))
         .get("/pipeline", |ctx: &mut Context| ctx.text(200, "ok"))
         .get("/static/*path", |ctx: &mut Context| ctx.text(200, "s"));
-    let acceptor = serve_with(HttpConfig::default(), app);
+    let mut cfg = HttpConfig::default();
+    cfg.encode_into_send_queue = into_queue;
+    let acceptor = serve_with(cfg, app);
     let addr = "127.0.0.1:8080".parse().unwrap();
     let inner = ConnInner::new_virtual(
         1,
@@ -68,9 +70,12 @@ fn pipelined_user_path() {
         .ok()
         .and_then(|r| r.parse().ok())
         .unwrap_or(100_000);
-    let mut best = f64::MAX;
+    // Alternating, so both see the same machine state.
+    let (mut apart, mut into) = (f64::MAX, f64::MAX);
     for _ in 0..5 {
-        best = best.min(ns_per_request(rounds));
+        apart = apart.min(ns_per_request(false, rounds));
+        into = into.min(ns_per_request(true, rounds));
     }
-    println!("pipelined: {best:.1} ns per request (best of 5)");
+    println!("pipelined: {apart:.1} ns per request (best of 5)");
+    println!("pipelined, encoded into the send queue (ADR-223): {into:.1} ns per request");
 }
