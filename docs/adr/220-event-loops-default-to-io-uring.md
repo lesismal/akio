@@ -2,7 +2,7 @@
 
 English | [简体中文](220-event-loops-default-to-io-uring.zh-CN.md)
 
-Status: accepted (2026-12-01). Reversible: see Consequences. Supersedes Decision (2) of ADR-217.
+Status: superseded by ADR-224 (2026-12-02; never released): epoll is the default, io_uring only where it is chosen. Was: accepted (2026-12-01), superseding Decision (2) of ADR-217.
 
 ## Context
 

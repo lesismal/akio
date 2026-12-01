@@ -2,7 +2,7 @@
 
 [English](217-event-loop-ws-echo-ring-direct.md) | 简体中文
 
-状态：已采纳（2026-12-01）；决定（2）已被 ADR-220（事件循环默认使用 io_uring）取代。2026-12-01 HttpArena 报告 EventLoops 后续的第 3 项。
+状态：已采纳（2026-12-01）；决定（2）曾被 ADR-220 取代，已由 ADR-224 恢复。2026-12-01 HttpArena 报告 EventLoops 后续的第 3 项。
 
 ## 背景
 

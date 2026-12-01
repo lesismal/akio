@@ -4173,6 +4173,8 @@ spread (0.995–1.014×) is between the two builds. Container memory under load 
 
 ### Event loops default to io_uring (ADR-220, 2026-12-01)
 
+Superseded by ADR-224 (2026-12-02): epoll stays the default. The numbers below are what an application gains by choosing `.backend(Backend::IoUring(..))` for event loops.
+
 No new run: the default rests on two same-run A/Bs in this file ("Loop timers within poll batches" and "WebSocket echo under event loops"), which compared one event-loop build
 on both backends (gpu51, HttpArena `benchmark.sh`, 3 rounds in rotated order, one `quiet.sh`
 window each).

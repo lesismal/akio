@@ -1,7 +1,7 @@
 //! `AKIO_DEFAULT_BACKEND` (ADR-029): TCP listeners that do not choose a backend follow it;
-//! listeners with an explicit backend and UDP listeners do not. Unset, TCP listeners with event
-//! loops run on io_uring where the kernel has it (ADR-220); `epoll` keeps them on epoll. The variable is read from the
-//! environment when the engine is built and tests must not change their own environment, so
+//! listeners with an explicit backend and UDP listeners do not. Unset, empty, `epoll` or an
+//! unknown value, every listener runs on epoll, event loops included (ADR-224). The variable is
+//! read from the environment when the engine is built and tests must not change their own environment, so
 //! each case runs this test binary again as a child process with the variable set.
 #![allow(missing_docs)]
 #![cfg(target_os = "linux")]
@@ -136,15 +136,14 @@ fn uring_or_epoll() -> &'static str {
 }
 
 #[test]
-fn unset_runs_event_loops_on_uring() {
-    // ADR-220: where io_uring is missing the default listener quietly stays on epoll.
-    let want = uring_or_epoll();
-    assert_eq!(run_child(None), [want, "epoll", "udp"]);
-    assert_eq!(run_child(Some("")), [want, "epoll", "udp"]);
+fn unset_runs_event_loops_on_epoll() {
+    // ADR-224: io_uring only where it is chosen, also for event loops on a kernel that has it.
+    assert_eq!(run_child(None), ["epoll", "epoll", "udp"]);
+    assert_eq!(run_child(Some("")), ["epoll", "epoll", "udp"]);
 }
 
 #[test]
-fn epoll_keeps_event_loops_on_epoll() {
+fn epoll_is_the_default_said_explicitly() {
     assert_eq!(run_child(Some("epoll")), ["epoll", "epoll", "udp"]);
 }
 
@@ -158,8 +157,5 @@ fn uring_applies_only_to_listeners_without_an_explicit_backend() {
 
 #[test]
 fn unknown_value_is_ignored() {
-    assert_eq!(
-        run_child(Some("kqueue")),
-        [uring_or_epoll(), "epoll", "udp"]
-    );
+    assert_eq!(run_child(Some("kqueue")), ["epoll", "epoll", "udp"]);
 }

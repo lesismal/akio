@@ -183,7 +183,8 @@
 - [ADR-217：事件循环下的 WebSocket 回显；大队列不走环形发送](217-event-loop-ws-echo-ring-direct.zh-CN.md)（2026-12-01 采纳；2026-12-01 HttpArena EventLoops 后续第 3 项）
 - [ADR-218：单独停止 WebAssembly 实例池中的一个作业](218-wasm-pool-job-handles.zh-CN.md)（2026-12-01 采纳；akit A327；修订 ADR-125）
 - [ADR-219：接受的连接继承 `TCP_NODELAY`，并由 `accept4` 直接设为非阻塞](219-accept-path.zh-CN.md)（2026-12-01 采纳；2026-12-01 HttpArena EventLoops 后续第 2 项）
-- [ADR-220：Linux 上事件循环默认使用 io_uring](220-event-loops-default-to-io-uring.zh-CN.md)（2026-12-01 采纳；取代 ADR-217 的决定 2；可撤回）
+- [ADR-220：Linux 上事件循环默认使用 io_uring](220-event-loops-default-to-io-uring.zh-CN.md)（已被 ADR-224 取代）
 - [ADR-221：akio-http 中零依赖的 JSON 写出模块](221-json-writer.zh-CN.md)（2026-12-01 采纳；2026-12-01 HttpArena EventLoops 后续第 4 项）
 - [ADR-222：AES-CTR 内核：整个循环在 AES 指令上运行，计数器在向量寄存器中生成，有 AVX-512 时用 VAES](222-aes-ctr-kernels.zh-CN.md)（2026-12-01 采纳；DEV-PLAN “加密：其他原语”）
 - [ADR-223：HTTP/1 响应直接编码进发送队列（配置项，默认关闭）](223-encode-into-send-queue.zh-CN.md)（2026-12-01 采纳；ADR-215 的后续）
+- [ADR-224：epoll 是默认后端；只有被选择时才使用 io_uring](224-epoll-is-the-default.zh-CN.md)（2026-12-02 采纳；取代 ADR-220）

@@ -29,7 +29,7 @@ hub. You build it with `Engine::builder()`:
 | `.serve(acceptor)` | who handles the connections (required) | none: `build` fails |
 | `.threads(n)` | `n` I/O threads of its own instead of the shared ones | shared (see below) |
 | `.dedicated()` | I/O threads of its own, one per core | shared (see below) |
-| `.backend(Backend::..)` | `Epoll` (kqueue on macOS) or `IoUring(UringConfig)` | `Epoll`; `IoUring` with event loops on Linux (ADR-220) |
+| `.backend(Backend::..)` | `Epoll` (kqueue on macOS) or `IoUring(UringConfig)` | `Epoll` |
 | `.accel(Accel::..)` | `None` or `Ebpf(EbpfConfig)` steering | `None` |
 | `.balance(Balance::..)` | `LeastConnections`: a thread holding more than its share hands a new connection, before its first read, to the thread with the fewest (ADR-105); `Kernel`: keep what the socket accepted | `LeastConnections` (`Kernel` under steering or NUMA `incoming_cpu`) |
 
@@ -60,8 +60,8 @@ steering pin their own groups.
 
 | Backend | Platforms | Notes |
 |---|---|---|
-| `Backend::Epoll` | Linux (epoll), macOS (kqueue) | The default for work stealing, and for event loops on macOS. Each Linux thread binds its own `SO_REUSEPORT` socket and the kernel spreads connections; on macOS the threads share one listening socket. |
-| `Backend::IoUring(UringConfig)` | Linux 5.19+ | Multishot accept and recv, a provided-buffer ring per thread (idle connections hold no buffer), single-issuer rings. If the kernel lacks it the listener falls back to epoll with a warning, unless `UringConfig::strict` is set. The default for TCP and Unix-domain listeners with event loops on Linux (ADR-220); chosen that way it falls back to epoll quietly, also when its rings cannot be made (`ENOMEM`, limits). `.backend(Backend::Epoll)` or `AKIO_DEFAULT_BACKEND=epoll` keeps such a listener on epoll. |
+| `Backend::Epoll` | Linux (epoll), macOS (kqueue) | The default. Each Linux thread binds its own `SO_REUSEPORT` socket and the kernel spreads connections; on macOS the threads share one listening socket. |
+| `Backend::IoUring(UringConfig)` | Linux 5.19+ | Multishot accept and recv, a provided-buffer ring per thread (idle connections hold no buffer), single-issuer rings. If the kernel lacks it the listener falls back to epoll with a warning, unless `UringConfig::strict` is set. |
 | `Backend::Dpdk(DpdkConfig)` | Linux (DPDK, TAP, AF_PACKET); any platform for the in-memory wire | Experimental, cargo feature `dpdk` (`dpdk-pmd` for DPDK ports). Kernel bypass: a userspace TCP/IP stack on its own I/O threads, one per NIC queue, shared by every listener on the device. See [Kernel bypass (DPDK)](../dpdk.md). |
 
 UDP listeners are always served by the readiness backend (epoll/kqueue): with `recvmmsg` /

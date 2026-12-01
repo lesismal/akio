@@ -66,17 +66,6 @@ time and integers written four digits at a time; no `unsafe`. Writing the HttpAr
 takes 1.98 µs against `serde_json`'s 4.83 µs; `json-h2c` 1.67–1.70×, `json-comp` 1.19–1.21×, `json-tls`
 the same rate with less CPU. A fuzz target (`json_write`) checks the output decodes back to the input.
 
-### Changed: listeners with event loops run on io_uring on Linux by default (akio)
-
-ADR-220. A TCP or Unix-domain listener with `Scheduling::EventLoops` that does not call
-`Listener::backend` now runs on io_uring on Linux. It falls back to epoll by itself (logged at
-info) where the kernel or sandbox refuses io_uring, or where its rings cannot be made.
-Same-run HttpArena A/Bs of event loops, io_uring against epoll: `async` 1.23–1.35×, `baseline`
-1.13×, `echo-ws` 1.06–1.12×, `pipelined` 1.07×; TLS and HTTP/2 about 0.99×. Work stealing (the
-default scheduling), BPF steering, UDP, datagram listeners and macOS are unchanged.
-`AKIO_DEFAULT_BACKEND=epoll` now keeps event loops on epoll (it was the same as unset), and
-`.backend(Backend::Epoll)` does so per listener. Reversible (ADR-220).
-
 ### Changed: accepted TCP connections inherit `TCP_NODELAY` and come non-blocking from `accept4` (akio-sys, akio-epoll, akio-uring)
 
 ADR-219, EventLoops follow-up 2 of the 2026-12-01 HttpArena run. Listening TCP sockets get

@@ -167,16 +167,13 @@ pub use numa::{NumaConfig, NumaPlacement, NumaReport, NumaStatus, ThreadPlacemen
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub enum Backend {
-    /// epoll on Linux, kqueue on macOS. The default: listeners with work stealing (the default
-    /// scheduling) run on it everywhere, and listeners with event loops on macOS. Choosing it
-    /// with [`Listener::backend`] keeps a listener with event loops on epoll on Linux too.
+    /// epoll on Linux, kqueue on macOS. The default for every listener, with work stealing or
+    /// event loops (ADR-224); io_uring runs only where it is chosen.
     #[default]
     Epoll,
     /// io_uring (Linux 5.19+). Where the kernel lacks it the listener falls back to epoll, unless
-    /// [`UringConfig::strict`] is set, in which case `build` fails with `Unsupported`. The default
-    /// for TCP and Unix-domain listeners with [`Scheduling::EventLoops`] on Linux when neither
-    /// [`Listener::backend`] nor `AKIO_DEFAULT_BACKEND` chooses (ADR-220); chosen that way, it
-    /// falls back to epoll quietly, also when its rings cannot be made.
+    /// [`UringConfig::strict`] is set, in which case `build` fails with `Unsupported`. Never the
+    /// default: chosen with [`Listener::backend`] or `AKIO_DEFAULT_BACKEND=uring` (ADR-224).
     IoUring(UringConfig),
     /// Kernel bypass (experimental, cargo feature `dpdk`): `akio`'s own userspace TCP/IP stack
     /// over a DPDK port, TAP, AF_PACKET or in-memory device; see [`dpdk`]. TCP and UDP
@@ -199,10 +196,6 @@ pub struct UringConfig {
     pub sqpoll: bool,
     /// Fail `build` instead of falling back to epoll when io_uring is unavailable.
     pub strict: bool,
-    /// Chosen by default for event loops (ADR-220), not by the application: falling back to
-    /// epoll is no warning then, and covers rings that cannot be made too. Read only on Linux.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    by_default: bool,
 }
 
 /// How a TCP listener's connections are scheduled onto threads (ADR-104). The default is
@@ -481,12 +474,10 @@ impl Listener {
         }
     }
 
-    /// Chooses this listener's backend. A listener without this call uses what
-    /// `AKIO_DEFAULT_BACKEND` says on Linux (`uring` or `epoll`, a test and diagnostic knob,
-    /// ADR-029), else io_uring for a TCP or Unix-domain listener with
-    /// [`Scheduling::EventLoops`] on Linux, falling back to epoll where io_uring is unavailable
-    /// (ADR-220), else [`Backend::Epoll`]. A backend chosen here always wins over the
-    /// environment.
+    /// Chooses this listener's backend. A listener without this call uses [`Backend::Epoll`],
+    /// with work stealing or event loops alike (ADR-224), or io_uring when
+    /// `AKIO_DEFAULT_BACKEND=uring` is set on Linux (a test and diagnostic knob, ADR-029); a
+    /// backend chosen here always wins over the environment.
     #[must_use]
     pub fn backend(mut self, b: Backend) -> Self {
         self.backend = b;
@@ -796,23 +787,6 @@ fn bind_one(
         }
     });
     let balance = !l.udp && l.balance == Balance::LeastConnections;
-    // ADR-220: event loops on Linux run on io_uring unless the listener or
-    // `AKIO_DEFAULT_BACKEND` chose a backend (BPF steering, UDP and datagram listeners keep
-    // epoll); where io_uring is unavailable, quietly on epoll.
-    if cfg!(target_os = "linux")
-        && scheduling == Scheduling::EventLoops
-        && !l.backend_explicit
-        && env_backend.is_none()
-        && matches!(l.backend, Backend::Epoll)
-        && matches!(l.accel, Accel::None)
-        && !l.udp
-        && l.datagrams.is_none()
-    {
-        l.backend = Backend::IoUring(UringConfig {
-            by_default: true,
-            ..UringConfig::default()
-        });
-    }
     if let Some(b) = env_backend {
         // Per-peer UDP listeners always run on the epoll UDP loop; datagram listeners
         // follow the default like TCP.
@@ -940,7 +914,7 @@ fn bind_shared(
                     pool.clone(),
                 )?),
                 #[cfg(target_os = "linux")]
-                (None, Some(u)) => match akio_uring::UringGroup::shared(
+                (None, Some(u)) => Arc::new(akio_uring::UringGroup::shared(
                     threads,
                     cfg.clone(),
                     pool.clone(),
@@ -948,20 +922,7 @@ fn bind_shared(
                         entries: u.entries,
                         sqpoll: u.sqpoll,
                     },
-                ) {
-                    Ok(g) => Arc::new(g),
-                    // A default io_uring whose rings cannot be made: an epoll group, which the
-                    // later listeners of this key join too (ADR-220).
-                    Err(e) if u.by_default => {
-                        uring_fallback(u, &e);
-                        Arc::new(akio_epoll::EpollGroup::shared(
-                            threads,
-                            cfg.clone(),
-                            pool.clone(),
-                        )?)
-                    }
-                    Err(e) => return Err(e),
-                },
+                )?),
                 _ => Arc::new(akio_epoll::EpollGroup::shared(
                     threads,
                     cfg.clone(),
@@ -991,7 +952,7 @@ fn uring_or_epoll(u: &UringConfig) -> io::Result<Option<UringConfig>> {
             Ok(()) => Ok(Some(u.clone())),
             Err(why) if u.strict => Err(unsupported(&format!("the io_uring backend ({why})"))),
             Err(why) => {
-                uring_fallback(u, &why);
+                uring_fallback(&why);
                 Ok(None)
             }
         }
@@ -1160,8 +1121,8 @@ fn bind_group(l: Listener, cfg: &Config, pool: &Arc<Pool>) -> io::Result<(Box<dy
         Backend::IoUring(u) => {
             #[cfg(target_os = "linux")]
             match uring_probe() {
-                Ok(()) => match akio_uring::UringGroup::bind(
-                    Some((l.addr, acceptor.clone())),
+                Ok(()) => Box::new(akio_uring::UringGroup::bind(
+                    Some((l.addr, acceptor)),
                     threads,
                     cfg.clone(),
                     pool.clone(),
@@ -1169,20 +1130,12 @@ fn bind_group(l: Listener, cfg: &Config, pool: &Arc<Pool>) -> io::Result<(Box<dy
                         entries: u.entries,
                         sqpoll: u.sqpoll,
                     },
-                ) {
-                    Ok(g) => Box::new(g),
-                    // A default io_uring whose rings cannot be made: epoll (ADR-220).
-                    Err(e) if u.by_default && !is_bind_error(&e) => {
-                        uring_fallback(u, &e);
-                        epoll(acceptor)?
-                    }
-                    Err(e) => return Err(e),
-                },
+                )?),
                 Err(why) if u.strict => {
                     return Err(unsupported(&format!("the io_uring backend ({why})")));
                 }
                 Err(why) => {
-                    uring_fallback(u, &why);
+                    uring_fallback(&why);
                     epoll(acceptor)?
                 }
             }
@@ -1655,47 +1608,20 @@ fn bind_inherited(
                     entries: u.entries,
                     sqpoll: u.sqpoll,
                 };
-                // A default io_uring keeps a handle on the socket to serve it on epoll if
-                // its rings cannot be made (ADR-220).
-                let spare = if u.by_default {
-                    Some(listener.try_clone()?)
-                } else {
-                    None
-                };
                 let (c, p) = (cfg.clone(), pool.clone());
-                let made = if unix {
+                return Ok(Box::new(if unix {
                     akio_uring::UringGroup::bind_unix_listener(
-                        listener,
-                        acceptor.clone(),
-                        threads,
-                        c,
-                        p,
-                        opts,
-                    )
+                        listener, acceptor, threads, c, p, opts,
+                    )?
                 } else {
-                    akio_uring::UringGroup::bind_listener(
-                        listener,
-                        acceptor.clone(),
-                        threads,
-                        c,
-                        p,
-                        opts,
-                    )
-                };
-                match (made, spare) {
-                    (Ok(g), _) => return Ok(Box::new(g)),
-                    (Err(e), Some(spare)) => {
-                        uring_fallback(u, &e);
-                        spare
-                    }
-                    (Err(e), None) => return Err(e),
-                }
+                    akio_uring::UringGroup::bind_listener(listener, acceptor, threads, c, p, opts)?
+                }));
             }
             Err(why) if u.strict => {
                 return Err(unsupported(&format!("the io_uring backend ({why})")));
             }
             Err(why) => {
-                uring_fallback(u, &why);
+                uring_fallback(&why);
                 listener
             }
         },
@@ -1916,39 +1842,20 @@ fn place_threads(
 }
 
 /// Whether this kernel can run the io_uring backend ([`akio_uring::probe`]), asked once per
-/// process: the answer does not change, and every listener with event loops asks (ADR-220).
+/// process: the answer does not change, and every io_uring listener asks.
 #[cfg(target_os = "linux")]
 fn uring_probe() -> std::result::Result<(), String> {
     static PROBE: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
     PROBE.get_or_init(akio_uring::probe).clone()
 }
 
-/// Reports a listener falling back from io_uring to epoll: a warning when the application
-/// chose io_uring, information when it was the default for event loops (ADR-220).
+/// Reports a listener that chose io_uring falling back to epoll (the kernel lacks it).
 #[cfg(target_os = "linux")]
-fn uring_fallback(u: &UringConfig, why: &dyn std::fmt::Display) {
-    let level = if u.by_default {
-        akio_log::Level::Info
-    } else {
-        akio_log::Level::Warn
-    };
+fn uring_fallback(why: &dyn std::fmt::Display) {
     log_or_stderr(
-        level,
+        akio_log::Level::Warn,
         format_args!("io_uring unavailable ({why}); using epoll"),
     );
-}
-
-/// An error binding the address itself (in use, not available, no permission), which epoll
-/// would meet too: not a reason to fall back from io_uring.
-#[cfg(target_os = "linux")]
-fn is_bind_error(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
-        io::ErrorKind::AddrInUse
-            | io::ErrorKind::AddrNotAvailable
-            | io::ErrorKind::PermissionDenied
-            | io::ErrorKind::InvalidInput
-    )
 }
 
 fn env_default_backend() -> Option<Backend> {
@@ -1983,7 +1890,7 @@ fn parse_default_scheduling(v: Option<&str>) -> Option<Scheduling> {
 fn parse_default_backend(v: Option<&str>) -> Option<Backend> {
     match v? {
         "uring" | "io_uring" => Some(Backend::IoUring(UringConfig::default())),
-        // Keeps event loops on epoll too (ADR-220).
+        // The default, said explicitly (ADR-224).
         "epoll" => Some(Backend::Epoll),
         "" => None,
         other => {

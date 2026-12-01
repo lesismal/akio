@@ -56,16 +56,6 @@ ADR-221，2026-12-01 HttpArena 测试 EventLoops 后续的第 4 项。`akio_http
 1.67–1.70 倍，`json-comp` 1.19–1.21 倍，`json-tls` 速率相同、CPU 更少。fuzz 目标 `json_write` 检查写出的内容
 能解码回输入。
 
-### 变更：Linux 上使用事件循环的 listener 默认运行在 io_uring 上（akio）
-
-ADR-220。使用 `Scheduling::EventLoops`、没有调用 `Listener::backend` 的 TCP 或 Unix 域 listener，
-在 Linux 上现在运行在 io_uring 上。内核或沙箱拒绝 io_uring，或它的环建不起来时，自己回退到 epoll
-（以 info 级别记录）。事件循环下同次运行的 HttpArena A/B，io_uring 对 epoll：`async`
-1.23–1.35×，`baseline` 1.13×，`echo-ws` 1.06–1.12×，`pipelined` 1.07×；TLS 和 HTTP/2 约 0.99×。
-work stealing（默认调度）、BPF 引导、UDP、数据报 listener 和 macOS 不变。
-`AKIO_DEFAULT_BACKEND=epoll` 现在让事件循环留在 epoll 上（之前与未设置相同），
-`.backend(Backend::Epoll)` 对单个 listener 起同样作用。可撤回（ADR-220）。
-
 ### 变更：接受的 TCP 连接继承 `TCP_NODELAY`，并由 `accept4` 直接设为非阻塞（akio-sys、akio-epoll、akio-uring）
 
 ADR-219，2026-12-01 HttpArena 测试 EventLoops 后续的第 2 项。监听的 TCP 套接字设置 `TCP_NODELAY`，Linux 上
