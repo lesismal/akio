@@ -190,7 +190,7 @@ fn peer_of(env: &NullEnv, sel: u8) -> (SocketAddr, SocketAddr) {
 /// - `0xf6`: the environment can set DF from now on (`DONT-FRAGMENT` accepted), or no longer;
 /// - other even bytes: from the client, below `0x80` with ECN codepoint bits 1-2, from `0x80`
 ///   up with the next byte as the whole traffic class (DSCP and ECN);
-/// - odd bytes: from a peer ([`peer_of`]), ECN codepoint bits 1-2.
+/// - odd bytes: from a peer (`peer_of`), ECN codepoint bits 1-2.
 ///
 /// At the end the server closes everything.
 pub fn turn_server(data: &[u8]) {

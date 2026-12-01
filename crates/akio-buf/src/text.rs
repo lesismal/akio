@@ -6,7 +6,7 @@
 //! through `Into<String>` as before.
 //!
 //! Telling a `&'a str` apart needs the type's identity without a `'static` bound, which
-//! `std::any` does not offer: [`type_id`] is `typeid::of` (erased-serde's technique), and the
+//! `std::any` does not offer: `type_id` is `typeid::of` (erased-serde's technique), and the
 //! only `unsafe` here.
 //!
 //! `#[doc(hidden)]`: for `akio-http`; outside the stability promise.

@@ -291,8 +291,8 @@ impl Relay {
     /// [`splice_inner`](Self::splice_inner) that runs `before_relaying` once both sockets are
     /// spliced but before the kernel relays any byte: what it writes directly to a socket (not
     /// through the engine's queue) goes out ahead of every relayed byte. If it fails, the splice
-    /// is undone without losing data and its error returned. [`splice_conns_with`]
-    /// (Self::splice_conns_with) does this for bytes to write first.
+    /// is undone without losing data and its error returned.
+    /// [`splice_conns_with`](Self::splice_conns_with) does this for bytes to write first.
     pub fn splice_inner_with(
         &self,
         a: &ConnInner,
@@ -357,11 +357,11 @@ pub struct ByteCounts {
     /// [`Splice::base`] and [`Tunnel`](crate::Tunnel) do), not with a payload length.
     pub written: u64,
     /// Bytes received but not read from the socket yet: its receive queue (`SIOCINQ`, the same
-    /// as `FIONREAD`). On a socket not spliced, `received - unread` ([`consumed`]
-    /// (Self::consumed)) is what userspace read from it, by `akio` and the layers above (a PROXY
-    /// header, a ClientHello). Not meaningful on a spliced socket: the relay drains its receive
-    /// queue, and some kernels report the psock's queue there instead; [`Splice::base`] has it
-    /// as the splice began.
+    /// as `FIONREAD`). On a socket not spliced, `received - unread`
+    /// ([`consumed`](Self::consumed)) is what userspace read from it, by `akio` and the layers
+    /// above (a PROXY header, a ClientHello). Not meaningful on a spliced socket: the relay
+    /// drains its receive queue, and some kernels report the psock's queue there instead;
+    /// [`Splice::base`] has it as the splice began.
     pub unread: u64,
 }
 

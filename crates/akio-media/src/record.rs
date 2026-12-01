@@ -19,7 +19,7 @@
 //! Timestamps start at 0 in each file. fMP4 files are an init segment (`ftyp` + `moov`) and
 //! fragments of up to a second, each starting at a keyframe when there is one; FLV files are
 //! the FLV header, `onMetaData`, the sequence headers and the tags; MPEG-TS files are the
-//! [`mpegts::Muxer`](crate::mpegts::Muxer)'s stream, with the PAT and PMT at the start, again
+//! [`mpegts::Muxer`]'s stream, with the PAT and PMT at the start, again
 //! before every video keyframe and at least every second. With
 //! [`RecordConfig::max_files`] only the newest files of each recording are kept.
 //!

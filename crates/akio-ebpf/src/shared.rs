@@ -27,7 +27,7 @@ const MAGIC: u32 = 0x6f6e_6c01; // "onl" 1
 pub const MAX_SHARED_SOCKETS: usize = 4096;
 
 /// A steering program and socket array pinned in a bpffs directory, shared by the
-/// `SO_REUSEPORT` sockets of several processes. Cheap to clone; see the [module docs](self).
+/// `SO_REUSEPORT` sockets of several processes. Cheap to clone; see the [crate docs](crate).
 ///
 /// The handle returned by [`create`](Self::create) owns the pins: when its last clone is
 /// dropped the pinned files and the directory are removed (the program stays attached to the

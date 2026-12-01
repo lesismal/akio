@@ -16,7 +16,7 @@
 //!    and builds every track ([`Mp4Track`]): handler, language, name, timescale, edit list,
 //!    the codec as [`crate::av::Track`] (`avc1` / `avc3` + `avcC`, `hvc1` / `hev1` + `hvcC`,
 //!    `av01` + `av1C`, `vp08` / `vp09` + `vpcC`, `mp4a` + `esds`, `Opus` + `dOps`; other
-//!    formats such as `ac-3` and `ec-3` are [`Codec::Unknown`](crate::av::Codec::Unknown)
+//!    formats such as `ac-3` and `ec-3` are [`Codec::Unknown`]
 //!    with their [`format`](Mp4Track::format) kept) and its [`SampleIndex`].
 //!
 //!    To describe a file without indexing it, [`Prober`] does both steps through reads of
