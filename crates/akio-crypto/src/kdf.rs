@@ -70,12 +70,7 @@ pub fn pbkdf2_hmac<H: Hash>(password: &[u8], salt: &[u8], rounds: u32, out: &mut
         m.update(&(i as u32 + 1).to_be_bytes());
         let mut u = m.finalize();
         let mut t = u;
-        for _ in 1..rounds {
-            u = prf.clone().chain(u.as_ref()).finalize();
-            for (t, u) in t.as_mut().iter_mut().zip(u.as_ref()) {
-                *t ^= u;
-            }
-        }
+        prf.iterate(&mut u, &mut t, rounds.saturating_sub(1));
         chunk.copy_from_slice(&t.as_ref()[..chunk.len()]);
     }
 }

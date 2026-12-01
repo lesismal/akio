@@ -174,6 +174,18 @@ fn main() {
             black_box(b);
         }),
     );
+    // Each block's ciphertext is the next block's input, as in KCP's CFB: latency, not throughput.
+    let (mut c1, mut c2) = ([1u8; 16], aes::Block::from([1u8; 16]));
+    row(
+        "AES-128 one block, chained (CFB)",
+        16,
+        rate(16, || {
+            ours.encrypt_block(black_box(&mut c1));
+        }),
+        rate(16, || {
+            theirs.encrypt_block(black_box(&mut c2));
+        }),
+    );
     let mut buf = pkt.clone();
     let mut buf2 = pkt.clone();
     row(

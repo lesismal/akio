@@ -1,6 +1,6 @@
 //! SHA-224 and SHA-256 (FIPS 180-4, section 6.2 and 6.3).
 
-use super::{Buffer, blocks, impl_hash};
+use super::{Buffer, blocks, impl_hash, raw_hmac};
 
 pub(super) const K: [u32; 64] = [
     0x428a_2f98,
@@ -144,7 +144,18 @@ impl Sha256 {
     }
 }
 
-impl_hash!(Sha256, 64, 32);
+impl_hash!(Sha256, 64, 32, raw);
+
+raw_hmac!(
+    Sha256,
+    32,
+    u32,
+    8,
+    64,
+    8,
+    |h| (&h.0.state, &h.0.buf),
+    |s: &mut [u32; 8], b: &[u8; 64]| compress_blocks(s, b)
+);
 
 /// SHA-224: SHA-256 with other initial values, truncated to 28 bytes.
 #[derive(Clone)]
@@ -171,7 +182,18 @@ impl Sha224 {
     }
 }
 
-impl_hash!(Sha224, 64, 28);
+impl_hash!(Sha224, 64, 28, raw);
+
+raw_hmac!(
+    Sha224,
+    28,
+    u32,
+    8,
+    64,
+    8,
+    |h| (&h.0.state, &h.0.buf),
+    |s: &mut [u32; 8], b: &[u8; 64]| compress_blocks(s, b)
+);
 
 /// Compresses whole 64-byte blocks: the SHA instructions when the CPU has them, else
 /// [`compress`].

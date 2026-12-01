@@ -110,3 +110,60 @@ row).
 Tests: `compat` compares SHA-512 and SHA-384 with `sha2`, and base64 with the `base64` crate,
 on lengths from 0 to 10,000 bytes. The unit tests cover the FIPS 180-4 and RFC 4648 vectors, and
 base64 encodes and decodes every length below 256 bytes on all four engines.
+
+## Addendum 2 (2026-12-01): PBKDF2, HMAC, MD5, SHA-512 on AVX2, one AES block; the row closed
+
+The rest of the DEV-PLAN row:
+
+- **PBKDF2 and HMAC on the raw hash state.** Each of HMAC's two hashes is one key block plus
+  one digest, so its last block has a fixed padding. `Hash` gains a hidden provided method,
+  `hmac_iterate` (PBKDF2's inner loop), plus `hmac_outer` (HMAC's outer hash). Their defaults use
+  the incremental interface. SHA-1, SHA-224/256 and SHA-384/512 override them: a copy of the
+  keyed inner and outer state compresses one pre-padded block each, with no buffering and no
+  finalisation, and SHA-1/SHA-256 use SHA-NI where it is present. `Hmac::finalize` uses
+  `hmac_outer`, and `pbkdf2_hmac` uses `hmac_iterate`. The methods are `#[doc(hidden)]`, so the
+  API snapshot does not change, and other hashes (MD5, MD4, BLAKE2b) keep the generic loop.
+- **MD5**, fully unrolled: every shift, message index and constant is a literal, and the four
+  state words rotate by name. Before, a loop chose them per round.
+- **SHA-512 on x86_64 with AVX2 and BMI2**: the message schedule runs on vectors, two words per
+  register, interleaved with the scalar rounds (BMI2 `rorx`) in one function. Each pass of
+  sixteen rounds computes the next pass's sixteen words, one pair after every two rounds,
+  through a sixteen-entry `W + K` ring. This fixes the attempt the first addendum measured: that
+  one computed a block's whole schedule before its rounds. Other CPUs keep the portable
+  unrolled code.
+- **AES, one block**: the hardware key schedule sits inline in `Aes` instead of behind a `Box`,
+  which saves a pointer load per block. It is smaller than the portable AES-256 schedule, so
+  `Aes` does not grow. The bench gains a chained row, where each ciphertext is the next
+  input, as in KCP's CFB.
+
+Same-run A/B on gpu51 through `quiet.sh`, three rounds, against RustCrypto in the same process:
+
+| Row | `main` | this change |
+|---|---:|---:|
+| SHA-512, 16 KiB | 758–762 MB/s, 0.92–0.93× | 977–1,002 MB/s, 1.19–1.22× |
+| MD5, 16 KiB | 685–687 MB/s, 0.84× | 822–823 MB/s, 1.01× |
+| HMAC-SHA1 (STUN), 100 B | 584–586 MB/s, 0.94× | 646–648 MB/s, 1.04× |
+| PBKDF2-HMAC-SHA1, 4096 rounds | 0.822–0.874 ms (RustCrypto 0.568–0.574) | 0.543–0.546 ms (RustCrypto 0.564–0.570) |
+| AES-128 one block, independent blocks | 4,234–4,256 MB/s, 1.22–1.26× | 3,870–4,004 MB/s, 0.88–0.91× |
+| AES-128 one block, chained (CFB) | – (row new) | 1,489–1,491 MB/s, 1.00–1.01× |
+
+The single-block rows need reading with care. The independent-block row (the old "CFB chain"
+row encrypts the same fresh block every time, so successive blocks overlap) follows code
+placement more than the AES code. RustCrypto's number for it moved from 3,374–3,464 MB/s in
+`main`'s bench to 4,398–4,423 MB/s in this one, with its code unchanged, and only one bench row
+added. In this bench, the hardware keys held inline gave 3,870–4,004 MB/s, and the same tree
+with them boxed as before gave 3,220–3,245 MB/s (a separate run), so inline is kept. The
+chained row is what KCP's CFB does: each block waits for the previous one, so it measures the
+AES latency, and the two implementations are at parity (1.00–1.01×). That is the number the row
+closes on.
+
+Tests: `compat` compares PBKDF2 for SHA-224, SHA-384, SHA-512 and MD5 (rounds 1, 2 and 5,
+output lengths up to 150 bytes, keys longer than a block among them) and HMAC for those hashes
+with RustCrypto. SHA-1 and SHA-256 were already covered, including kcp-go's 1472-byte table.
+Both paths run, the hardware one and `AKIO_CRYPTO_PORTABLE=1`. The unit tests keep RFC 6070
+(PBKDF2-SHA1), RFC 4231 (HMAC-SHA2) and RFC 1321 (MD5). `kernel_matches_portable` compares the
+SHA-512 AVX2 kernel with the portable compression on 1 to 9 random blocks (gpu51 runs the
+kernel). `unsafe-review.md` lists the new kernel in `hash::hw`.
+
+With this the row is closed. Every item is at or ahead of the reference, or has its reason
+recorded above.

@@ -61,6 +61,179 @@ pub trait Hash: Clone + Default + std::fmt::Debug {
         h.update(data);
         h.finalize()
     }
+
+    /// PBKDF2's inner loop, for [`kdf::pbkdf2_hmac`](crate::kdf::pbkdf2_hmac): `n` times,
+    /// `u = HMAC(u)` with the keyed HMAC states `inner` and `outer`, and `t ^= u`. The hashes of
+    /// this crate with a fixed-padding fast path override it.
+    #[doc(hidden)]
+    fn hmac_iterate(
+        inner: &Self,
+        outer: &Self,
+        u: &mut Self::Output,
+        t: &mut Self::Output,
+        n: u32,
+    ) {
+        hmac_iterate_generic(inner, outer, u, t, n);
+    }
+
+    /// HMAC's outer hash of the inner digest `x`, with the keyed outer state `outer`, for
+    /// [`Hmac::finalize`](crate::mac::Hmac::finalize). The hashes of this crate with a
+    /// fixed-padding fast path override it.
+    #[doc(hidden)]
+    fn hmac_outer(mut outer: Self, x: &Self::Output) -> Self::Output {
+        outer.update(x.as_ref());
+        outer.finalize()
+    }
+}
+
+/// [`Hash::hmac_iterate`] through the incremental interface.
+pub(crate) fn hmac_iterate_generic<H: Hash>(
+    inner: &H,
+    outer: &H,
+    u: &mut H::Output,
+    t: &mut H::Output,
+    n: u32,
+) {
+    for _ in 0..n {
+        let mut i = inner.clone();
+        i.update(u.as_ref());
+        let x = i.finalize();
+        let mut o = outer.clone();
+        o.update(x.as_ref());
+        *u = o.finalize();
+        for (t, u) in t.as_mut().iter_mut().zip(u.as_ref()) {
+            *t ^= u;
+        }
+    }
+}
+
+/// The padded block of an HMAC message that is one key block and an `O`-byte digest:
+/// `digest || 0x80 || 0… || length`, the digest bytes left zero for the caller.
+#[inline(always)]
+fn hmac_block<const B: usize, const O: usize>(len_field: usize) -> [u8; B] {
+    let mut blk = [0u8; B];
+    blk[O] = 0x80;
+    let bits = ((B + O) as u128) << 3;
+    blk[B - len_field..].copy_from_slice(&bits.to_be_bytes()[16 - len_field..]);
+    blk
+}
+
+/// [`Hash::hmac_outer`] on the raw compression state: one fixed-padding block.
+#[inline(always)]
+pub(crate) fn hmac_outer_raw<W: Copy, const S: usize, const B: usize, const O: usize>(
+    outer: &[W; S],
+    x: &[u8; O],
+    len_field: usize,
+    to_bytes: impl Fn(&[W; S], &mut [u8; O]),
+    compress: impl Fn(&mut [W; S], &[u8; B]),
+) -> [u8; O] {
+    let mut blk = hmac_block::<B, O>(len_field);
+    blk[..O].copy_from_slice(x);
+    let mut s = *outer;
+    compress(&mut s, &blk);
+    let mut out = [0u8; O];
+    to_bytes(&s, &mut out);
+    out
+}
+
+/// The fixed-padding HMAC fast paths of a hash type: inherent `hmac_raw` (PBKDF2's loop) and
+/// `hmac_outer_fast`, both on the keyed raw state, `None` / `false` unless it holds exactly the
+/// key block. `$state` and `$buf` reach the state and the buffer from `self`.
+macro_rules! raw_hmac {
+    ($t:ident, $out:literal, $word:ty, $words:literal, $block:literal, $len:literal,
+     |$h:ident| ($state:expr, $buf:expr), $compress:expr) => {
+        impl $t {
+            fn hmac_raw(
+                inner: &Self,
+                outer: &Self,
+                u: &mut [u8; $out],
+                t: &mut [u8; $out],
+                n: u32,
+            ) -> bool {
+                let (i_state, i_buf) = {
+                    let $h = inner;
+                    ($state, $buf)
+                };
+                let (o_state, o_buf) = {
+                    let $h = outer;
+                    ($state, $buf)
+                };
+                if !i_buf.one_block() || !o_buf.one_block() {
+                    return false;
+                }
+                $crate::hash::hmac_iterate_raw(
+                    i_state,
+                    o_state,
+                    u,
+                    t,
+                    n,
+                    $len,
+                    Self::raw_bytes,
+                    $compress,
+                );
+                true
+            }
+
+            fn hmac_outer_fast(outer: &Self, x: &[u8; $out]) -> Option<[u8; $out]> {
+                let (o_state, o_buf) = {
+                    let $h = outer;
+                    ($state, $buf)
+                };
+                if !o_buf.one_block() {
+                    return None;
+                }
+                Some($crate::hash::hmac_outer_raw(
+                    o_state,
+                    x,
+                    $len,
+                    Self::raw_bytes,
+                    $compress,
+                ))
+            }
+
+            /// The first `$out` bytes of a state, big-endian words.
+            fn raw_bytes(s: &[$word; $words], o: &mut [u8; $out]) {
+                const W: usize = core::mem::size_of::<$word>();
+                for (o, s) in o.chunks_exact_mut(W).zip(s) {
+                    o.copy_from_slice(&s.to_be_bytes());
+                }
+            }
+        }
+    };
+}
+pub(crate) use raw_hmac;
+
+/// [`Hash::hmac_iterate`] on raw compression states: both HMAC messages are one key block and
+/// an `O`-byte digest, so each is a single fixed-padding block `digest || 0x80 || 0… || length`
+/// compressed on a copy of the keyed state, with no buffering or finalisation.
+/// `to_bytes` writes a state's first `O` bytes in the hash's byte order.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+pub(crate) fn hmac_iterate_raw<W: Copy, const S: usize, const B: usize, const O: usize>(
+    inner: &[W; S],
+    outer: &[W; S],
+    u: &mut [u8; O],
+    t: &mut [u8; O],
+    n: u32,
+    len_field: usize,
+    to_bytes: impl Fn(&[W; S], &mut [u8; O]),
+    compress: impl Fn(&mut [W; S], &[u8; B]),
+) {
+    let mut blk = hmac_block::<B, O>(len_field);
+    let mut x = [0u8; O];
+    for _ in 0..n {
+        blk[..O].copy_from_slice(u);
+        let mut s = *inner;
+        compress(&mut s, &blk);
+        to_bytes(&s, &mut x);
+        blk[..O].copy_from_slice(&x);
+        let mut s = *outer;
+        compress(&mut s, &blk);
+        to_bytes(&s, u);
+        for (t, u) in t.iter_mut().zip(u.iter()) {
+            *t ^= u;
+        }
+    }
 }
 
 /// The Merkle–Damgård block buffer shared by the hash functions: collects input into `N`-byte
@@ -74,6 +247,11 @@ pub(crate) struct Buffer<const N: usize> {
 }
 
 impl<const N: usize> Buffer<N> {
+    /// Exactly one block absorbed and compressed (an HMAC key block), nothing buffered.
+    pub(crate) fn one_block(&self) -> bool {
+        self.pos == 0 && self.total == N as u64
+    }
+
     pub(crate) const fn new() -> Self {
         Buffer {
             buf: [0; N],
@@ -149,7 +327,35 @@ pub(crate) fn blocks<const N: usize>(data: &[u8]) -> impl Iterator<Item = &[u8; 
 /// Implements [`Hash`], `Default` and `Debug` for a hash type with `new` / `update` / `finalize`
 /// inherent methods, and adds an inherent `digest`.
 macro_rules! impl_hash {
+    ($t:ident, $block:expr, $out:expr, raw) => {
+        $crate::hash::impl_hash!(@impl $t, $block, $out,
+            fn hmac_outer(outer: Self, x: &[u8; $out]) -> [u8; $out] {
+                match $t::hmac_outer_fast(&outer, x) {
+                    Some(d) => d,
+                    None => {
+                        let mut outer = outer;
+                        outer.update(x);
+                        outer.finalize()
+                    }
+                }
+            }
+            fn hmac_iterate(
+                inner: &Self,
+                outer: &Self,
+                u: &mut [u8; $out],
+                t: &mut [u8; $out],
+                n: u32,
+            ) {
+                if !$t::hmac_raw(inner, outer, u, t, n) {
+                    $crate::hash::hmac_iterate_generic(inner, outer, u, t, n);
+                }
+            }
+        );
+    };
     ($t:ident, $block:expr, $out:expr) => {
+        $crate::hash::impl_hash!(@impl $t, $block, $out,);
+    };
+    (@impl $t:ident, $block:expr, $out:expr, $($extra:item)*) => {
         impl $t {
             /// The digest of `data` in one call.
             #[must_use]
@@ -188,6 +394,8 @@ macro_rules! impl_hash {
             fn digest(data: &[u8]) -> [u8; $out] {
                 $t::digest(data)
             }
+
+            $($extra)*
         }
     };
 }

@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：PBKDF2、HMAC、MD5 与 SHA-512 更快（akio-crypto）
+
+ADR-222 补充 2。HMAC 的外层哈希与 PBKDF2 的迭代直接在哈希状态上用固定填充的块计算（SHA-1、SHA-2），MD5 完全展开，
+x86_64 上有 AVX2 和 BMI2 时 SHA-512 在向量上计算消息调度、与轮函数交错执行。gpu51 上与 RustCrypto 同轮对比：
+PBKDF2-HMAC-SHA1 4096 轮 0.54 ms 对 0.57 ms（此前 0.82–0.87 ms），HMAC-SHA1 100 B 1.04 倍，MD5 1.01 倍，SHA-512
+1.19–1.22 倍；AES 单块按 KCP 的 CFB 链式加密为 1.00 倍。`Hash` 增加两个 `#[doc(hidden)]` 的默认方法，可见的 API 不变。
+
 ### 变更：SHA-512 与 base64 编码更快（akio-crypto）
 
 ADR-222 补充。SHA-512 / SHA-384 的压缩函数每 16 轮展开一次；`base64::Engine::encode` 直接写进最终长度的缓冲区，

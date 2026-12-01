@@ -47,8 +47,9 @@ enum Keys {
     A128([u64; 88]),
     A192([u64; 104]),
     A256([u64; 120]),
-    /// The CPU's AES instructions (`hw`), with the key length.
-    Hw(Box<hw::Keys>, usize),
+    /// The CPU's AES instructions (`hw`), with the key length. Inline, not boxed: it is smaller
+    /// than `A256`, and a single block (KCP's CFB chain) should not pay a pointer load.
+    Hw(hw::Keys, usize),
 }
 
 /// An AES key schedule for a 16-, 24- or 32-byte key (AES-128, AES-192, AES-256).
@@ -78,7 +79,7 @@ impl Aes {
 
     /// The CPU's AES instructions for `key` when it has them.
     fn hw(key: &[u8]) -> Option<Aes> {
-        hw::Keys::new(key).map(|k| Aes(Keys::Hw(Box::new(k), key.len())))
+        hw::Keys::new(key).map(|k| Aes(Keys::Hw(k, key.len())))
     }
 
     /// AES-128 with a 16-byte key.

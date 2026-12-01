@@ -897,11 +897,12 @@ crc32fast for CRC-32) and ring 0.17 for public-key operations.
 | SHA-1, BitTorrent piece | 256 KiB | 2,558 | 2,558 | 1.00 |
 | SHA-256 | 16 KiB | 2,365 | 2,371 | 1.00 |
 | SHA-256 | 1400 B | 2,189 | 2,221 | 0.99 |
-| HMAC-SHA1 (STUN message) | 100 B | 583 | 624 | 0.94 |
+| HMAC-SHA1 (STUN message) | 100 B | 647 | 623 | 1.04 |
 | CRC-32 | 1400 B | 35,164 | crc32fast 30,400 | 1.16 |
 | CRC-32 | 16 KiB | 74,885 | crc32fast 73,153 | 1.02 |
 | CRC-32C | 1400 B | 40,383 | – | – |
-| AES-128, one block (CFB chain, KCP) | 16 B | 3,197 | 3,486 | 0.92 |
+| AES-128, one block, independent blocks (placement-sensitive, ADR-222 addendum 2) | 16 B | 3,946 | 4,411 | 0.89 |
+| AES-128, one block, chained (CFB, KCP) | 16 B | 1,490 | 1,480 | 1.01 |
 | AES-128-CTR | 1400 B | 16,980 | 8,306 | 2.04 |
 | AES-128-CTR | 16 KiB | 29,115 | 11,140 | 2.61 |
 | AES-128-CTR, AES-NI without VAES (ADR-222) | 1400 B | 10,720 | 8,253 | 1.30 |
@@ -912,10 +913,10 @@ crc32fast for CRC-32) and ring 0.17 for public-key operations.
 | AES-256-GCM seal | 16 KiB | 13,335 | aes-gcm 2,002 | 6.66 |
 | ChaCha20-Poly1305 seal | 1400 B | 2,579 | 776 | 3.32 |
 | ChaCha20-Poly1305 seal | 16 KiB | 4,606 | 1,921 | 2.40 |
-| SHA-512 (portable) | 16 KiB | 756 | 825 | 0.92 |
-| MD5 (portable) | 16 KiB | 686 | 815 | 0.84 |
+| SHA-512 (AVX2 + BMI2 schedule) | 16 KiB | 994 | 823 | 1.21 |
+| MD5 (portable) | 16 KiB | 822 | 815 | 1.01 |
 | base64 encode | 1400 B | 2,696 | 2,744 | 0.98 |
-| PBKDF2-HMAC-SHA1, 4096 rounds (kcptun key) | – | 0.83 ms | 0.57 ms | – |
+| PBKDF2-HMAC-SHA1, 4096 rounds (kcptun key) | – | 0.54 ms | 0.57 ms | – |
 
 | Operation (op/s) | akio-crypto | ring | ratio |
 |---|---:|---:|---:|
@@ -1321,7 +1322,7 @@ was at 0.82–0.96× ring (now 1.11× for a 64-byte seal, 0.98× open, above rin
 "ChaCha20-Poly1305 short messages" below) and CPUs without AVX-512 / IFMA ran the AVX2 ChaCha20 with a scalar
 Poly1305 (now an AVX2 Poly1305: "Poly1305 on AVX2" below); P-256
 ECDH is at 1.12× ring (a doubling ~348 cycles, about 44 per product whatever their order);
-Ed25519 verification is portable; without IFMA RSA-2048 signing is at parity with ring; SHA-512 and MD5 are portable.
+Ed25519 verification is portable; without IFMA RSA-2048 signing is at parity with ring; SHA-512 runs its message schedule on AVX2 with BMI2 rounds (portable elsewhere) and MD5 is portable (ADR-222 addenda).
 
 #### AES-GCM: VAES-AVX2 kernel, masked tails, record zero-fill (`--example gcm-sizes`, `tls-bench records`, CPU 2)
 

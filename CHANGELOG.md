@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: PBKDF2, HMAC, MD5 and SHA-512 are faster (akio-crypto)
+
+ADR-222 addendum 2. HMAC's outer hash and PBKDF2's iterations run on the raw hash state with a
+fixed-padding block (SHA-1, SHA-2), MD5 is fully unrolled, and SHA-512 on x86_64 with AVX2 and
+BMI2 computes its message schedule on vectors interleaved with the rounds. Same-run on gpu51
+against RustCrypto: PBKDF2-HMAC-SHA1 4096 rounds 0.54 ms against 0.57 ms (was 0.82–0.87 ms),
+HMAC-SHA1 100 B 1.04×, MD5 1.01×, SHA-512 1.19–1.22×; one AES block, chained as in KCP's CFB,
+1.00×. `Hash` gains two `#[doc(hidden)]` provided methods; no visible API change.
+
 ### Changed: SHA-512 and base64 encoding are faster (akio-crypto)
 
 ADR-222 addendum. The SHA-512 / SHA-384 compression function is unrolled sixteen rounds at a

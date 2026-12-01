@@ -60,6 +60,23 @@ fn hmac_pbkdf2_hkdf_match() {
         let mut theirs = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).unwrap();
         theirs.update(m);
         assert_eq!(ours[..], theirs.finalize().into_bytes()[..]);
+        macro_rules! hmac_eq {
+            ($ours:ty, $theirs:ty) => {
+                let ours = akio_crypto::mac::Hmac::<$ours>::mac(key, m);
+                let mut theirs = hmac::Hmac::<$theirs>::new_from_slice(key).unwrap();
+                theirs.update(m);
+                assert_eq!(
+                    ours[..],
+                    theirs.finalize().into_bytes()[..],
+                    "{}",
+                    stringify!($ours)
+                );
+            };
+        }
+        hmac_eq!(akio_crypto::hash::Sha224, sha2::Sha224);
+        hmac_eq!(akio_crypto::hash::Sha384, sha2::Sha384);
+        hmac_eq!(akio_crypto::hash::Sha512, sha2::Sha512);
+        hmac_eq!(akio_crypto::hash::Md5, md5::Md5);
         if i % 10 == 0 {
             let n = (i % 100) + 1;
             let mut a = vec![0u8; n];
@@ -75,6 +92,27 @@ fn hmac_pbkdf2_hkdf_match() {
                 .expand(b"info", &mut b)
                 .unwrap();
             assert_eq!(a, b);
+        }
+    }
+    // Every hash with a raw-state PBKDF2 loop (SHA-224, -384, -512 besides SHA-1 and -256 above),
+    // and MD5, which takes the generic loop; keys longer than a block are hashed first.
+    for (i, key) in ins.iter().enumerate().step_by(37) {
+        let salt = &ins[(i * 3) % ins.len()];
+        for rounds in [1, 2, 5] {
+            let n = 1 + (i % 150);
+            let (mut a, mut b) = (vec![0u8; n], vec![0u8; n]);
+            akio_crypto::kdf::pbkdf2_hmac::<akio_crypto::hash::Sha224>(key, salt, rounds, &mut a);
+            pbkdf2::pbkdf2_hmac::<sha2::Sha224>(key, salt, rounds, &mut b);
+            assert_eq!(a, b, "sha224 {i} {rounds}");
+            akio_crypto::kdf::pbkdf2_hmac::<akio_crypto::hash::Sha384>(key, salt, rounds, &mut a);
+            pbkdf2::pbkdf2_hmac::<sha2::Sha384>(key, salt, rounds, &mut b);
+            assert_eq!(a, b, "sha384 {i} {rounds}");
+            akio_crypto::kdf::pbkdf2_hmac::<akio_crypto::hash::Sha512>(key, salt, rounds, &mut a);
+            pbkdf2::pbkdf2_hmac::<sha2::Sha512>(key, salt, rounds, &mut b);
+            assert_eq!(a, b, "sha512 {i} {rounds}");
+            akio_crypto::kdf::pbkdf2_hmac::<akio_crypto::hash::Md5>(key, salt, rounds, &mut a);
+            pbkdf2::pbkdf2_hmac::<md5::Md5>(key, salt, rounds, &mut b);
+            assert_eq!(a, b, "md5 {i} {rounds}");
         }
     }
     // kcp-go's XOR table: PBKDF2-HMAC-SHA1, 32 rounds, 1472 bytes.

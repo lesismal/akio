@@ -1,5 +1,6 @@
 //! SHA-1 and SHA-256 compression on the CPU's SHA instructions: SHA-NI on x86_64, the ARMv8
-//! SHA1/SHA2 instructions on aarch64. Chosen at run time when the CPU has them; the message
+//! SHA1/SHA2 instructions on aarch64; on x86_64 with AVX2 and BMI2, SHA-512 with its message
+//! schedule on vectors interleaved with the scalar rounds. Chosen at run time when the CPU has them; the message
 //! schedule and rounds are the instructions' own, so the result is bit-for-bit the FIPS 180-4
 //! compression of the portable code (hashes have no secret-dependent control flow either way).
 //!
@@ -44,6 +45,26 @@ pub(super) fn sha256(state: &mut [u32; 8], blocks: &[u8]) -> bool {
     true
 }
 
+/// SHA-512 compression of every 128-byte block of `blocks` into `state` with the message schedule
+/// on vectors interleaved with the rounds (x86_64 with AVX2 and BMI2), unless the portable code
+/// is forced; `false` (nothing done) otherwise.
+#[inline]
+pub(super) fn sha512(state: &mut [u64; 8], blocks: &[u8]) -> bool {
+    debug_assert_eq!(blocks.len() % 128, 0);
+    #[cfg(target_arch = "x86_64")]
+    if cpu::has(Feature::Avx2) && cpu::has(Feature::Adx) {
+        if !(cpu::cpu_has(Feature::Avx2) && cpu::cpu_has(Feature::Adx)) {
+            return false;
+        }
+        // SAFETY: `cpu_has` confirmed AVX2 and BMI2 (`Feature::Adx` is BMI2 and ADX), which
+        // `imp::sha512` is compiled for.
+        unsafe { imp::sha512(state, blocks) };
+        return true;
+    }
+    let _ = (state, blocks);
+    false
+}
+
 /// The SHA-256 round constants, four per group.
 const K32X4: [[u32; 4]; 16] = {
     let k = super::sha256::K;
@@ -60,6 +81,132 @@ const K32X4: [[u32; 4]; 16] = {
 mod imp {
     use super::K32X4;
     use std::arch::x86_64::*;
+
+    /// `x` rotated right by `N` bits in each 64-bit lane (`M` = 64 - `N`).
+    ///
+    /// # Safety
+    ///
+    /// Only called from functions compiled with SSE2.
+    #[inline(always)]
+    unsafe fn ror<const N: i32, const M: i32>(x: __m128i) -> __m128i {
+        // SAFETY: SSE2 shifts on registers.
+        unsafe { _mm_or_si128(_mm_srli_epi64::<N>(x), _mm_slli_epi64::<M>(x)) }
+    }
+
+    /// SHA-512 compression of every 128-byte block of `blocks`, the message schedule on vectors
+    /// interleaved with the scalar rounds: each pass of sixteen rounds computes the sixteen
+    /// schedule words of the next pass, two words per vector, one pair after every two rounds,
+    /// so the vector work fills the rounds' idle issue slots. `W[t] + K[t]` goes through a ring
+    /// of sixteen words: rounds `2j, 2j + 1` of a pass read entries `2j, 2j + 1`, which the pair
+    /// computed after them overwrites. Vector `j` holds `W[2j], W[2j + 1]` (mod 16), so
+    /// `W[t-15], W[t-14]` and `W[t-7], W[t-6]` are `palignr` of neighbouring vectors and
+    /// `W[t-2], W[t-1]` is the previous vector (FIPS 180-4, 6.4.2).
+    ///
+    /// # Safety
+    ///
+    /// The CPU must support AVX2 and BMI2; `blocks.len()` is a multiple of 128.
+    #[target_feature(enable = "avx2,bmi2")]
+    pub(super) unsafe fn sha512(state: &mut [u64; 8], blocks: &[u8]) {
+        /// One round on scalar registers (the names rotate in the caller).
+        macro_rules! round {
+            ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $wk:expr) => {
+                let t1 = $h
+                    .wrapping_add($e.rotate_right(14) ^ $e.rotate_right(18) ^ $e.rotate_right(41))
+                    .wrapping_add($g ^ ($e & ($f ^ $g)))
+                    .wrapping_add($wk);
+                $d = $d.wrapping_add(t1);
+                $h = t1
+                    .wrapping_add($a.rotate_right(28) ^ $a.rotate_right(34) ^ $a.rotate_right(39))
+                    .wrapping_add(($a & $b) | ($c & ($a | $b)));
+            };
+        }
+        // SAFETY: the caller guarantees the features; loads read 16-byte pieces of 128-byte
+        // chunks of `blocks` and of the 80-entry `K`, stores write 16-byte pieces of the 16-entry
+        // ring `wk` (unaligned).
+        unsafe {
+            let k = &super::super::sha512::K;
+            let bswap = _mm_set_epi8(8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7);
+            for block in blocks.chunks_exact(128) {
+                let mut wk = [0u64; 16];
+                let mut w = [_mm_setzero_si128(); 8];
+                for (j, w) in w.iter_mut().enumerate() {
+                    *w = _mm_shuffle_epi8(_mm_loadu_si128(block[16 * j..].as_ptr().cast()), bswap);
+                    let kv = _mm_loadu_si128(k[2 * j..].as_ptr().cast());
+                    _mm_storeu_si128(wk[2 * j..].as_mut_ptr().cast(), _mm_add_epi64(*w, kv));
+                }
+                let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+                for pass in 1..5 {
+                    let kn = &k[16 * pass..16 * pass + 16];
+                    /// The schedule pair `j` of the next pass into `w[j]` and the ring.
+                    macro_rules! sched {
+                        ($j:literal, $j1:literal, $j4:literal, $j5:literal, $j7:literal) => {
+                            let w15 = _mm_alignr_epi8::<8>(w[$j1], w[$j]);
+                            let w7 = _mm_alignr_epi8::<8>(w[$j5], w[$j4]);
+                            let w2 = w[$j7];
+                            let s0 = _mm_xor_si128(
+                                _mm_xor_si128(ror::<1, 63>(w15), ror::<8, 56>(w15)),
+                                _mm_srli_epi64::<7>(w15),
+                            );
+                            let s1 = _mm_xor_si128(
+                                _mm_xor_si128(ror::<19, 45>(w2), ror::<61, 3>(w2)),
+                                _mm_srli_epi64::<6>(w2),
+                            );
+                            let v = _mm_add_epi64(_mm_add_epi64(w[$j], s0), _mm_add_epi64(w7, s1));
+                            w[$j] = v;
+                            let kv = _mm_loadu_si128(kn[2 * $j..].as_ptr().cast());
+                            _mm_storeu_si128(
+                                wk[2 * $j..].as_mut_ptr().cast(),
+                                _mm_add_epi64(v, kv),
+                            );
+                        };
+                    }
+                    round!(a, b, c, d, e, f, g, h, wk[0]);
+                    round!(h, a, b, c, d, e, f, g, wk[1]);
+                    sched!(0, 1, 4, 5, 7);
+                    round!(g, h, a, b, c, d, e, f, wk[2]);
+                    round!(f, g, h, a, b, c, d, e, wk[3]);
+                    sched!(1, 2, 5, 6, 0);
+                    round!(e, f, g, h, a, b, c, d, wk[4]);
+                    round!(d, e, f, g, h, a, b, c, wk[5]);
+                    sched!(2, 3, 6, 7, 1);
+                    round!(c, d, e, f, g, h, a, b, wk[6]);
+                    round!(b, c, d, e, f, g, h, a, wk[7]);
+                    sched!(3, 4, 7, 0, 2);
+                    round!(a, b, c, d, e, f, g, h, wk[8]);
+                    round!(h, a, b, c, d, e, f, g, wk[9]);
+                    sched!(4, 5, 0, 1, 3);
+                    round!(g, h, a, b, c, d, e, f, wk[10]);
+                    round!(f, g, h, a, b, c, d, e, wk[11]);
+                    sched!(5, 6, 1, 2, 4);
+                    round!(e, f, g, h, a, b, c, d, wk[12]);
+                    round!(d, e, f, g, h, a, b, c, wk[13]);
+                    sched!(6, 7, 2, 3, 5);
+                    round!(c, d, e, f, g, h, a, b, wk[14]);
+                    round!(b, c, d, e, f, g, h, a, wk[15]);
+                    sched!(7, 0, 3, 4, 6);
+                }
+                round!(a, b, c, d, e, f, g, h, wk[0]);
+                round!(h, a, b, c, d, e, f, g, wk[1]);
+                round!(g, h, a, b, c, d, e, f, wk[2]);
+                round!(f, g, h, a, b, c, d, e, wk[3]);
+                round!(e, f, g, h, a, b, c, d, wk[4]);
+                round!(d, e, f, g, h, a, b, c, wk[5]);
+                round!(c, d, e, f, g, h, a, b, wk[6]);
+                round!(b, c, d, e, f, g, h, a, wk[7]);
+                round!(a, b, c, d, e, f, g, h, wk[8]);
+                round!(h, a, b, c, d, e, f, g, wk[9]);
+                round!(g, h, a, b, c, d, e, f, wk[10]);
+                round!(f, g, h, a, b, c, d, e, wk[11]);
+                round!(e, f, g, h, a, b, c, d, wk[12]);
+                round!(d, e, f, g, h, a, b, c, wk[13]);
+                round!(c, d, e, f, g, h, a, b, wk[14]);
+                round!(b, c, d, e, f, g, h, a, wk[15]);
+                for (s, v) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+                    *s = s.wrapping_add(v);
+                }
+            }
+        }
+    }
 
     /// # Safety
     ///

@@ -1,6 +1,6 @@
 //! SHA-1 (FIPS 180-4, section 6.1).
 
-use super::{Buffer, blocks, impl_hash};
+use super::{Buffer, blocks, impl_hash, raw_hmac};
 
 const H0: [u32; 5] = [
     0x6745_2301,
@@ -47,7 +47,18 @@ impl Sha1 {
     }
 }
 
-impl_hash!(Sha1, 64, 20);
+impl_hash!(Sha1, 64, 20, raw);
+
+raw_hmac!(
+    Sha1,
+    20,
+    u32,
+    5,
+    64,
+    8,
+    |h| (&h.state, &h.buf),
+    |s: &mut [u32; 5], b: &[u8; 64]| compress_blocks(s, b)
+);
 
 /// Compresses whole 64-byte blocks: the SHA instructions when the CPU has them, else
 /// [`compress`].

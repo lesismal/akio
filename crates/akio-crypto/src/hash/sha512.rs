@@ -1,8 +1,9 @@
 //! SHA-384 and SHA-512 (FIPS 180-4, section 6.4 and 6.5).
 
-use super::{Buffer, blocks, impl_hash};
+use super::{Buffer, blocks, impl_hash, raw_hmac};
 
-const K: [u64; 80] = [
+/// The round constants (FIPS 180-4, 4.2.3).
+pub(super) const K: [u64; 80] = [
     0x428a_2f98_d728_ae22,
     0x7137_4491_23ef_65cd,
     0xb5c0_fbcf_ec4d_3b2f,
@@ -123,14 +124,12 @@ impl Core {
 
     fn update(&mut self, data: &[u8]) {
         let state = &mut self.state;
-        self.buf
-            .update(data, |d| blocks(d).for_each(|b| compress(state, b)));
+        self.buf.update(data, |d| compress_blocks(state, d));
     }
 
     fn finish(mut self, out: &mut [u8]) {
         let state = &mut self.state;
-        self.buf
-            .finish(16, true, |d| blocks(d).for_each(|b| compress(state, b)));
+        self.buf.finish(16, true, |d| compress_blocks(state, d));
         for (o, s) in out.chunks_mut(8).zip(self.state) {
             o.copy_from_slice(&s.to_be_bytes()[..o.len()]);
         }
@@ -162,7 +161,18 @@ impl Sha512 {
     }
 }
 
-impl_hash!(Sha512, 128, 64);
+impl_hash!(Sha512, 128, 64, raw);
+
+raw_hmac!(
+    Sha512,
+    64,
+    u64,
+    8,
+    128,
+    16,
+    |h| (&h.0.state, &h.0.buf),
+    |s: &mut [u64; 8], b: &[u8; 128]| compress_blocks(s, b)
+);
 
 /// SHA-384: SHA-512 with other initial values, truncated to 48 bytes.
 #[derive(Clone)]
@@ -189,7 +199,28 @@ impl Sha384 {
     }
 }
 
-impl_hash!(Sha384, 128, 48);
+impl_hash!(Sha384, 128, 48, raw);
+
+raw_hmac!(
+    Sha384,
+    48,
+    u64,
+    8,
+    128,
+    16,
+    |h| (&h.0.state, &h.0.buf),
+    |s: &mut [u64; 8], b: &[u8; 128]| compress_blocks(s, b)
+);
+
+/// Compresses whole 128-byte blocks: the vector-schedule kernel when the CPU has AVX2 and BMI2
+/// (`hw::sha512`), else [`compress`].
+#[inline]
+fn compress_blocks(state: &mut [u64; 8], data: &[u8]) {
+    if super::hw::sha512(state, data) {
+        return;
+    }
+    blocks(data).for_each(|b| compress(state, b));
+}
 
 /// One round: `d` and `h` take the new values and the caller rotates the names (`h` becomes
 /// the next round's `a`), so no variables are shuffled.
@@ -305,5 +336,26 @@ mod tests {
             "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed\
              8086072ba1e7cc2358baeca134c825a7"
         );
+    }
+
+    /// The dispatching path (the vector-schedule kernel on x86_64 with AVX2 and BMI2) agrees
+    /// with the portable compression on runs of 1 to 9 random blocks.
+    #[test]
+    fn kernel_matches_portable() {
+        let mut rng = crate::rand::ChaChaRng::from_seed([5; 32]);
+        for n in 1..10 {
+            let mut data = vec![0u8; 128 * n];
+            rng.fill(&mut data);
+            let mut init = [0u64; 8];
+            for w in &mut init {
+                let mut b = [0u8; 8];
+                rng.fill(&mut b);
+                *w = u64::from_le_bytes(b);
+            }
+            let (mut a, mut b) = (init, init);
+            compress_blocks(&mut a, &data);
+            blocks(&data).for_each(|blk| compress(&mut b, blk));
+            assert_eq!(a, b, "{n} blocks");
+        }
     }
 }

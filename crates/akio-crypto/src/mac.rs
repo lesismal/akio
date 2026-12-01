@@ -73,9 +73,8 @@ impl<H: Hash> Hmac<H> {
     /// Finishes and returns the tag.
     #[must_use]
     pub fn finalize(self) -> H::Output {
-        let Hmac { inner, mut outer } = self;
-        outer.update(inner.finalize().as_ref());
-        outer.finalize()
+        let Hmac { inner, outer } = self;
+        H::hmac_outer(outer, &inner.finalize())
     }
 
     /// Finishes and compares the tag with `tag` in constant time. A truncated `tag` (at least
@@ -89,6 +88,12 @@ impl<H: Hash> Hmac<H> {
             return false;
         }
         crate::ct_eq(&full[..tag.len()], tag)
+    }
+
+    /// PBKDF2's inner loop: `n` times `u = HMAC(u)` under this key, and `t ^= u`
+    /// ([`Hash::hmac_iterate`]).
+    pub(crate) fn iterate(&self, u: &mut H::Output, t: &mut H::Output, n: u32) {
+        H::hmac_iterate(&self.inner, &self.outer, u, t, n);
     }
 
     /// The HMAC of `data` under `key` in one call.

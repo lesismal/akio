@@ -2,12 +2,6 @@
 
 use super::{Buffer, blocks, impl_hash};
 
-const S: [u32; 64] = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
-    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
-    21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-];
-
 const K: [u32; 64] = [
     0xd76a_a478,
     0xe8c7_b756,
@@ -116,29 +110,107 @@ impl Md5 {
 
 impl_hash!(Md5, 64, 16);
 
+/// The four round functions of RFC 1321, section 3.4 (`F` and `G` in their two-operation
+/// forms).
+macro_rules! fun {
+    (f, $b:ident, $c:ident, $d:ident) => {
+        $d ^ ($b & ($c ^ $d))
+    };
+    (g, $b:ident, $c:ident, $d:ident) => {
+        $c ^ ($d & ($b ^ $c))
+    };
+    (h, $b:ident, $c:ident, $d:ident) => {
+        $b ^ $c ^ $d
+    };
+    (i, $b:ident, $c:ident, $d:ident) => {
+        $c ^ ($b | !$d)
+    };
+}
+
+/// One step: `a = b + ((a + F(b, c, d) + K[i] + M[g]) <<< s)`; the caller rotates the names.
+macro_rules! step {
+    ($m:ident, $f:ident, $a:ident, $b:ident, $c:ident, $d:ident, $g:literal, $i:literal, $s:literal) => {
+        $a = $b.wrapping_add(
+            $a.wrapping_add(fun!($f, $b, $c, $d))
+                .wrapping_add(K[$i])
+                .wrapping_add($m[$g])
+                .rotate_left($s),
+        );
+    };
+}
+
+/// The compression function, fully unrolled: every shift, message index and constant is a
+/// literal, and the four state words rotate by name.
 fn compress(state: &mut [u32; 4], block: &[u8; 64]) {
     let mut m = [0u32; 16];
     for (m, b) in m.iter_mut().zip(block.chunks_exact(4)) {
         *m = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
     }
     let [mut a, mut b, mut c, mut d] = *state;
-    for i in 0..64 {
-        let (f, g) = match i / 16 {
-            0 => (d ^ (b & (c ^ d)), i),
-            1 => (c ^ (d & (b ^ c)), (5 * i + 1) & 15),
-            2 => (b ^ c ^ d, (3 * i + 5) & 15),
-            _ => (c ^ (b | !d), (7 * i) & 15),
-        };
-        let t = a
-            .wrapping_add(f)
-            .wrapping_add(K[i])
-            .wrapping_add(m[g])
-            .rotate_left(S[i]);
-        a = d;
-        d = c;
-        c = b;
-        b = b.wrapping_add(t);
-    }
+    step!(m, f, a, b, c, d, 0, 0, 7);
+    step!(m, f, d, a, b, c, 1, 1, 12);
+    step!(m, f, c, d, a, b, 2, 2, 17);
+    step!(m, f, b, c, d, a, 3, 3, 22);
+    step!(m, f, a, b, c, d, 4, 4, 7);
+    step!(m, f, d, a, b, c, 5, 5, 12);
+    step!(m, f, c, d, a, b, 6, 6, 17);
+    step!(m, f, b, c, d, a, 7, 7, 22);
+    step!(m, f, a, b, c, d, 8, 8, 7);
+    step!(m, f, d, a, b, c, 9, 9, 12);
+    step!(m, f, c, d, a, b, 10, 10, 17);
+    step!(m, f, b, c, d, a, 11, 11, 22);
+    step!(m, f, a, b, c, d, 12, 12, 7);
+    step!(m, f, d, a, b, c, 13, 13, 12);
+    step!(m, f, c, d, a, b, 14, 14, 17);
+    step!(m, f, b, c, d, a, 15, 15, 22);
+    step!(m, g, a, b, c, d, 1, 16, 5);
+    step!(m, g, d, a, b, c, 6, 17, 9);
+    step!(m, g, c, d, a, b, 11, 18, 14);
+    step!(m, g, b, c, d, a, 0, 19, 20);
+    step!(m, g, a, b, c, d, 5, 20, 5);
+    step!(m, g, d, a, b, c, 10, 21, 9);
+    step!(m, g, c, d, a, b, 15, 22, 14);
+    step!(m, g, b, c, d, a, 4, 23, 20);
+    step!(m, g, a, b, c, d, 9, 24, 5);
+    step!(m, g, d, a, b, c, 14, 25, 9);
+    step!(m, g, c, d, a, b, 3, 26, 14);
+    step!(m, g, b, c, d, a, 8, 27, 20);
+    step!(m, g, a, b, c, d, 13, 28, 5);
+    step!(m, g, d, a, b, c, 2, 29, 9);
+    step!(m, g, c, d, a, b, 7, 30, 14);
+    step!(m, g, b, c, d, a, 12, 31, 20);
+    step!(m, h, a, b, c, d, 5, 32, 4);
+    step!(m, h, d, a, b, c, 8, 33, 11);
+    step!(m, h, c, d, a, b, 11, 34, 16);
+    step!(m, h, b, c, d, a, 14, 35, 23);
+    step!(m, h, a, b, c, d, 1, 36, 4);
+    step!(m, h, d, a, b, c, 4, 37, 11);
+    step!(m, h, c, d, a, b, 7, 38, 16);
+    step!(m, h, b, c, d, a, 10, 39, 23);
+    step!(m, h, a, b, c, d, 13, 40, 4);
+    step!(m, h, d, a, b, c, 0, 41, 11);
+    step!(m, h, c, d, a, b, 3, 42, 16);
+    step!(m, h, b, c, d, a, 6, 43, 23);
+    step!(m, h, a, b, c, d, 9, 44, 4);
+    step!(m, h, d, a, b, c, 12, 45, 11);
+    step!(m, h, c, d, a, b, 15, 46, 16);
+    step!(m, h, b, c, d, a, 2, 47, 23);
+    step!(m, i, a, b, c, d, 0, 48, 6);
+    step!(m, i, d, a, b, c, 7, 49, 10);
+    step!(m, i, c, d, a, b, 14, 50, 15);
+    step!(m, i, b, c, d, a, 5, 51, 21);
+    step!(m, i, a, b, c, d, 12, 52, 6);
+    step!(m, i, d, a, b, c, 3, 53, 10);
+    step!(m, i, c, d, a, b, 10, 54, 15);
+    step!(m, i, b, c, d, a, 1, 55, 21);
+    step!(m, i, a, b, c, d, 8, 56, 6);
+    step!(m, i, d, a, b, c, 15, 57, 10);
+    step!(m, i, c, d, a, b, 6, 58, 15);
+    step!(m, i, b, c, d, a, 13, 59, 21);
+    step!(m, i, a, b, c, d, 4, 60, 6);
+    step!(m, i, d, a, b, c, 11, 61, 10);
+    step!(m, i, c, d, a, b, 2, 62, 15);
+    step!(m, i, b, c, d, a, 9, 63, 21);
     for (s, v) in state.iter_mut().zip([a, b, c, d]) {
         *s = s.wrapping_add(v);
     }
