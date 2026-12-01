@@ -4028,6 +4028,38 @@ alternating runs of the two builds. Each step's share of that: one UTF-8 check p
 encoding and `path` about 8%, the `h2c` check only with `Upgrade` included; inline response
 positions about 2%.
 
+### Loop timers within poll batches (ADR-216, same-run A/B, 2026-12-01)
+
+The first item of the EventLoops batch in the 2026-12-01 HttpArena report: under `async` (each request
+waits on a 10 ms `Context::after` timer), event loops fired due timers once per poll batch of 1,000 to
+2,000 connections, about every 14 ms (ADR-208). ADR-216 fires them every 64 events within the batch.
+Setup: gpu51, HttpArena's `benchmark.sh`, best of 3 runs per profile, 3 rounds in rotated order, all
+in one `quiet.sh` window, epoll. `main` is the entry built from `bcb4ce21` (the 12-01 report's build),
+`ADR-216` the same entry built from the change on `664acce6` (which adds only WebDAV and docs on top);
+both schedulings; req/s.
+
+| Scheduling, profile (connections) | main | ADR-216 | ratio (median) | per round |
+|---|---:|---:|---:|---:|
+| event loops, async (32,000) | 598,146 | 645,591 | **1.079** | 1.079–1.081 |
+| work stealing, async (32,000) | 696,877 | 695,439 | 0.998 | 0.978–1.004 |
+| event loops, baseline (4,096) | 1,101,573 | 1,104,185 | 1.002 | 0.995–1.007 |
+| work stealing, baseline (4,096) | 1,049,152 | 1,058,255 | 1.009 | 1.007–1.009 |
+| event loops, limited-conn (4,096) | 872,436 | 870,712 | 0.998 | 0.997–1.002 |
+| work stealing, limited-conn (4,096) | 830,969 | 831,018 | 1.000 | 0.971–1.001 |
+| event loops, pipelined (4,096) | 7,395,369 | 7,342,336 | 0.993 | 0.992–0.996 |
+| work stealing, pipelined (4,096) | 7,167,798 | 7,286,492 | 1.017 | 1.003–1.020 |
+| event loops, echo-ws (512 / 4,096 / 16,384) | 1,304,859 / 1,278,724 / 1,055,800 | 1,298,049 / 1,277,237 / 1,050,872 | 0.995 / 0.999 / 0.995 | 0.987–1.001 |
+| work stealing, echo-ws (512 / 4,096 / 16,384) | 1,144,514 / 1,217,063 / 1,028,528 | 1,134,805 / 1,217,156 / 1,026,504 | 0.992 / 1.000 / 0.998 | 0.960–1.004 |
+| event loops, json-comp (4,096 / 16,384) | 281,456 / 271,250 | 275,900 / 266,159 | 0.980 / 0.981 | 0.970–0.981 |
+| work stealing, json-comp (4,096 / 16,384) | 276,505 / 266,490 | 269,223 / 261,652 | 0.974 / 0.982 | 0.970–0.984 |
+| event loops, latency-10k / latency-1m (1,024) | 9,979 / 996,658 | 9,975 / 997,274 | 1.000 / 1.001 | 1.000–1.001 |
+
+`async`'s p99 under event loops: 57.7 → 56.7 ms. Work stealing does not run the changed code (its
+workers already fire timers between jobs), so its column measures what the rebuild alone moves:
+`json-comp` fell by about 2% in both schedulings, so that drop belongs to the two rebuilt images, not
+to the timer check. `latency-10k`'s CPU per request: 9.45 → 9.33 µs (event loops), 9.48 → 9.36 µs (work
+stealing).
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
