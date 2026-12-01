@@ -124,6 +124,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "json_write"
+path = "fuzz_targets/json_write.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "http1_server"
 path = "fuzz_targets/http1_server.rs"
 test = false

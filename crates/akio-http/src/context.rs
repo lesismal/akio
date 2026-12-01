@@ -1535,6 +1535,12 @@ impl Context {
         self.respond(Response::with_body(status, content_type, body));
     }
 
+    /// Sends `value` as an `application/json` response, written by [`crate::json`] into a
+    /// buffer of [`ToJson::size_hint`](crate::json::ToJson::size_hint) bytes to start with.
+    pub fn json<T: crate::json::ToJson + ?Sized>(&mut self, status: u16, value: &T) {
+        self.bytes(status, "application/json", crate::json::to_vec(value));
+    }
+
     /// Takes over the right to respond, so the response can be sent after `call` returns and
     /// from any thread. Responses to pipelined requests still go out in request order.
     /// `None` if a response was already sent.

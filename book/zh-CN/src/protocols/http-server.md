@@ -63,6 +63,7 @@ HTTP/2 按连接选择：客户端前言（prior knowledge，以及 ALPN 为 `h2
 | 调用 | 效果 |
 |---|---|
 | `ctx.text(status, body)` / `ctx.bytes(status, type, body)` | 完整响应 |
+| `ctx.json(status, &value)` | 由实现了 `json::ToJson` 的值生成 `application/json` 响应（见下文） |
 | `ctx.respond(Response)` | 任意响应；`Response::from_file` 发送文件区间（明文 TCP 上用 `sendfile`） |
 | `ctx.detach()` → `Detached` | 稍后在任何线程答复：`respond`、`stream_response` |
 | `ctx.stream_response(status, headers)` → `BodyStream` | chunked（HTTP/1.1）或 DATA 帧（HTTP/2）；`write`、`queued_bytes`、`finish`、`finish_with_trailers` |
@@ -79,6 +80,18 @@ HTTP/2 按连接选择：客户端前言（prior knowledge，以及 ALPN 为 `h2
 归还，所以 hello-world 的 handler 也不分配（ADR-025、ADR-081）。handler 以自己的类型交出的东西归它
 自己：`String` 或 `Vec<u8>` 响应体是 handler 自己的分配。handler 保留下来的请求（`detach`、
 WebSocket 升级）使用自己的存储。
+
+### JSON 响应体
+
+`akio_http::json` 不依赖任何库写出 JSON（ADR-221）：实现了 `ToJson` 的值把自己写进一个 `Vec<u8>`。
+`json_object!` 为字段都实现了 `ToJson` 的结构体生成这个实现；也可以用 `json::object`、`json::array` 和
+`json_key!("name")` 直接从数据手工写出，不需要中间结构体。字段名在编译时就检查好并预先拼好，字符串每次检查
+8 个字节看是否需要转义，整数查表写出，所以同样的输出只花 `serde_json` 大约 0.4 的时间（HttpArena 的
+`/json`）。它只负责写出；读取 JSON 请用 `serde_json` 之类的解析器。
+
+```rust,ignore
+{{#include ../../../../crates/akio-http/examples/guide-http.rs:json}}
+```
 
 ## detach：永远不要阻塞 handler
 

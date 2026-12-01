@@ -18,6 +18,14 @@ pub fn cookie_parse(data: &[u8]) {
     crate::cookie::fuzz(data);
 }
 
+/// `json_write`: the JSON writer (ADR-221). The input as text (lossily) written as a string must
+/// read back to the same text with no raw control character; the leading bytes as integers must
+/// print as the standard library prints them, and the 8-byte escape test must agree with the
+/// byte-wise one.
+pub fn json_write(data: &[u8]) {
+    crate::json::fuzz(data);
+}
+
 /// `http1_request`: the request head parser. A complete head must parse to the same result
 /// from exactly its own bytes, and never claim more bytes than it was given. Also, `data[1..]`
 /// fed in growing prefixes cut as `data[0]` says (resumed parsing) must reach the same outcome
@@ -655,6 +663,18 @@ pub(crate) mod seeds {
     }
 
     /// Route-style patterns with matching and non-matching subjects.
+    pub(crate) fn json_write() -> Vec<Vec<u8>> {
+        let cases: [&[u8]; 6] = [
+            b"",
+            b"Alpha Widget",
+            b"quote \" backslash \\ newline \n tab \t",
+            b"\x00\x01\x1f\x7f\x80\xff",
+            "\u{e9}\u{1F600} \u{2028} mixed \u{0}".as_bytes(),
+            b"\xff\xff\xff\xff\xff\xff\xff\x7f\x00\x00\x00\x00\x00\x00\x00\x80",
+        ];
+        cases.iter().map(|c| c.to_vec()).collect()
+    }
+
     pub(crate) fn cookie_parse() -> Vec<Vec<u8>> {
         let cases: [&[u8]; 8] = [
             b"https://www.example.com/a/b\nsid=1; Domain=example.com; Path=/; Secure; HttpOnly\npref=dark; Max-Age=3600",
@@ -727,6 +747,7 @@ mod tests {
         n += replay(DIR, "h2_websocket", h2_websocket);
         n += replay(DIR, "regex_match", regex_match);
         n += replay(DIR, "cookie_parse", cookie_parse);
+        n += replay(DIR, "json_write", json_write);
         assert!(n > 0, "no corpus found under fuzz/corpus");
     }
 
@@ -758,6 +779,9 @@ mod tests {
         }
         for s in &seeds::cookie_parse() {
             cookie_parse(s);
+        }
+        for s in &seeds::json_write() {
+            json_write(s);
         }
     }
 
@@ -832,5 +856,6 @@ mod tests {
         write_target_seeds(DIR, "h2_websocket", &seeds::h2_websocket());
         write_target_seeds(DIR, "regex_match", &seeds::regex_match());
         write_target_seeds(DIR, "cookie_parse", &seeds::cookie_parse());
+        write_target_seeds(DIR, "json_write", &seeds::json_write());
     }
 }

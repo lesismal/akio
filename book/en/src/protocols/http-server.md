@@ -63,6 +63,7 @@ Responding:
 | Call | Effect |
 |---|---|
 | `ctx.text(status, body)` / `ctx.bytes(status, type, body)` | a complete response |
+| `ctx.json(status, &value)` | an `application/json` response from a `json::ToJson` value (below) |
 | `ctx.respond(Response)` | any response; `Response::from_file` for a file range (`sendfile` on plain TCP) |
 | `ctx.detach()` → `Detached` | answer later from any thread: `respond`, `stream_response` |
 | `ctx.stream_response(status, headers)` → `BodyStream` | chunked (HTTP/1.1) or DATA frames (HTTP/2); `write`, `queued_bytes`, `finish`, `finish_with_trailers` |
@@ -81,6 +82,21 @@ with a `&str` copies it into a pooled buffer that goes back once the body is wri
 hello-world handler allocates nothing either (ADR-025, ADR-081). What your handler hands over in
 its own type is its own: a `String` or `Vec<u8>` body is the handler's allocation. A request the
 handler keeps (`detach`, a WebSocket upgrade) keeps its own storage.
+
+### JSON bodies
+
+`akio_http::json` writes JSON without dependencies (ADR-221): a value that implements `ToJson`
+writes itself into a `Vec<u8>`. `json_object!` writes that impl for a struct whose fields all
+implement it; `json::object` and `json::array` with `json_key!("name")` build a body by hand,
+straight from the data, with no intermediate structs. Field names are checked and prepared when
+the program is compiled, strings are checked for characters to escape 8 bytes at a time, and
+integers are written from a table, so a body costs about 0.4 of what `serde_json` takes for the
+same output (HttpArena's `/json`). It only writes JSON; to read JSON, use a parser such as
+`serde_json`.
+
+```rust,ignore
+{{#include ../../../../crates/akio-http/examples/guide-http.rs:json}}
+```
 
 ## Detaching: never block a handler
 

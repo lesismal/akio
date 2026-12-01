@@ -12,6 +12,7 @@
 //!   ETag, CSRF, rate limiter; [`files::Files`] for static files.
 //! * HTTP/2 on the same port (prior knowledge, `h2c` upgrade, TLS ALPN `h2`), configured by
 //!   [`HttpConfig::h2`]; clients: [`client::Client`] (HTTP/1.1) and [`h2client::H2Client`].
+//! * [`json`]: JSON output without dependencies ([`Context::json`], [`json_object!`]).
 //! * [`observe`]: Prometheus metrics, a runtime debug endpoint, a structured access log.
 //! * [`transport`]: the hook through which `akio-h3` serves the same services over HTTP/3.
 //!
@@ -57,6 +58,7 @@ mod h2;
 pub mod h2client;
 #[doc(hidden)]
 pub mod hpack;
+pub mod json;
 pub mod message;
 pub mod middleware;
 pub mod observe;

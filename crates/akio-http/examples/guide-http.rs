@@ -19,6 +19,7 @@ use akio_http::{
     client::{Client, ClientRequest},
     files::Files,
     h2client::{H2Client, H2Options},
+    json_object,
     middleware::{self, Compress, Cors, StreamCompress},
     serve_with,
 };
@@ -75,6 +76,32 @@ fn upload(ctx: &mut Context) {
 }
 // ANCHOR_END: handlers
 
+// ANCHOR: json
+/// A JSON body written per request by akio-http's writer: `json_object!` lists the fields,
+/// `ctx.json` sends it as `application/json`.
+struct Order<'a> {
+    id: u64,
+    item: &'a str,
+    qty: u32,
+    tags: &'a [&'a str],
+}
+json_object!(Order<'a> { id, item, qty = "quantity", tags });
+
+fn order(ctx: &mut Context) {
+    let id = ctx.param("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let tags = ["hot", "new"];
+    ctx.json(
+        200,
+        &Order {
+            id,
+            item: "tea \"green\"",
+            qty: 2,
+            tags: &tags,
+        },
+    );
+}
+// ANCHOR_END: json
+
 // ANCHOR: middleware
 /// A middleware: continue with `next.call(ctx)`, or answer without calling it.
 fn auth(ctx: &mut Context, next: &dyn Service) {
@@ -118,6 +145,7 @@ fn app(static_dir: &str, state: Arc<AppState>) -> Router {
     let api = Router::new()
         .get("/users/:id", user) // plain parameter
         .get("/orders/{id:[0-9]+}", user) // regexp parameter
+        .get("/json/orders/:id", order) // a JSON body
         .post("/upload", Streaming(upload)); // streamed request body
     let admin = Router::new().get("/stats", hello).layer(auth); // only admin routes need auth
     Router::new()
@@ -227,6 +255,16 @@ fn main() -> std::io::Result<()> {
         .wait()
         .expect("upload");
     println!("upload: {}", String::from_utf8_lossy(&r.body).trim());
+    let r = client
+        .send(ClientRequest::get(&format!("{base}/api/json/orders/9")))
+        .wait()
+        .expect("json");
+    assert_eq!(r.headers.get("content-type"), Some("application/json"));
+    assert_eq!(
+        r.body,
+        br#"{"id":9,"item":"tea \"green\"","quantity":2,"tags":["hot","new"]}"#
+    );
+    println!("json: {}", String::from_utf8_lossy(&r.body));
 
     // ANCHOR: h2client
     // HTTP/2 with prior knowledge on the same port; many requests share one connection.
