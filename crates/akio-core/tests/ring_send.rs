@@ -162,7 +162,8 @@ fn sends_during_a_send_in_flight_queue_behind_it() {
 #[test]
 fn a_short_send_resumes_where_it_stopped() {
     let (c, _link, mut peer) = conn(true);
-    let body: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    // Under `RING_DIRECT` (64 KiB): a larger queue is written from the loop, not ring-sent (ADR-217).
+    let body: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
     c.set_corked(true);
     c.send(b"head:").unwrap();
     c.send_owned(body.clone()).unwrap();
@@ -219,7 +220,8 @@ fn a_send_not_yet_submitted_takes_what_was_queued_after_it() {
 #[test]
 fn a_close_keeps_the_bytes_in_flight_until_released() {
     let (c, _link, _peer) = conn(true);
-    let body = vec![7u8; 300_000];
+    // Under `RING_DIRECT` (64 KiB), so the flush describes a ring send (ADR-217).
+    let body = vec![7u8; 60_000];
     c.set_corked(true);
     c.send_owned(body.clone()).unwrap();
     c.send(b"more").unwrap();

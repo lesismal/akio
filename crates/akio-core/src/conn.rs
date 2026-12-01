@@ -530,6 +530,13 @@ const RING_TAIL: usize = 4 << 10;
 #[doc(hidden)]
 /// The most buffers one ring send carries (`IORING_OP_SENDMSG` iovecs).
 pub const RING_IOV: usize = 16;
+/// A flush that finds at least this many bytes queued writes them from the loop right away,
+/// even on a connection with ring sends (ADR-217). A ring send goes in when the loop next enters
+/// the kernel, after every other connection of its batch has run; by then a large answer the
+/// handler just produced (and the CPU's cache still held) has been pushed out by the others',
+/// and the kernel's copy into the socket reads it back from memory. Below this, the system call
+/// a ring send saves weighs more than the copy.
+const RING_DIRECT: usize = 64 << 10;
 
 /// The bytes a loop-side flush wants sent through the backend's ring (ADR-106): up to
 /// [`RING_IOV`] `(address, length)` pairs of the connection's queued bytes, in order. They stay
@@ -2216,7 +2223,7 @@ impl ConnInner {
             // The kernel is sending the head of the queue: the rest waits for its completion.
             return Ok(false);
         }
-        let mut rs = rs.filter(|_| w.ring);
+        let mut rs = rs.filter(|_| w.ring && w.queued < RING_DIRECT);
         if w.datagram {
             #[cfg(target_os = "linux")]
             {
@@ -4708,6 +4715,30 @@ mod coalesce_tests {
         // Not corked: a send goes straight to the socket, as before.
         c.send_owned(b"direct".to_vec()).unwrap();
         assert!(c.lock().queue.is_empty());
+    }
+
+    /// With ring sends, a flush describes a small queue for the ring (the bytes stay queued),
+    /// and writes a large one from the loop at once (ADR-217).
+    #[test]
+    fn a_large_queue_is_written_now_with_ring_sends() {
+        let (c, mut peer) = conn();
+        c.set_ring_sends(true);
+        let mut rs = RingSend::default();
+        c.set_corked(true);
+        c.send_owned(vec![b's'; 1000]).unwrap();
+        assert_eq!(c.uncork_flush_ring(&mut rs).unwrap(), 1000, "left to the ring");
+        assert_eq!(rs.parts().len(), 1);
+        // (As if the kernel had sent them: they never reach `peer`.)
+        assert_eq!(c.ring_sent(1000, &mut rs).unwrap(), RingSent::Drained { close: false });
+        rs.clear();
+        c.set_corked(true);
+        c.send_owned(vec![b'L'; RING_DIRECT]).unwrap();
+        let left = c.uncork_flush_ring(&mut rs).unwrap();
+        assert!(rs.parts().is_empty(), "no ring send for a large queue");
+        assert!(left < RING_DIRECT, "written from the loop");
+        let mut got = vec![0u8; RING_DIRECT - left];
+        peer.read_exact(&mut got).unwrap();
+        assert!(got.iter().all(|&b| b == b'L'));
     }
 }
 
