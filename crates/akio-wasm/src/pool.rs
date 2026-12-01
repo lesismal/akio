@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     fmt,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -158,7 +158,7 @@ impl<S> Pooled<S> {
 
     /// The job's budget: a deadline [`PoolConfig::call_timeout`] after the job started (or
     /// [`PoolConfig::init_timeout`] after the making started, in [`PoolBuilder::on_start`]), and
-    /// the interrupt raised when the pool closes.
+    /// the job's interrupt, raised by its [`JobHandle`] or when the pool closes.
     #[must_use]
     pub const fn budget(&self) -> &Budget {
         &self.budget
@@ -258,6 +258,8 @@ pub enum JobError {
     Failed(Arc<StartError>),
     /// It ran and panicked; the instance is remade.
     Panicked,
+    /// Its [`JobHandle::interrupt`] took it out of its queue before it ran.
+    Interrupted,
 }
 
 impl fmt::Display for JobError {
@@ -268,6 +270,7 @@ impl fmt::Display for JobError {
             Self::Closed => f.write_str("the pool closed"),
             Self::Failed(e) => write!(f, "the pool failed: {e}"),
             Self::Panicked => f.write_str("the job panicked"),
+            Self::Interrupted => f.write_str("the job was interrupted before it ran"),
         }
     }
 }
@@ -336,7 +339,8 @@ pub struct TrapStats {
     pub deadline: u64,
     /// [`Trap::OutOfFuel`].
     pub out_of_fuel: u64,
-    /// [`Trap::Interrupted`]: the pool closed while a job ran, or the job's own interrupt.
+    /// [`Trap::Interrupted`]: the pool closed while a job ran, or its [`JobHandle`] interrupted
+    /// it.
     pub interrupted: u64,
     /// [`Trap::CallStackExhausted`] and [`Trap::ValueStackExhausted`].
     pub stack_exhausted: u64,
@@ -401,6 +405,9 @@ pub struct PoolStats {
     pub refused: u64,
     /// Jobs that waited past [`PoolConfig::wait_timeout`].
     pub expired: u64,
+    /// Jobs interrupted through their [`JobHandle`] before they ran ([`JobError::Interrupted`]);
+    /// one interrupted while it ran is counted in [`TrapStats::interrupted`] if a call trapped.
+    pub withdrawn: u64,
     /// The traps jobs ended in.
     pub traps: TrapStats,
     /// Jobs (or their completions) that panicked.
@@ -424,6 +431,10 @@ type Finish = Box<dyn FnOnce()>;
 struct Queued<S> {
     task: Task<S>,
     expires: Instant,
+    /// The job's number, which its [`JobHandle`] withdraws it by.
+    id: u64,
+    /// The job's interrupt, in its calls' budget; its [`JobHandle`]'s.
+    interrupt: InterruptHandle,
 }
 
 type MakeState<S> = dyn Fn(usize) -> S + Send + Sync;
@@ -437,7 +448,10 @@ struct Slot<S> {
     /// In `State::idle`, waiting on its condition variable.
     idle: bool,
     running: bool,
+    /// Raised when the pool closes, for the making of an instance.
     interrupt: InterruptHandle,
+    /// The running job's interrupt, raised when the pool closes too.
+    current: Option<InterruptHandle>,
 }
 
 struct State<S> {
@@ -450,6 +464,8 @@ struct State<S> {
     closed: bool,
     failed: Option<Arc<StartError>>,
     stats: PoolStats,
+    /// The next job's number.
+    next_id: u64,
 }
 
 struct Shared<S> {
@@ -501,6 +517,74 @@ fn take_expired<S>(q: &mut VecDeque<Queued<S>>, now: Instant, out: &mut Vec<Task
     }
 }
 
+/// One job of an [`InstancePool`], as [`submit`](InstancePool::submit) and
+/// [`submit_to`](InstancePool::submit_to) accepted it: [`interrupt`](Self::interrupt) stops that
+/// job alone, as [`close`](InstancePool::close) stops them all (ADR-218).
+///
+/// Clones are the same job's. Dropping it does nothing: the job runs as if it had none.
+#[derive(Clone)]
+pub struct JobHandle {
+    id: u64,
+    interrupt: InterruptHandle,
+    pool: Weak<dyn Withdraw>,
+}
+
+impl fmt::Debug for JobHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JobHandle")
+            .field("id", &self.id)
+            .field("interrupted", &self.interrupt.is_interrupted())
+            .finish_non_exhaustive()
+    }
+}
+
+impl JobHandle {
+    /// Stops the job, from any thread, at once. While it waits in its queue it is taken out
+    /// unrun and its completion gets [`JobError::Interrupted`], on this thread; while it runs,
+    /// its call traps with [`Trap::Interrupted`] within a slice of instructions, or as it starts
+    /// (the instance is remade, as after any trap), and a host function that waits sees it as
+    /// it looks at [`Budget`]; once it has finished, nothing. Only this job: the instance's
+    /// next job, and the pool's other jobs, run as before.
+    pub fn interrupt(&self) {
+        self.interrupt.interrupt();
+        if let Some(pool) = self.pool.upgrade() {
+            pool.withdraw(self.id);
+        }
+    }
+
+    /// Whether [`interrupt`](Self::interrupt) was called (or the pool closed while the job ran).
+    #[must_use]
+    pub fn is_interrupted(&self) -> bool {
+        self.interrupt.is_interrupted()
+    }
+}
+
+/// What a [`JobHandle`] holds of its pool, the pool's state type erased.
+trait Withdraw: Send + Sync {
+    /// Takes job `id` out of its queue, if it is still there, and fails it as interrupted.
+    fn withdraw(&self, id: u64);
+}
+
+impl<S: 'static> Withdraw for Shared<S> {
+    fn withdraw(&self, id: u64) {
+        let mut st = self.lock();
+        let found = take_job(&mut st.shared, id)
+            .or_else(|| st.slots.iter_mut().find_map(|s| take_job(&mut s.queue, id)));
+        let Some(task) = found else {
+            return;
+        };
+        st.stats.withdrawn += 1;
+        drop(st);
+        fail(self, vec![task], &JobError::Interrupted);
+    }
+}
+
+/// Takes job `id` out of `q`, if it is there.
+fn take_job<S>(q: &mut VecDeque<Queued<S>>, id: u64) -> Option<Task<S>> {
+    let i = q.iter().position(|j| j.id == id)?;
+    q.remove(i).map(|j| j.task)
+}
+
 /// A pool of instances of one module, each owned by a thread of its own, that runs jobs given
 /// from any thread and hands their results back through a completion (ADR-125, section 4).
 ///
@@ -528,6 +612,9 @@ fn take_expired<S>(q: &mut VecDeque<Queued<S>>, now: Instant, out: &mut Vec<Task
 ///   job then gets that error.
 /// - [`stats`](Self::stats) counts calls, traps by kind, remakes, expiries and refusals, and
 ///   reads the queues' depths.
+///
+/// - Each accepted job has a [`JobHandle`], whose [`interrupt`](JobHandle::interrupt) stops it
+///   alone: taken out of its queue unrun, or its call trapped while it runs.
 ///
 /// Memory is bounded by the instances times [`InstanceLimits::max_memory`], plus the module,
 /// shared. Dropping the pool (or [`close`](Self::close)) refuses new jobs, hands the queued
@@ -640,6 +727,7 @@ impl<S: 'static> PoolBuilder<S> {
                 idle: false,
                 running: false,
                 interrupt: InterruptHandle::new(),
+                current: None,
             })
             .collect();
         let shared = Arc::new(Shared {
@@ -650,6 +738,7 @@ impl<S: 'static> PoolBuilder<S> {
                 started: 0,
                 closed: false,
                 failed: None,
+                next_id: 0,
                 stats: PoolStats {
                     instance_queued: vec![0; n],
                     ..PoolStats::default()
@@ -741,11 +830,13 @@ impl<S: 'static> InstancePool<S> {
     /// not run, `done` gets why ([`JobError`]), on the thread that found out. `done` hands the
     /// result on and returns: it must not block, it holds the instance (or the pool's reaper).
     ///
+    /// The [`JobHandle`] it returns stops this job alone; dropping it changes nothing.
+    ///
     /// # Errors
     ///
     /// [`Refused`], with `job` and `done` unrun, if the shared queue is full, the pool is
     /// closed, or it failed.
-    pub fn submit<R, J, D>(&self, job: J, done: D) -> Result<(), Refused<J, D>>
+    pub fn submit<R, J, D>(&self, job: J, done: D) -> Result<JobHandle, Refused<J, D>>
     where
         R: 'static,
         J: FnOnce(&mut Pooled<S>) -> R + Send + 'static,
@@ -766,10 +857,8 @@ impl<S: 'static> InstancePool<S> {
             });
         }
         let first = st.shared.is_empty();
-        st.shared.push_back(Queued {
-            task: erase(job, done),
-            expires: Instant::now() + sh.config.wait_timeout,
-        });
+        let (queued, handle) = self.queued(&mut st, erase(job, done));
+        st.shared.push_back(queued);
         if let Some(i) = st.idle.pop() {
             st.slots[i].idle = false;
             sh.wake[i].notify_one();
@@ -778,7 +867,27 @@ impl<S: 'static> InstancePool<S> {
         if first {
             sh.reap.notify_one();
         }
-        Ok(())
+        Ok(handle)
+    }
+
+    /// `task` numbered and given its interrupt, to queue, and its handle.
+    fn queued(&self, st: &mut State<S>, task: Task<S>) -> (Queued<S>, JobHandle) {
+        let id = st.next_id;
+        st.next_id = st.next_id.wrapping_add(1);
+        let interrupt = InterruptHandle::new();
+        let pool: Weak<dyn Withdraw> = Arc::downgrade(&self.shared) as Weak<dyn Withdraw>;
+        let handle = JobHandle {
+            id,
+            interrupt: interrupt.clone(),
+            pool,
+        };
+        let queued = Queued {
+            task,
+            expires: Instant::now() + self.shared.config.wait_timeout,
+            id,
+            interrupt,
+        };
+        (queued, handle)
     }
 
     /// Queues `job` for the instance `id` (from [`Pooled::id`]), served before the shared
@@ -789,7 +898,12 @@ impl<S: 'static> InstancePool<S> {
     ///
     /// [`Refused`], with `job` and `done` unrun, if that instance's queue is full, it is not
     /// the one now at its place ([`Refusal::Remade`]), or the pool is closed or failed.
-    pub fn submit_to<R, J, D>(&self, id: InstanceId, job: J, done: D) -> Result<(), Refused<J, D>>
+    pub fn submit_to<R, J, D>(
+        &self,
+        id: InstanceId,
+        job: J,
+        done: D,
+    ) -> Result<JobHandle, Refused<J, D>>
     where
         R: 'static,
         J: FnOnce(&mut Pooled<S>) -> R + Send + 'static,
@@ -810,12 +924,10 @@ impl<S: 'static> InstancePool<S> {
             st.stats.refused += 1;
             return Err(Refused { reason, job, done });
         }
+        let (queued, handle) = self.queued(&mut st, erase(job, done));
         let slot = &mut st.slots[id.index];
         let first = slot.queue.is_empty();
-        slot.queue.push_back(Queued {
-            task: erase(job, done),
-            expires: Instant::now() + sh.config.wait_timeout,
-        });
+        slot.queue.push_back(queued);
         if slot.idle {
             slot.idle = false;
             st.idle.retain(|&x| x != id.index);
@@ -825,7 +937,7 @@ impl<S: 'static> InstancePool<S> {
         if first {
             sh.reap.notify_one();
         }
-        Ok(())
+        Ok(handle)
     }
 
     /// The queues' depths and the counters now.
@@ -856,6 +968,9 @@ impl<S: 'static> InstancePool<S> {
             for s in &mut st.slots {
                 tasks.extend(s.queue.drain(..).map(|q| q.task));
                 s.interrupt.interrupt();
+                if let Some(c) = &s.current {
+                    c.interrupt();
+                }
             }
             for cv in &sh.wake {
                 cv.notify_all();
@@ -990,6 +1105,7 @@ fn serve<S: 'static>(sh: &Shared<S>, index: usize) {
     let mut failures = 0;
     let mut inst: Option<Pooled<S>> = None;
     let mut expired = Vec::new();
+    let mut withdrawn = Vec::new();
     loop {
         let mut p = if let Some(p) = inst.take() {
             p
@@ -1035,17 +1151,24 @@ fn serve<S: 'static>(sh: &Shared<S>, index: usize) {
             }
             let now = Instant::now();
             take_expired(&mut st.slots[index].queue, now, &mut expired);
-            if let Some(q) = st.slots[index].queue.pop_front() {
-                break Some(q.task);
+            let q = st.slots[index].queue.pop_front().or_else(|| {
+                take_expired(&mut st.shared, now, &mut expired);
+                st.shared.pop_front()
+            });
+            if let Some(q) = q {
+                // Interrupted as it was taken, before its handle could withdraw it.
+                if q.interrupt.is_interrupted() {
+                    st.stats.withdrawn += 1;
+                    withdrawn.push(q.task);
+                    continue;
+                }
+                break Some((q.task, q.interrupt));
             }
-            take_expired(&mut st.shared, now, &mut expired);
-            if let Some(q) = st.shared.pop_front() {
-                break Some(q.task);
-            }
-            if !expired.is_empty() {
+            if !expired.is_empty() || !withdrawn.is_empty() {
                 st.stats.expired += expired.len() as u64;
                 drop(st);
                 fail(sh, std::mem::take(&mut expired), &JobError::Expired);
+                fail(sh, std::mem::take(&mut withdrawn), &JobError::Interrupted);
                 st = sh.lock();
                 continue;
             }
@@ -1056,12 +1179,15 @@ fn serve<S: 'static>(sh: &Shared<S>, index: usize) {
             }
             st = sh.wait(&sh.wake[index], st);
         };
-        let Some(task) = task else {
+        let Some((task, job_interrupt)) = task else {
             st.slots[index].live = false;
+            drop(st);
+            fail(sh, std::mem::take(&mut withdrawn), &JobError::Interrupted);
             return;
         };
         let slot = &mut st.slots[index];
         slot.running = true;
+        slot.current = Some(job_interrupt.clone());
         if slot.idle {
             slot.idle = false;
             st.idle.retain(|&x| x != index);
@@ -1069,8 +1195,10 @@ fn serve<S: 'static>(sh: &Shared<S>, index: usize) {
         st.stats.expired += expired.len() as u64;
         drop(st);
         fail(sh, std::mem::take(&mut expired), &JobError::Expired);
+        fail(sh, std::mem::take(&mut withdrawn), &JobError::Interrupted);
 
-        p.budget = Budget::deadline(Instant::now() + cfg.call_timeout).with_interrupt(&interrupt);
+        p.budget =
+            Budget::deadline(Instant::now() + cfg.call_timeout).with_interrupt(&job_interrupt);
         let finish = task(Ok(&mut p));
 
         // Count the job before its completion runs, so that whoever gets the result sees it in
@@ -1083,6 +1211,7 @@ fn serve<S: 'static>(sh: &Shared<S>, index: usize) {
             st.stats.traps.count(t);
         }
         st.slots[index].running = false;
+        st.slots[index].current = None;
         let mut gone = if remake {
             retire(&mut st, index)
         } else {

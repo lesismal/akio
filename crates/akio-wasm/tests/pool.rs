@@ -1,7 +1,7 @@
 //! The instance pool (ADR-125, sections 4 and 7): jobs on the pool's threads, a full queue
 //! refused, a wait expiring, `submit_to` ahead of the shared queue, a hung guest stopped at its
 //! deadline and its instance remade, a pool failed by an instance that will not start, and
-//! closing with jobs queued.
+//! closing with jobs queued; a job stopped alone through its `JobHandle` (ADR-218).
 
 use std::{
     sync::{
@@ -14,8 +14,8 @@ use std::{
 };
 
 use akio_wasm::{
-    InstanceId, InstancePool, InstantiateError, JobError, Linker, Module, PoolConfig, Pooled,
-    Refusal, StartError, Trap,
+    InstanceId, InstancePool, InstantiateError, JobError, JobHandle, Linker, Module, PoolConfig,
+    Pooled, Refusal, StartError, Trap,
 };
 
 mod common;
@@ -558,4 +558,113 @@ fn the_pool_is_shared_between_threads() {
     }
     assert_eq!(total.load(Ordering::SeqCst), 200);
     assert_eq!(pool.stats().calls, 200);
+}
+
+#[test]
+fn a_job_handle_interrupts_its_running_job_alone() {
+    fn shared<T: Send + Sync>() {}
+    shared::<JobHandle>();
+    let pool = pool(config(2));
+    // Another job, running on the other instance the whole time.
+    let (other_id, go, other) = block(&pool, |inst| call(inst, "bump"));
+    let (started_tx, started_rx) = mpsc::channel();
+    let (done, spun) = completion();
+    let handle = pool
+        .submit(
+            move |inst| {
+                started_tx.send(inst.id()).expect("the test waits");
+                call_unit(inst, "spin")
+            },
+            done,
+        )
+        .expect("accepted");
+    let spin_id = started_rx.recv_timeout(LONG).expect("the job starts");
+    assert_ne!(spin_id.index(), other_id.index());
+    assert!(!handle.is_interrupted());
+    // The deadline is far away: only the handle stops it.
+    let started = Instant::now();
+    handle.interrupt();
+    assert_eq!(
+        spun.recv_timeout(LONG).expect("completed"),
+        Ok(Err(Trap::Interrupted))
+    );
+    assert!(started.elapsed() < LONG);
+    assert!(handle.is_interrupted());
+    // The other job was not touched, and its instance keeps its memory.
+    go.send(()).expect("the job waits");
+    assert_eq!(other.recv_timeout(LONG).expect("completed"), Ok(Ok(1)));
+    let (done, rx) = completion();
+    pool.submit_to(other_id, |inst| call(inst, "bump"), done)
+        .expect("accepted");
+    assert_eq!(rx.recv_timeout(LONG).expect("completed"), Ok(Ok(2)));
+    // The interrupted instance is remade, as after any trap, and serves the next job.
+    wait_for("the instance remade", || pool.stats().instances == 2);
+    let s = pool.stats();
+    assert_eq!(s.traps.interrupted, 1);
+    assert_eq!(s.remade, 1);
+    assert_eq!(s.withdrawn, 0);
+    let mut rxs = Vec::new();
+    for _ in 0..4 {
+        let (done, rx) = completion();
+        pool.submit(|inst| call(inst, "bump"), done)
+            .expect("accepted");
+        rxs.push(rx);
+    }
+    for rx in rxs {
+        assert!(matches!(
+            rx.recv_timeout(LONG).expect("completed"),
+            Ok(Ok(_))
+        ));
+    }
+}
+
+#[test]
+fn a_job_handle_takes_its_waiting_job_out_unrun() {
+    let pool = pool(config(1));
+    let (id, go, first) = block(&pool, |inst| call(inst, "bump"));
+    let ran = Arc::new(AtomicUsize::new(0));
+    let mut waiting = Vec::new();
+    for to_instance in [false, true, false] {
+        let (done, rx) = completion();
+        let r = Arc::clone(&ran);
+        let job = move |inst: &mut Pooled<()>| {
+            r.fetch_add(1, Ordering::SeqCst);
+            call(inst, "bump")
+        };
+        let handle = if to_instance {
+            pool.submit_to(id, job, done)
+        } else {
+            pool.submit(job, done)
+        }
+        .expect("accepted");
+        waiting.push((handle, rx));
+    }
+    // The first and second are interrupted while the instance is busy: handed back at once,
+    // on this thread; the third waits on.
+    for (handle, rx) in waiting.drain(..2) {
+        handle.interrupt();
+        assert_eq!(
+            rx.try_recv().expect("handed back as it was interrupted"),
+            Err(JobError::Interrupted)
+        );
+    }
+    assert_eq!(pool.stats().withdrawn, 2);
+    assert_eq!(pool.stats().queued, 1);
+    go.send(()).expect("the job waits");
+    assert_eq!(first.recv_timeout(LONG).expect("completed"), Ok(Ok(1)));
+    let (handle, rx) = waiting.pop().expect("the third");
+    assert_eq!(rx.recv_timeout(LONG).expect("completed"), Ok(Ok(2)));
+    assert_eq!(ran.load(Ordering::SeqCst), 1, "an interrupted job ran");
+    // Interrupting a job that has finished changes nothing: the instance is not remade.
+    handle.interrupt();
+    let (done, rx) = completion();
+    pool.submit(|inst| call(inst, "bump"), done)
+        .expect("accepted");
+    assert_eq!(rx.recv_timeout(LONG).expect("completed"), Ok(Ok(3)));
+    let s = pool.stats();
+    assert_eq!(s.remade, 0);
+    assert_eq!(s.traps.total(), 0);
+    // A handle outlives its pool.
+    drop(pool);
+    handle.interrupt();
 }

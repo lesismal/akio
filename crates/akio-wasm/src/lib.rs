@@ -166,8 +166,8 @@ pub use limits::ModuleLimits;
 pub use linker::{LinkError, Linker};
 pub use module::Module;
 pub use pool::{
-    InstanceId, InstancePool, JobError, PoolBuilder, PoolConfig, PoolStats, Pooled, Refusal,
-    Refused, StartError, TrapStats,
+    InstanceId, InstancePool, JobError, JobHandle, PoolBuilder, PoolConfig, PoolStats, Pooled,
+    Refusal, Refused, StartError, TrapStats,
 };
 pub use store::{Caller, InstantiateError, Store};
 pub use trap::Trap;

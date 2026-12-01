@@ -186,6 +186,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_wasm::InstantiateError
 pub akio_wasm::JobError::Closed
 pub akio_wasm::JobError::Expired
 pub akio_wasm::JobError::Failed(alloc::rcs::arc::Arc<akio_wasm::StartError>)
+pub akio_wasm::JobError::Interrupted
 pub akio_wasm::JobError::Panicked
 pub akio_wasm::JobError::Remade
 impl core::clone::Clone for akio_wasm::JobError
@@ -701,8 +702,8 @@ pub fn akio_wasm::InstancePool<S>::close(&self)
 pub fn akio_wasm::InstancePool<S>::config(&self) -> &akio_wasm::PoolConfig
 pub fn akio_wasm::InstancePool<S>::module(&self) -> &alloc::rcs::arc::Arc<akio_wasm::Module>
 pub fn akio_wasm::InstancePool<S>::stats(&self) -> akio_wasm::PoolStats
-pub fn akio_wasm::InstancePool<S>::submit<R, J, D>(&self, J, D) -> core::result::Result<(), akio_wasm::Refused<J, D>> where R: 'static, J: core::ops::function::FnOnce(&mut akio_wasm::Pooled<S>) -> R + core::marker::Send + 'static, D: core::ops::function::FnOnce(core::result::Result<R, akio_wasm::JobError>) + core::marker::Send + 'static
-pub fn akio_wasm::InstancePool<S>::submit_to<R, J, D>(&self, akio_wasm::InstanceId, J, D) -> core::result::Result<(), akio_wasm::Refused<J, D>> where R: 'static, J: core::ops::function::FnOnce(&mut akio_wasm::Pooled<S>) -> R + core::marker::Send + 'static, D: core::ops::function::FnOnce(core::result::Result<R, akio_wasm::JobError>) + core::marker::Send + 'static
+pub fn akio_wasm::InstancePool<S>::submit<R, J, D>(&self, J, D) -> core::result::Result<akio_wasm::JobHandle, akio_wasm::Refused<J, D>> where R: 'static, J: core::ops::function::FnOnce(&mut akio_wasm::Pooled<S>) -> R + core::marker::Send + 'static, D: core::ops::function::FnOnce(core::result::Result<R, akio_wasm::JobError>) + core::marker::Send + 'static
+pub fn akio_wasm::InstancePool<S>::submit_to<R, J, D>(&self, akio_wasm::InstanceId, J, D) -> core::result::Result<akio_wasm::JobHandle, akio_wasm::Refused<J, D>> where R: 'static, J: core::ops::function::FnOnce(&mut akio_wasm::Pooled<S>) -> R + core::marker::Send + 'static, D: core::ops::function::FnOnce(core::result::Result<R, akio_wasm::JobError>) + core::marker::Send + 'static
 impl<S: 'static> core::ops::drop::Drop for akio_wasm::InstancePool<S>
 pub fn akio_wasm::InstancePool<S>::drop(&mut self)
 impl<S> core::fmt::Debug for akio_wasm::InstancePool<S>
@@ -729,6 +730,19 @@ impl core::marker::Sync for akio_wasm::InterruptHandle
 impl core::marker::Unpin for akio_wasm::InterruptHandle
 impl core::panic::unwind_safe::RefUnwindSafe for akio_wasm::InterruptHandle
 impl core::panic::unwind_safe::UnwindSafe for akio_wasm::InterruptHandle
+pub struct akio_wasm::JobHandle
+impl akio_wasm::JobHandle
+pub fn akio_wasm::JobHandle::interrupt(&self)
+pub fn akio_wasm::JobHandle::is_interrupted(&self) -> bool
+impl core::clone::Clone for akio_wasm::JobHandle
+pub fn akio_wasm::JobHandle::clone(&self) -> Self
+impl core::fmt::Debug for akio_wasm::JobHandle
+pub fn akio_wasm::JobHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_wasm::JobHandle
+impl core::marker::Sync for akio_wasm::JobHandle
+impl core::marker::Unpin for akio_wasm::JobHandle
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_wasm::JobHandle
+impl !core::panic::unwind_safe::UnwindSafe for akio_wasm::JobHandle
 pub struct akio_wasm::Limits
 pub akio_wasm::Limits::max: core::option::Option<u32>
 pub akio_wasm::Limits::min: u32
@@ -904,6 +918,7 @@ pub akio_wasm::PoolStats::remade: u64
 pub akio_wasm::PoolStats::running: usize
 pub akio_wasm::PoolStats::start_failures: u64
 pub akio_wasm::PoolStats::traps: akio_wasm::TrapStats
+pub akio_wasm::PoolStats::withdrawn: u64
 impl core::clone::Clone for akio_wasm::PoolStats
 pub fn akio_wasm::PoolStats::clone(&self) -> Self
 impl core::cmp::Eq for akio_wasm::PoolStats
