@@ -115,6 +115,8 @@ const WRITE_TIMER: u64 = 1 << 63;
 const CONNECT_TIMER: u64 = 1 << 62;
 /// Timer ids with this bit set are handshake deadlines (`Transport::handshake_timeout`).
 const HANDSHAKE_TIMER: u64 = 1 << 61;
+/// Within one batch of completions, due loop timers are checked after every this many (ADR-216).
+const TIMER_CHECK_EVENTS: usize = 64;
 /// Command batches above this capacity are not kept for reuse after a burst.
 const MAX_SPARE_CMDS: usize = 1024;
 
@@ -1436,8 +1438,19 @@ impl Loop {
             self.ring.reap_into(&mut cqes);
             self.shared.stats.events.add_local(cqes.len() as u64);
             self.clock = Instant::now();
-            for &(data, res, flags) in &cqes {
+            for (i, &(data, res, flags)) in cqes.iter().enumerate() {
                 self.on_cqe(data, res, flags);
+                // A large batch takes milliseconds: loop timers due meanwhile run within it,
+                // every `TIMER_CHECK_EVENTS` completions, as on the epoll loop (ADR-216). What
+                // they send is submitted at once rather than after the batch.
+                if (i + 1) % TIMER_CHECK_EVENTS == 0
+                    && i + 1 < cqes.len()
+                    && akio_core::timer::fire() > 0
+                {
+                    self.drain_cmds();
+                    self.submit_sends();
+                    let _ = self.ring.submit();
+                }
             }
             self.cqes = cqes;
             // Loop timers (ADR-103) before the commands: what they send posts wakes here.
