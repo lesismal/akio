@@ -200,7 +200,8 @@ pub struct UringConfig {
     /// Fail `build` instead of falling back to epoll when io_uring is unavailable.
     pub strict: bool,
     /// Chosen by default for event loops (ADR-220), not by the application: falling back to
-    /// epoll is no warning then, and covers rings that cannot be made too.
+    /// epoll is no warning then, and covers rings that cannot be made too. Read only on Linux.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     by_default: bool,
 }
 
@@ -1931,7 +1932,10 @@ fn uring_fallback(u: &UringConfig, why: &dyn std::fmt::Display) {
     } else {
         akio_log::Level::Warn
     };
-    log_or_stderr(level, format_args!("io_uring unavailable ({why}); using epoll"));
+    log_or_stderr(
+        level,
+        format_args!("io_uring unavailable ({why}); using epoll"),
+    );
 }
 
 /// An error binding the address itself (in use, not available, no permission), which epoll

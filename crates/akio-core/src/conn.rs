@@ -4726,10 +4726,17 @@ mod coalesce_tests {
         let mut rs = RingSend::default();
         c.set_corked(true);
         c.send_owned(vec![b's'; 1000]).unwrap();
-        assert_eq!(c.uncork_flush_ring(&mut rs).unwrap(), 1000, "left to the ring");
+        assert_eq!(
+            c.uncork_flush_ring(&mut rs).unwrap(),
+            1000,
+            "left to the ring"
+        );
         assert_eq!(rs.parts().len(), 1);
         // (As if the kernel had sent them: they never reach `peer`.)
-        assert_eq!(c.ring_sent(1000, &mut rs).unwrap(), RingSent::Drained { close: false });
+        assert_eq!(
+            c.ring_sent(1000, &mut rs).unwrap(),
+            RingSent::Drained { close: false }
+        );
         rs.clear();
         c.set_corked(true);
         c.send_owned(vec![b'L'; RING_DIRECT]).unwrap();

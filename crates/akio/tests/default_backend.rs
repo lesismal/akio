@@ -158,5 +158,8 @@ fn uring_applies_only_to_listeners_without_an_explicit_backend() {
 
 #[test]
 fn unknown_value_is_ignored() {
-    assert_eq!(run_child(Some("kqueue")), [uring_or_epoll(), "epoll", "udp"]);
+    assert_eq!(
+        run_child(Some("kqueue")),
+        [uring_or_epoll(), "epoll", "udp"]
+    );
 }
