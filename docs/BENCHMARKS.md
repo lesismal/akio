@@ -4060,6 +4060,29 @@ workers already fire timers between jobs), so its column measures what the rebui
 to the timer check. `latency-10k`'s CPU per request: 9.45 → 9.33 µs (event loops), 9.48 → 9.36 µs (work
 stealing).
 
+**io_uring addendum (same day).** The io_uring event loop took the same change (ADR-216, addendum):
+after every 64 completions of a batch it fires due timers and submits what they sent. A second
+same-run A/B, set up as above (3 rounds, one `quiet.sh` window), event loops only, all entries built
+from `main` at `1bcbcc42`: `ep` epoll, `cap` epoll with the poll batch cut from 1,024 to 256 events,
+`u0` io_uring (`AKIO_BACKEND=uring`), `u1` io_uring with the change. Medians of req/s; per-round
+ranges in brackets.
+
+| Profile (connections) | ep | cap | u0 | u1 | u1 / u0 | cap / ep | u1 / ep |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| async (32,000) | 648,895 | 651,002 | 779,797 | 797,540 | **1.023** (1.012–1.023) | 1.003 (1.002–1.005) | 1.229 |
+| baseline (4,096) | 1,116,652 | 1,114,859 | 1,268,912 | 1,265,612 | 0.997 (0.991–1.001) | 0.998 (0.992–1.004) | 1.133 |
+| pipelined (4,096) | 7,760,025 | 7,716,976 | 8,279,862 | 8,274,192 | 0.999 (0.999–1.007) | 0.994 (0.986–1.000) | 1.066 |
+| echo-ws (512) | 1,301,510 | 1,300,990 | 1,465,138 | 1,460,983 | 0.997 (0.990–0.999) | 1.000 (0.996–1.004) | 1.123 |
+| echo-ws (4,096) | 1,279,100 | 1,282,806 | 1,426,768 | 1,427,327 | 1.000 (0.998–1.003) | 1.003 (1.002–1.004) | 1.116 |
+| echo-ws (16,384) | 1,058,332 | 1,054,524 | 1,114,938 | 1,119,473 | 1.004 (1.000–1.012) | 0.996 (0.974–1.005) | 1.058 |
+| json-comp (4,096) | 277,857 | 278,951 | 291,181 | 294,755 | 1.012 (1.010–1.014) | 1.004 (0.993–1.010) | 1.061 |
+| json-comp (16,384) | 266,267 | 271,117 | 277,106 | 280,581 | 1.013 (1.000–1.024) | 1.018 (1.012–1.025) | 1.054 |
+
+`async`'s p99: 56.0 ms (`ep`), 55.6 (`cap`), 54.1 (`u0`), 55.4 (`u1`). The batch cap gains nothing
+once timers fire within the batch. The io_uring backend is ahead of epoll on every profile here,
+and `baseline`'s p99 halves (7.1 → 3.7–4.4 ms). Segments per request on `async`, measured afterwards with `nstat` over 5 s: 3.09 (`ep`) against
+2.77 (`u1`); on `baseline` 2.07 (`ep`), 2.12 (`u1`) and 2.03 (aegon).
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

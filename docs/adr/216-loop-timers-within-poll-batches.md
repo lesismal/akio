@@ -44,10 +44,8 @@ Unchanged:
 - The loop's own deadlines (`fire_timers`: write, connect and handshake timeouts). They are not on
   a request's path and still run once per batch.
 - Work stealing, which already fires timers between jobs.
-- The io_uring loop (`akio-uring` `reactor.rs`). It has the same structure: timers fire after the
-  completion loop, and sends are submitted at the top of the next iteration. It can take the same
-  change if io_uring becomes the default for event loops. That question is being measured
-  separately.
+- The io_uring loop (`akio-uring` `reactor.rs`) at first. It took the same change the same day; see
+  the addendum.
 
 ## Results
 
@@ -63,6 +61,39 @@ numbers are in BENCHMARKS, "Loop timers within poll batches".
 - `json-comp` went 0.980× under event loops, steady over the three rounds. Work stealing, whose
   path this change does not touch, went 0.974× (4,096 connections) and 0.982× (16,384) in the same
   rounds. So the drop is common to the two rebuilt images, not caused by the timer check.
+
+## Addendum: the io_uring loop (2026-12-01)
+
+The io_uring event loop had the same structure: loop timers fired once after the batch of
+completions, and sends were submitted at the top of the next iteration. It now does what the epoll
+loop does: after every `TIMER_CHECK_EVENTS` = 64 completions of a batch, it calls
+`akio_core::timer::fire()`. When that ran any timer, it drains the loop's commands, queues the sends
+they made (`submit_sends`) and submits the ring (`submit`, which does not wait). Without that last
+step, what a timer sent would still wait for the end of the batch.
+
+Same-run A/B on gpu51, set up as above (3 rounds, best of 3 runs, one `quiet.sh` window), event
+loops only. `main` is `1bcbcc42` (ADR-216 on epoll). Entries built from it: `ep` (epoll), `u0`
+(io_uring, `AKIO_BACKEND=uring`) and `cap` (epoll with the poll batch cut from 1,024 to 256 events).
+`u1` is io_uring with this change. Full numbers are in BENCHMARKS, "Loop timers within poll
+batches".
+
+- `async`, io_uring: 780k → 798k req/s, **1.023×** (rounds 1.012–1.023). Every other profile within
+  ±1%, apart from `json-comp` at 1.012× and 1.013×.
+- **The poll batch cap does nothing more**: `cap` against `ep` is 1.003× on `async` (rounds
+  1.002–1.005) and within ±1% elsewhere, apart from `json-comp` at 16,384 connections (1.018×).
+  Firing timers within the batch already bounds their lateness, so the cap stays at 1,024.
+- **Segments per request on `async`**: measured afterwards from `nstat` over 5 s of load (`ep` and `u1`,
+  outgoing segments over the requests the load generator reported). epoll sends **3.09** per request
+  with this change, about what ADR-208 measured before it (3.06); io_uring sends **2.77**, about what
+  work stealing sends (2.81). So firing timers within the batch did not change the segments: the
+  extra ones go with the backend, not with the timer path. The figures are approximate: `perf stat`
+  ran in the same window, and io_uring's load ran about 10% below its A/B rate (epoll's was within
+  1%).
+- **What remains of the `async` gap is the backend.** On every profile of this run, io_uring event
+  loops beat epoll event loops: `async` 1.229× (798k against 649k, 0.90 of viltrum's 882k against
+  0.74), `baseline` 1.133×, `echo-ws` 1.06–1.12×, `pipelined` 1.066×, `json-comp` 1.05–1.06×.
+  Nothing in the timer path is left to take cheaply. Whether event loops should default to
+  io_uring is a separate decision with its own tests and risks, and it is not made here.
 
 ## Alternatives
 

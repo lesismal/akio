@@ -97,6 +97,15 @@ peer waited out its 30 s dial backoff: a torrent asked for again at once (akit's
 got no metadata for 30 s. Simultaneous dials, the other way, still keep the one the lower peer
 ID started.
 
+### Changed: the io_uring event loop fires due timers within a batch of completions (akio-uring)
+
+ADR-216, addendum. The io_uring event loop fired loop timers once after each batch of completions
+and submitted sends at the top of the next iteration. Like the epoll loop, it now also fires due
+timers after every 64 completions and submits what they sent at once. HttpArena, 3 rounds against
+`main` under event loops on io_uring: `async` 1.023×; other profiles within ±1%, `json-comp` 1.01×.
+The same run found nothing more in a smaller poll batch (256 events: `async` 1.003× on epoll) and
+io_uring ahead of epoll on every profile measured (`async` 1.23×, `baseline` 1.13×).
+
 ### Changed: event loops fire due timers within a large poll batch (akio-epoll)
 
 ADR-216, item 1 of the 2026-12-01 HttpArena run's EventLoops batch. The epoll event loop fired loop
