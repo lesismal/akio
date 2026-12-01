@@ -10,18 +10,6 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
-### Added: HTTP/1 responses encoded straight into the send queue, an option off by default (akio-http, akio-core)
-
-ADR-223, follow-up of ADR-215. `HttpConfig::encode_into_send_queue` (default `false`). When on, a
-response a handler gives before it returns, while the loop batches that read's writes, is encoded
-straight into the tail of the connection's send queue instead of into a buffer of its own that is
-then copied there. Anything else (TLS, kTLS, an io_uring send in flight, a response sent later or
-from another thread, a file body) takes the old path, and the bytes sent are the same either way.
-Turn it on for many small responses per read (pipelined clients, handlers that answer inline); it
-holds the connection's write lock while the response is encoded. HttpArena, 3 rounds, off against
-on: `pipelined` 1.030× under work stealing, 1.033× under event loops on epoll, 1.027× on io_uring;
-`baseline` unchanged. The HttpArena entries turn it on.
-
 ### Changed: AES-CTR runs its whole loop on the AES instructions, VAES with AVX-512 (akio-crypto)
 
 ADR-222. `Aes::apply_ctr` (SRTP AES-CM, KCP, kcptun, SRT) makes its counter blocks in a vector

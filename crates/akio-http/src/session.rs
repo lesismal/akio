@@ -78,21 +78,6 @@ pub struct HttpConfig {
     /// when the drain starts is answered with `Connection: close` too. Default 250 ms;
     /// `Duration::ZERO` closes an idle connection at once, as before (akit A54).
     pub idle_drain_grace: Duration,
-    /// Encode an HTTP/1 response straight into the connection's send queue (ADR-223): when a
-    /// handler answers on the I/O thread before it returns, during the read that brought its
-    /// request, and nothing is ahead of it, the status line, fields and body are written into
-    /// the queue's tail buffer, which the loop writes once the read's requests are done.
-    /// Otherwise (TLS, a response from another thread or the pool, one queued behind others,
-    /// a file body, a ring send in flight) the response goes out as without it. The bytes sent
-    /// are the same.
-    ///
-    /// Turn it on for servers whose handlers answer inline with small responses, several per
-    /// read (pipelined requests, request-response APIs under load): it saves a pooled buffer
-    /// and a copy of the whole response each. Its cost: the connection's write lock is held
-    /// while the response is encoded, so another thread sending on the same connection waits
-    /// that long. Default `false`: each response is encoded into a buffer of its own, then
-    /// copied into the queue.
-    pub encode_into_send_queue: bool,
 }
 
 impl Default for HttpConfig {
@@ -107,7 +92,6 @@ impl Default for HttpConfig {
             body_timeout: Some(Duration::from_secs(60)),
             handlers_on_logical_pool: false,
             idle_drain_grace: Duration::from_millis(250),
-            encode_into_send_queue: false,
         }
     }
 }
@@ -972,7 +956,7 @@ impl<S: Service> Session<S> {
         };
         // The peer-gone key below, apart from the responses' numbers (`Context::on_gone`'s).
         let key = slot.seq() | 1 << 63;
-        let mut ctx = Box::new(Context::new(req, slot, keep_alive, false));
+        let mut ctx = Box::new(Context::new(req, slot, keep_alive));
         ctx.set_observer(self.observer.as_ref());
         ctx.set_streamed();
         let g = crate::trace::begin(&mut ctx);
@@ -1056,12 +1040,7 @@ impl<S: Service> Session<S> {
             self.state = State::Closed;
             return;
         };
-        let mut ctx = Context::new(
-            req,
-            slot,
-            keep_alive,
-            self.cfg.encode_into_send_queue && !pooled,
-        );
+        let mut ctx = Context::new(req, slot, keep_alive);
         ctx.set_observer(self.observer.as_ref());
         if pooled {
             // Its response keeps its place through the slot; reading goes on meanwhile.

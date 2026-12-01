@@ -4221,28 +4221,6 @@ is now about 1.98M. `json-comp` gains less because gzip is most of what is left.
 the load generator at about 437k; at that rate the server uses 5–16% less CPU. Container memory under
 load moved by at most 15 MiB, in both directions.
 
-### Encoding into the send queue (ADR-223, same-run A/B, 2026-12-01)
-
-`HttpConfig::encode_into_send_queue` off (`off`) against on (`on`): the same HttpArena entry built
-twice from the ADR-223 branch (on `63e80bac`), differing only in that one line. Same setup as the
-ADR-215 A/B above (gpu51, HttpArena's `benchmark.sh`, best of 3 runs per round, 3 rounds in
-alternating order, one `quiet.sh` window). The event-loop entry pins epoll; the io_uring pair is the
-same entry with `AKIO_BACKEND=uring`. req/s; ratios are the median of the per-round ratios.
-
-| Scheduling, profile (4096 connections) | off | on | ratio (median) | per round |
-|---|---:|---:|---:|---:|
-| work stealing, pipelined | 7,323,456 | 7,555,804 | **1.030** | 1.029–1.037 |
-| work stealing, baseline | 1,047,073 | 1,047,660 | 1.002 | 0.994–1.002 |
-| event loops (epoll), pipelined | 7,521,878 | 7,794,425 | **1.033** | 1.031–1.039 |
-| event loops (epoll), baseline | 1,095,532 | 1,094,958 | 0.991 | 0.987–1.006 |
-| event loops (io_uring), pipelined | 8,046,099 | 8,262,742 | **1.027** | 1.018–1.029 |
-| event loops (io_uring), baseline | 1,240,042 | 1,249,917 | 1.009 | 1.008–1.018 |
-
-`pipelined` (16 requests per read) gains about 3% under every scheduling and backend, including
-io_uring, where the tail grows only while no send is in flight. `baseline` (one request per read, so
-one response per tail) is unchanged within noise. The local loop `crates/akio-http/tests/h1_user_path.rs`
-(Apple M-series, alternating runs): about 224 → 215 ns per request.
-
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

@@ -10,15 +10,6 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
-### 新增：HTTP/1 响应直接编码进发送队列，配置项，默认关闭（akio-http、akio-core）
-
-ADR-223，ADR-215 的后续。`HttpConfig::encode_into_send_queue`（默认 `false`）。开启后，处理函数在返回前给出、
-且事件循环正在攒批这次读的写出时，响应直接编码进连接发送队列的尾部缓冲区，不再先编码进单独的缓冲区再拷过去。
-其他情况（TLS、kTLS、io_uring 有发送在途、之后或从其他线程发出的响应、文件 body）走原来的路径，两种情况发出的
-字节相同。适合每次读有多个小响应的场景（流水线客户端、内联作答的处理函数）；编码响应期间持有连接的写锁。
-HttpArena，3 轮，关闭对开启：`pipelined` 工作窃取 1.030 倍，epoll 事件循环 1.033 倍，io_uring 1.027 倍；
-`baseline` 不变。HttpArena 的 entry 开启了它。
-
 ### 变更：AES-CTR 整个循环在 AES 指令上运行，有 AVX-512 时用 VAES（akio-crypto）
 
 ADR-222。`Aes::apply_ctr`（SRTP 的 AES-CM、KCP、kcptun、SRT）在向量寄存器中生成计数器块，整个缓冲区只调用

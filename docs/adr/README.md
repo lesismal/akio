@@ -186,4 +186,3 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-220: Event loops default to io_uring on Linux](220-event-loops-default-to-io-uring.md) (accepted 2026-12-01; supersedes Decision 2 of ADR-217; reversible)
 - [ADR-221: A JSON writer without dependencies in akio-http](221-json-writer.md) (accepted 2026-12-01; EventLoops follow-up 4 of the 2026-12-01 HttpArena run)
 - [ADR-222: AES-CTR kernels: the whole loop on the AES instructions, counters in vector registers, VAES with AVX-512](222-aes-ctr-kernels.md) (accepted 2026-12-01; DEV-PLAN "Crypto: other primitives")
-- [ADR-223: Encoding HTTP/1 responses into the send queue (an option, off by default)](223-encode-into-send-queue.md) (accepted 2026-12-01; follow-up of ADR-215)

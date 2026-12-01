@@ -290,10 +290,10 @@ fn read_frames(
             GOAWAY => Some(Ev::GoAway),
             _ => None,
         };
-        if let Some(ev) = ev {
-            if tx.send(ev).is_err() {
-                return;
-            }
+        if let Some(ev) = ev
+            && tx.send(ev).is_err()
+        {
+            return;
         }
     }
 }

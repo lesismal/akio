@@ -108,17 +108,6 @@ the moment your handler returns.
 Where to run the slow part: a thread of your own, your own pool, or another runtime; see
 [Blocking work](../concepts/blocking.md) and [Migrating from tokio](../migration/from-tokio.md).
 
-## Many small responses per read
-
-`HttpConfig::encode_into_send_queue` (default `false`, ADR-223) has a response that a handler
-answers inline, before it returns, encoded straight into the connection's send queue, where the
-loop writes it with the read's other answers. The bytes sent are the same; each response saves a
-pooled buffer and a copy of itself. Turn it on when handlers answer inline with small responses,
-several per read: pipelined requests, request-response APIs under load. What it costs: the
-connection's write lock is held while the response is encoded, so another thread sending on the
-same connection waits that long. TLS connections, responses sent from another thread or the
-logical pool, and file bodies are sent as without it.
-
 ## Streaming
 
 Response bodies: `ctx.stream_response(..)` (or `Detached::stream_response`) returns a

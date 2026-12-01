@@ -186,4 +186,3 @@
 - [ADR-220：Linux 上事件循环默认使用 io_uring](220-event-loops-default-to-io-uring.zh-CN.md)（2026-12-01 采纳；取代 ADR-217 的决定 2；可撤回）
 - [ADR-221：akio-http 中零依赖的 JSON 写出模块](221-json-writer.zh-CN.md)（2026-12-01 采纳；2026-12-01 HttpArena EventLoops 后续第 4 项）
 - [ADR-222：AES-CTR 内核：整个循环在 AES 指令上运行，计数器在向量寄存器中生成，有 AVX-512 时用 VAES](222-aes-ctr-kernels.zh-CN.md)（2026-12-01 采纳；DEV-PLAN “加密：其他原语”）
-- [ADR-223：HTTP/1 响应直接编码进发送队列（配置项，默认关闭）](223-encode-into-send-queue.zh-CN.md)（2026-12-01 采纳；ADR-215 的后续）

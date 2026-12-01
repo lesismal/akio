@@ -335,9 +335,6 @@ fn session_config() -> HttpConfig {
         body_timeout: None,
         handlers_on_logical_pool: false,
         idle_drain_grace: std::time::Duration::ZERO,
-        // The path off by default, where the response is encoded into the send queue (ADR-223):
-        // the default one is what every other test exercises.
-        encode_into_send_queue: true,
     }
 }
 

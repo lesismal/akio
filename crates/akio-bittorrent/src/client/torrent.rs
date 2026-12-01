@@ -1696,12 +1696,20 @@ impl TorrentState {
         }
     }
 
-    fn pick_block(&mut self, key: u64) -> Option<Req> {
+    /// The next block to ask peer `key` for; `pending` holds those picked for it already in
+    /// this batch, not yet in its `requests`.
+    fn pick_block(&mut self, key: u64, pending: &[Req]) -> Option<Req> {
         let info = self.info.clone()?;
         let p = self.peers.get(&key)?;
         let choked = p.peer_choking;
         let ok_piece = |i: u32| !choked || p.allowed_fast.contains(&i);
-        let mine: HashSet<Req> = p.requests.iter().map(|(r, _)| *r).collect();
+        // In the endgame a block is asked of a second peer, never of this one again.
+        let mine: HashSet<Req> = p
+            .requests
+            .iter()
+            .map(|(r, _)| *r)
+            .chain(pending.iter().copied())
+            .collect();
         // 1. A piece in progress.
         let mut partial: Vec<u32> = self
             .downloading
@@ -1864,7 +1872,7 @@ impl TorrentState {
             if !self.may_download() {
                 break; // the next tick refills
             }
-            match self.pick_block(key) {
+            match self.pick_block(key, &batch) {
                 Some(r) => {
                     self.took_download(u64::from(r.length));
                     batch.push(r);
