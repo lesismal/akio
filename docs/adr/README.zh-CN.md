@@ -180,3 +180,4 @@
 - [ADR-214：WebDAV：完整的 RFC 3253、主体资源、SEARCH 查询模式](214-webdav-deltav-principals.zh-CN.md)（2026-12-01 采纳）
 - [ADR-215：减少每个 HTTP/1.1 请求的用户态开销](215-h1-user-path.zh-CN.md)（2026-12-01 采纳；ADR-211 的后续）
 - [ADR-216：事件循环在大的 poll 批次中途触发到期定时器](216-loop-timers-within-poll-batches.zh-CN.md)（2026-12-01 采纳；ADR-208 的后续）
+- [ADR-217：事件循环下的 WebSocket 回显；大队列不走环形发送](217-event-loop-ws-echo-ring-direct.zh-CN.md)（2026-12-01 采纳；2026-12-01 HttpArena EventLoops 后续第 3 项）

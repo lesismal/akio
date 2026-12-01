@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：io_uring 上排队的大块输出由循环立即写出（akio-core）
+
+ADR-217，2026-12-01 HttpArena 测试 EventLoops 后续的第 3 项。在用环形发送的连接上（io_uring，
+ADR-106），flush 时队列里有至少 64 KiB，就由循环立即 `send` 写出，不再描述一次环形发送、等循环下一次
+`io_uring_enter`。整批处理完再提交时，大响应已经出了 CPU 缓存，内核只能从内存读回：HttpArena 的
+`static-h2` 在 io_uring 上只有 epoll 的 0.77–0.80×。现在是 io_uring 上 `main` 的 1.22×（256 连接）和
+1.27×（1024），epoll 的 0.98–0.99×；其他 profile 都在 ±1% 以内。更小的队列仍走环形发送。库的默认后端
+不变；HttpArena 的事件循环条目改用 io_uring（`echo-ws` 是 epoll 条目的 1.12×，aegon 的 0.97）。
+
 ### 新增：完整的 RFC 3253、主体资源与组、SEARCH 查询模式（akio-webdav）
 
 ADR-214：

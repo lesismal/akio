@@ -180,3 +180,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-214: WebDAV: all of RFC 3253, principal resources, SEARCH's query schema](214-webdav-deltav-principals.md) (accepted 2026-12-01)
 - [ADR-215: Less user-space work per HTTP/1.1 request](215-h1-user-path.md) (accepted 2026-12-01; follow-up of ADR-211)
 - [ADR-216: Event loops fire due timers within a large poll batch](216-loop-timers-within-poll-batches.md) (accepted 2026-12-01; follow-up of ADR-208)
+- [ADR-217: WebSocket echo under event loops; large queues bypass ring sends](217-event-loop-ws-echo-ring-direct.md) (accepted 2026-12-01; EventLoops follow-up 3 of the 2026-12-01 HttpArena run)

@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: large queued output on io_uring is written from the loop at once (akio-core)
+
+ADR-217, EventLoops follow-up 3 of the 2026-12-01 HttpArena run. On a connection with ring sends
+(io_uring, ADR-106), a flush that finds at least 64 KiB queued writes it with `send` from the loop
+right away instead of describing a ring send for the loop's next `io_uring_enter`. Submitted after
+the whole batch, a large answer had left the CPU's cache, and the kernel read it back from memory:
+HttpArena `static-h2` on io_uring was 0.77–0.80× of epoll. Now 1.22× (256 connections) and 1.27×
+(1024) of `main` on io_uring, and 0.98–0.99× of epoll; the other profiles are within ±1%. Smaller
+queues still go through the ring. The library's default backend is unchanged; the HttpArena
+event-loop entry now runs on io_uring (`echo-ws` 1.12× of the epoll entry, 0.97 of aegon).
+
 ### Added: all of RFC 3253, principal resources and groups, SEARCH's query schema (akio-webdav)
 
 ADR-214:

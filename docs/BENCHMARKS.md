@@ -4083,6 +4083,65 @@ once timers fire within the batch. The io_uring backend is ahead of epoll on eve
 and `baseline`'s p99 halves (7.1 → 3.7–4.4 ms). Segments per request on `async`, measured afterwards with `nstat` over 5 s: 3.09 (`ep`) against
 2.77 (`u1`); on `baseline` 2.07 (`ep`), 2.12 (`u1`) and 2.03 (aegon).
 
+### WebSocket echo under event loops (ADR-217, same-run A/B, 2026-12-01)
+
+EventLoops follow-up 3 of the 2026-12-01 run ([report](../bench/results/httparena-2026-12-01/report.md),
+§4): the event-loop entry (epoll) echoed 1.31M WebSocket messages/s at 512 connections against
+aegon's 1.50M. Same setup as the A/Bs above (gpu51, HttpArena's `benchmark.sh`, best of 3 runs per
+round, each window under `quiet.sh`), 3 rounds with the entries in rotating order. Three event-loop
+entries from `main` at `478f3d34`: `main epoll` (the entry as published), `main uring` (the same
+with `AKIO_BACKEND=uring`), and `ADR-217` (the change on top of `main`, on io_uring); req/s, ratios
+are the median of the per-round ratios (range in brackets).
+
+| Profile | main epoll | main uring | ADR-217 | ADR-217 / main uring | ADR-217 / main epoll |
+|---|---:|---:|---:|---:|---:|
+| baseline, 4096c | 1,113,243 | 1,262,253 | 1,261,915 | 0.999 (0.990–1.006) | 1.134 (1.122–1.140) |
+| pipelined, 4096c | 7,788,073 | 8,212,057 | 8,259,232 | 1.007 (0.994–1.012) | 1.060 (1.048–1.069) |
+| async, 32000c | 599,603 | 811,396 | 809,739 | 1.008 (0.998–1.040) | 1.350 (1.308–1.369) |
+| json-comp, 4096c | 280,639 | 295,153 | 292,974 | 0.994 (0.993–1.002) | 1.044 (1.044–1.055) |
+| json-comp, 16384c | 267,772 | 281,369 | 278,765 | 0.992 (0.990–0.998) | 1.041 (1.027–1.054) |
+| json-tls, 4096c | 443,305 | 438,752 | 438,514 | 1.002 (0.997–1.007) | 0.991 (0.987–1.005) |
+| 8gbit, 512c | 49,483 | 49,517 | 49,462 | 0.999 (0.999–0.999) | 1.000 (0.996–1.002) |
+| static-tls, 1024c | 332,432 | 329,986 | 329,567 | 1.000 (0.993–1.002) | 0.991 (0.990–0.997) |
+| static-h2, 256c | 784,418 | 630,856 | 770,291 | 1.221 (1.203–1.279) | 0.983 (0.982–1.009) |
+| static-h2, 1024c | 768,850 | 599,336 | 762,393 | 1.272 (1.242–1.325) | 0.987 (0.976–0.992) |
+| baseline-h2, 256c | 6,707,123 | 6,666,811 | 6,676,984 | 1.003 (1.002–1.004) | 0.996 (0.993–1.004) |
+| baseline-h2, 1024c | 6,460,669 | 6,417,328 | 6,426,929 | 1.000 (0.998–1.003) | 0.994 (0.993–0.996) |
+| echo-ws, 512c | 1,305,273 | 1,459,140 | 1,458,940 | 1.000 (0.997–1.001) | 1.118 (1.115–1.121) |
+| echo-ws, 4096c | 1,278,669 | 1,423,610 | 1,419,376 | 0.997 (0.996–1.001) | 1.110 (1.104–1.115) |
+| echo-ws, 16384c | 1,055,932 | 1,122,058 | 1,121,289 | 0.999 (0.996–1.007) | 1.062 (1.060–1.066) |
+| echo-ws-pipeline, 512c | 18,884,185 | 21,033,132 | 21,071,353 | 1.002 (0.994–1.003) | 1.115 (1.111–1.118) |
+| echo-ws-pipeline, 4096c | 18,284,499 | 20,148,723 | 20,059,257 | 0.996 (0.996–1.000) | 1.097 (1.094–1.104) |
+| echo-ws-pipeline, 16384c | 15,299,581 | 16,184,504 | 16,247,763 | 1.004 (0.996–1.010) | 1.063 (1.062–1.063) |
+| echo-ws-limited, 512c | 859,951 | 858,821 | 858,215 | 0.999 (0.999–1.000) | 0.997 (0.996–1.000) |
+| echo-ws-limited, 4096c | 836,216 | 830,925 | 829,748 | 0.999 (0.989–1.001) | 0.993 (0.990–0.993) |
+
+`static-h2` on io_uring before the change: the same cycles as epoll at 640k req/s against 790k
+(256 connections), with `_copy_from_iter` at 9.9% of the cycles against 4.5% and 470 MB RSS against
+160 MB. With `AKIO_URING_SENDS=write` (no ring sends): 752k req/s, `_copy_from_iter` 4.4%, but
+`echo-ws` 1.38M instead of 1.46M. The 64 KiB threshold keeps both. The WebSocket profile behind the
+change (512 connections, one message per round trip, 4 s of `perf stat`): epoll 4.94M `recvfrom` and
+4.94M `sendto` for 1.30M msg/s; io_uring 179k `io_uring_enter` for 1.46M; aegon 151k for 1.50M. The
+kernel takes 94–96% of the cycles on all three.
+
+Work stealing never uses ring sends, so the change does not apply there. Same window, work-stealing
+entries from `main` and with the change (epoll), 3 rounds in alternating order:
+
+| Profile | main | ADR-217 | ratio (median, range) |
+|---|---:|---:|---:|
+| baseline, 4096c | 1,061,114 | 1,064,273 | 1.001 (0.989–1.005) |
+| static-h2, 256c | 789,879 | 780,616 | 1.002 (0.978–1.006) |
+| static-h2, 1024c | 758,462 | 773,763 | 1.028 (1.014–1.029) |
+| echo-ws, 512c | 1,130,683 | 1,133,166 | 1.002 (0.997–1.007) |
+| echo-ws, 4096c | 1,218,964 | 1,216,550 | 0.999 (0.995–0.999) |
+| echo-ws, 16384c | 1,025,723 | 1,028,968 | 1.008 (0.995–1.010) |
+| echo-ws-pipeline, 512c | 16,430,000 | 16,605,827 | 1.006 (0.997–1.025) |
+| echo-ws-pipeline, 4096c | 17,490,998 | 17,483,808 | 0.999 (0.997–1.005) |
+| echo-ws-pipeline, 16384c | 15,000,547 | 14,952,577 | 0.999 (0.994–1.003) |
+
+The `static-h2` 1024c row is noise: the code path is the same for these connections, and
+`static-h2` varies by ±3% between rounds.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
