@@ -2,7 +2,8 @@
 
 English | [简体中文](217-event-loop-ws-echo-ring-direct.zh-CN.md)
 
-Status: accepted (2026-12-01). Item 3 of the EventLoops follow-ups to the 2026-12-01 HttpArena
+Status: accepted (2026-12-01); Decision (2) superseded by ADR-220 (event loops default to io_uring).
+Item 3 of the EventLoops follow-ups to the 2026-12-01 HttpArena
 report.
 
 ## Context

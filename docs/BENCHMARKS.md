@@ -4168,6 +4168,26 @@ Only `limited-conn` reconnects (every 10 requests), so only it can show the chan
 spread (0.995–1.014×) is between the two builds. Container memory under load moved by at most
 2 MiB in every mode.
 
+### Event loops default to io_uring (ADR-220, 2026-12-01)
+
+No new run: the default rests on two same-run A/Bs in this file ("Loop timers within poll batches" and "WebSocket echo under event loops"), which compared one event-loop build
+on both backends (gpu51, HttpArena `benchmark.sh`, 3 rounds in rotated order, one `quiet.sh`
+window each).
+
+| Profile | io_uring / epoll, ADR-216 addendum (`u1` / `ep`) | io_uring / epoll, ADR-217 (`rd` / `main` epoll) |
+|---|---:|---:|
+| async (32,000) | 1.229 | 1.350 |
+| baseline (4,096) | 1.133 | 1.134 |
+| pipelined (4,096) | 1.066 | 1.060 |
+| echo-ws (512 / 4,096 / 16,384) | 1.123 / 1.116 / 1.058 | 1.118 / 1.110 / 1.062 |
+| json-comp (4,096 / 16,384) | 1.061 / 1.054 | 1.04 |
+| static-h2, json-tls, static-tls, baseline-h2 | — | 0.98–0.99 |
+| echo-ws-limited | — | 0.99–1.00 |
+
+The TLS and HTTP/2 cases sit at the edge of the run-to-run noise (±1%); the others are 4–35%
+ahead. Applications that want epoll keep it with `.backend(Backend::Epoll)` or
+`AKIO_DEFAULT_BACKEND=epoll`.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

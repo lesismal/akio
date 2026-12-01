@@ -41,7 +41,8 @@ See [Blocking work](concepts/blocking.md).
 
 ## 3. Backend choice
 
-- **epoll** is the default and the baseline. Reads are level-triggered from one scratch buffer
+- **epoll** is the default for work stealing and the baseline (event loops default to io_uring on
+  Linux, ADR-220; `.backend(Backend::Epoll)` or `AKIO_DEFAULT_BACKEND=epoll` keeps epoll). Reads are level-triggered from one scratch buffer
   per thread; writes go straight to the socket from whichever thread calls `send`.
 - **io_uring** (Linux 5.19+) uses multishot accept/recv and a provided-buffer ring, so idle
   connections hold no read buffer, and returning a buffer is a memory write. What a loop's

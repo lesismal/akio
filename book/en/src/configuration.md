@@ -133,7 +133,8 @@ port), `ebpf_programs` (prefer eBPF when privileged, true; classic BPF otherwise
 Test and diagnostic knob (ADR-029), not a tuning setting: `AKIO_DEFAULT_BACKEND=uring` (Linux)
 serves every TCP listener that does not call `Listener::backend` with io_uring (non-strict: it falls
 back to epoll with a warning where io_uring is unavailable), so an unchanged program can be run
-on io_uring; `book/check-guides.sh` uses it. An explicit `Listener::backend` always wins; UDP
+on io_uring; `book/check-guides.sh` uses it. `AKIO_DEFAULT_BACKEND=epoll` keeps listeners with
+event loops on epoll, where they otherwise run on io_uring (ADR-220). An explicit `Listener::backend` always wins; UDP
 listeners and client threads are not affected; it is read once per `Engine::build`.
 
 The test suite also reads `AKIO_TEST_BACKEND=uring` (run the engine tests on io_uring) and

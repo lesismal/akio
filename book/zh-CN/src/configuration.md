@@ -128,7 +128,8 @@ false）、`pin_threads`（把 n 个 I/O 线程中的线程 `i` 绑到 `cpu % n 
 
 测试与诊断开关（ADR-029），不是调优设置：`AKIO_DEFAULT_BACKEND=uring`（Linux）让每个未调用
 `Listener::backend` 的 TCP listener 由 io_uring 服务（非 strict：io_uring 不可用时回退到 epoll 并给出
-警告），这样不改代码的程序也能在 io_uring 上运行；`book/check-guides.sh` 用的就是它。显式的
+警告），这样不改代码的程序也能在 io_uring 上运行；`book/check-guides.sh` 用的就是它。
+`AKIO_DEFAULT_BACKEND=epoll` 让使用事件循环的 listener 留在 epoll，否则它们运行在 io_uring 上（ADR-220）。显式的
 `Listener::backend` 总是优先；UDP listener 和客户端线程不受影响；每次 `Engine::build` 读取一次。
 
 测试套件还会读取 `AKIO_TEST_BACKEND=uring`（在 io_uring 上运行 engine 测试）和

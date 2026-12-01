@@ -183,3 +183,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-217: WebSocket echo under event loops; large queues bypass ring sends](217-event-loop-ws-echo-ring-direct.md) (accepted 2026-12-01; EventLoops follow-up 3 of the 2026-12-01 HttpArena run)
 - [ADR-218: One job of a WebAssembly instance pool stopped alone](218-wasm-pool-job-handles.md) (accepted 2026-12-01; akit A327; amends ADR-125)
 - [ADR-219: Accepted connections inherit `TCP_NODELAY` and come non-blocking from `accept4`](219-accept-path.md) (accepted 2026-12-01; EventLoops follow-up 2 of the 2026-12-01 HttpArena run)
+- [ADR-220: Event loops default to io_uring on Linux](220-event-loops-default-to-io-uring.md) (accepted 2026-12-01; supersedes Decision 2 of ADR-217; reversible)

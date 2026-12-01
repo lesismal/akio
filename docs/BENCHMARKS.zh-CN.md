@@ -3531,6 +3531,24 @@ epoll 事件循环也改为第一次读时才分配读缓冲区。方法同上�
 以内。`baseline` 和 `pipelined` 每个连接只接受一次，它们的波动（0.995–1.014 倍）来自两次构建之间。负载下容器
 内存在各模式下的变化都不超过 2 MiB。
 
+### 事件循环默认使用 io_uring（ADR-220，2026-12-01）
+
+没有新的运行：这个默认值基于本文件中两次同次运行的 A/B（“poll 批次中途触发循环定时器”和“WebSocket：事件循环下的回显”），它们用同一个事件循环构建比较了两个后端
+（gpu51，HttpArena 的 `benchmark.sh`，3 轮顺序轮转，各在一个 `quiet.sh` 窗口内）。
+
+| profile | io_uring / epoll，ADR-216 补充（`u1` / `ep`） | io_uring / epoll，ADR-217（`rd` / `main` epoll） |
+|---|---:|---:|
+| async (32,000) | 1.229 | 1.350 |
+| baseline (4,096) | 1.133 | 1.134 |
+| pipelined (4,096) | 1.066 | 1.060 |
+| echo-ws (512 / 4,096 / 16,384) | 1.123 / 1.116 / 1.058 | 1.118 / 1.110 / 1.062 |
+| json-comp (4,096 / 16,384) | 1.061 / 1.054 | 1.04 |
+| static-h2、json-tls、static-tls、baseline-h2 | — | 0.98–0.99 |
+| echo-ws-limited | — | 0.99–1.00 |
+
+TLS 和 HTTP/2 在轮次间噪声（±1%）的边缘；其余领先 4–35%。想用 epoll 的应用可以用
+`.backend(Backend::Epoll)` 或 `AKIO_DEFAULT_BACKEND=epoll` 保留它。
+
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 
 单独的一次运行，不属于 2026-11-15 那一轮：同一台主机、同一套脚本、同样的绑核和轮数（5 秒一轮取 3 轮

@@ -35,7 +35,8 @@
 
 ## 3. 后端选择
 
-- **epoll** 是默认后端和基准。读是水平触发的，每线程一个临时缓冲区；写由调用 `send` 的线程
+- **epoll** 是 work stealing 的默认后端和基准（Linux 上事件循环默认使用 io_uring，ADR-220；
+  `.backend(Backend::Epoll)` 或 `AKIO_DEFAULT_BACKEND=epoll` 保留 epoll）。读是水平触发的，每线程一个临时缓冲区；写由调用 `send` 的线程
   直接写 socket。
 - **io_uring**（Linux 5.19+）使用 multishot accept/recv 和 provided-buffer ring，空闲连接不占
   读缓冲，归还缓冲区只是一次内存写。loop 回调的应答以环上发送（`IORING_OP_SEND`，ADR-106）发出，

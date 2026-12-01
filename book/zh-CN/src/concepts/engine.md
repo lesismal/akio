@@ -27,7 +27,7 @@
 | `.serve(acceptor)` | 由谁处理连接（必填） | 无：`build` 失败 |
 | `.threads(n)` | 独占 `n` 个 I/O 线程，不使用共享线程 | 共享（见下文） |
 | `.dedicated()` | 独占 I/O 线程，每核一个 | 共享（见下文） |
-| `.backend(Backend::..)` | `Epoll`（macOS 上是 kqueue）或 `IoUring(UringConfig)` | `Epoll` |
+| `.backend(Backend::..)` | `Epoll`（macOS 上是 kqueue）或 `IoUring(UringConfig)` | `Epoll`；Linux 上的事件循环为 `IoUring`（ADR-220） |
 | `.accel(Accel::..)` | `None` 或 `Ebpf(EbpfConfig)` 分流 | `None` |
 | `.balance(Balance::..)` | `LeastConnections`：持有连接超出份额的线程把新连接在首次读取之前交给连接最少的线程（ADR-105）；`Kernel`：套接字接受到哪个线程就留在哪个线程 | `LeastConnections`（有 eBPF 分流或 NUMA `incoming_cpu` 时为 `Kernel`） |
 
@@ -54,8 +54,8 @@ I/O 线程独用时开启。NUMA 放置和 BPF 引流会自行绑定各自的线
 
 | 后端 | 平台 | 说明 |
 |---|---|---|
-| `Backend::Epoll` | Linux（epoll）、macOS（kqueue） | 默认后端。Linux 上每个线程绑定自己的 `SO_REUSEPORT` socket，由内核分发新连接；macOS 上各线程共享一个监听 socket。 |
-| `Backend::IoUring(UringConfig)` | Linux 5.19+ | multishot accept 与 recv，每线程一个 provided-buffer ring（空闲连接不占读缓冲），single-issuer ring。内核不支持时该 listener 回退到 epoll 并打印警告，除非设置了 `UringConfig::strict`。 |
+| `Backend::Epoll` | Linux（epoll）、macOS（kqueue） | work stealing 的默认后端，也是 macOS 上事件循环的默认后端。Linux 上每个线程绑定自己的 `SO_REUSEPORT` socket，由内核分发新连接；macOS 上各线程共享一个监听 socket。 |
+| `Backend::IoUring(UringConfig)` | Linux 5.19+ | multishot accept 与 recv，每线程一个 provided-buffer ring（空闲连接不占读缓冲），single-issuer ring。内核不支持时该 listener 回退到 epoll 并打印警告，除非设置了 `UringConfig::strict`。Linux 上使用事件循环的 TCP 和 Unix 域 listener 默认用它（ADR-220）；这样选中时，回退到 epoll 不打印警告，环建不起来（`ENOMEM`、资源限制）时也回退。`.backend(Backend::Epoll)` 或 `AKIO_DEFAULT_BACKEND=epoll` 让这样的 listener 留在 epoll。 |
 | `Backend::Dpdk(DpdkConfig)` | Linux（DPDK、TAP、AF_PACKET）；内存链路可在任意平台使用 | 实验性，cargo feature `dpdk`（DPDK 端口需 `dpdk-pmd`）。内核旁路：用户态 TCP/IP 协议栈运行在自己的 I/O 线程上，每个网卡队列一个线程，同一设备上的所有 listener 共享。见[内核旁路（DPDK）](../dpdk.md)。 |
 
 UDP listener 总是由就绪通知后端（epoll/kqueue）服务：有了 `recvmmsg` / `sendmmsg` 和 GSO，
