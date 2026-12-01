@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：AES-CTR 整个循环在 AES 指令上运行，有 AVX-512 时用 VAES（akio-crypto）
+
+ADR-222。`Aes::apply_ctr`（SRTP 的 AES-CM、KCP、kcptun、SRT）在向量寄存器中生成计数器块，整个缓冲区只调用
+一次 AES-NI / ARMv8 AES 代码；在有 VAES 和 AVX-512 的 x86_64 上，完整的 256 字节组在 512 位向量上每次处理
+16 个分组。gpu51 上与 RustCrypto 的 `ctr` + `aes` 同轮对比：1400 字节 2.04 倍，16 KiB 2.61 倍（29.1 GB/s），
+没有 VAES 时为 1.30 倍和 1.12 倍；此前是 0.92 倍和 0.76 倍。API 不变。
+
 ### 新增：零依赖的 JSON 写出模块（akio-http）
 
 ADR-221，2026-12-01 HttpArena 测试 EventLoops 后续的第 4 项。`akio_http::json` 把 JSON 写进 `Vec<u8>`：

@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: AES-CTR runs its whole loop on the AES instructions, VAES with AVX-512 (akio-crypto)
+
+ADR-222. `Aes::apply_ctr` (SRTP AES-CM, KCP, kcptun, SRT) makes its counter blocks in a vector
+register and runs the whole buffer in one call into the AES-NI / ARMv8 AES code; on x86_64 with
+VAES and AVX-512, whole 256-byte groups run sixteen blocks at a time on 512-bit vectors. Same-run
+on gpu51 against RustCrypto's `ctr` + `aes`: 2.04× at 1400 bytes and 2.61× at 16 KiB (29.1 GB/s),
+1.30× and 1.12× without VAES; they were 0.92× and 0.76×. No API change.
+
 ### Added: a JSON writer without dependencies (akio-http)
 
 ADR-221, EventLoops follow-up 4 of the 2026-12-01 HttpArena run. `akio_http::json` writes JSON into a

@@ -32,6 +32,8 @@
 )]
 mod fixslice;
 mod hw;
+#[cfg(target_arch = "x86_64")]
+mod vaes;
 
 use fixslice::BatchBlocks;
 /// The Boyar-Peralta S-box circuit without its four NOTs (`M·x⁻¹` in GF(2⁸), the AES affine
@@ -228,7 +230,23 @@ impl Aes {
     /// increments the whole block as a 128-bit big-endian integer (SP 800-38A; SRTP AES-CM,
     /// SRT). Encryption and decryption are the same operation.
     pub fn apply_ctr(&self, counter: &[u8; 16], data: &mut [u8]) {
-        let c = u128::from_be_bytes(*counter);
+        let mut c = u128::from_be_bytes(*counter);
+        if let Keys::Hw(k, _) = &self.0 {
+            // The hardware kernel counts in the last 32 bits: run it up to where they wrap,
+            // then carry into the rest of the block and go on.
+            let mut data = data;
+            while !data.is_empty() {
+                let left = (1u64 << 32) - u64::from(c as u32);
+                let n = usize::try_from(left.saturating_mul(16))
+                    .unwrap_or(usize::MAX)
+                    .min(data.len());
+                let (now, rest) = data.split_at_mut(n);
+                k.ctr32(&c.to_be_bytes(), now);
+                c = c.wrapping_add(u128::from(left));
+                data = rest;
+            }
+            return;
+        }
         self.ctr_with(data, |i| c.wrapping_add(i).to_be_bytes());
     }
 
@@ -330,6 +348,10 @@ impl Aes {
 
     /// CTR with a 32-bit big-endian counter in the last four bytes (GCM's `inc32`).
     pub(crate) fn apply_ctr32(&self, counter: &[u8; 16], data: &mut [u8]) {
+        if let Keys::Hw(k, _) = &self.0 {
+            k.ctr32(counter, data);
+            return;
+        }
         let base = *counter;
         let c = u32::from_be_bytes([base[12], base[13], base[14], base[15]]);
         self.ctr_with(data, |i| {
@@ -341,15 +363,6 @@ impl Aes {
 
     #[inline]
     fn ctr_with(&self, data: &mut [u8], block: impl Fn(u128) -> [u8; 16]) {
-        if let Keys::Hw(k, _) = &self.0 {
-            let mut i: u128 = 0;
-            k.ctr(data, || {
-                let b = block(i);
-                i += 1;
-                b
-            });
-            return;
-        }
         let mut i: u128 = 0;
         for chunk in data.chunks_mut(64) {
             let ks = self.enc4(&[block(i), block(i + 1), block(i + 2), block(i + 3)]);
@@ -476,28 +489,73 @@ mod tests {
     /// SP 800-38A F.5.1 (CTR-AES128.Encrypt).
     #[test]
     fn sp800_38a_ctr() {
-        let aes = Aes::new(&unhex("2b7e151628aed2a6abf7158809cf4f3c")).unwrap();
         let ctr: [u8; 16] = unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")
             .try_into()
             .unwrap();
-        let mut data = unhex(
+        let pt = unhex(
             "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51\
              30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710",
         );
-        aes.apply_ctr(&ctr, &mut data);
-        assert_eq!(
-            data,
-            unhex(
+        // F.5.1 (CTR-AES128), F.5.3 (CTR-AES192), F.5.5 (CTR-AES256).
+        for (key, ct) in [
+            (
+                "2b7e151628aed2a6abf7158809cf4f3c",
                 "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff\
-                 5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee"
-            )
-        );
-        // The counter wraps around the whole block.
-        let mut a = [0u8; 40];
-        aes.apply_ctr(&[0xff; 16], &mut a);
-        let mut b = [0u8; 16];
-        aes.encrypt_block(&mut b);
-        assert_eq!(a[16..32], b);
+                 5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee",
+            ),
+            (
+                "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b",
+                "1abc932417521ca24f2b0459fe7e6e0b090339ec0aa6faefd5ccc2c6f4ce8e94\
+                 1e36b26bd1ebc670d1bd1d665620abf74f78a7f6d29809585a97daec58c6b050",
+            ),
+            (
+                "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
+                "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5\
+                 2b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6",
+            ),
+        ] {
+            for aes in [
+                Aes::new(&unhex(key)).unwrap(),
+                Aes::new_portable(&unhex(key)).unwrap(),
+            ] {
+                let mut data = pt.clone();
+                aes.apply_ctr(&ctr, &mut data);
+                assert_eq!(data, unhex(ct), "key {key}");
+                // The counter wraps around the whole block.
+                let mut a = [0u8; 40];
+                aes.apply_ctr(&[0xff; 16], &mut a);
+                let mut b = [0u8; 16];
+                aes.encrypt_block(&mut b);
+                assert_eq!(a[16..32], b);
+            }
+        }
+    }
+
+    /// The hardware kernel counts in the last 32 bits and `apply_ctr` carries out of them
+    /// between calls: a carry at every block position of a long message, and across the
+    /// 64-bit boundary, agrees with the portable path.
+    #[test]
+    fn ctr_carry_positions() {
+        let key = [9u8; 16];
+        let (hw, sw) = (Aes::new(&key).unwrap(), Aes::new_portable(&key).unwrap());
+        let mut rng = crate::rand::ChaChaRng::from_seed([8; 32]);
+        let mut data = vec![0u8; 16 * 40 + 7];
+        rng.fill(&mut data);
+        for high in [[0x12u8; 12], [0xff; 12]] {
+            for before in 0..40u32 {
+                let mut ctr = [0u8; 16];
+                ctr[..12].copy_from_slice(&high);
+                ctr[12..].copy_from_slice(&(u32::MAX - before).to_be_bytes());
+                let (mut a, mut b) = (data.clone(), data.clone());
+                hw.apply_ctr(&ctr, &mut a);
+                sw.apply_ctr(&ctr, &mut b);
+                assert_eq!(a, b, "{before}");
+                let (mut a, mut b) = (data.clone(), data.clone());
+                hw.apply_ctr32(&ctr, &mut a);
+                sw.apply_ctr32(&ctr, &mut b);
+                assert_eq!(a, b, "{before}");
+            }
+        }
     }
 
     /// NIST SP 800-38A F.2.1-F.2.6 (CBC-AES128 and CBC-AES256), whole and in pieces, on both

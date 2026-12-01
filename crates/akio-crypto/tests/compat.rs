@@ -131,15 +131,27 @@ fn aes_ctr_gcm_match() {
             let mut e = blk;
             ours.decrypt_block(&mut e);
             assert_eq!(e[..], d[..]);
-            // CTR (SRTP AES-CM), the counter starting near a 64-bit boundary.
-            let mut iv = blk;
-            iv[8..].fill(0xff);
-            let mut x = m.clone();
-            ours.apply_ctr(&iv, &mut x);
-            let mut y = m.clone();
-            ctr::Ctr128BE::<aes::Aes128>::new(key[..].into(), (&iv).into()).apply_keystream(&mut y);
-            assert_eq!(x, y);
         }
+        // CTR (SRTP AES-CM), the counter starting near a 64-bit boundary, a 32-bit one, or
+        // anywhere.
+        let mut iv = blk;
+        match i % 3 {
+            0 => iv[8..].fill(0xff),
+            1 => iv[12..].fill(0xff),
+            _ => {}
+        }
+        let mut x = m.clone();
+        ours.apply_ctr(&iv, &mut x);
+        let mut y = m.clone();
+        match key.len() {
+            16 => ctr::Ctr128BE::<aes::Aes128>::new(key[..].into(), (&iv).into())
+                .apply_keystream(&mut y),
+            24 => ctr::Ctr128BE::<aes::Aes192>::new(key[..].into(), (&iv).into())
+                .apply_keystream(&mut y),
+            _ => ctr::Ctr128BE::<aes::Aes256>::new(key[..].into(), (&iv).into())
+                .apply_keystream(&mut y),
+        }
+        assert_eq!(x, y, "len {} key {}", m.len(), key.len());
         let nonce: [u8; 12] = blk[..12].try_into().unwrap();
         let aad = &ins[i % 40];
         let gcm = akio_crypto::gcm::AesGcm::new(&key).unwrap();

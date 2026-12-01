@@ -55,6 +55,10 @@ pub(crate) enum Feature {
     /// The 64×64 → 128-bit products and carry chains of the P-256 and Curve25519 assembly:
     /// `MUL`/`UMULH`, `ADDS`/`ADCS`, `CSEL` (aarch64; base ARMv8.0-A, so always present).
     Umulh = 1 << 9,
+    /// Byte shuffles (`pshufb`): SSSE3 (x86_64), for the AES-CTR counter blocks made in a
+    /// vector register.
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    Ssse3 = 1 << 10,
 }
 
 /// CPUID and XCR0, for the features `is_x86_feature_detected!` cannot name at the MSRV (VAES,
@@ -146,6 +150,9 @@ fn detect() -> u32 {
     }
     if has!("aes") && has!("sse2") {
         f |= Feature::Aes as u32;
+    }
+    if has!("ssse3") {
+        f |= Feature::Ssse3 as u32;
     }
     if has!("pclmulqdq") && has!("ssse3") && has!("sse4.1") {
         f |= Feature::Clmul as u32;

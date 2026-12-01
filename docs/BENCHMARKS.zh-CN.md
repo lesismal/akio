@@ -764,7 +764,7 @@ CPU 都已忙满。让出 CPU 的自旋保住了收益而没有这个代价。�
 ### 密码学（`akio-crypto`，`--example bench` 与 `--example pk_bench`，CPU 2）
 
 运行时检测到的硬件路径：AES-NI、PCLMULQDQ、SHA-NI、SSE4.2 CRC32、AVX2、VAES + VPCLMULQDQ +
-AVX-512（AES-GCM 任意长度，CRC 折叠从 512 字节起）、BMI2 + ADX。对比列是被 `akio-crypto`
+AVX-512（AES-GCM 任意长度，AES-CTR 从 256 字节起，CRC 折叠从 512 字节起）、BMI2 + ADX。对比列是被 `akio-crypto`
 替换的 RustCrypto crate（同样运行时检测 CPU；CRC-32 用 crc32fast），公钥运算对比 ring 0.17。
 
 | 运算（MB/s） | 大小 | akio-crypto | RustCrypto | 比值 |
@@ -778,8 +778,10 @@ AVX-512（AES-GCM 任意长度，CRC 折叠从 512 字节起）、BMI2 + ADX。�
 | CRC-32 | 16 KiB | 74,885 | crc32fast 73,153 | 1.02 |
 | CRC-32C | 1400 B | 40,383 | – | – |
 | AES-128 单块（CFB 链，KCP） | 16 B | 3,197 | 3,486 | 0.92 |
-| AES-128-CTR | 1400 B | 7,716 | 8,493 | 0.91 |
-| AES-128-CTR | 16 KiB | 8,393 | 11,546 | 0.73 |
+| AES-128-CTR | 1400 B | 16,980 | 8,306 | 2.04 |
+| AES-128-CTR | 16 KiB | 29,115 | 11,140 | 2.61 |
+| AES-128-CTR，AES-NI 无 VAES（ADR-222） | 1400 B | 10,720 | 8,253 | 1.30 |
+| AES-128-CTR，AES-NI 无 VAES（ADR-222） | 16 KiB | 12,540 | 11,149 | 1.12 |
 | AES-128-GCM 加密 | 1400 B | 8,644 | aes-gcm 1,944 | 4.45 |
 | AES-128-GCM 加密 | 16 KiB | 15,316 | aes-gcm 2,153 | 7.11 |
 | AES-128-GCM 解密 | 16 KiB | 13,262 | aes-gcm 2,083 | 6.37 |

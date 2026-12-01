@@ -1,0 +1,79 @@
+# ADR-222: AES-CTR kernels: the whole loop on the AES instructions, counters in vector registers, VAES with AVX-512
+
+English | [简体中文](222-aes-ctr-kernels.zh-CN.md)
+
+Status: accepted (2026-12-01). DEV-PLAN row "Crypto: other primitives", first part.
+
+## Context
+
+`Aes::apply_ctr` (SRTP AES-CM, KCP and kcptun's block crypt, SRT) ran behind the RustCrypto
+`ctr` + `aes` crates it replaced: 0.91× at 1400 bytes and 0.73× at 16 KiB on gpu51 (BENCHMARKS,
+"Cryptography"). The AES-NI path already encrypted eight blocks at a time. The cost was around
+it:
+
+- The loop ran in generic code and called the `#[target_feature]` function once per 128 bytes.
+  Such a function cannot be inlined into code without the feature, so every call reloaded the
+  round keys and received its eight counter blocks through memory.
+- Each counter block was made in scalar code: a 128-bit add, two byte swaps, two stores.
+
+AES-GCM already had VAES kernels (`gcm::hw::vaes`); plain CTR did not.
+
+## Decision
+
+1. **The whole buffer is one call into AES-enabled code** (x86_64 AES-NI, aarch64 ARMv8 AES).
+2. **Counter blocks are made in a vector register.** The counter is byte-reversed once (`pshufb`
+   on x86_64, `vrev32q_u8` on aarch64); each block then costs one 32-bit add and one shuffle back.
+   The kernel implements GCM's `inc32` (the last four bytes count, wrapping), which
+   `apply_ctr32` uses directly. `apply_ctr` keeps its 128-bit big-endian counter by splitting the
+   message where the low 32 bits would wrap and carrying into the rest between the pieces (at
+   most once per 64 GiB). `pshufb` needs SSSE3, now detected as `Feature::Ssse3`; an x86_64 CPU
+   with AES-NI but without SSSE3 keeps scalar counters, still inside the AES-enabled loop.
+3. **On x86_64 with VAES and AVX-512**, whole 256-byte groups run on a new kernel, `aes::vaes`:
+   sixteen blocks per iteration in four 512-bit vectors, every round key broadcast into its own
+   register once per call, counters advanced with `vpaddd` per lane. It is an `asm!` block like
+   the AES-GCM kernels, because the VAES and AVX-512 intrinsics are not stable at the MSRV
+   (1.85). The rest of the message, under 256 bytes, runs on the 128-bit kernel. The choice is
+   made when the key is created (`cpu::has`, so `AKIO_CRYPTO_PORTABLE` and `set_portable` apply),
+   and the real CPU detection (`cpu_has`) is checked again before every call.
+
+The portable fixsliced path is unchanged. Every path takes constant time: AES instructions, and
+counters that depend only on the public counter block and the length.
+
+## Consequences
+
+Same-run A/B on gpu51 (Ryzen 7 7800X3D) through `quiet.sh`, `--example bench`, three rounds of
+each build in alternation, ratios against RustCrypto measured in the same process:
+
+| AES-128-CTR | `main` | 1 + 2 (AES-NI, no VAES) | 1 + 2 + 3 (VAES, AVX-512) |
+|---|---:|---:|---:|
+| 1400 B | 7,800 MB/s, 0.92–0.95× | 10,720 MB/s, 1.28–1.32× | 16,980 MB/s, 2.04–2.05× |
+| 16 KiB | 8,445 MB/s, 0.76× | 12,540 MB/s, 1.12–1.13× | 29,115 MB/s, 2.61–2.62× |
+
+Step 1 alone, from an earlier same-run pair, was 1.15× at 1400 bytes and 0.94× at 16 KiB. The
+RustCrypto rows also expand their key on every call (the bench constructs a `Ctr128BE` each
+time), as they did when the old ratios were measured; at 16 KiB that is a small part of a call.
+
+- SRTP (AES-CM), KCP and kcptun, and SRT gain on every x86_64 CPU with AES-NI, and on aarch64.
+  AES-GCM is unchanged: it has its own fused kernels.
+- `unsafe` grows by one module, `aes::vaes` (one `asm!` block), and by the vector-counter
+  kernels in `aes::hw`. `docs/unsafe-review.md` lists them; `tools/unsafe-inventory.py --check`
+  passes.
+- Tests: SP 800-38A F.5.1, F.5.3 and F.5.5 (CTR with AES-128, AES-192, AES-256) on both the
+  hardware and the portable path; `ctr_carry_positions` puts the 32-bit carry at each of 40 block
+  positions of a message, below an ordinary high part and below an all-ones one (the 64-bit and
+  128-bit carries), and compares with the portable path; `ctr_hardware_matches_portable` does so
+  for random keys, counters and lengths; the `compat` differential test compares `apply_ctr` with
+  RustCrypto's `Ctr128BE` for all three key sizes, lengths from 0 to 10,000 bytes and counters
+  near the 32-bit and 64-bit boundaries. gpu51 runs these on the VAES kernel; macOS on aarch64 runs
+  the NEON kernel.
+
+## Alternatives considered
+
+- **VAES on 256-bit vectors as well** (Zen 3, Alder Lake: VAES without AVX-512). It would help
+  those CPUs at 16 KiB, but the 128-bit kernel is already ahead of RustCrypto there, and a second
+  `asm!` kernel is more `unsafe` to review. Left until a user on such a CPU needs it.
+- **A 64-bit counter lane instead of 32-bit.** It would split the message less often, but then
+  `apply_ctr32` (GCM's `inc32`) would need its own kernel, and the split already happens at most
+  once per 64 GiB.
+- **Scalar counters with the loop moved into the kernel** (step 1 alone). That was not enough:
+  0.94× at 16 KiB.
