@@ -33,6 +33,13 @@ fn cfg() -> ClientConfig {
     c.dht = false;
     c.lsd = false;
     c.trackers = false;
+    // One disk thread: the seeder reads the blocks asked for, and the leecher checks the pieces
+    // it gets, one at a time in the order they come. With several, the pieces finish in the
+    // order their jobs do: one held up a few milliseconds (preempted, or waiting for the
+    // torrent's lock) is overtaken by every piece that comes meanwhile, and a 100-piece
+    // download over loopback takes some 20 ms, so dozens of them. That is the order the disk
+    // threads run in, not the order the picker asks in, which these tests check.
+    c.disk_threads = 1;
     c
 }
 
@@ -116,19 +123,11 @@ fn unfast(mi: &MetaInfo, order: &[u32]) -> Vec<u32> {
         .collect()
 }
 
-/// How far piece `order[k]` is from place `k` at most: requests in flight and parallel hash
-/// checks let a piece finish a little before the one ahead of it.
-fn displacement(order: &[u32], first: u32) -> u32 {
-    order
-        .iter()
-        .enumerate()
-        .map(|(k, &i)| (i64::from(i) - (i64::from(first) + k as i64)).unsigned_abs() as u32)
-        .max()
-        .unwrap_or(0)
+/// `pieces` less those of the fast set, in the order given.
+fn expected(mi: &MetaInfo, pieces: impl Iterator<Item = u32>) -> Vec<u32> {
+    let all: Vec<u32> = pieces.collect();
+    unfast(mi, &all)
 }
-
-/// Pieces in flight (64 blocks of 16 KiB in a pipeline) and a margin for hash checks.
-const SLACK: u32 = 24;
 
 #[test]
 fn a_sequential_download_takes_the_pieces_in_order() {
@@ -143,9 +142,9 @@ fn a_sequential_download_takes_the_pieces_in_order() {
     assert_eq!(order.len(), n);
     let rest = unfast(&mi, &order);
     assert!(rest.len() >= n - 10);
-    // In order but for the pieces of the fast set, which leave gaps.
-    let fast = n - rest.len();
-    assert!(displacement(&rest, 0) <= SLACK + fast as u32, "{order:?}");
+    // One peer and one disk thread on each side: the pieces finish in the order they are asked
+    // for, so in order but for the pieces of the fast set, which leave gaps.
+    assert_eq!(rest, expected(&mi, 0..n as u32), "{order:?}");
     assert!(t.pieces().iter().all(|&h| h));
     assert_eq!(t.file_progress(), vec![mi.info.total_length]);
     client.close();
@@ -173,14 +172,12 @@ fn a_high_priority_file_first_then_the_rest_in_order() {
     let order = wait_events(&order, n);
     assert_eq!(order.len(), n);
     let rest = unfast(&mi, &order);
-    let slack = SLACK + (n - rest.len()) as u32;
-    // The high file's pieces in order, each among the first of the download; then the rest.
-    let high: Vec<u32> = rest.iter().copied().filter(|&i| i >= 80).collect();
-    let low: Vec<u32> = rest.iter().copied().filter(|&i| i < 80).collect();
-    assert!(displacement(&high, 80) <= slack, "{order:?}");
-    assert!(displacement(&low, 0) <= slack, "{order:?}");
-    let last_high = rest.iter().rposition(|&i| i >= 80).unwrap();
-    assert!(last_high < high.len() + slack as usize, "{order:?}");
+    // The high file's pieces in order, then the rest in order (the fast set aside).
+    assert_eq!(
+        rest,
+        expected(&mi, (80..n as u32).chain(0..80)),
+        "{order:?}"
+    );
     // Off again: still true until set.
     t.set_sequential(false);
     assert!(!t.is_sequential());
