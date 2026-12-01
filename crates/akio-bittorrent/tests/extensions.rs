@@ -277,6 +277,18 @@ fn rate_limits_hold() {
     }
 }
 
+/// Signals each `SeedLimitReached` of a client built from `c`.
+fn on_limit(c: &mut ClientConfig) -> std::sync::mpsc::Receiver<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    c.on_event = Some(Arc::new(move |_, e: &TorrentEvent| {
+        if matches!(e, TorrentEvent::SeedLimitReached) {
+            let _ = tx.lock().unwrap().send(());
+        }
+    }));
+    rx
+}
+
 #[test]
 fn seed_limits_pause() {
     let payload = data(512 * 1024, 17);
@@ -287,6 +299,7 @@ fn seed_limits_pause() {
     // Ratio 1: a seeder that started complete stops once it uploaded the torrent's size.
     let mut sc = cfg();
     sc.seed_limits = SeedLimits::new(Some(1.0), None);
+    let reached = on_limit(&mut sc);
     let (s, st) = seed(&mi, &payload, sc);
     let c = Client::new(cfg()).unwrap();
     let (o, _) = leech_opts(&mi, vec![s.listen_addr()]);
@@ -297,19 +310,24 @@ fn seed_limits_pause() {
         t.stats(),
         st.stats()
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while st.stats().status != TorrentStatus::Paused && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    reached
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the seed limit");
     assert_eq!(st.stats().status, TorrentStatus::Paused);
-    assert!(st.stats().uploaded >= payload.len() as u64);
+    // One leecher, so every block once: the ratio counts every byte sent, and a block sent
+    // twice (the endgame asked the same peer again) paused the seeder with the leecher short.
+    assert_eq!(st.stats().uploaded, payload.len() as u64);
     c.close();
     s.close();
-    // Time: a second of seeding.
+    // Time: a second of seeding (checked on the client's 100 ms tick, which a loaded host can
+    // run late: the test waits for the event, not a fixed sleep).
     let mut sc = cfg();
     sc.seed_limits = SeedLimits::new(None, Some(Duration::from_secs(1)));
+    let reached = on_limit(&mut sc);
     let (s, st) = seed(&mi, &payload, sc);
-    std::thread::sleep(Duration::from_millis(1500));
+    reached
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the seed limit");
     assert_eq!(st.stats().status, TorrentStatus::Paused);
     assert!(st.stats().seeding_time >= Duration::from_secs(1));
     st.set_seed_limits(SeedLimits::default());
