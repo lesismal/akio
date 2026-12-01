@@ -1436,6 +1436,7 @@ impl<S> !core::panic::unwind_safe::RefUnwindSafe for akio_http::HttpAcceptor<S>
 impl<S> !core::panic::unwind_safe::UnwindSafe for akio_http::HttpAcceptor<S>
 #[non_exhaustive] pub struct akio_http::HttpConfig
 pub akio_http::HttpConfig::body_timeout: core::option::Option<core::time::Duration>
+pub akio_http::HttpConfig::encode_into_send_queue: bool
 pub akio_http::HttpConfig::h2: core::option::Option<akio_http::H2Config>
 pub akio_http::HttpConfig::handlers_on_logical_pool: bool
 pub akio_http::HttpConfig::head_timeout: core::option::Option<core::time::Duration>

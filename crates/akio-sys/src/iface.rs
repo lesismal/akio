@@ -297,10 +297,10 @@ pub fn send_to_on(
         _ => addr,
     };
     #[cfg(target_os = "macos")]
-    if let (false, SocketAddr::V4(a)) = (v6, dest)
-        && a.ip().is_multicast()
-    {
-        return send_multicast_v4_on(socket, data, dest, interface);
+    if let (false, SocketAddr::V4(a)) = (v6, dest) {
+        if a.ip().is_multicast() {
+            return send_multicast_v4_on(socket, data, dest, interface);
+        }
     }
     if v6 {
         let info = ffi::in6_pktinfo {
@@ -336,10 +336,10 @@ static MULTICAST_V4: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[doc(hidden)]
 pub fn multicast_send_guard(addr: &SocketAddr) -> Option<std::sync::MutexGuard<'static, ()>> {
     #[cfg(target_os = "macos")]
-    if let SocketAddr::V4(a) = addr
-        && a.ip().is_multicast()
-    {
-        return Some(MULTICAST_V4.lock().unwrap_or_else(|p| p.into_inner()));
+    if let SocketAddr::V4(a) = addr {
+        if a.ip().is_multicast() {
+            return Some(MULTICAST_V4.lock().unwrap_or_else(|p| p.into_inner()));
+        }
     }
     let _ = addr;
     None

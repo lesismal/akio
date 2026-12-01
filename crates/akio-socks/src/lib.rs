@@ -544,13 +544,13 @@ impl Acceptor for UpstreamAcceptor {
             splice: self.splice.clone(),
             stall: self.stall,
         };
-        if let Some((check, dest)) = &self.check
-            && !check(dest, udp::canon(c.peer_addr()), udp::canon(c.local_addr()))
-        {
-            // The reply goes out before this connection's close closes the client.
-            self.pending.fail(Failure::Refused);
-            c.close();
-            return handler;
+        if let Some((check, dest)) = &self.check {
+            if !check(dest, udp::canon(c.peer_addr()), udp::canon(c.local_addr())) {
+                // The reply goes out before this connection's close closes the client.
+                self.pending.fail(Failure::Refused);
+                c.close();
+                return handler;
+            }
         }
         // Settled already: the connect timeout passed, or the client is gone.
         let Some((up, _)) = self.pending.settle() else {
@@ -1163,10 +1163,10 @@ impl SocksSession {
                 SOCKS4_FAIL.to_vec()
             }
         };
-        if let Dest::Addr(a) = target
-            && !self.cfg.destinations.allows(a)
-        {
-            return self.fail(c, denied());
+        if let Dest::Addr(a) = target {
+            if !self.cfg.destinations.allows(a) {
+                return self.fail(c, denied());
+            }
         }
         self.st = St::Connecting;
         c.inner().set_relayed(true);
@@ -1257,11 +1257,10 @@ impl SocksSession {
     fn bind(&mut self, c: &Conn<Self>, expected: Dest, v5: bool) {
         // The destination policy applies to the peer BIND waits for: a stated address must be
         // allowed, and a connection from a denied address is never taken.
-        if let Dest::Addr(a) = expected
-            && !a.ip().is_unspecified()
-            && !self.cfg.destinations.allows(a)
-        {
-            return self.fail(c, bind_reply(v5, None, true));
+        if let Dest::Addr(a) = expected {
+            if !a.ip().is_unspecified() && !self.cfg.destinations.allows(a) {
+                return self.fail(c, bind_reply(v5, None, true));
+            }
         }
         let Some(engine) = self.engine.get() else {
             return self.fail(c, bind_reply(v5, None, false));
@@ -1842,10 +1841,10 @@ pub fn connect_proxy_with(engine: EngineRef, cfg: ProxyConfig) -> impl Service {
             return ctx.text(400, "CONNECT needs host:port");
         };
         // A literal address is checked before anything is set up.
-        if let Ok(ip) = host.parse::<IpAddr>()
-            && !cfg.destinations.allows(SocketAddr::new(ip, port))
-        {
-            return ctx.text(403, "destination not allowed");
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            if !cfg.destinations.allows(SocketAddr::new(ip, port)) {
+                return ctx.text(403, "destination not allowed");
+            }
         }
         if matches!(
             ctx.req().version,
@@ -1956,11 +1955,11 @@ impl StreamSide {
                 if !sent {
                     return self.abort(502, "upstream gone");
                 }
-                if up.queued_bytes() > HIGH_WATER
-                    && let Some(r) = self.reads.clone()
-                {
-                    r.hold(true);
-                    up.on_drain(Box::new(move || r.hold(false)));
+                if up.queued_bytes() > HIGH_WATER {
+                    if let Some(r) = self.reads.clone() {
+                        r.hold(true);
+                        up.on_drain(Box::new(move || r.hold(false)));
+                    }
                 }
             }
             // The client ended its half: the upstream's ends too (a FIN once what it sent is
@@ -2111,12 +2110,12 @@ impl Acceptor for StreamUpAcceptor {
             side: self.side.clone(),
             watch: self.watch.clone(),
         };
-        if let Some((check, dest)) = &self.check
-            && !check(dest, udp::canon(c.peer_addr()), udp::canon(c.local_addr()))
-        {
-            self.pending.fail(Failure::Refused);
-            c.close();
-            return handler;
+        if let Some((check, dest)) = &self.check {
+            if !check(dest, udp::canon(c.peer_addr()), udp::canon(c.local_addr())) {
+                self.pending.fail(Failure::Refused);
+                c.close();
+                return handler;
+            }
         }
         let Some((up, _)) = self.pending.settle() else {
             c.close();

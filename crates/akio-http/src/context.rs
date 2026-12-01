@@ -295,6 +295,9 @@ struct Responder {
     /// [`Context::on_gone`] registered a peer-gone callback under this slot's number (it fits
     /// in the padding: `Out` stays 24 bytes), forgotten once the response is sent.
     gone: bool,
+    /// Encode the response straight into the connection's send queue
+    /// ([`HttpConfig::encode_into_send_queue`](crate::HttpConfig::encode_into_send_queue)).
+    into_queue: bool,
 }
 
 /// Where a response goes: an HTTP/1 ordered slot, or an HTTP/2 stream.
@@ -670,6 +673,9 @@ impl Responder {
     /// of a request body it refused is not read (akit A24). Returns whether it did.
     fn send(mut self, resp: Response) -> bool {
         self.forget_gone();
+        if self.into_queue && resp.file.is_none() {
+            return self.send_into_queue(resp);
+        }
         let status = resp.status;
         // From the I/O thread's buffer pool: the connection gives it back there once written.
         let mut head = akio_buf::get(192 + resp.body.len());
@@ -699,6 +705,26 @@ impl Responder {
             _ if self.keep_alive => self.slot.fill(head),
             _ => self.slot.fill_close(head),
         }
+        close
+    }
+
+    /// [`send`](Self::send) of a response without a file, encoded by the connection where it
+    /// goes: into its send queue's tail when it can be (ADR-223).
+    fn send_into_queue(self, resp: Response) -> bool {
+        let (version, keep_alive, head_only) = (self.version, self.keep_alive, self.head_only);
+        let hint = 192 + resp.headers.wire_len() + resp.body.len();
+        let mut close = false;
+        let conn = self.slot.fill_with(hint, |out| {
+            close = resp.encode(version, keep_alive, head_only, out);
+            close || !keep_alive
+        });
+        if close {
+            if let Some(c) = conn {
+                c.hold_reads(true);
+            }
+        }
+        resp.headers.recycle(Spare::Resp);
+        crate::message::recycle_body(resp.body);
         close
     }
 }
@@ -866,7 +892,12 @@ pub struct WsOptions {
 }
 
 impl Context {
-    pub(crate) fn new(req: Request, slot: ResponseSlot, keep_alive: bool) -> Context {
+    pub(crate) fn new(
+        req: Request,
+        slot: ResponseSlot,
+        keep_alive: bool,
+        into_queue: bool,
+    ) -> Context {
         let head_only = req.method == Method::Head;
         Context {
             responder: Some(Out::H1(Responder {
@@ -875,6 +906,7 @@ impl Context {
                 keep_alive,
                 head_only,
                 gone: false,
+                into_queue,
             })),
             fin: Finish::new(),
             req: ReqCell::Own(req),

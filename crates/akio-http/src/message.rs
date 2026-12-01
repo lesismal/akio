@@ -433,6 +433,12 @@ impl Headers {
         self.s.fields.iter().map(|f| self.field(&f))
     }
 
+    /// The bytes the fields take on the wire, about: names, values and their separators.
+    #[inline]
+    pub(crate) fn wire_len(&self) -> usize {
+        self.s.buf.len() + 4 * self.s.fields.len()
+    }
+
     /// Number of fields.
     pub fn len(&self) -> usize {
         self.s.fields.len()
