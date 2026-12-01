@@ -181,6 +181,8 @@ pub(crate) struct Ear {
     pub(crate) reuseport: bool,
     /// Its address (`ConnInfo::owner.listener` of its connections).
     pub(crate) addr: SocketAddr,
+    /// Its sockets have `TCP_NODELAY`, which the connections they accept inherit (ADR-219).
+    pub(crate) nodelay: bool,
 }
 
 /// No listener: a dialed connection's `LoopConn::lid`.
@@ -526,7 +528,12 @@ pub(crate) struct Loop {
     /// The backlog the listening sockets were last `listen`ed with.
     backlog: i32,
     slots: akio_core::IdMap<Slot>,
+    /// The loop's read buffer, empty until its first read (as ADR-210 does it
+    /// for work-stealing workers): a loop that never reads (a client-only group's spare, a loop
+    /// of a group that got no connections) holds none.
     scratch: Vec<u8>,
+    /// The live `read_buffer` size the buffer is allocated with.
+    read_buffer: usize,
     cfg: Arc<Config>,
     draining: Option<Instant>,
     /// Retired by a smaller thread count: no new connections; exits once its own are closed.
@@ -589,7 +596,8 @@ impl Loop {
             roster,
             backlog: live.backlog(),
             slots: Default::default(),
-            scratch: vec![0; live.read_buffer()],
+            scratch: Vec::new(),
+            read_buffer: live.read_buffer(),
             cfg,
             draining: None,
             retiring: false,
@@ -990,7 +998,13 @@ impl Loop {
                         lid,
                     });
                 } else {
-                    self.open(stream, peer, acceptor, false, None, lid);
+                    // Accepted as on its first loop (ADR-219).
+                    let ready = self
+                        .ears
+                        .get(lid)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|e| e.ear.nodelay);
+                    self.open(stream, peer, acceptor, false, None, lid, ready);
                 }
             }
             Cmd::Dial {
@@ -1263,7 +1277,8 @@ impl Loop {
         // Between two batches of events no `on_data` borrows the buffer: open connections read
         // into the new one from their next read on.
         let rb = live.read_buffer();
-        if rb != self.scratch.len() {
+        self.read_buffer = rb;
+        if !self.scratch.is_empty() && rb != self.scratch.len() {
             self.scratch = vec![0; rb];
         }
         let backlog = live.backlog();
@@ -1348,8 +1363,9 @@ impl Loop {
             let accepted = if unix {
                 akio_sys::accept_stream(l).map(|s| (s, akio_core::UNIX_ADDR))
             } else {
-                l.accept()
+                akio_sys::accept_tcp(l)
             };
+            let ready = ear.ear.nodelay;
             match accepted {
                 Ok((stream, peer)) => {
                     if !ear.filter.allows(&peer) {
@@ -1382,7 +1398,7 @@ impl Loop {
                             Err(_) => unreachable!("hand_off gives back what it was given"),
                         }
                     };
-                    self.open(stream, peer, acceptor, false, unix_local, sock.lid);
+                    self.open(stream, peer, acceptor, false, unix_local, sock.lid, ready);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -1429,6 +1445,7 @@ impl Loop {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open(
         &mut self,
         stream: TcpStream,
@@ -1439,14 +1456,19 @@ impl Loop {
         unix_local: Option<SocketAddr>,
         // The listener it was accepted on (`NO_LISTENER` when dialed).
         lid: usize,
+        // Accepted non-blocking from a listener with `TCP_NODELAY`, which it inherited: no
+        // per-connection setup (ADR-219).
+        ready: bool,
     ) {
-        if stream.set_nonblocking(true).is_err() {
+        if !ready && stream.set_nonblocking(true).is_err() {
             return;
         }
         let local = match unix_local {
             Some(l) => l,
             None => {
-                let _ = stream.set_nodelay(true);
+                if !ready {
+                    let _ = stream.set_nodelay(true);
+                }
                 let Ok(l) = stream.local_addr() else {
                     return;
                 };
@@ -1574,6 +1596,7 @@ impl Loop {
                     true,
                     unix.then_some(local),
                     NO_LISTENER,
+                    false,
                 );
             }
             Err(e) => {
@@ -1661,6 +1684,9 @@ impl Loop {
             if lc.inner.read_held() {
                 self.refresh(id);
                 return;
+            }
+            if self.scratch.is_empty() {
+                self.scratch = vec![0; self.read_buffer];
             }
             for _ in 0..MAX_READS_PER_EVENT {
                 let r = match lc.inner.stream().read(&mut self.scratch) {

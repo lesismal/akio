@@ -363,6 +363,7 @@ pub const akio_sys::MAX_GSO_BYTES: usize
 pub const akio_sys::MAX_GSO_SEGMENTS: usize
 pub const akio_sys::SEND_BATCH: usize
 pub fn akio_sys::accept_stream(&std::net::tcp::TcpListener) -> core::io::error::Result<std::net::tcp::TcpStream>
+pub fn akio_sys::accept_tcp(&std::net::tcp::TcpListener) -> core::io::error::Result<(std::net::tcp::TcpStream, core::net::socket_addr::SocketAddr)>
 pub fn akio_sys::buffer_sizes(&impl std::os::fd::owned::AsFd) -> core::io::error::Result<(usize, usize)>
 pub fn akio_sys::connect_nonblocking(core::net::socket_addr::SocketAddr) -> core::io::error::Result<std::net::tcp::TcpStream>
 pub fn akio_sys::connect_nonblocking_from(core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr) -> core::io::error::Result<std::net::tcp::TcpStream>
@@ -403,6 +404,7 @@ pub fn akio_sys::sendfile(std::os::fd::raw::RawFd, std::os::fd::raw::RawFd, u64,
 pub fn akio_sys::set_backlog(&std::net::tcp::TcpListener, i32) -> core::io::error::Result<()>
 pub fn akio_sys::set_buffer_sizes(&impl std::os::fd::owned::AsFd, core::option::Option<usize>, core::option::Option<usize>) -> core::io::error::Result<()>
 pub fn akio_sys::set_dont_fragment(std::os::fd::raw::RawFd, bool, bool) -> core::io::error::Result<()>
+pub fn akio_sys::set_listener_nodelay(&std::net::tcp::TcpListener) -> bool
 pub fn akio_sys::set_multicast_hops_v6(&std::net::udp::UdpSocket, u32) -> core::io::error::Result<()>
 pub fn akio_sys::set_unicast_hops_v6(&std::net::udp::UdpSocket, u32) -> core::io::error::Result<()>
 pub fn akio_sys::stop_listening(&std::net::tcp::TcpListener) -> core::io::error::Result<()>

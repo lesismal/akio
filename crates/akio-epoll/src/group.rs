@@ -322,12 +322,15 @@ impl EpollGroup {
     fn install(st: &mut State, b: Bound, acceptor: Arc<dyn DynAcceptor>) -> usize {
         let lid = st.listeners.len();
         let reuseport = matches!(b.listening, Listening::ReusePort { .. });
+        // Connections inherit `TCP_NODELAY` from the listening socket (ADR-219).
+        let nodelay = !b.unix && b.socks.iter().all(akio_sys::set_listener_nodelay);
         let ear = Arc::new(Ear {
             acceptor,
             filter: Arc::new(FilterCell::default()),
             unix: b.unix,
             reuseport,
             addr: b.addr,
+            nodelay,
         });
         // Every loop, retiring ones too (they may be revived), before any socket: commands of
         // one loop run in order.
@@ -441,10 +444,12 @@ impl EpollGroup {
                 }
                 match &mut l.listening {
                     Listening::ReusePort { bound } if i >= *bound => {
-                        own.push((
-                            Sock { lid, idx: i },
-                            akio_sys::listen(l.ear.addr, true, backlog)?,
-                        ));
+                        let sock = akio_sys::listen(l.ear.addr, true, backlog)?;
+                        // Like the listener's other sockets (ADR-219).
+                        if l.ear.nodelay && !akio_sys::set_listener_nodelay(&sock) {
+                            return Err(io::Error::last_os_error());
+                        }
+                        own.push((Sock { lid, idx: i }, sock));
                         *bound = i + 1;
                     }
                     Listening::Shared(Some(base)) => {

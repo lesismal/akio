@@ -249,14 +249,19 @@ impl PollerShared {
         workers: &Arc<Workers>,
         // The listener it was accepted on (`NO_LISTENER` when dialed).
         lid: usize,
+        // Accepted non-blocking from a listener with `TCP_NODELAY`, which it inherited: no
+        // per-connection setup (ADR-219).
+        ready: bool,
     ) {
-        if stream.set_nonblocking(true).is_err() {
+        if !ready && stream.set_nonblocking(true).is_err() {
             return;
         }
         let local = match unix_local {
             Some(l) => l,
             None => {
-                let _ = stream.set_nodelay(true);
+                if !ready {
+                    let _ = stream.set_nodelay(true);
+                }
                 let Ok(l) = stream.local_addr() else {
                     return;
                 };
@@ -593,6 +598,8 @@ pub(crate) struct ListenJob {
     /// A Unix-domain listener (ADR-121): connections are accepted without an address and get
     /// `UNIX_ADDR` for both.
     unix: bool,
+    /// The socket has `TCP_NODELAY`, which the connections it accepts inherit (ADR-219).
+    nodelay: bool,
     listener: Mutex<Accepting>,
     /// The listener's accept filter (ADR-099). Outside `listener`: the filter is user code, and
     /// one that removes its own listener closes this job, which locks `listener`. Only the
@@ -631,10 +638,12 @@ impl ListenJob {
         home: Arc<PollerShared>,
     ) -> io::Result<Arc<ListenJob>> {
         l.set_nonblocking(true)?;
+        let nodelay = !unix && akio_sys::set_listener_nodelay(&l);
         Ok(Arc::new(ListenJob {
             lid,
             addr,
             unix,
+            nodelay,
             filter: Mutex::new(FilterView::new(filter.clone())),
             fd: l.as_raw_fd(),
             listener: Mutex::new(Accepting { listener: Some(l) }),
@@ -671,7 +680,7 @@ impl ListenJob {
                 let accepted = if self.unix {
                     akio_sys::accept_stream(l).map(|s| (s, akio_core::UNIX_ADDR))
                 } else {
-                    l.accept()
+                    akio_sys::accept_tcp(l)
                 };
                 match accepted {
                     Ok((stream, peer)) => {
@@ -699,6 +708,7 @@ impl ListenJob {
                             self.unix.then_some(akio_core::UNIX_ADDR),
                             &ctx.workers,
                             self.lid,
+                            self.nodelay,
                         );
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -1082,6 +1092,7 @@ impl RLoop {
                 unix.then_some(akio_core::UNIX_ADDR),
                 &self.workers,
                 NO_LISTENER,
+                false,
             ),
             Err(e) => {
                 if let Some(f) = on_error {

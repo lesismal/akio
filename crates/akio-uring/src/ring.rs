@@ -274,12 +274,14 @@ impl Sqe {
     }
 
     /// Multishot `IORING_OP_ACCEPT` (5.19+): one completion per accepted connection, no peer
-    /// address, no accept flags (the reactor configures each socket itself).
+    /// address. Each comes non-blocking and close-on-exec, as `accept4(2)` would make it
+    /// (ADR-219).
     pub(crate) fn accept_multi(fd: RawFd) -> Sqe {
         Sqe {
             opcode: OP_ACCEPT,
             fd,
             ioprio: ACCEPT_MULTISHOT,
+            op_flags: (ffi::SOCK_NONBLOCK | ffi::SOCK_CLOEXEC) as u32,
             ..Sqe::default()
         }
     }
@@ -907,6 +909,7 @@ mod tests {
             (e.opcode, e.ioprio, e.fd, e.addr, e.off),
             (OP_ACCEPT, 1, 5, 0, 0)
         );
+        assert_eq!(e.op_flags, (ffi::SOCK_NONBLOCK | ffi::SOCK_CLOEXEC) as u32);
         let e = Sqe::poll_add(4, 0x2008);
         assert_eq!((e.opcode, e.op_flags, e.len), (OP_POLL_ADD, 0x2008, 0));
         let e = Sqe::async_cancel(42);

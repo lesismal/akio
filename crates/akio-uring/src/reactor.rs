@@ -644,6 +644,8 @@ pub(crate) struct Ear {
     pub(crate) reuseport: bool,
     /// Its address (`ConnInfo::owner.listener` of its connections).
     pub(crate) addr: std::net::SocketAddr,
+    /// Its sockets have `TCP_NODELAY`, which the connections they accept inherit (ADR-219).
+    pub(crate) nodelay: bool,
 }
 
 /// No listener: a dialed connection's `LoopConn::lid`.
@@ -1665,6 +1667,8 @@ impl Loop {
         // SAFETY: the kernel just handed us this fresh descriptor; nothing else owns it.
         let stream = unsafe { TcpStream::from_raw_fd(res) };
         let unix = ear.ear.unix;
+        // Accepted non-blocking (`accept_multi`) from a socket with `TCP_NODELAY` (ADR-219).
+        let ready = ear.ear.nodelay;
         let peer = if unix {
             akio_core::UNIX_ADDR
         } else {
@@ -1686,7 +1690,8 @@ impl Loop {
             // could have been served there). Resetting it would lose its first request, so serve
             // that, then shut the connection down like those open when the drain began; one
             // that sends nothing is closed at the drain deadline.
-            if let Some(id) = self.open(stream, peer, acceptor, false, unix_local, sock.lid) {
+            if let Some(id) = self.open(stream, peer, acceptor, false, unix_local, sock.lid, ready)
+            {
                 if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
                     lc.shutdown_after_data = true;
                 }
@@ -1718,7 +1723,7 @@ impl Loop {
         } else {
             (stream, peer, acceptor)
         };
-        self.open(stream, peer, acceptor, false, unix_local, sock.lid);
+        self.open(stream, peer, acceptor, false, unix_local, sock.lid, ready);
     }
 
     /// A connection another loop accepted and handed here (ADR-105).
@@ -1729,10 +1734,16 @@ impl Loop {
         acceptor: Arc<dyn DynAcceptor>,
         lid: usize,
     ) {
+        // It was accepted here as on its first loop (ADR-219).
+        let ready = self
+            .ears
+            .get(lid)
+            .and_then(Option::as_ref)
+            .is_some_and(|e| e.ear.nodelay);
         if self.draining.is_some() {
             // As for one the cancelled multishot accept completes while draining (`on_accept`):
             // serve its first request, then shut it down.
-            if let Some(id) = self.open(stream, peer, acceptor, false, None, lid) {
+            if let Some(id) = self.open(stream, peer, acceptor, false, None, lid, ready) {
                 if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
                     lc.shutdown_after_data = true;
                 }
@@ -1745,7 +1756,7 @@ impl Loop {
                 lid,
             });
         } else {
-            self.open(stream, peer, acceptor, false, None, lid);
+            self.open(stream, peer, acceptor, false, None, lid, ready);
         }
     }
 
@@ -1949,6 +1960,7 @@ impl Loop {
 
     // ---- connection management ------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn open(
         &mut self,
         stream: TcpStream,
@@ -1959,14 +1971,19 @@ impl Loop {
         unix_local: Option<std::net::SocketAddr>,
         // The listener it was accepted on (`NO_LISTENER` when dialed).
         lid: usize,
+        // Accepted non-blocking from a listener with `TCP_NODELAY`, which it inherited: no
+        // per-connection setup (ADR-219).
+        ready: bool,
     ) -> Option<u64> {
-        if stream.set_nonblocking(true).is_err() {
+        if !ready && stream.set_nonblocking(true).is_err() {
             return None;
         }
         let local = match unix_local {
             Some(l) => l,
             None => {
-                let _ = stream.set_nodelay(true);
+                if !ready {
+                    let _ = stream.set_nodelay(true);
+                }
                 stream.local_addr().ok()?
             }
         };
@@ -2107,7 +2124,7 @@ impl Loop {
         match result {
             Ok(peer) => {
                 let unix_local = unix.then_some(akio_core::UNIX_ADDR);
-                self.open(stream, peer, acceptor, true, unix_local, NO_LISTENER);
+                self.open(stream, peer, acceptor, true, unix_local, NO_LISTENER, false);
             }
             Err(e) => {
                 if let Some(f) = on_error {

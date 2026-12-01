@@ -341,6 +341,7 @@ fn linux_constants() {
         ENOPROTOOPT,
         EOPNOTSUPP,
         IPPROTO_TCP,
+        TCP_NODELAY,
         TCP_ULP,
         SOL_TLS,
         TLS_TX,

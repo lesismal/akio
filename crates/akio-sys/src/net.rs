@@ -654,6 +654,45 @@ pub fn listen_unix(
     Ok(TcpListener::from(fd))
 }
 
+/// Accepts one TCP connection with its peer's address, already non-blocking and close-on-exec
+/// (`accept4(2)` with `SOCK_NONBLOCK | SOCK_CLOEXEC`): one system call where `TcpListener::accept`
+/// and `set_nonblocking` take two (ADR-219). `WouldBlock` when none is queued.
+#[cfg(target_os = "linux")]
+pub fn accept_tcp(listener: &TcpListener) -> io::Result<(TcpStream, SocketAddr)> {
+    let raw = std::os::fd::AsRawFd::as_raw_fd(listener);
+    // SAFETY: sockaddr_storage is plain-old-data; all-zero is a valid value.
+    let mut ss: ffi::sockaddr_storage = unsafe { mem::zeroed() };
+    let mut len = size_of::<ffi::sockaddr_storage>() as ffi::socklen_t;
+    // SAFETY: plain syscall on a descriptor `listener` keeps open; `ss` and `len` describe a
+    // buffer the kernel may fill.
+    let fd = cvt(unsafe {
+        ffi::accept4(
+            raw,
+            (&raw mut ss).cast::<ffi::sockaddr>(),
+            &raw mut len,
+            ffi::SOCK_NONBLOCK | ffi::SOCK_CLOEXEC,
+        )
+    })?;
+    // SAFETY: `fd` was just created by accept4(2) and is owned by no one else.
+    let stream = TcpStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    let peer = parse_addr(&ss).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    Ok((stream, peer))
+}
+
+/// Sets `TCP_NODELAY` on a listening TCP socket. On Linux, the connections it accepts inherit
+/// the option, so they need no `setsockopt(2)` of their own (ADR-219). `false` when the socket
+/// refused it (not TCP, say): its connections then set the option themselves.
+#[cfg(target_os = "linux")]
+pub fn set_listener_nodelay(listener: &TcpListener) -> bool {
+    setsockopt_int(
+        std::os::fd::AsRawFd::as_raw_fd(listener),
+        ffi::IPPROTO_TCP,
+        ffi::TCP_NODELAY,
+        1,
+    )
+    .is_ok()
+}
+
 /// Accepts one connection of a listening socket without reading the peer's address (ADR-121):
 /// what a Unix-domain listener needs, whose peers have no `SocketAddr`. The stream is
 /// non-blocking and close-on-exec. `WouldBlock` when none is queued.
@@ -750,6 +789,38 @@ pub fn sendfile(out: RawFd, file: RawFd, offset: u64, count: usize) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-219 rests on Linux behaviour: a connection accepted from a listener with
+    /// `TCP_NODELAY` has it too, and `accept_tcp` hands it over non-blocking with its peer.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn accepted_connections_inherit_nodelay() {
+        use std::io::Read;
+        for ip in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(l) = TcpListener::bind(ip) else {
+                continue; // no IPv6 on this host
+            };
+            assert!(set_listener_nodelay(&l));
+            l.set_nonblocking(true).unwrap();
+            assert_eq!(
+                accept_tcp(&l).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+            let (s, peer) = loop {
+                match accept_tcp(&l) {
+                    Ok(v) => break v,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::yield_now(),
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            assert_eq!(peer, c.local_addr().unwrap());
+            assert!(s.nodelay().unwrap(), "inherited from the listener");
+            assert!(!c.nodelay().unwrap(), "a dialed socket does not have it");
+            let e = (&s).read(&mut [0; 8]).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::WouldBlock, "non-blocking");
+        }
+    }
 
     #[test]
     fn path_mtu_of_loopback() {
