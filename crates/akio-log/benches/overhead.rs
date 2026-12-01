@@ -87,12 +87,13 @@ fn main() {
         ] {
             bench_n(name, 5_000_000, |i| {
                 let peer = "10.0.0.7:51234";
-                let args = format_args!(
-                    "conn {i} from {peer} closed after {}ms: timed out",
-                    i % 1000
-                );
-                let rec = akio_log::Record::new(akio_log::Level::Info, "akio_http::server", args);
-                black_box(f.matches(black_box(&rec)));
+                let ms = i % 1000;
+                // One statement, so the `format_args!` temporaries live through the match.
+                black_box(f.matches(black_box(&akio_log::Record::new(
+                    akio_log::Level::Info,
+                    "akio_http::server",
+                    format_args!("conn {i} from {peer} closed after {ms}ms: timed out"),
+                ))));
             });
         }
     }

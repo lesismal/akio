@@ -2158,10 +2158,10 @@ impl ConnInner {
     /// write lock held). One comparison when there are none.
     #[inline]
     fn stash_below(&self, w: &mut WriteState) {
-        if let Some(b) = &w.below
-            && w.queued + (w.file_bytes as usize) < b.max
-        {
-            self.stash_below_slow(w);
+        if let Some(b) = &w.below {
+            if w.queued + (w.file_bytes as usize) < b.max {
+                self.stash_below_slow(w);
+            }
         }
     }
 

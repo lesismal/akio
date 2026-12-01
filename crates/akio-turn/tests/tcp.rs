@@ -90,7 +90,7 @@ fn tls_client(addr: SocketAddr) -> Box<dyn Wire> {
     Box::new(tls::stream::Stream::client(&cfg, "localhost", tcp(addr)).unwrap())
 }
 
-fn read_some(s: &mut dyn Read, buf: &mut [u8]) -> Option<usize> {
+fn read_some<R: Read + ?Sized>(s: &mut R, buf: &mut [u8]) -> Option<usize> {
     match s.read(buf) {
         Ok(n) => Some(n),
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => None,
@@ -205,7 +205,7 @@ fn bind_data(ctl: &Control, s: &mut dyn Wire, id: u32) -> Result<Vec<u8>, Client
     }
 }
 
-fn read_exact(s: &mut dyn Read, n: usize) -> Vec<u8> {
+fn read_exact<R: Read + ?Sized>(s: &mut R, n: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut buf = vec![0u8; 65536];
     let end = Instant::now() + WAIT;
@@ -221,7 +221,7 @@ fn read_exact(s: &mut dyn Read, n: usize) -> Vec<u8> {
 }
 
 /// Waits for EOF (or a reset) on `s`.
-fn closed(s: &mut dyn Read) -> bool {
+fn closed<R: Read + ?Sized>(s: &mut R) -> bool {
     let mut buf = [0u8; 1024];
     let end = Instant::now() + WAIT;
     while Instant::now() < end {

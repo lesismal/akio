@@ -49,7 +49,7 @@ fn connect(transport: &str, addr: SocketAddr) -> Box<dyn Wire> {
     }
 }
 
-fn read_some(s: &mut dyn Read, buf: &mut [u8]) -> Option<usize> {
+fn read_some<R: Read + ?Sized>(s: &mut R, buf: &mut [u8]) -> Option<usize> {
     match s.read(buf) {
         Ok(n) => Some(n),
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => None,
@@ -120,7 +120,7 @@ fn bind(ctl: &Control, transport: &str, id: u32) -> (Box<dyn Wire>, Vec<u8>) {
     }
 }
 
-fn read_n(s: &mut dyn Read, mut have: Vec<u8>, n: usize) -> Vec<u8> {
+fn read_n<R: Read + ?Sized>(s: &mut R, mut have: Vec<u8>, n: usize) -> Vec<u8> {
     let end = Instant::now() + Duration::from_secs(20);
     let mut buf = vec![0u8; 65536];
     while have.len() < n {
