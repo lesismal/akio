@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：空 `PUT` 得到应答（akio-webdav）；`Context::body_streams`（akio-http）
+
+ADR-212 互操作。rclone 和访达上传空文件时发出的 `Content-Length: 0` 的 `PUT` 得不到应答，连接被关闭：没有请求体
+的请求即使 `body_mode` 要求流式，akio-http 也整体分发，于是上传的请求体 sink 永远收不到 `End`。akio-http 新增
+`Context::body_streams`，表明请求体是否还会通过 `on_body` 到达；akio-webdav 只在这时才流式处理 `PUT`。litmus 0.18
+对 `MemFs` 与 `LocalFs` 现在 106 项全部通过；rclone、cadaver 和 macOS `mount_webdav` 都能正常使用示例服务器。
+
 ### 变更：PBKDF2、HMAC、MD5 与 SHA-512 更快（akio-crypto）
 
 ADR-222 补充 2。HMAC 的外层哈希与 PBKDF2 的迭代直接在哈希状态上用固定填充的块计算（SHA-1、SHA-2），MD5 完全展开，

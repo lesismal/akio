@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: an empty `PUT` gets an answer (akio-webdav); `Context::body_streams` (akio-http)
+
+ADR-212 interop. A `PUT` with `Content-Length: 0`, as rclone and Finder send for an empty file,
+got no answer and its connection closed: akio-http dispatches a request without a body whole even
+when `body_mode` asks for a stream, so the upload's body sink never heard `End`. akio-http gains
+`Context::body_streams`, which says whether the body is still to come through `on_body`, and
+akio-webdav streams a `PUT` only then. litmus 0.18 now passes 106 of 106 against `MemFs` and
+`LocalFs`; rclone, cadaver and macOS `mount_webdav` work against the example server.
+
 ### Changed: PBKDF2, HMAC, MD5 and SHA-512 are faster (akio-crypto)
 
 ADR-222 addendum 2. HMAC's outer hash and PBKDF2's iterations run on the raw hash state with a

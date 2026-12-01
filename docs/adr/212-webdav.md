@@ -122,3 +122,19 @@ line still get the `GOAWAY`. A server of HTTP/2 alone (`http1: false`) is unchan
 - Interop with curl (`MKCOL`, `PUT`, `COPY`, `PROPFIND`, `LOCK`, and a `MOVE` refused 423)
   against `examples/webdav-serve.rs`. litmus was not run: it is not installed on the
   development host.
+- Interop, 2026-12-02, against `examples/webdav-serve.rs` over `MemFs` and over `LocalFs`
+  with a state file:
+  - litmus 0.18 (`basic`, `copymove`, `props`, `locks`, `http`): 106 of 106 pass on both
+    trees, no warnings;
+  - rclone 1.76 (`copy`, `check`, `sync`, `moveto`, `copyto`, `mkdir`, `purge`, `delete`,
+    `about`), with a 50 MB file and names with spaces, `%` and CJK characters;
+  - cadaver 0.28 (`mkcol`, `put`, `get`, `lock`, `discover`, `unlock`, `propset`, `propget`,
+    `propnames`, `copy`, `move`, `rm`, `rmcol`);
+  - macOS `mount_webdav` (Finder's client): directories, writes, appends, renames, copies, a
+    50 MB file, an empty file, extended attributes (as `._` files). Its `statfs` shows 0
+    bytes: the client never asks for the RFC 4331 quota properties.
+  - This found one bug, fixed then: a `PUT` with `Content-Length: 0` (an empty file from
+    rclone or Finder) got no answer. akio-http dispatches a request without a body whole even
+    when `body_mode` asks for a stream, so the upload's sink never heard `End`; `PUT` now
+    streams only when `Context::body_streams` says the body is still to come
+    (`tests/server.rs` `put_empty`).

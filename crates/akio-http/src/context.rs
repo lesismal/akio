@@ -1360,6 +1360,16 @@ impl Context {
         }
     }
 
+    /// Whether the request's body arrives after `call`, through [`on_body`](Self::on_body).
+    /// `false` when it is here already in `req().body`: [`BodyMode::Buffered`], or a request
+    /// with no body at all (`Content-Length: 0`, or an HTTP/2 or HTTP/3 request that ends with
+    /// its headers), which is dispatched whole even when [`body_mode`](Service::body_mode)
+    /// asks for a stream, and whose sink is then never called.
+    #[inline]
+    pub fn body_streams(&self) -> bool {
+        self.streamed
+    }
+
     /// Holds and resumes the reads of a streamed request body ([`BodyMode::Stream`], ADR-101),
     /// to pace the client by whatever the body is fed to (an upstream, say). `None` when the
     /// body is not streamed, or the response was already taken ([`detach`](Self::detach),

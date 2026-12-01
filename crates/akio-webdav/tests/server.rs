@@ -236,6 +236,32 @@ fn put_get_head_delete() {
     assert_eq!(s.req("DELETE", "/a.txt", &[], b"").status, 404);
 }
 
+/// An empty `PUT` (`Content-Length: 0`, as rclone and Finder send for an empty file) comes
+/// with no body to stream: it is still answered, creates an empty file and empties one.
+#[test]
+fn put_empty() {
+    let d = scratch("empty");
+    let servers = [mem(), Server::start(WebDav::new(LocalFs::new(&d).unwrap()))];
+    for s in &servers {
+        assert_eq!(s.req("PUT", "/e", &[], b"").status, 201);
+        let r = s.req("GET", "/e", &[], b"");
+        assert_eq!(r.status, 200);
+        assert!(r.body.is_empty());
+        assert_eq!(s.req("PUT", "/f", &[], b"full").status, 201);
+        assert_eq!(s.req("PUT", "/f", &[], b"").status, 204);
+        assert!(s.req("GET", "/f", &[], b"").body.is_empty());
+        // Still checked: no parent, and a precondition.
+        assert_eq!(s.req("PUT", "/no/e", &[], b"").status, 409);
+        assert_eq!(
+            s.req("PUT", "/e", &[("If-None-Match", "*")], b"").status,
+            412
+        );
+    }
+    assert_eq!(std::fs::metadata(d.join("e")).unwrap().len(), 0);
+    drop(servers);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn put_conflicts() {
     let s = mem();

@@ -363,7 +363,9 @@ impl WebDav {
 impl Service for WebDav {
     fn call(&self, ctx: &mut Context) {
         let inner = self.inner.clone();
-        if *ctx.method() == Method::Put {
+        // A `PUT` with no body (`Content-Length: 0`, an empty file from rclone or Finder) is
+        // dispatched whole even though it asks for a stream: its sink would never hear `End`.
+        if *ctx.method() == Method::Put && ctx.body_streams() {
             crate::upload::start(inner, ctx);
             return;
         }

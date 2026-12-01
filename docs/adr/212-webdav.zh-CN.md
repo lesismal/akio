@@ -95,3 +95,14 @@ HTTP/2 前言。一旦收到 24 个字节，既不是前言，也不是 RFC 9110
   不是请求行的字节仍然得到 `GOAWAY`。
 - 用 curl 对 `examples/webdav-serve.rs` 做了互操作检查（`MKCOL`、`PUT`、`COPY`、`PROPFIND`、`LOCK`，以及被 423
   拒绝的 `MOVE`）。没有运行 litmus：开发机上没有安装它。
+- 互操作，2026-12-02，对象是 `examples/webdav-serve.rs`，分别基于 `MemFs` 和带状态文件的 `LocalFs`：
+  - litmus 0.18（`basic`、`copymove`、`props`、`locks`、`http`）：两种文件树上 106 项全部通过，无警告；
+  - rclone 1.76（`copy`、`check`、`sync`、`moveto`、`copyto`、`mkdir`、`purge`、`delete`、`about`），
+    含 50 MB 文件以及带空格、`%` 和中日韩字符的文件名；
+  - cadaver 0.28（`mkcol`、`put`、`get`、`lock`、`discover`、`unlock`、`propset`、`propget`、`propnames`、
+    `copy`、`move`、`rm`、`rmcol`）；
+  - macOS `mount_webdav`（访达使用的客户端）：目录、写入、追加、改名、复制、50 MB 文件、空文件、扩展属性
+    （以 `._` 文件保存）。它的 `statfs` 显示 0 字节：该客户端从不请求 RFC 4331 的配额属性。
+  - 由此发现并修复一个缺陷：`Content-Length: 0` 的 `PUT`（rclone 或访达上传空文件）得不到应答。没有请求体的
+    请求即使 `body_mode` 要求流式，akio-http 也整体分发，于是上传的 sink 永远收不到 `End`；现在只有
+    `Context::body_streams` 表明请求体尚未到达时，`PUT` 才走流式（`tests/server.rs` 的 `put_empty`）。
