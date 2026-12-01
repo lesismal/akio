@@ -2,7 +2,7 @@
 
 [English](unsafe-review.md) | 简体中文
 
-状态：1.0 稳定化审查，2026-11-14；2026-11-16 新增 `akio-crypto` 的 `fill` 模块（AEAD 输出写入未初始化的空闲容量）；2026-11-17 新增 `akio-buf` 的 `slab` 模块（UDP 接收 slab，ADR-024）；2026-11-23 新增 `akio-sys` 的 `iface` 模块（接口列表、按接口发送，ADR-078 更新 3），`ktls` 中读取 `getifaddrs` 的代码移入其中；2026-11-23 新增 `akio-sys` 的 `icmp_mac` 模块（macOS ICMP socket）以及 TTL / DF 的控制消息与选项（ADR-091 更新）；2026-11-23 新增 `akio-sys` 的 `tun` 模块（TUN 设备及其接口设置，ADR-096）；2026-11-24 新增 `akio-sys` 的 Unix 域非阻塞 connect（ADR-120）；2026-11-25 新增 `akio-sys` 的 Unix 域监听与不读地址的 accept（ADR-121）。每当新增、删除 `unsafe` 或其不变式发生变化时，重新生成清单并更新本页。
+状态：1.0 稳定化审查，2026-11-14；2026-11-16 新增 `akio-crypto` 的 `fill` 模块（AEAD 输出写入未初始化的空闲容量）；2026-11-17 新增 `akio-buf` 的 `slab` 模块（UDP 接收 slab，ADR-024）；2026-11-23 新增 `akio-sys` 的 `iface` 模块（接口列表、按接口发送，ADR-078 更新 3），`ktls` 中读取 `getifaddrs` 的代码移入其中；2026-11-23 新增 `akio-sys` 的 `icmp_mac` 模块（macOS ICMP socket）以及 TTL / DF 的控制消息与选项（ADR-091 更新）；2026-11-23 新增 `akio-sys` 的 `tun` 模块（TUN 设备及其接口设置，ADR-096）；2026-11-24 新增 `akio-sys` 的 Unix 域非阻塞 connect（ADR-120）；2026-11-25 新增 `akio-sys` 的 Unix 域监听与不读地址的 accept（ADR-121）；2026-12-02 新增 `akio-buf` 的 `scan` 模块（HTTP/1 头部解析的字节类扫描，SSE2/AVX2，ADR-225）。每当新增、删除 `unsafe` 或其不变式发生变化时，重新生成清单并更新本页。
 
 akio 是网络库：它的内存安全缺陷就是其使用者的远程代码执行漏洞。本页是 `unsafe` 代码的规范：每个 `unsafe` 位置必须满足的检查清单、新增 `unsafe` 的流程、清单统计，以及 1.0 审查的结论。
 
@@ -14,7 +14,7 @@ akio 是网络库：它的内存安全缺陷就是其使用者的远程代码执
 | `akio-uring` | `#![deny(unsafe_code)]`，仅 `group`、`reactor` 与 `ring` 模块允许（以及仅测试用的 `eval` 测量工具） | io_uring 提交项指向内核异步写入的内存；`ring` 是自有的 io_uring 绑定（setup/enter/register、mmap 映射的 SQ/CQ ring；不再使用 `io-uring` crate） |
 | `akio-ebpf` | `#![deny(unsafe_code)]`，仅 `sys` 与 `xsk` 模块允许 | 原始 `bpf(2)` 调用与 socket 选项（不用 libbpf/aya）；AF_XDP socket、其 UMEM 与环（`xsk`，ADR-063） |
 | `akio-dpdk` | `#![deny(unsafe_code)]`，仅 `pmd` 与 `sys` 模块允许；TCP/IP 协议栈（`net`）为 `#![forbid(unsafe_code)]` | 通过 C shim `csrc/shim.c` 调用 DPDK 的 FFI（EAL、端口、mbuf 收发 burst）；通过 `akio_sys::ffi` 使用 TAP（`/dev/net/tun`、`TUNSETIFF`）与 AF_PACKET socket |
-| `akio-buf` | `#![deny(unsafe_code)]`，仅 `slab` 和 `text` 模块允许 | 接收 slab（ADR-024）：一块分配通过互不相交、带所有权的句柄访问（`ChunkMut` 独占可写，`Chunk` 共享只读），使收到的数据报能从 `recvmmsg` 槽位交给 akio-quic 并原地解密而无需复制；`Arc` 引用计数、指向该分配的裸指针，以及该分配的 `Send`/`Sync` 实现；尺寸分级池与 `SharedBuf` 仍是安全 Rust |
+| `akio-buf` | `#![deny(unsafe_code)]`，仅 `slab`、`text` 和 `scan` 模块允许 | 接收 slab（ADR-024）：一块分配通过互不相交、带所有权的句柄访问（`ChunkMut` 独占可写，`Chunk` 共享只读），使收到的数据报能从 `recvmmsg` 槽位交给 akio-quic 并原地解密而无需复制；`Arc` 引用计数、指向该分配的裸指针，以及该分配的 `Send`/`Sync` 实现；尺寸分级池与 `SharedBuf` 仍是安全 Rust；HTTP/1 头部解析在 SSE2/AVX2 上的字节类扫描（ADR-225） |
 | `akio-crypto` | `#![deny(unsafe_code)]`，仅十二个 CPU 指令模块 `aes::hw`（含 `aes::vaes`）、`gcm::hw`（含 `gcm::hw::vaes`）、`hash::hw`、`crc::hw`、`chacha::hw`（含 `chacha::hw::avx512` 与 `chacha::hw::ifma`）、`cpu::hw`、`ec::hw`、`ec::hw_aarch64`、`curve25519::hw`、`curve25519::hw_aarch64`、`bignum::hw`、`bignum::ifma`，以及 `fill`（基于向量未初始化空闲容量的 AEAD 输出缓冲区）允许 | AES-NI / ARMv8 AES、PCLMULQDQ / PMULL、SHA-NI / ARMv8 SHA、SSE4.2 / ARMv8 CRC32 与 AVX2 intrinsic（`#[target_feature]` 函数），基于 VAES / VPCLMULQDQ 搭配 AVX-512 或 AVX2 的 `asm!` AES-GCM 内核，基于 VAES + AVX-512 的 `asm!` AES-CTR 内核，以及基于 VAES / VPCLMULQDQ + AVX-512 的 CRC 折叠（这些 intrinsic 比 MSRV 新），P-256 与 Curve25519 域运算以及 RSA 的 Montgomery 乘法与平方中使用 BMI2 `mulx` 与 ADX `adcx`/`adox` 的 `asm!` 块，RSA 模幂与 Poly1305 中使用 AVX-512 IFMA 的 `asm!` 块以及 AVX-512 上的 ChaCha20 `asm!` 块（同样在 MSRV 上不稳定），aarch64 上 P-256 与 Curve25519 域运算中使用 `MUL`/`UMULH` 与 `ADDS`/`ADCS` 进位链的 `asm!` 块，以及检测 VAES、AVX-512、IFMA、BMI2 与 ADX 所用的 CPUID / XGETBV；每次调用前都经过 `cpu.rs` 的运行时检测；`fill` 让 TLS 记录层（`#![forbid(unsafe_code)]`）直接在 `Vec` 的空闲容量中加密和解密，不必先清零（16 KiB AES-GCM 记录约 10%），其 `unsafe` 只用于在每个字节都写入后把缓冲区视为字节切片以及 `Vec::set_len`；可移植回退实现与其余公钥代码（可移植的大数运算、点运算公式、RSA 协议代码、DER）均为安全 Rust |
 | `tools/ct-dudect` | `#![deny(unsafe_code)]`，仅 `timer` 模块允许 | 统计计时测试（docs/constant-time.zh-CN.md）：两处读取周期计数器的 `asm!`（x86_64 为 `lfence; rdtsc; lfence`，aarch64 为 `isb; mrs cntvct_el0`），只用寄存器、不访问内存；不发布 |
 | `tools/codec-bench` | 不发布，独立 workspace | 基准测试中对 Google C 库 libbrotli（`brotlic-sys`）的三处一次性调用，用于与 akio-brotli 对比（docs/BENCHMARKS.zh-CN.md）；libzstd 通过安全的 `zstd` crate 调用 |
@@ -79,7 +79,7 @@ Miri 同样不解释 SIMD intrinsic，也无法执行 `asm!`：在 Miri 下 `aki
 |---|---:|---:|---:|---:|
 | `akio` | 0 | 0 | 0 | 14 |
 | akio-brotli | 0 | 0 | 0 | 16 |
-| akio-buf | 7 | 0 | 2 | 0 |
+| akio-buf | 15 | 1 | 2 | 0 |
 | akio-core | 0 | 0 | 0 | 1 |
 | akio-crypto | 167 | 83 | 0 | 0 |
 | akio-dpdk | 32 | 0 | 1 | 1 |
@@ -89,7 +89,7 @@ Miri 同样不解释 SIMD intrinsic，也无法执行 `asm!`：在 Miri 下 `aki
 | akio-uring | 44 | 5 | 2 | 0 |
 | codec-bench | 3 | 0 | 0 | 0 |
 | ct-dudect | 2 | 0 | 0 | 0 |
-| **total** | **478** | **87** | **11** | **49** |
+| **total** | **486** | **88** | **11** | **49** |
 
 按用途：
 
@@ -128,6 +128,7 @@ Miri 同样不解释 SIMD intrinsic，也无法执行 `asm!`：在 Miri 下 `aki
 | `akio-crypto/src/bignum/ifma.rs` | 4 个块（仅 x86_64；每个宏一个，各三或四个实例，另加 `amm80`） | 基于 AVX-512 IFMA 的 RSA 模幂：在 `ymm` / `zmm` 寄存器中对 20、32、40、64（走 60 步）与 80 个 52 位数字做几乎 Montgomery 乘法，各一个 `asm!` 块，另有同时处理两组操作数的版本（`amm*_x2`，CRT 两半交错）（`vpmadd52luq`/`vpmadd52huq`、`valignq`、opmask 进位；这些 intrinsic 在 MSRV 上不稳定） | 只经 `Mont::pow`（20–40 个数字）与 `Mont::pow_public`（40、64、80 个数字，经 `ifma::pow_public`）在 `ifma::enabled()`（`cpu::has(Feature::Ifma)`：AVX-512 F/BW/VL、IFMA 以及操作系统保存 ZMM 与 opmask 状态）之后进入，有 debug 断言；读取 `a`、`b`、`m` 指向的 `D` 个数字，写入 `D` 个数字的输出，非对齐访问，不使用栈；全部向量与掩码寄存器声明为被破坏（`clobber_abi("C")`），循环期间输出指针暂存在 `xmm31`，结尾执行 `vzeroupper`；除数字计数器外没有分支。`amm*_x2`（经 `ifma::pow_x2` 从 `Mont::pow2` 进入，检查相同）：读取 `a`、`b` 指向的 `2D` 个数字与 `m` 指向的 `2D + 2` 个字（两个模数，然后两个 `k0`），写入 `2D` 个数字的输出；输出指针暂存在 `k7`（`kmovq`，AVX-512 BW）。`amm64` 只读取 `b` 的前 60 个数字（步数；每个操作数的最高四个数字为零）。`amm80`（操作数占用 32 个向量寄存器中的 30 个）：输出指针暂存在 `k7`，最高通道靠零掩码（`k3`）移入零，常量在循环结束后设置；其进位传播使用 rsi 与 rdi，二者作为被破坏的 `inout` 操作数声明 |
 | `akio-buf/src/slab.rs` | 5，`impl Send`/`Sync for Mem` | 接收 slab：`Mem`（泄漏出来的 `Box<[u8]>`，在 `Drop` 中释放）、某个区间的 `ChunkMut` / `Chunk` 视图（`deref`、`deref_mut`、`as_mut_ptr`）、`SlabPool` 复用 | 存活的 `ChunkMut` 区间彼此不相交，且与存活的 `Chunk` 区间不相交：`ChunkMut` 只在无人引用的整块 slab 上创建（`Arc::get_mut`，它同时与其它线程上的释放同步），或由另一个 `ChunkMut` 的 `split_to` 得到，`Chunk` 只由 `freeze` 得到；字节只经由分配的裸指针访问，偏移满足 `start <= end <= len`（u32，slab 大小经断言）；内存分配时清零，读到的每个字节都已初始化；内核只通过 `RecvBatch` 的 iovec 写 slab，该 iovec 覆盖一个在调用期间被可变持有的 `ChunkMut`。Miri（`cargo +nightly miri test -p akio-buf`，包括数据竞争检测下的跨线程释放）与 loom（`RUSTFLAGS="--cfg loom" cargo test -p akio-buf --lib --release -- loom`） |
 | `akio-buf/src/text.rs` | 2 | `as_str`：判断泛型 `T` 是否为任意生命周期的 `&str`（`typeid::of` 的技巧：在 `PhantomData<T>` 上构造 `&dyn`，把其生命周期约束延长后调用一个返回 `TypeId::of::<T>()` 的方法），然后从 `&T` 读出 `&str`（ADR-081 更新） | trait 对象接触不到任何 `T` 的值，`TypeId` 不区分生命周期；只有类型 id 相等时才读取，此时 `T` 是 `&'a str` 且 `'a` 长于对 `v` 的借用，返回的 `&str` 受这个借用约束。Miri（`cargo +nightly miri test -p akio-buf --lib text`） |
+| `akio-buf/src/scan.rs` | 8，`scan!` 宏中 1 个 `unsafe fn`（三种扫描各生成一个 AVX2 循环） | x86_64 上的 `visible_end`、`value_end`、`find_lf`：SSE2 每次加载并比较 16 字节，超过 32 字节的段落进入 `#[target_feature(enable = "avx2")]` 循环；`text` 的 ASCII 前缀检查；`tchar_str`、`visible_str` 和 `text` 经 `from_utf8_unchecked` 返回 `&str`（ADR-225） | 每次加载读取 `b[i..i + 16]` 或 `b[i..i + 32]`，循环条件为 `i + 16 <= b.len()`（或 32，四块一次时为 64）；AVX2 循环只在 `is_x86_feature_detected!("avx2")` 之后调用；SSE2 属于 x86_64 基线；`from_utf8_unchecked` 只作用于刚确认为 tchar（全为 ASCII）、落在 `0x21..=0x7e` 或经 `is_ascii` 确认为 ASCII 的字节。测试对每个字节值、每个位置把各条路径与逐字节循环比较（`cargo test -p akio-buf --lib scan`）；Miri 运行 SWAR 路径，其中除 `from_utf8_unchecked` 外没有 `unsafe` |
 | `akio-sys/src/random.rs` | 2（每个系统一个） | 供 `akio-crypto` 使用的 `getrandom(2)`（Linux）、`getentropy(2)`（macOS） | 内核最多向存活的 `&mut [u8]` 写入 `buf.len()` 字节（`getentropy` 每次最多 256 字节）；`getrandom` 读到的字节不足时按返回值前移 |
 | `akio-uring/src/reactor.rs` | 13 + 测试中 3 个、`unsafe fn slice`、`impl Send for Loop` | SQE 提交、provided-buffer ring（`BufRing`，读缓冲区热更新替换时还有第二个 `BufGroup`）、内核写入的缓冲区（`KernelBuf`）、accept 得到的 fd、环上发送（ADR-106：指向连接排队输出及其装箱 `msghdr` 的 `SEND`/`SENDMSG` 条目） | 释放缓冲区时没有在途操作（全部取消并收割完成事件，否则泄漏而不释放）；环上发送的字节留在连接队列中（`ring_inflight`：在 `ring_sent` 之前不写、不消费、不重新分配；`mark_closed` 把它们留在队列里直到 `ring_release`），loop 把 `ConnInner` 和 `msghdr` 留在 `orphans` 中直到完成事件（已描述但尚未提交的发送，即 `unsent`，从未进入内核：其队列被直接写出，再由 `mark_closed` 释放），排空超时则与缓冲区一起泄漏；被替换的缓冲区组只在挂在它上面的接收都已结束（`armed == 0`）后才注销，内核拒绝时泄漏；内核持有的缓冲区绝不被借用；ring 条目通过裸字段指针写入；tail 以 `Release` 存储 |
 | `akio-uring/src/ring.rs` | 19（其中 2 个只在测试中编译：稀疏 `REGISTER_FILES`、`REGISTER_SEND_MSG_RING`），`unsafe fn push`、`register`、`register_buf_ring`、`unregister_buf_ring` | 自有 io_uring 绑定：经 `syscall(2)` 调用 `io_uring_setup`/`enter`/`register`，`mmap` 映射 SQ/CQ ring 与 SQE 数组，SQ/CQ 的 head/tail 原子量，probe、enable-rings、buffer ring 注册；为 io_uring 特性评估提供稀疏的注册文件表和无需自有 ring 的 `MSG_RING` | 内核给出的偏移在使用前对照各自映射做边界检查；仅在队列未满时写入 SQE 槽位，tail 以 `Release` 发布；在自身 head 与以 `Acquire` 读取的 tail 之间读取 CQE，head 以 `Release` 发布；读取 `SQ_NEED_WAKEUP` 前有 `SeqCst` 栅栏（SQPOLL）；映射与 `Ring` 同生命周期 |

@@ -2418,10 +2418,10 @@ out of the libraries.
 
 | Operation | akio | replaced crate |
 |---|---:|---:|
-| HTTP/1 request head, 1 header | 59 | httparse 59 |
-| HTTP/1 request head, browser-like, 11 headers | 204 | httparse 170 |
-| HTTP/1 response head, 7 headers | 141 | httparse 117 |
-| same browser-like request delivered in 16-byte reads (resumed vs re-parsed) | 1,797 | httparse 4,042 |
+| HTTP/1 request head, 1 header (ADR-225; was 62) | 55 | httparse 58 |
+| HTTP/1 request head, browser-like, 11 headers (was 180) | 143 | httparse 167 |
+| HTTP/1 response head, 7 headers (was 127) | 110 | httparse 114 |
+| same browser-like request delivered in 16-byte reads (resumed vs re-parsed) | 1,766 | httparse 3,866 |
 | HPACK decode, first request block, Huffman | 1,474 | loona-hpack 113,348 |
 | HPACK decode, first request block, raw literals | 433 | loona-hpack 619 |
 | HPACK decode, first response block, Huffman | 423 | loona-hpack 51,162 |
@@ -2453,8 +2453,9 @@ The DFA runs at about 1 ns per character, ASCII or not; `regex` is faster where 
 search applies. akio-log's `overhead` bench: `Filter::matches` costs 7.1 ns without a pattern and
 107 ns with `/connection (reset|refused)` on a 72-byte message, formatting included.
 
-The head parser scans 8 bytes at a time in safe code (httparse uses SSE4.2/AVX2 on x86-64): within
-1.0–1.2× of httparse on whole heads, 2.2× faster on heads that arrive in pieces.
+The head parser scans with SSE2, then AVX2 past 32 bytes, on x86_64 and 8 bytes at a time in safe
+SWAR elsewhere (ADR-225; gpu51 same-run, 2026-12-02): 0.86–0.97× of httparse's time on whole heads,
+2.2× faster on heads that arrive in pieces.
 
 ### Userspace TCP/IP stack (`akio-dpdk --example stack-bench`, in-process memory wire, CPUs 2–3)
 

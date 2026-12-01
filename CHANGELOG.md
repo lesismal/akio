@@ -10,6 +10,16 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: the HTTP/1 head parser is faster (akio-ws, akio-buf)
+
+ADR-225. The byte-class scans of `akio_ws::http1` (request target, field value, line end) moved to
+a new `#[doc(hidden)]` module `akio_buf::scan`: SSE2 for the first 32 bytes of a run on x86_64,
+then AVX2 when the CPU has it; SWAR elsewhere. Field names and values are stored in the same pass
+that finds them, and the head's text is checked as ASCII before `from_utf8`. Same-run on gpu51:
+0.86–0.97x of httparse's time on whole heads (was 1.06–1.13x); HttpArena pipelined +1.9–2.1%,
+baseline +0.7–0.8%. A differential test against httparse (a dev-dependency) checks 200,000 random
+heads and every truncation of a list of edge cases. No API change.
+
 ### Fixed: an empty `PUT` gets an answer (akio-webdav); `Context::body_streams` (akio-http)
 
 ADR-212 interop. A `PUT` with `Content-Length: 0`, as rclone and Finder send for an empty file,

@@ -25,6 +25,8 @@ fuzzing = ["akio-core/fuzzing"]
 
 [dev-dependencies]
 akio-core = { workspace = true, features = ["fuzzing"] }
+# The HTTP/1 head parser is differential-tested against the crate it replaced (tests only).
+httparse = "1.10"
 akio-http = { workspace = true }
 akio-x509 = { workspace = true }
 

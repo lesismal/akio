@@ -188,3 +188,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-222: AES-CTR kernels: the whole loop on the AES instructions, counters in vector registers, VAES with AVX-512](222-aes-ctr-kernels.md) (accepted 2026-12-01; DEV-PLAN "Crypto: other primitives")
 - [ADR-223: Encoding HTTP/1 responses into the send queue (an option, off by default)](223-encode-into-send-queue.md) (accepted 2026-12-01; follow-up of ADR-215)
 - [ADR-224: epoll is the default backend; io_uring only where it is chosen](224-epoll-is-the-default.md) (accepted 2026-12-02; supersedes ADR-220)
+- [ADR-225: HTTP/1 head parser: byte-class scans in akio-buf, SSE2/AVX2 on x86_64, one pass over names and the head text](225-http1-head-scans.md) (accepted 2026-12-02; DEV-PLAN "HTTP/1 head parser, HPACK")

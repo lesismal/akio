@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：HTTP/1 头部解析更快（akio-ws、akio-buf）
+
+ADR-225。`akio_ws::http1` 的字节类扫描（请求目标、字段值、行尾）移入新的 `#[doc(hidden)]` 模块
+`akio_buf::scan`：x86_64 上一段的前 32 字节用 SSE2，之后在 CPU 支持时用 AVX2；其他平台用 SWAR。字段名与
+字段值在找到它们的同一遍中存下，头部文本先做 ASCII 检查再考虑 `from_utf8`。gpu51 同次运行：完整头部耗时为
+httparse 的 0.86–0.97 倍（原 1.06–1.13 倍）；HttpArena pipelined +1.9–2.1%，baseline +0.7–0.8%。与 httparse
+（开发依赖）的差分测试检查 200,000 个随机头部，以及一组边界情况的每一种截断。API 不变。
+
 ### 修复：空 `PUT` 得到应答（akio-webdav）；`Context::body_streams`（akio-http）
 
 ADR-212 互操作。rclone 和访达上传空文件时发出的 `Content-Length: 0` 的 `PUT` 得不到应答，连接被关闭：没有请求体

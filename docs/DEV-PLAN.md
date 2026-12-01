@@ -401,7 +401,7 @@ benchmark task updates the row when it has measured or optimized. Status as of 2
 | Crypto: Argon2id, BLAKE2b, XChaCha20-Poly1305 (fit's store) | akio-crypto (akit A230, A231; ADR-179) | no | no | Measure Argon2id at fit's setting (time 3, 64 MiB, 4 lanes) and at one lane against Go's `argon2.IDKey` and RustCrypto's `argon2` (portable compression, no SIMD yet; the scoped threads' start cost per slice); BLAKE2b-512 against the `blake2` crate (64 B to 16 KiB); XChaCha20-Poly1305 seal and open against ChaCha20-Poly1305 at 64 B and 16 KiB (the HChaCha20 subkey per message). |
 | Crypto on aarch64 | akio-crypto (Performance pass 2) | partial (P-256 / X25519 once on a shared Apple M4 Pro) | partial (asm tested, not tuned) | No ARM benchmark host; AES-GCM / ChaCha / RSA on aarch64 unmeasured. |
 | HTTP/1.1 server | akio-http (M3) | yes (campaign vs hyper / fib / monoio) | yes (heads with 32 slots first, ADR-081 allocations per request) | Keep-alive is kernel-bound. |
-| HTTP/1 head parser, HPACK | akio-ws `http1`, akio-http `hpack` | yes ("Codec micro benchmarks") | partial | Head parser 1.0–1.2x httparse's time on whole heads (no SIMD); HPACK ahead of loona-hpack. |
+| HTTP/1 head parser, HPACK | akio-ws `http1`, akio-http `hpack` | yes ("Codec micro benchmarks") | yes (ADR-225: SSE2/AVX2 scans on x86_64, one pass; HttpArena pipelined +1.9–2.1%) | Head parser 0.86–0.97x httparse's time on whole heads (was 1.06–1.13x), checked against httparse by a differential test; HPACK ahead of loona-hpack. |
 | Streamed bodies with linked backpressure | akio-http `client`, `h2`, akio-h3 (ADR-101) | no | no | Measure: a proxy-style relay (client ↔ server) with streamed bodies against whole ones, throughput and memory; an A/B of `client-bench` (whole-body path) and h2c (one more check when the HTTP/2 core's lock is released). |
 | Client header/idle timeouts and cancel, server `on_gone`, live write timeout | akio-http `client`, `context`, `session`, `h2`, akio-h3, akio-core (ADR-108) | no | no | Measure: an A/B of `client-bench` with and without the header and idle timeouts (a deadline store per body read), HTTP/1 pipelined and streamed-body serving (one peer-gone registration per streamed request), h2c and h3 (an atomic load per response). |
 | HTTP/2 client: streamed requests reset, timed, with trailers; per-stream backpressure; the server's stream limit, `GOAWAY`, ALPN | akio-http `h2client` (ADR-110) | yes (BENCHMARKS "Older rows": client h2 0.996×, HTTP/1.1 0.998× of the commit before) | n/a | Streamed uploads and downloads held and paced not measured on their own. |
@@ -496,7 +496,7 @@ benchmark task updates the row when it has measured or optimized. Status as of 2
 Open todos (rows not `yes` / `yes`), roughly by weight: KCP bulk with FEC against kcp-go (0.65×, 2026-11-30); the
 crypto primitives behind RustCrypto (AES-CTR, SHA-512, base64, MD5, PBKDF2, HMAC-SHA1, which feed
 KCP, SRTP and STUN); WebSocket frame parsing, masking and UTF-8; reference comparisons for gRPC,
-arpc, DTLS, SRTP, SCTP, the HTTP/1 client, media and BitTorrent; the HTTP/1 head parser and the
+arpc, DTLS, SRTP, SCTP, the HTTP/1 client, media and BitTorrent; the
 log-filter regexps; io_uring ring-based sends; eBPF tuning; the logical pool and akio-mux
 micro-benchmarks; the hardware-bound rows (DPDK on a NIC, NUMA across nodes, aarch64, kqueue).
 

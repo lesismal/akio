@@ -14,7 +14,11 @@
 //!   handles, so a received datagram reaches a protocol layer without a copy (ADR-024).
 //! * `text` (`#[doc(hidden)]`, for akio-http): recognises a `&str` passed as
 //!   `impl Into<String>`, so akio-http can copy it into a buffer it reuses instead of making a
-//!   new `String` (ADR-081). `slab` and `text` hold the crate's only `unsafe`.
+//!   new `String` (ADR-081).
+//! * `scan` (`#[doc(hidden)]`, for akio-ws): byte-class scans of the HTTP/1 head parser, SSE2 and
+//!   AVX2 on x86_64 (ADR-225).
+//!
+//! `slab`, `text` and `scan` hold the crate's only `unsafe`.
 //!
 //! Guide: [Architecture: memory and buffers](https://lesismal.github.io/akio/en/architecture.html#5-memory-and-buffers)
 //! (中文: [架构：内存与缓冲区](https://lesismal.github.io/akio/zh-CN/architecture.html)).
@@ -29,6 +33,8 @@ use std::{
     },
 };
 
+#[doc(hidden)]
+pub mod scan;
 #[doc(hidden)]
 pub mod slab;
 #[doc(hidden)]

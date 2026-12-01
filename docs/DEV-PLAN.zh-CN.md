@@ -398,7 +398,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 加密：其他原语（AES-CTR / 单块、SHA-512、MD5、base64、PBKDF2、HMAC-SHA1） | akio-crypto（KCP、SRTP、STUN、kcptun 密钥） | 是（“密码学”表） | 是 | 已完成（ADR-222 及其补充），gpu51 上与 RustCrypto 同轮对比：AES-128-CTR 1400 B 2.04x、16 KiB 2.61x（只有 AES-NI、无 VAES 时 1.30x / 1.12x），SHA-512 1.19–1.22x，base64 编码 0.98x，MD5 1.01x，HMAC-SHA1 100 B 1.04x，PBKDF2-HMAC-SHA1 4096 轮 0.54 对 0.57 ms，AES 单块链式（KCP 的 CFB）1.00–1.01x。互不相关单块的那一行（0.88–0.91x）反映的是代码摆放而非 AES 代码，见补充 2。 |
 | aarch64 上的加密 | akio-crypto（性能优化第二轮） | 部分（P-256 / X25519 在共享的 Apple M4 Pro 上测过一次） | 部分（汇编有测试，未调优） | 没有 ARM 基准主机；aarch64 上的 AES-GCM / ChaCha / RSA 未测。 |
 | HTTP/1.1 服务端 | akio-http（M3） | 是（测评，对比 hyper / fib / monoio） | 是（请求头先用 32 个槽位解析，ADR-081 每请求分配） | keep-alive 受内核限制。 |
-| HTTP/1 请求头解析器、HPACK | akio-ws `http1`、akio-http `hpack` | 是（“编解码微基准”） | 部分 | 完整请求头上耗时为 httparse 的 1.0–1.2x（没有 SIMD）；HPACK 领先 loona-hpack。 |
+| HTTP/1 请求头解析器、HPACK | akio-ws `http1`、akio-http `hpack` | 是（“编解码微基准”） | 是（ADR-225：x86_64 上 SSE2/AVX2 扫描、一遍完成；HttpArena pipelined +1.9–2.1%） | 完整请求头上耗时为 httparse 的 0.86–0.97x（原 1.06–1.13x），并由与 httparse 的差分测试核对；HPACK 领先 loona-hpack。 |
 | 带联动背压的流式消息体 | akio-http `client`、`h2`，akio-h3（ADR-101） | 否 | 否 | 要测：流式与完整消息体下代理式中继（客户端 ↔ 服务端）的吞吐与内存；`client-bench`（完整消息体路径）与 h2c 的 A/B（HTTP/2 core 释放锁时多一次检查）。 |
 | 客户端响应头/空闲超时与取消、服务端 `on_gone`、运行时写超时 | akio-http `client`、`context`、`session`、`h2`，akio-h3，akio-core（ADR-108） | 否 | 否 | 要测：带与不带响应头和空闲超时的 `client-bench` A/B（每次读消息体一次截止时间 store），HTTP/1 流水线与流式请求体服务（每个流式请求注册一次 peer-gone），h2c 与 h3（每个响应一次原子读）。 |
 | HTTP/2 客户端：流式请求的重置、超时与尾部字段；按流的背压；服务端的流上限、`GOAWAY`、ALPN | akio-http `h2client`（ADR-110） | 是（BENCHMARKS“较早的行”：客户端 h2 为此前提交的 0.996 倍，HTTP/1.1 0.998 倍） | 不适用 | 被挂起并节流的流式上传与下载未单独测量。 |
@@ -492,7 +492,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
-UTF-8；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；HTTP/1 请求头解析器和
+UTF-8；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；
 日志过滤正则；io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
 跨节点 NUMA、aarch64、kqueue）。
 

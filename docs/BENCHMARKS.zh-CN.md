@@ -2016,10 +2016,10 @@ ASan 与 debug 断言各跑 16 分钟，以 `fuzz/corpus` 为种子：无发现�
 
 | 操作 | akio | 被替换的 crate |
 |---|---:|---:|
-| HTTP/1 请求头，1 个头部 | 59 | httparse 59 |
-| HTTP/1 请求头，类浏览器，11 个头部 | 204 | httparse 170 |
-| HTTP/1 响应头，7 个头部 | 141 | httparse 117 |
-| 同一类浏览器请求以 16 字节分段到达（续解析 vs 重新解析） | 1,797 | httparse 4,042 |
+| HTTP/1 请求头，1 个头部（ADR-225；原 62） | 55 | httparse 58 |
+| HTTP/1 请求头，类浏览器，11 个头部（原 180） | 143 | httparse 167 |
+| HTTP/1 响应头，7 个头部（原 127） | 110 | httparse 114 |
+| 同一类浏览器请求以 16 字节分段到达（续解析 vs 重新解析） | 1,766 | httparse 3,866 |
 | HPACK 解码，首个请求块，Huffman | 1,474 | loona-hpack 113,348 |
 | HPACK 解码，首个请求块，原始字面量 | 433 | loona-hpack 619 |
 | HPACK 解码，首个响应块，Huffman | 423 | loona-hpack 51,162 |
@@ -2050,8 +2050,9 @@ DFA 无论 ASCII 与否都约为每字符 1 ns；在 `regex` 的 SIMD 字面量�
 `overhead` 基准：`Filter::matches` 无模式 7.1 ns，带 `/connection (reset|refused)` 匹配 72 字节消息 107 ns
 （含格式化）。
 
-头部解析器用安全代码每次扫描 8 字节（httparse 在 x86-64 上用 SSE4.2/AVX2）：完整头部为 httparse 的
-1.0–1.2 倍耗时，分段到达的头部快 2.2 倍。
+头部解析器在 x86_64 上先用 SSE2、超过 32 字节后用 AVX2 扫描，其他平台用安全的 SWAR 每次扫描 8 字节
+（ADR-225；gpu51 同次运行，2026-12-02）：完整头部为 httparse 的 0.86–0.97 倍耗时，分段到达的头部快
+2.2 倍。
 
 ### 用户态 TCP/IP 协议栈（`akio-dpdk --example stack-bench`，进程内内存线路，CPU 2–3）
 

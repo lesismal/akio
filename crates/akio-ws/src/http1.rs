@@ -17,8 +17,9 @@
 //! is parsed in one go); an invalid byte inside an unfinished line is reported when its line ends
 //! or the caller's size limit is hit.
 //!
-//! Scanning goes 8 bytes at a time (SWAR on `u64`, safe code) for request targets and field
-//! values, which are most of a head.
+//! Request targets and field values, which are most of a head, and line ends of resumed heads
+//! are scanned 16 or 32 bytes at a time (`akio_buf::scan`: SSE2 and, where detected, AVX2 on
+//! x86_64, NEON on aarch64; ADR-225); field names go through a 256-entry `tchar` table.
 //!
 //! akio-http (which sits above this crate in the dependency graph) parses its request heads, its
 //! client's response heads and chunked trailers with it; akio-ws's client parses the handshake
@@ -132,131 +133,17 @@ pub struct Resume {
 
 type Step<T> = Result<Option<T>, Error>;
 
-const fn token_table() -> [bool; 256] {
-    let mut t = [false; 256];
-    let mut i = 0;
-    while i < 256 {
-        let b = i as u8;
-        t[i] = b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'!' | b'#'
-                    | b'$'
-                    | b'%'
-                    | b'&'
-                    | b'\''
-                    | b'*'
-                    | b'+'
-                    | b'-'
-                    | b'.'
-                    | b'^'
-                    | b'_'
-                    | b'`'
-                    | b'|'
-                    | b'~'
-            );
-        i += 1;
-    }
-    t
-}
-
-/// `tchar` (RFC 9110 §5.6.2).
-static TOKEN: [bool; 256] = token_table();
-
-const LO: u64 = 0x0101_0101_0101_0101;
-const HI: u64 = 0x8080_8080_8080_8080;
-
-#[inline(always)]
-fn word(b: &[u8], i: usize) -> u64 {
-    let mut a = [0u8; 8];
-    a.copy_from_slice(&b[i..i + 8]);
-    u64::from_le_bytes(a)
-}
-
-/// High bit set in every byte of `w` that is below `n` (exact for the lowest such byte; `n` <= 128).
-#[inline(always)]
-const fn less(w: u64, n: u8) -> u64 {
-    w.wrapping_sub(LO * n as u64) & !w & HI
-}
-
-/// High bit set in every byte of `w` equal to `n` (exact for the lowest such byte).
-#[inline(always)]
-const fn equal(w: u64, n: u8) -> u64 {
-    let x = w ^ (LO * n as u64);
-    x.wrapping_sub(LO) & !x & HI
-}
-
-/// The index of the first byte at or after `i` that is not visible ASCII (0x21..=0x7e), or
-/// `b.len()`.
-#[inline]
-fn scan_target(b: &[u8], mut i: usize) -> usize {
-    while i + 8 <= b.len() {
-        let w = word(b, i);
-        let bad = less(w, 0x21) | (w & HI) | equal(w, 0x7f);
-        if bad != 0 {
-            return i + (bad.trailing_zeros() / 8) as usize;
-        }
-        i += 8;
-    }
-    while i < b.len() && matches!(b[i], 0x21..=0x7e) {
-        i += 1;
-    }
-    i
-}
-
 /// The index of the first byte at or after `i` that may not appear in a field value (a control
-/// character other than HTAB, or DEL), or `b.len()`.
+/// character other than HTAB, or DEL), or `b.len()` (`akio_buf::scan`).
 #[inline]
-fn scan_value(b: &[u8], mut i: usize) -> usize {
-    loop {
-        while i + 8 <= b.len() {
-            let w = word(b, i);
-            let bad = less(w, 0x20) | equal(w, 0x7f);
-            if bad != 0 {
-                i += (bad.trailing_zeros() / 8) as usize;
-                break;
-            }
-            i += 8;
-        }
-        while i < b.len() {
-            match b[i] {
-                b'\t' => i += 1,
-                0..=0x1f | 0x7f => return i,
-                _ => {
-                    i += 1;
-                    if i + 8 <= b.len() {
-                        break; // back to whole words
-                    }
-                }
-            }
-        }
-        if i >= b.len() {
-            return b.len();
-        }
-    }
+fn scan_value(b: &[u8], i: usize) -> usize {
+    akio_buf::scan::value_end(b, i)
 }
 
-/// The index of the first LF at or after `i`.
-fn find_lf(b: &[u8], mut i: usize) -> Option<usize> {
-    while i + 8 <= b.len() {
-        let m = equal(word(b, i), b'\n');
-        if m != 0 {
-            return Some(i + (m.trailing_zeros() / 8) as usize);
-        }
-        i += 8;
-    }
-    b[i.min(b.len())..]
-        .iter()
-        .position(|&c| c == b'\n')
-        .map(|k| i + k)
-}
-
+/// The index of the first LF at or after `i` (`akio_buf::scan`).
 #[inline]
-fn token(b: &[u8], mut i: usize) -> usize {
-    while i < b.len() && TOKEN[b[i] as usize] {
-        i += 1;
-    }
-    i
+fn find_lf(b: &[u8], i: usize) -> Option<usize> {
+    akio_buf::scan::find_lf(b, i)
 }
 
 /// ASCII bytes already validated as such.
@@ -320,33 +207,35 @@ fn version(b: &[u8], i: usize) -> Step<(u8, usize)> {
     }
 }
 
-/// Where the parts of a request line are: `method` and `target` as ranges of the buffer.
-struct RequestLine {
-    method: (usize, usize),
-    target: (usize, usize),
+/// A request line: its method and target, as text.
+struct RequestLine<'b> {
+    method: &'b str,
+    target: &'b str,
     minor: u8,
     /// The index after the line.
     next: usize,
 }
 
 /// `method SP request-target SP HTTP-version CRLF`.
-fn request_line(b: &[u8]) -> Step<RequestLine> {
+fn request_line(b: &[u8]) -> Step<RequestLine<'_>> {
     let Some(m0) = skip_empty_lines(b)? else {
         return Ok(None);
     };
-    let m1 = token(b, m0);
+    let method = akio_buf::scan::tchar_str(b, m0);
+    let m1 = m0 + method.len();
     if m1 == b.len() {
         return Ok(None);
     }
-    if m1 == m0 || b[m1] != b' ' {
+    if method.is_empty() || b[m1] != b' ' {
         return Err(Error::StartLine);
     }
     let t0 = m1 + 1;
-    let t1 = scan_target(b, t0);
+    let target = akio_buf::scan::visible_str(b, t0);
+    let t1 = t0 + target.len();
     if t1 == b.len() {
         return Ok(None);
     }
-    if t1 == t0 || b[t1] != b' ' {
+    if target.is_empty() || b[t1] != b' ' {
         return Err(Error::StartLine);
     }
     let Some((minor, v1)) = version(b, t1 + 1)? else {
@@ -356,8 +245,8 @@ fn request_line(b: &[u8]) -> Step<RequestLine> {
         return Ok(None);
     };
     Ok(Some(RequestLine {
-        method: (m0, m1),
-        target: (t0, t1),
+        method,
+        target,
         minor,
         next,
     }))
@@ -416,10 +305,9 @@ enum Fields {
 }
 
 /// Field lines from `b[i]` up to the empty line. `count` fields came before; at most `max` in
-/// all. With `out` non-empty the fields are stored there (`out.len() >= max`), each as its line
-/// from the name to the end of the value in `value`, and in `name` a stand-in as long as the
-/// name ([`name_len`]): [`split_fields`] makes names and values of them once the head is
-/// complete, so the names are checked as text once per head rather than once each.
+/// all. With `out` non-empty the fields are stored there (`out.len() >= max`): the name as text
+/// (`akio_buf::scan::tchar_str`, so no second pass is needed to make it text) and the value
+/// without surrounding whitespace.
 fn fields<'b>(
     b: &'b [u8],
     mut i: usize,
@@ -443,11 +331,12 @@ fn fields<'b>(
             Some(b' ' | b'\t') if count > 0 => return Err(Error::ObsFold),
             Some(_) => {}
         }
-        let n1 = token(b, i);
+        let name = akio_buf::scan::tchar_str(b, i);
+        let n1 = i + name.len();
         if n1 == b.len() {
             return Ok(Fields::Partial(line, count));
         }
-        if n1 == i || b[n1] != b':' {
+        if name.is_empty() || b[n1] != b':' {
             return Err(Error::HeaderName);
         }
         let mut v0 = n1 + 1;
@@ -468,81 +357,13 @@ fn fields<'b>(
                 e -= 1;
             }
             out[count] = Header {
-                name: name_len(n1 - i),
-                value: &b[i..e],
+                name,
+                value: &b[v0..e],
             };
         }
         count += 1;
         i = next;
     }
-}
-
-/// The head `buf[..len]` as text, when it is UTF-8 (it is unless a field value holds obs-text):
-/// one check for the whole head, from which its ASCII parts (method, target, names) are sliced.
-#[inline]
-fn head_text(buf: &[u8], len: usize) -> Option<&str> {
-    std::str::from_utf8(&buf[..len]).ok()
-}
-
-/// `b[r.0..r.1]`, ASCII validated as such, as text: sliced from `text` when the head is UTF-8,
-/// else checked on its own.
-#[inline]
-fn ascii_at<'b>(b: &'b [u8], text: Option<&'b str>, r: (usize, usize)) -> Result<&'b str, Error> {
-    match text {
-        Some(t) => t.get(r.0..r.1).ok_or(Error::StartLine),
-        None => ascii(&b[r.0..r.1]),
-    }
-}
-
-/// Stand-ins for the names [`fields`] stores before [`split_fields`] runs: a slice of this as
-/// long as the name, or the whole of it for a longer name.
-const NAME_LENS: &str = concat!(
-    "................................................................",
-    "................................................................",
-);
-
-/// A stand-in for a name of `n` bytes (see [`NAME_LENS`]).
-#[inline]
-fn name_len(n: usize) -> &'static str {
-    NAME_LENS.get(..n).unwrap_or(NAME_LENS)
-}
-
-/// Turns the lines [`fields`] stored into names and values: a line is `name ":" OWS value`, its
-/// trailing whitespace already trimmed. Names are sliced from `text` (the head as text, when it
-/// is UTF-8; their position in `buf` is the line's) or checked one by one otherwise.
-fn split_fields<'b>(
-    buf: &'b [u8],
-    text: Option<&'b str>,
-    out: &mut [Header<'b>],
-) -> Result<(), Error> {
-    for h in out {
-        let line = h.value;
-        // A name is a token, so the first colon ends it; the stand-in says where for all but
-        // very long names.
-        let colon = if h.name.len() < NAME_LENS.len() {
-            h.name.len()
-        } else {
-            line.iter()
-                .position(|&c| c == b':')
-                .ok_or(Error::HeaderName)?
-        };
-        let mut v0 = colon + 1;
-        while v0 < line.len() && matches!(line[v0], b' ' | b'\t') {
-            v0 += 1;
-        }
-        let name = match text {
-            Some(t) => {
-                let at = line.as_ptr().addr() - buf.as_ptr().addr();
-                t.get(at..at + colon).ok_or(Error::HeaderName)?
-            }
-            None => std::str::from_utf8(&line[..colon]).map_err(|_| Error::HeaderName)?,
-        };
-        *h = Header {
-            name,
-            value: &line[v0..],
-        };
-    }
-    Ok(())
 }
 
 impl Resume {
@@ -609,7 +430,7 @@ pub fn parse_request<'b, 'h>(
     headers: &'h mut [Header<'b>],
     resume: &mut Resume,
 ) -> Result<Status<Request<'b, 'h>>, Error> {
-    let r = parse_request_inner(buf, headers, resume);
+    let r = parse_request_inner(buf, headers, resume, false);
     reset_on_error(r, resume).map(|s| match s {
         Status::Complete((r, _)) => Status::Complete(r),
         Status::Partial => Status::Partial,
@@ -626,7 +447,7 @@ pub fn parse_request_text<'b, 'h>(
     headers: &'h mut [Header<'b>],
     resume: &mut Resume,
 ) -> Result<Status<(Request<'b, 'h>, Option<&'b str>)>, Error> {
-    let r = parse_request_inner(buf, headers, resume);
+    let r = parse_request_inner(buf, headers, resume, true);
     reset_on_error(r, resume)
 }
 
@@ -634,6 +455,7 @@ fn parse_request_inner<'b, 'h>(
     buf: &'b [u8],
     headers: &'h mut [Header<'b>],
     resume: &mut Resume,
+    want_text: bool,
 ) -> Result<Status<(Request<'b, 'h>, Option<&'b str>)>, Error> {
     if resume.still_partial(buf, headers.len())? {
         return Ok(Status::Partial);
@@ -646,12 +468,15 @@ fn parse_request_inner<'b, 'h>(
     match fields(buf, line.next, 0, max, headers)? {
         Fields::Done(len, n) => {
             *resume = Resume::default();
-            let text = head_text(buf, len);
-            split_fields(buf, text, &mut headers[..n])?;
+            let text = if want_text {
+                akio_buf::scan::text(&buf[..len])
+            } else {
+                None
+            };
             let headers: &'h [Header<'b>] = headers;
             let r = Request {
-                method: ascii_at(buf, text, line.method)?,
-                target: ascii_at(buf, text, line.target)?,
+                method: line.method,
+                target: line.target,
                 minor: line.minor,
                 headers: &headers[..n],
                 len,
@@ -692,7 +517,6 @@ fn parse_response_inner<'b, 'h>(
     match fields(buf, i, 0, max, headers)? {
         Fields::Done(len, n) => {
             *resume = Resume::default();
-            split_fields(buf, head_text(buf, len), &mut headers[..n])?;
             let headers: &'h [Header<'b>] = headers;
             Ok(Status::Complete(Response {
                 minor,
@@ -717,7 +541,6 @@ pub fn parse_fields<'b, 'h>(
     let max = headers.len();
     match fields(buf, 0, 0, max, headers)? {
         Fields::Done(len, n) => {
-            split_fields(buf, head_text(buf, len), &mut headers[..n])?;
             let headers: &'h [Header<'b>] = headers;
             Ok(Status::Complete((len, &headers[..n])))
         }
@@ -748,12 +571,11 @@ mod tests {
         })
     }
 
-    /// The names and values of one head, whether it is text (sliced from one check of the
-    /// whole head) or holds obs-text (each name checked on its own); a name longer than the
-    /// stand-ins `fields` stores; and the text `parse_request_text` gives.
+    /// The names and values of one head, whether it is text or holds obs-text; a long name
+    /// (135 bytes); and the text `parse_request_text` gives.
     #[test]
     fn names_from_text_and_not() {
-        let long = "X".repeat(NAME_LENS.len() + 7);
+        let long = "X".repeat(135);
         let text = format!("GET / HTTP/1.1\r\nHost: h\r\n{long}:\t v \r\nA:b\r\n\r\n");
         let mut raw = text.clone().into_bytes();
         let Status::Complete((_, _, _, h, n)) = req(&raw).unwrap() else {
@@ -885,7 +707,7 @@ mod tests {
                 let mut w = v.clone();
                 w[pos] = bad;
                 let t = w.iter().position(|c| !matches!(c, 0x21..=0x7e));
-                assert_eq!(scan_target(&w, 0), t.unwrap_or(w.len()));
+                assert_eq!(akio_buf::scan::visible_end(&w, 0), t.unwrap_or(w.len()));
                 let f = w
                     .iter()
                     .position(|&c| (c < 0x20 && c != b'\t') || c == 0x7f);

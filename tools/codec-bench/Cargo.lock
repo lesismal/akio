@@ -44,6 +44,7 @@ dependencies = [
  "akio-log",
  "akio-pool",
  "akio-sys",
+ "akio-timer",
  "loom",
 ]
 
@@ -57,6 +58,9 @@ dependencies = [
 [[package]]
 name = "akio-deflate"
 version = "1.0.0-rc.1"
+dependencies = [
+ "akio-crypto",
+]
 
 [[package]]
 name = "akio-ebpf"
@@ -88,6 +92,7 @@ dependencies = [
  "akio-crypto",
  "akio-deflate",
  "akio-log",
+ "akio-mux",
  "akio-regex",
  "akio-sys",
  "akio-ws",
@@ -102,8 +107,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "akio-mux"
+version = "1.0.0-rc.1"
+dependencies = [
+ "akio-core",
+]
+
+[[package]]
 name = "akio-pool"
 version = "1.0.0-rc.1"
+dependencies = [
+ "akio-log",
+]
 
 [[package]]
 name = "akio-regex"
