@@ -1,0 +1,126 @@
+{
+ "akio-evloop": {
+  "h1": {
+   "score": 7851.1,
+   "rank": 1
+  },
+  "h2": {
+   "score": 3996.0,
+   "rank": 1
+  },
+  "h3": {
+   "score": 1948.8,
+   "rank": 3
+  },
+  "grpc": {
+   "score": 1964.2,
+   "rank": 3
+  },
+  "ws": {
+   "score": 2955.1,
+   "rank": 2
+  }
+ },
+ "viltrum": {
+  "h1": {
+   "score": 7342.4,
+   "rank": 2
+  },
+  "h2": {
+   "score": 2657.0,
+   "rank": 4
+  },
+  "ws": {
+   "score": 2847.0,
+   "rank": 3
+  }
+ },
+ "aegon": {
+  "h1": {
+   "score": 7177.5,
+   "rank": 3
+  },
+  "h2": {
+   "score": 2744.0,
+   "rank": 3
+  },
+  "h3": {
+   "score": 1967.2,
+   "rank": 2
+  },
+  "grpc": {
+   "score": 2000.0,
+   "rank": 1
+  },
+  "ws": {
+   "score": 2998.5,
+   "rank": 1
+  }
+ },
+ "akio-steal": {
+  "h1": {
+   "score": 7155.9,
+   "rank": 4
+  },
+  "h2": {
+   "score": 3979.6,
+   "rank": 2
+  },
+  "h3": {
+   "score": 1945.0,
+   "rank": 4
+  },
+  "grpc": {
+   "score": 1970.7,
+   "rank": 2
+  },
+  "ws": {
+   "score": 2637.4,
+   "rank": 5
+  }
+ },
+ "dusty": {
+  "h1": {
+   "score": 6418.1,
+   "rank": 5
+  },
+  "ws": {
+   "score": 2787.9,
+   "rank": 4
+  }
+ },
+ "ntex": {
+  "h1": {
+   "score": 5752.7,
+   "rank": 6
+  }
+ },
+ "actix": {
+  "h1": {
+   "score": 5492.6,
+   "rank": 7
+  },
+  "h2": {
+   "score": 356.9,
+   "rank": 6
+  }
+ },
+ "fib": {
+  "h1": {
+   "score": 4964.2,
+   "rank": 8
+  },
+  "h2": {
+   "score": 2245.6,
+   "rank": 5
+  },
+  "h3": {
+   "score": 1992.8,
+   "rank": 1
+  },
+  "grpc": {
+   "score": 1076.2,
+   "rank": 4
+  }
+ }
+}
