@@ -190,3 +190,4 @@
 - [ADR-224：epoll 是默认后端；只有被选择时才使用 io_uring](224-epoll-is-the-default.zh-CN.md)（2026-12-02 采纳；取代 ADR-220）
 - [ADR-225：HTTP/1 头部解析：字节类扫描移入 akio-buf，x86_64 上用 SSE2/AVX2，字段名与头部文本一遍完成](225-http1-head-scans.zh-CN.md)（2026-12-02 采纳；DEV-PLAN “HTTP/1 头部解析器、HPACK”）
 - [ADR-226：工作窃取：两个 driver，加一个供空闲 worker 等待的 hub](226-work-stealing-driver-hub.zh-CN.md)（2026-12-02 采纳；HttpArena 2026-12-02，latency-1m）
+- [ADR-228：HTTP/2 在对端窗口打开四分之一后才发送 DATA](228-http2-silly-window.zh-CN.md)（2026-12-02 采纳；akit 的 h2c 上传测试）

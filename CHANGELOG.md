@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: HTTP/2 DATA frames no longer shrink against a peer that credits each frame (akio-http)
+
+ADR-228. The HTTP/2 server's response sends and the client's upload sends sent a frame as soon
+as any window opened. Against a peer that gives the window back one frame at a time, a frame cut
+short stayed split and its parts were split again, down to a few bytes a frame: an h2c upload
+test in akit went from about 600 frames for 4 MiB to 646,500 after 60 MiB, and from 1.4 s to up
+to 135 s for 64 MiB. A stream now waits while the open window is below a quarter of the peer's
+initial stream window (at most 65,535 / 4), unless everything queued fits.
+
 ### Changed: work stealing waits in a hub over two drivers (akio-epoll, akio-sys)
 
 ADR-226. In driver mode work stealing now has two drivers by default (one with a single worker),
