@@ -103,6 +103,9 @@ struct Shard {
     len: AtomicUsize,
     /// The worker is parked (or about to): a poster that swaps it to false unparks it.
     parked: AtomicBool,
+    /// The worker is out of work: parked, or waiting for events in a driver or the hub. A poll
+    /// hands a connection back to its last worker only while that one is awake (ADR-230).
+    idle: AtomicBool,
     thread: OnceLock<Thread>,
 }
 
@@ -226,6 +229,8 @@ impl std::fmt::Debug for Workers {
 
 /// What a round needs from the worker running it.
 pub(crate) struct WorkerCtx {
+    /// This worker's index in the pool.
+    pub(crate) me: usize,
     pub(crate) scratch: Vec<u8>,
     pub(crate) stats: Arc<LoopStats>,
     pub(crate) workers: Arc<Workers>,
@@ -255,6 +260,7 @@ impl Workers {
                     q: Mutex::new(VecDeque::new()),
                     len: AtomicUsize::new(0),
                     parked: AtomicBool::new(false),
+                    idle: AtomicBool::new(false),
                     thread: OnceLock::new(),
                 })
                 .collect(),
@@ -397,12 +403,30 @@ impl Workers {
         } else {
             self.rr.fetch_add(1, Ordering::Relaxed) % self.shards.len()
         };
-        let shard = &self.shards[i];
-        shard.push(job);
         if own && POLLING.with(Cell::get) {
-            // Collected by this worker's poll: it decides once the poll is over.
+            // Collected by this worker's poll. A connection goes back to the worker that ran
+            // its last round while that one is awake: its socket and state are in that CPU's
+            // caches, and a poll is done by whichever worker's turn it is (ADR-230). Else it
+            // stays here, and this worker decides once the poll is over.
+            if let Job::Round(c) = &job {
+                let h = c.worker.load(Ordering::Relaxed);
+                if h != i && h < self.shards.len() && !self.shards[h].idle.load(Ordering::SeqCst) {
+                    let home = &self.shards[h];
+                    home.push(job);
+                    // It went idle meanwhile (and may have looked at the queues before this
+                    // push): get a worker for the job. Either this load sees `idle`, or that
+                    // worker's look after setting `idle` sees the job.
+                    if home.idle.load(Ordering::SeqCst) && !home.wake() {
+                        self.kick(h, false);
+                    }
+                    return;
+                }
+            }
+            self.shards[i].push(job);
             return;
         }
+        let shard = &self.shards[i];
+        shard.push(job);
         if !own && shard.wake() {
             return;
         }
@@ -533,6 +557,7 @@ impl Workers {
             };
             if block {
                 d.blocked.store(true, Ordering::SeqCst);
+                self.shards[me].idle.store(true, Ordering::SeqCst);
                 let blocked = self.in_poll.fetch_add(1, Ordering::SeqCst) + 1;
                 if self.any_queued() {
                     // Queued after this worker last looked, by a poster that saw nobody in
@@ -581,6 +606,7 @@ impl Workers {
             );
             if block {
                 self.in_poll.fetch_sub(1, Ordering::SeqCst);
+                self.shards[me].idle.store(false, Ordering::SeqCst);
                 d.blocked.store(false, Ordering::SeqCst);
             }
             drop(g);
@@ -689,6 +715,7 @@ impl Workers {
             }
             *w += 1;
         }
+        self.shards[me].idle.store(true, Ordering::SeqCst);
         self.in_poll.fetch_add(1, Ordering::SeqCst);
         let deadline = drivers
             .iter()
@@ -722,6 +749,7 @@ impl Workers {
             super::trace::count(&super::trace::C.blocking_polls);
         }
         self.in_poll.fetch_sub(1, Ordering::SeqCst);
+        self.shards[me].idle.store(false, Ordering::SeqCst);
         {
             let mut w = hub.waiters.lock().unwrap_or_else(|p| p.into_inner());
             *w -= 1;
@@ -808,6 +836,7 @@ impl Workers {
         // larger than the load) keeps no 64 KiB buffer, and under an allocator that backs its
         // heap with transparent huge pages no huge page either (ADR-210).
         let mut ctx = WorkerCtx {
+            me,
             scratch: Vec::new(),
             stats: self.stats[me].clone(),
             workers: self.clone(),
@@ -922,6 +951,7 @@ impl Workers {
             }
             // Park. Announce it first, then look once more: a poster either sees `parked` (and
             // wakes us) or pushed before our last look (and we see the job).
+            shard.idle.store(true, Ordering::SeqCst);
             self.sleeping.fetch_add(1, Ordering::SeqCst);
             shard.parked.store(true, Ordering::SeqCst);
             if self.any_queued() || self.stop.load(Ordering::SeqCst) {
@@ -979,6 +1009,7 @@ impl Workers {
                 }
             }
             self.sleeping.fetch_sub(1, Ordering::SeqCst);
+            shard.idle.store(false, Ordering::SeqCst);
         }
         akio_core::timer::uninstall();
         CURRENT.with(|c| c.set((0, 0)));

@@ -12,7 +12,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -76,6 +76,9 @@ pub(crate) struct RConn {
     scheduled: AtomicBool,
     /// When the connection was last queued (tracing, ADR-104 diagnostics).
     pub(crate) queued_ns: AtomicU64,
+    /// The worker that ran its last round (`usize::MAX`: none yet), where a poll sends its
+    /// next one (ADR-230).
+    pub(crate) worker: AtomicUsize,
     st: Mutex<St>,
     tasks: Mutex<Vec<Task>>,
     close_err: Mutex<Option<io::Error>>,
@@ -171,6 +174,7 @@ impl RConn {
                 // `start` only add bits, and `start` queues the one first round.
                 scheduled: AtomicBool::new(true),
                 queued_ns: AtomicU64::new(0),
+                worker: AtomicUsize::new(usize::MAX),
                 st: Mutex::new(St {
                     handler: None,
                     acceptor: Some(acceptor),
@@ -246,6 +250,7 @@ impl RConn {
         if q != 0 {
             super::trace::queued(super::trace::now_ns().saturating_sub(q));
         }
+        self.worker.store(ctx.me, Ordering::Relaxed);
         let mut yielded = false;
         {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
