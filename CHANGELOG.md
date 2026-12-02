@@ -10,6 +10,18 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: a streamed HTTP/1 body's timeout counts from when its held reads are let go (akio-http)
+
+ADR-231. A body deadline armed while a handler held a streamed body's reads (`BodyReads::hold`)
+could reach the I/O thread after the release but before its next read, see the reads no longer
+held, and close the connection: the client was timed out for time it could not send. The server
+now records when the hold is let go, and such an expiry re-arms what is left of
+`HttpConfig::body_timeout` since then, so the client has the whole timeout after the release.
+This was the intermittent `server_holds_a_streamed_body_and_paces_by_drains_http1` failure
+(macOS, `Err(Closed)`); the new test
+`a_body_timeout_due_as_held_reads_resume_counts_from_the_resume_http1` fails every time without
+the fix.
+
 ### Changed: work stealing's driver count follows the worker count; `AKIO_WORK_STEALING_DRIVERS` (akio-epoll, akio)
 
 ADR-227. In driver mode the default driver count is now one per four workers, at least 1 and at

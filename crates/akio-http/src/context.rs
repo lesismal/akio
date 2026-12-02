@@ -1397,7 +1397,7 @@ impl Context {
                     .get_or_insert_with(|| {
                         Arc::new(H1Reads {
                             conn,
-                            st: Mutex::new((false, false)),
+                            st: Mutex::new(ReadsSt::default()),
                         })
                     })
                     .clone();
@@ -1509,9 +1509,22 @@ impl Context {
         }
     }
 
-    /// HTTP/1: whether the handler holds the body's reads (the client is then not slow).
-    pub(crate) fn reads_held(&self) -> bool {
-        self.reads.as_ref().is_some_and(|r| lock_reads(&r.st).0)
+    /// HTTP/1: how long the body timeout `t`, expired now, still has to run because the
+    /// handler held the body's reads (ADR-231): all of it while they are held, since the client
+    /// is not the slow one then; what is left of it since they were let go, if that was less
+    /// than `t` ago; `None` when the client had all of `t` to send.
+    ///
+    /// The hold is let go from any thread, and the I/O thread reads again only once it gets to
+    /// it: an expiry that reaches it before that read (it was busy, or the expiry was on its way)
+    /// must not count the held time.
+    pub(crate) fn body_timeout_left(&self, t: Duration) -> Option<Duration> {
+        let r = self.reads.as_ref()?;
+        let st = lock_reads(&r.st);
+        if st.held {
+            return Some(t);
+        }
+        let left = t.checked_sub(st.let_go?.elapsed())?;
+        (!left.is_zero()).then_some(left)
     }
 
     /// The route the [`Router`](crate::Router) matched (method and pattern, e.g.
@@ -2036,8 +2049,8 @@ impl BodyReads {
     ///
     /// - HTTP/1.1 holds the connection's reads, and so the pipelined requests behind this one,
     ///   as it must. Bytes already read are still delivered (at most one read's worth), and the
-    ///   body's timeout (`HttpConfig::body_timeout`) does not fire while reads are held. The
-    ///   hold ends with the body.
+    ///   body's timeout (`HttpConfig::body_timeout`) does not fire while reads are held; it
+    ///   counts again from when they are let go. The hold ends with the body.
     /// - HTTP/2 stops giving the stream's flow-control window back, so the client stops once
     ///   the window it has is used (`H2Config`'s initial window); the other streams go on.
     /// - HTTP/3 holds the stream as the transport allows ([`ConnSink::hold_reads`]).
@@ -2064,28 +2077,40 @@ impl ReadsInner {
 /// HTTP/1: a request body's hold on its connection's reads.
 pub(crate) struct H1Reads {
     conn: Arc<akio_core::ConnInner>,
-    /// Held; the body ended (no more holding).
-    st: Mutex<(bool, bool)>,
+    st: Mutex<ReadsSt>,
 }
 
-fn lock_reads(m: &Mutex<(bool, bool)>) -> std::sync::MutexGuard<'_, (bool, bool)> {
+#[derive(Default)]
+struct ReadsSt {
+    held: bool,
+    /// The body ended: no more holding.
+    ended: bool,
+    /// When the hold was last let go (the body timeout counts from then: ADR-231).
+    let_go: Option<Instant>,
+}
+
+fn lock_reads(m: &Mutex<ReadsSt>) -> std::sync::MutexGuard<'_, ReadsSt> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl H1Reads {
     fn hold(&self, hold: bool) {
         let mut st = lock_reads(&self.st);
-        if st.1 || st.0 == hold {
+        if st.ended || st.held == hold {
             return;
         }
-        st.0 = hold;
+        st.held = hold;
+        if !hold {
+            st.let_go = Some(Instant::now());
+        }
         self.conn.hold_reads(hold);
     }
 
     fn end(&self) {
         let mut st = lock_reads(&self.st);
-        st.1 = true;
-        if std::mem::replace(&mut st.0, false) {
+        st.ended = true;
+        if std::mem::replace(&mut st.held, false) {
+            st.let_go = Some(Instant::now());
             self.conn.hold_reads(false);
         }
     }

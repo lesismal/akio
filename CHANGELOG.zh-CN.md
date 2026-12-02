@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：HTTP/1 流式请求体的超时从放开读取时算起（akio-http）
+
+ADR-231。处理器暂停流式请求体读取（`BodyReads::hold`）期间设置的请求体截止时间，可能在放开之后、
+I/O 线程下一次读之前到达，看到读取已不再暂停，于是关闭连接：客户端因无法发送的那段时间被判超时。
+现在服务器记录放开的时刻，这样的到期会重新设置 `HttpConfig::body_timeout` 自放开以来剩下的时间，
+放开之后客户端有完整的超时。`server_holds_a_streamed_body_and_paces_by_drains_http1` 的偶发失败
+（macOS，`Err(Closed)`）就是这个原因；新测试
+`a_body_timeout_due_as_held_reads_resume_counts_from_the_resume_http1` 在没有修复时每次都失败。
+
 ### 变更：工作窃取的 driver 数随 worker 数变化；`AKIO_WORK_STEALING_DRIVERS`（akio-epoll、akio）
 
 ADR-227。driver 模式下默认 driver 数改为每四个 worker 一个，至少 1 个、最多 8 个（8 个 worker 时

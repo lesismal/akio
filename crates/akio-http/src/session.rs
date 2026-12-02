@@ -436,16 +436,20 @@ impl<S: Service> OnDeadline for Session<S> {
                 self.buf = Vec::new();
                 self.fail(c, 408);
             }
-            // The handler holds the body's reads (its consumer is behind): the client is not
-            // the slow one.
-            State::Stream { ctx, .. } if ctx.reads_held() => {
-                self.armed = Phase::Body;
-                w.arm(self.cfg.body_timeout);
-            }
             // The service already runs and owns the response: the request cannot be answered.
-            State::Stream { .. } => {
-                self.state = State::Closed;
-                c.close();
+            // Unless the handler holds the body's reads (its consumer is behind), or let them go
+            // less than the timeout ago: the client is not the slow one (ADR-231).
+            State::Stream { ctx, .. } => {
+                match self.cfg.body_timeout.and_then(|t| ctx.body_timeout_left(t)) {
+                    Some(left) => {
+                        self.armed = Phase::Body;
+                        w.arm(Some(left));
+                    }
+                    None => {
+                        self.state = State::Closed;
+                        c.close();
+                    }
+                }
             }
         }
     }

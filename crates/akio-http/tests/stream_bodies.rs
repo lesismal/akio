@@ -7,7 +7,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -101,6 +101,57 @@ fn held(ctx: &mut Context) {
     });
 }
 
+/// Set once `/block`'s handler blocks its I/O thread.
+static BLOCKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Holds the body's reads at its first chunk until `/block` blocks the I/O thread, then lets
+/// them go `ms` later (the thread still blocked), and answers the body's length.
+fn held_across_a_block(ctx: &mut Context) {
+    let ms: u64 = ctx.param("ms").unwrap().parse().unwrap();
+    let reads = ctx.body_reads().expect("a streamed body");
+    let mut total = 0;
+    let mut first = true;
+    ctx.on_body(move |ctx, ev| match ev {
+        BodyEvent::Chunk(b) => {
+            total += b.len();
+            if std::mem::take(&mut first) {
+                reads.hold(true);
+                let reads = reads.clone();
+                thread::spawn(move || {
+                    let (m, cv) = &BLOCKED;
+                    let g = cv
+                        .wait_timeout_while(m.lock().unwrap(), Duration::from_secs(10), |b| !*b)
+                        .unwrap()
+                        .0;
+                    drop(g);
+                    thread::sleep(Duration::from_millis(ms));
+                    reads.hold(false);
+                });
+            }
+        }
+        BodyEvent::End(_) => ctx.text(200, total.to_string()),
+        BodyEvent::TooLarge => {}
+    });
+}
+
+/// Blocks its I/O thread for `ms` at the body's first chunk.
+fn block(ctx: &mut Context) {
+    let ms: u64 = ctx.param("ms").unwrap().parse().unwrap();
+    let mut first = true;
+    ctx.on_body(move |ctx, ev| match ev {
+        BodyEvent::Chunk(_) => {
+            if std::mem::take(&mut first) {
+                let (m, cv) = &BLOCKED;
+                *m.lock().unwrap() = true;
+                cv.notify_all();
+                thread::sleep(Duration::from_millis(ms));
+            }
+        }
+        BodyEvent::End(_) => ctx.text(200, "blocked"),
+        BodyEvent::TooLarge => {}
+    });
+}
+
 fn app() -> Router {
     Router::new()
         .post(
@@ -128,6 +179,8 @@ fn app() -> Router {
             Streaming(|ctx: &mut Context| ctx.text(413, "too large")),
         )
         .post("/held/:ms", Streaming(held))
+        .post("/held-across-a-block/:ms", Streaming(held_across_a_block))
+        .post("/block/:ms", Streaming(block))
         .get("/paced/:n", paced)
         .get("/big/:n", |ctx: &mut Context| {
             let n: usize = ctx.param("n").unwrap().parse().unwrap();
@@ -145,6 +198,10 @@ fn app() -> Router {
 }
 
 fn start(cfg: HttpConfig) -> Arc<Engine> {
+    start_on(cfg, 2)
+}
+
+fn start_on(cfg: HttpConfig, threads: usize) -> Arc<Engine> {
     let e = Arc::new(
         Engine::builder()
             .config({
@@ -155,7 +212,7 @@ fn start(cfg: HttpConfig) -> Arc<Engine> {
             .listen(
                 Listener::tcp("127.0.0.1:0".parse().unwrap())
                     .backend(backend())
-                    .threads(2)
+                    .threads(threads)
                     .serve(serve_with(cfg, app())),
             )
             .client_threads(2)
@@ -539,6 +596,42 @@ fn server_holds_a_streamed_body_and_paces_by_drains_http1() {
         .wait()
         .unwrap();
     assert_eq!(r.body, b"hello");
+    stop(&e);
+}
+
+#[test]
+fn a_body_timeout_due_as_held_reads_resume_counts_from_the_resume_http1() {
+    // The body timeout (100 ms) expires while the reads are held and the connection's I/O
+    // thread is blocked (by another connection's handler, for 260 ms); the hold ends 200 ms into
+    // the block. When the thread runs again, 60 ms after the release, the expiry is not the
+    // client's slowness: the timeout counts from the release (ADR-231), and the body is read in
+    // full. It used to close the connection (`Closed` here): the reads were no longer held.
+    let e = start_on(
+        {
+            let mut v = HttpConfig::default();
+            v.body_timeout = Some(Duration::from_millis(100));
+            v
+        },
+        1,
+    );
+    let c = Client::new(e.clone());
+    let n = 16 << 20;
+    let held = c.send(ClientRequest::post(
+        &format!("{}/held-across-a-block/200", base(&e)),
+        pattern(n),
+    ));
+    // Expiries come and go while the reads are held.
+    thread::sleep(Duration::from_millis(300));
+    let r = c
+        .send(ClientRequest::post(
+            &format!("{}/block/260", base(&e)),
+            b"x".to_vec(),
+        ))
+        .wait()
+        .unwrap();
+    assert_eq!(r.body, b"blocked");
+    let r = held.wait().unwrap();
+    assert_eq!(r.body, n.to_string().as_bytes());
     stop(&e);
 }
 
