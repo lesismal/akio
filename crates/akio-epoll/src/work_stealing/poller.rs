@@ -1631,10 +1631,11 @@ pub(crate) mod tests {
             .expect("every worker stops");
     }
 
-    /// Driver mode with fewer workers than pollers: the one worker must not stay blocked in
-    /// the first driver while the second holds dials, their connections and their data.
+    /// Driver mode with two drivers: dials go to both, and their connections and data are
+    /// served with the workers idle in the hub (a worker must not stay blocked in one driver
+    /// while the other holds them). The driver count is clamped to the workers (ADR-227).
     #[test]
-    fn one_worker_polls_every_driver() {
+    fn dials_on_every_driver_are_served() {
         let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         if std::env::var("AKIO_WORK_STEALING_POLLERS").as_deref() == Ok("dedicated") {
             return; // driver mode only
@@ -1644,7 +1645,7 @@ pub(crate) mod tests {
         cfg.shutdown_timeout = Duration::from_millis(500);
         let g = WorkStealingGroup::bind(
             None,
-            WorkStealingConfig::new(2, 1),
+            WorkStealingConfig::new(2, 2),
             cfg,
             Pool::new(PoolConfig::default()),
         )

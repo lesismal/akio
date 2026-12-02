@@ -39,10 +39,12 @@ pub(crate) const BACKEND: &str = if cfg!(target_os = "linux") {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WorkStealingConfig {
-    /// epoll/kqueue instances the workers poll (default: 2, or 1 with a single worker; with
-    /// more than one, idle workers wait in a hub over them, ADR-226; with dedicated poller threads,
-    /// `AKIO_WORK_STEALING_POLLERS=dedicated`: one with 4 CPUs or fewer, else one per 4 CPUs,
-    /// at least 2).
+    /// epoll/kqueue instances the workers poll. In driver mode 0 (the default) takes
+    /// `AKIO_WORK_STEALING_DRIVERS` if it is set, else one per four workers, 1 to 8 (ADR-227),
+    /// and the count is never more than the workers; with more than one, idle workers wait in
+    /// a hub over them (ADR-226). With dedicated poller threads
+    /// (`AKIO_WORK_STEALING_POLLERS=dedicated`) the default is one with 4 CPUs or fewer, else
+    /// one per 4 CPUs, at least 2.
     pub pollers: usize,
     /// Workers that run rounds (default: one per CPU).
     pub workers: usize,
@@ -61,19 +63,45 @@ impl WorkStealingConfig {
             0 => cpus,
             n => n,
         };
+        if driver_mode() {
+            // The drivers (ADR-227): the configured count, else `AKIO_WORK_STEALING_DRIVERS`,
+            // else the default for the worker count; never more than the workers (a driver
+            // nobody waits in would only be polled on the busy workers' interval).
+            let drivers = match self.pollers {
+                0 => drivers_from_env().unwrap_or_else(|| default_drivers(workers)),
+                n => n,
+            };
+            return (drivers.clamp(1, workers.max(1)), workers);
+        }
         let pollers = match self.pollers {
-            // Driver mode: the workers poll two epoll instances, idle workers waiting in a hub
-            // over both (ADR-226). With one, a poll at a high request rate collected about 140
-            // connections into one queue at a time and the queues never drained (latency-1m
-            // mean 1.3 ms); two keep the batches small while the poll order stays close to the
-            // order of arrival under saturation.
-            0 if driver_mode() => workers.min(2),
             0 if cpus <= 4 => 1,
             0 => (cpus / 4).max(2),
             n => n,
         };
         (pollers, workers)
     }
+}
+
+/// `AKIO_WORK_STEALING_DRIVERS`: the driver count when the configuration leaves it at 0.
+fn drivers_from_env() -> Option<usize> {
+    std::env::var("AKIO_WORK_STEALING_DRIVERS")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|&n| n > 0)
+}
+
+/// The default driver count for `workers` workers: one per four workers, at least one and at
+/// most eight (ADR-227). With one driver and eight workers, a poll at a high request rate
+/// collected about 140 connections into one queue at a time and the queues never drained
+/// (latency-1m mean 1.3 ms, ADR-226); with two, idle workers waiting in a hub over both, the
+/// batches stay small. With four workers or fewer one driver costs the least (latency-10k:
+/// 9.2 against 10.4 µs per request with four workers) and keeps the order of service closest
+/// to the order of arrival under saturation; more drivers than one per four workers gave the
+/// same latency with a lower `baseline` and a higher saturated p99.
+pub(crate) fn default_drivers(workers: usize) -> usize {
+    (workers / 4).clamp(1, 8)
 }
 
 /// Who waits in `epoll_wait`: the workers themselves (driver mode, the default) or poller
@@ -663,5 +691,35 @@ impl Group for WorkStealingGroup {
             return on_error(e);
         }
         poller::post_dial(self.next_poller(), stream, acceptor, on_error, false, None);
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    /// The driver count is clamped to the workers, and 0 picks the default (ADR-227).
+    #[test]
+    fn drivers_are_clamped_to_the_workers() {
+        if !driver_mode() || drivers_from_env().is_some() {
+            return; // driver mode with the default only
+        }
+        assert_eq!(WorkStealingConfig::new(8, 2).resolved(), (2, 2));
+        assert_eq!(WorkStealingConfig::new(3, 8).resolved(), (3, 8));
+        assert_eq!(WorkStealingConfig::new(0, 1).resolved(), (1, 1));
+        assert_eq!(
+            WorkStealingConfig::new(0, 8).resolved(),
+            (default_drivers(8), 8)
+        );
+        assert_eq!(
+            default_drivers(8),
+            2,
+            "the maintainer's choice at 8 workers"
+        );
+        let rule: Vec<usize> = [1, 2, 4, 7, 8, 12, 16, 32, 64, 256]
+            .iter()
+            .map(|&w| default_drivers(w))
+            .collect();
+        assert_eq!(rule, [1, 1, 1, 1, 2, 3, 4, 8, 8, 8]);
     }
 }

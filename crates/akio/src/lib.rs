@@ -234,11 +234,14 @@ impl Default for Scheduling {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WorkStealingConfig {
-    /// epoll/kqueue instances the workers poll (default: 2, or 1 with a single worker). Each
-    /// listener socket and connection belongs to one of them; with more than one, idle workers
-    /// wait in a hub over them, so whichever instance has events wakes one (ADR-226).
+    /// epoll/kqueue instances the workers poll. 0 (the default) takes
+    /// `AKIO_WORK_STEALING_DRIVERS` if it is set, else one per four workers, at least 1 and at
+    /// most 8 (ADR-227); the count is never more than the workers. Each listener socket and
+    /// connection belongs to one of them; with more than one, idle workers wait in a hub over
+    /// them, so whichever instance has events wakes one (ADR-226).
     pub pollers: usize,
-    /// Workers that run rounds (default: one per CPU).
+    /// Workers that run rounds (default: one per CPU the process may use, which counts its CPU
+    /// affinity and, on Linux, its cgroup's CPU quota).
     pub workers: usize,
 }
 
