@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：poll 把连接交回运行它上一轮的 worker（akio-epoll）
+
+ADR-230。工作窃取里，一次 poll 收集到的连接以前都放进做 poll 的 worker 的队列，跑满时一个连接几乎每个
+请求都换 worker。现在连接在运行它上一轮的 worker 醒着时回到那个 worker。gpu51（8 个 worker）上：
+`baseline`、`pipelined`、`echo-ws` 吞吐 +0.5–2.6%，p99 低 20–46%，latency-1m 平均低 4–13%；64 个连接里
+有 4 个重连接的 skew-bench 少 5.4%。
+
 ### 新增：供网关处理器使用的 akio-webdav（akio-webdav）
 
 ADR-232（akit A333）。`WebDav::pool` 让文件系统工作在指定的池上运行，等待超时答 503 并带

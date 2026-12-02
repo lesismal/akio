@@ -193,5 +193,6 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-227: Work stealing: the driver count, configurable and derived from the worker count](227-work-stealing-driver-count.md) (accepted 2026-12-02; follow-up of ADR-226)
 - [ADR-228: HTTP/2 sends DATA once a quarter of the peer's window is open](228-http2-silly-window.md) (accepted 2026-12-02; akit's h2c upload test)
 - [ADR-229: HttpArena `async` at 32000 connections: a boxed `Finish` only when it holds something, one `Date` reading per batch of timers](229-async-32k.md) (accepted 2026-12-03; HttpArena 2026-12-02, async 32000c)
+- [ADR-230: Work stealing: a poll hands a connection back to the worker that ran its last round](230-work-stealing-home-worker.md) (accepted 2026-12-03; follow-up of ADR-226 and ADR-227)
 - [ADR-231: A streamed HTTP/1 body's timeout counts from when its held reads are let go](231-held-reads-body-timeout.md) (accepted 2026-12-02; the intermittent `server_holds_a_streamed_body_and_paces_by_drains_http1`)
 - [ADR-232: akio-webdav for a gateway's handler](232-webdav-gateway-options.md) (accepted 2026-12-03; akit A333)

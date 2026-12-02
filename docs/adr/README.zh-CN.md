@@ -193,5 +193,6 @@
 - [ADR-227：工作窃取：driver 数量可配置，默认值由 worker 数推出](227-work-stealing-driver-count.zh-CN.md)（2026-12-02 采纳；ADR-226 的后续）
 - [ADR-228：HTTP/2 在对端窗口打开四分之一后才发送 DATA](228-http2-silly-window.zh-CN.md)（2026-12-02 采纳；akit 的 h2c 上传测试）
 - [ADR-229：HttpArena `async` 32000 连接：`Finish` 只在有内容时才装箱，每批定时器读一次 `Date`](229-async-32k.zh-CN.md)（2026-12-03 采纳；HttpArena 2026-12-02，async 32000c）
+- [ADR-230：工作窃取：poll 把连接交回运行它上一轮的 worker](230-work-stealing-home-worker.zh-CN.md)（2026-12-03 采纳；ADR-226 和 ADR-227 的后续）
 - [ADR-231：HTTP/1 流式请求体的超时从放开读取时算起](231-held-reads-body-timeout.zh-CN.md)（2026-12-02 采纳；`server_holds_a_streamed_body_and_paces_by_drains_http1` 偶发失败）
 - [ADR-232：供网关处理器使用的 akio-webdav](232-webdav-gateway-options.zh-CN.md)（2026-12-03 采纳；akit A333）

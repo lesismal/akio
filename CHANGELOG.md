@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: a poll hands a connection back to the worker that ran its last round (akio-epoll)
+
+ADR-230. In work stealing a poll used to queue every connection it collected on the polling
+worker, so at saturation a connection changed worker almost every request. A connection now
+goes back to the worker that ran its last round while that worker is awake. On gpu51 (8
+workers): `baseline`, `pipelined` and `echo-ws` +0.5–2.6% requests/s with p99 20–46% lower,
+latency-1m mean 4–13% lower; skew-bench with 4 heavy connections among 64 loses 5.4%.
+
 ### Added: akio-webdav for a gateway's handler (akio-webdav)
 
 ADR-232 (akit A333). `WebDav::pool` runs the file system work on a given pool and answers 503
