@@ -44,8 +44,21 @@ fn pattern(n: usize) -> Vec<u8> {
 /// Drain notices the paced responses waited for (every test's server).
 static DRAINS: AtomicUsize = AtomicUsize::new(0);
 
+/// `/paced-watched`'s pauses (waits for a drain begun, drain notices got), for the one test that
+/// fetches it: [`DRAINS`] counts every test's.
+static WATCHED: (AtomicUsize, AtomicUsize) = (AtomicUsize::new(0), AtomicUsize::new(0));
+
 /// Streams `n` bytes, pausing while more than 512 KiB are queued until the stream drains.
 fn paced(ctx: &mut Context) {
+    pace(ctx, None);
+}
+
+/// [`paced`], counted in [`WATCHED`].
+fn paced_watched(ctx: &mut Context) {
+    pace(ctx, Some(&WATCHED));
+}
+
+fn pace(ctx: &mut Context, watched: Option<&'static (AtomicUsize, AtomicUsize)>) {
     let n: usize = ctx.param("n").unwrap().parse().unwrap();
     let s = ctx.stream_response(200, Headers::new()).unwrap();
     thread::spawn(move || {
@@ -54,9 +67,15 @@ fn paced(ctx: &mut Context) {
         let mut most = 0;
         for piece in data.chunks(64 << 10) {
             while s.queued_bytes() > 512 << 10 {
+                if let Some(w) = watched {
+                    w.0.fetch_add(1, Ordering::Relaxed);
+                }
                 let tx = tx.clone();
                 s.on_drain(move || {
                     DRAINS.fetch_add(1, Ordering::Relaxed);
+                    if let Some(w) = watched {
+                        w.1.fetch_add(1, Ordering::Relaxed);
+                    }
                     let _ = tx.send(());
                 });
                 rx.recv_timeout(Duration::from_secs(10))
@@ -182,6 +201,7 @@ fn app() -> Router {
         .post("/held-across-a-block/:ms", Streaming(held_across_a_block))
         .post("/block/:ms", Streaming(block))
         .get("/paced/:n", paced)
+        .get("/paced-watched/:n", paced_watched)
         .get("/big/:n", |ctx: &mut Context| {
             let n: usize = ctx.param("n").unwrap().parse().unwrap();
             ctx.bytes(200, "application/octet-stream", pattern(n));
@@ -467,20 +487,42 @@ fn responses_delivered_as_they_arrive_with_held_reads() {
         assert_eq!(s.body, b"abcd");
         assert_eq!(s.trailers.as_ref().unwrap().get("x-t"), Some("1"));
     }
-    // A slow paced download (the server waits for its drains) read as it arrives.
-    let before = DRAINS.load(Ordering::Relaxed);
+    // A slow paced download (the server waits for its drains) read as it arrives. On a
+    // connection of its own: the kernel's buffers of the one above, grown by its 16 MiB, can
+    // take all of this body (8 MiB on macOS, up to 32 MiB on Linux with 16 MiB `tcp_wmem` and
+    // `tcp_rmem`), and the server then never has more than 512 KiB of its own queued to wait on.
+    // A new connection's buffers, held from the start, take far less than the body.
+    let fresh = Client::new(e.clone());
     let n = 8 << 20;
-    let (seen, hrx, drx) = record(&c, ClientRequest::get(&format!("{}/paced/{n}", base(&e))));
+    let (seen, hrx, drx) = record(
+        &fresh,
+        ClientRequest::get(&format!("{}/paced-watched/{n}", base(&e))),
+    );
     let rb = hrx.recv_timeout(Duration::from_secs(10)).unwrap();
-    for _ in 0..5 {
-        rb.hold_reads(true);
-        thread::sleep(Duration::from_millis(40));
-        rb.hold_reads(false);
+    rb.hold_reads(true);
+    // Held until the server waits for a drain.
+    let t = Instant::now();
+    while WATCHED.0.load(Ordering::Relaxed) == 0 {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "the server waits for a drain while the reads are held"
+        );
+        thread::sleep(Duration::from_millis(1));
     }
+    for _ in 0..5 {
+        rb.hold_reads(false);
+        thread::sleep(Duration::from_millis(40));
+        rb.hold_reads(true);
+    }
+    rb.hold_reads(false);
     drx.recv_timeout(Duration::from_secs(20)).unwrap();
-    assert!(seen.lock().unwrap().body == pattern(n));
+    {
+        let s = seen.lock().unwrap();
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert!(s.body == pattern(n), "body intact");
+    }
     assert!(
-        DRAINS.load(Ordering::Relaxed) > before,
+        WATCHED.1.load(Ordering::Relaxed) > 0,
         "the server waited for drains"
     );
     // Cancelled: the handler hears `Closed`.
