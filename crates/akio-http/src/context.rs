@@ -2502,14 +2502,7 @@ impl Detached {
         let end = std::mem::take(&mut self.end);
         let mut req = ReqSrc::Arc(&self.req);
         let mut fin = self.fin.take().map_or_else(Finish::new, |f| *f);
-        start_stream(
-            self.responder,
-            &mut fin,
-            &mut req,
-            status,
-            headers,
-            end,
-        )
+        start_stream(self.responder, &mut fin, &mut req, status, headers, end)
     }
 }
 

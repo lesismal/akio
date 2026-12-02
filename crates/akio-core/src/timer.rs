@@ -321,13 +321,18 @@ mod tests {
             // Two timers due together run in one batch; a later one in another.
             for ms in [0u64, 0] {
                 let seen = seen.clone();
-                let _ = after(Duration::from_millis(ms), move || seen.borrow_mut().push(firing()))
-                    .unwrap();
+                let _ = after(Duration::from_millis(ms), move || {
+                    seen.borrow_mut().push(firing())
+                })
+                .unwrap();
             }
             run_until(|| seen.borrow().len() == 2, Duration::from_secs(5));
             assert_eq!(firing(), 0);
             let s = seen.clone();
-            let _ = after(Duration::from_millis(1), move || s.borrow_mut().push(firing())).unwrap();
+            let _ = after(Duration::from_millis(1), move || {
+                s.borrow_mut().push(firing())
+            })
+            .unwrap();
             run_until(|| seen.borrow().len() == 3, Duration::from_secs(5));
             let b = seen.borrow();
             assert!(b[0] != 0 && b[0] == b[1], "{b:?}");
