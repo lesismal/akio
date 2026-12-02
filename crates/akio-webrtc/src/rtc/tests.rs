@@ -363,6 +363,15 @@ fn simulcast(
             step(&mut a, &mut b, t, &mut net);
         }
     }
+    // NACK/RTX repairs the last frames under loss; then the link stops dropping. An
+    // application's keyframe request is one RTCP packet, sent once: which packet the seeded
+    // loss hits depends on the peers' own randomness (SSRCs, sequence numbers, hash order),
+    // so a lossy link would drop it in some runs.
+    for _ in 0..100 {
+        t += Duration::from_millis(5);
+        step(&mut a, &mut b, t, &mut net);
+    }
+    net.loss = 0;
     assert!(b.rtc.request_keyframe(t, video, KeyframeRequestKind::Pli));
     for _ in 0..400 {
         t += Duration::from_millis(5);
