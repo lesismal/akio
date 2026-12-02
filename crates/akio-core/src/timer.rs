@@ -322,7 +322,7 @@ mod tests {
             for ms in [0u64, 0] {
                 let seen = seen.clone();
                 let _ = after(Duration::from_millis(ms), move || {
-                    seen.borrow_mut().push(firing())
+                    seen.borrow_mut().push(firing());
                 })
                 .unwrap();
             }
@@ -330,7 +330,7 @@ mod tests {
             assert_eq!(firing(), 0);
             let s = seen.clone();
             let _ = after(Duration::from_millis(1), move || {
-                s.borrow_mut().push(firing())
+                s.borrow_mut().push(firing());
             })
             .unwrap();
             run_until(|| seen.borrow().len() == 3, Duration::from_secs(5));
