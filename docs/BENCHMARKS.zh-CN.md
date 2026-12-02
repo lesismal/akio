@@ -3668,6 +3668,24 @@ TLS 和 HTTP/2 在轮次间噪声（±1%）的边缘；其余领先 4–35%。�
 - 每个请求到逻辑池的切换并不是时间的去处：`GET` 与 `LOCK` 也在池上运行且领先 Go，区域锁表（`Regions::take`）在
   `MOVE` 的剖析中只占 1%。
 
+### 工作窃取：两个 driver 加 hub（ADR-226，同轮 A/B，2026-12-02）
+
+gpu51，HttpArena 条目，8 个 worker，main 对比分支，3 轮，轮换顺序（每请求 CPU 取自 cgroup 的
+精确 CPU 时间）：
+
+| | main（1 个 driver） | hub，2 个 driver |
+|---|---:|---:|
+| latency-1m 平均延迟 | 0.78–1.04 ms | **0.16–0.36 ms** |
+| latency-1m p99 | 4.4–9.9 ms | **2.2–3.4 ms** |
+| latency-1m 每请求 CPU | 7.29–7.32 µs | 7.95–7.98 µs |
+| latency-10k 每请求 CPU | 9.09–9.23 µs | 10.21–10.47 µs |
+| baseline req/s | 1.064M | 1.061M |
+
+其他 HttpArena 项目（2 轮，ADR-226 唤醒 hub 等待者之前的 hub）：req/s 在 −3.7% 到 +0.5% 之间，
+例外是 512 连接的 echo-ws 和 echo-ws-pipeline（+9.9%、+11.7%）以及 512 连接的 echo-ws-limited
+（+2.7%）；4096 及更多连接时多数项目的 p99 更低。skew-bench（2 个 driver 对比 1 个）：吞吐
+1.001–1.041 倍，p50 更低，p99 1.01–1.23 倍。完整表格见 ADR-226。
+
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 
 单独的一次运行，不属于 2026-11-15 那一轮：同一台主机、同一套脚本、同样的绑核和轮数（5 秒一轮取 3 轮

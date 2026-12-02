@@ -4324,6 +4324,25 @@ request over the measured window. `copy` and `move` use 4 KiB files; `lock` coun
   too and are ahead of Go, and the region-lock table (`Regions::take`) was 1% of a `MOVE`'s
   profile.
 
+### Work stealing: two drivers and a hub (ADR-226, same-run A/B, 2026-12-02)
+
+gpu51, the HttpArena entries, 8 workers, main against the branch, 3 rounds in turned order
+(CPU per request from the cgroup's exact CPU time):
+
+| | main (1 driver) | hub, 2 drivers |
+|---|---:|---:|
+| latency-1m mean | 0.78–1.04 ms | **0.16–0.36 ms** |
+| latency-1m p99 | 4.4–9.9 ms | **2.2–3.4 ms** |
+| latency-1m CPU per request | 7.29–7.32 µs | 7.95–7.98 µs |
+| latency-10k CPU per request | 9.09–9.23 µs | 10.21–10.47 µs |
+| baseline req/s | 1.064M | 1.061M |
+
+Every other HttpArena profile (2 rounds, the hub before ADR-226's wake of hub waiters): within
+−3.7% to +0.5% req/s but echo-ws and echo-ws-pipeline at 512 connections (+9.9%, +11.7%) and
+echo-ws-limited at 512 (+2.7%); p99 lower on most profiles at 4096 connections and more.
+skew-bench (2 drivers against 1): throughput 1.001–1.041×, p50 lower, p99 1.01–1.23×. Tables in
+ADR-226.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

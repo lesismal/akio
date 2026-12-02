@@ -10,6 +10,19 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: work stealing waits in a hub over two drivers (akio-epoll, akio-sys)
+
+ADR-226. In driver mode work stealing now has two drivers by default (one with a single worker),
+and idle workers wait in a hub, an epoll (kqueue) instance over the drivers' descriptors, instead
+of in one driver; a driver's events wake one waiter, which polls it. With one driver the pool
+could settle with about 560 jobs queued and latency-1m held at about 1 ms; on gpu51 (8 workers)
+latency-1m's mean goes from 0.78–1.04 ms to 0.16–0.36 ms and its p99 from 4.4–9.9 ms to
+2.2–3.4 ms, for about 9% more CPU per request at 1M requests/s and 13% at 10k requests/s.
+`WorkStealingConfig::pollers` set by an application is kept; `pollers: 1` gives the old
+behaviour. akio-sys adds `Poller::share`, `Poller::as_raw_fd`, `Poller::add_edge_read` and
+`Waker::new_edge`. The work-stealing trace prints two more lines (queue wait, gaps between
+polls, backlog at each poll, steals, idle time).
+
 ### Changed: `LocalFs` checks paths without canonicalizing them (akio-webdav)
 
 `LocalFs` kept every request path inside its root by canonicalizing it (`realpath`: a `readlink`

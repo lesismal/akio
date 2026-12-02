@@ -10,6 +10,18 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：工作窃取在两个 driver 之上的 hub 里等待（akio-epoll、akio-sys）
+
+ADR-226。driver 模式下工作窃取默认有两个 driver（只有一个 worker 时一个），空闲 worker 在 hub
+里等待，而不是在某一个 driver 上；hub 是一个注册了各 driver 描述符的 epoll（kqueue）实例，
+driver 有事件时唤醒一个等待者去 poll 它。只有一个 driver 时，worker 池可能停在约 560 个任务
+一直排队的状态，latency-1m 维持在约 1 ms；在 gpu51 上（8 个 worker），latency-1m 平均延迟从
+0.78–1.04 ms 降到 0.16–0.36 ms，p99 从 4.4–9.9 ms 降到 2.2–3.4 ms，代价是每请求 CPU 在每秒
+100 万请求时多约 9%，每秒 1 万请求时多约 13%。应用设置的 `WorkStealingConfig::pollers` 保持
+不变；`pollers: 1` 就是原来的行为。akio-sys 新增 `Poller::share`、`Poller::as_raw_fd`、
+`Poller::add_edge_read` 和 `Waker::new_edge`。工作窃取的 trace 多输出两行（排队等待、两次 poll
+之间的间隔、每次 poll 时的积压、steal、空闲时间）。
+
 ### 变更：`LocalFs` 检查路径时不再 canonicalize（akio-webdav）
 
 `LocalFs` 原先通过 canonicalize（`realpath`：对整个本地路径的每一段做一次 `readlink`）确保每个请求路径留在根目录内，
