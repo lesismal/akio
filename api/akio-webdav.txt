@@ -330,6 +330,8 @@ pub akio_webdav::NewLock::owner: core::option::Option<alloc::string::String>
 pub akio_webdav::NewLock::principal: core::option::Option<alloc::string::String>
 pub akio_webdav::NewLock::root: akio_webdav::DavPath
 pub akio_webdav::NewLock::timeout: core::option::Option<core::time::Duration>
+impl akio_webdav::NewLock
+pub fn akio_webdav::NewLock::new(akio_webdav::DavPath, bool, bool, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>, core::option::Option<core::time::Duration>) -> akio_webdav::NewLock
 impl core::clone::Clone for akio_webdav::NewLock
 pub fn akio_webdav::NewLock::clone(&self) -> Self
 impl core::cmp::Eq for akio_webdav::NewLock

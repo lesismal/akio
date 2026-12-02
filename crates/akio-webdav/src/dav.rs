@@ -1224,7 +1224,7 @@ impl Inner {
             (call.tokens, call.foreign) =
                 match self.eval_if(call.req, h, &call.path, call.user.as_deref()) {
                     Ok(t) => t,
-                    Err(503) => return busy(Duration::from_secs(1)),
+                    Err(503) => return busy(),
                     Err(c) => return status(c),
                 };
         }
@@ -1304,7 +1304,7 @@ impl Inner {
                     ),
                 )
             }
-            LockError::TooManyLocks | LockError::Unavailable(_) => busy(Duration::from_secs(1)),
+            LockError::TooManyLocks | LockError::Unavailable(_) => busy(),
         }
     }
 
@@ -1382,7 +1382,7 @@ impl Inner {
     ) -> Result<(Vec<String>, bool), Refusal> {
         self.eval_if(req, h, path, user).map_err(|c| {
             if c == 503 {
-                Box::new(busy(Duration::from_secs(1)))
+                Box::new(busy())
             } else {
                 refuse(c)
             }

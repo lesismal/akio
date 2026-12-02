@@ -40,7 +40,7 @@ akit 像 fit 一样通过 WebDAV 提供目录：处理器位于路由中间件�
   错误；超过 `max_put_bytes` 为 `FileTooLarge`；客户端在请求体中途离开为 `UnexpectedEof`，在上传对象被
   释放时发现）。
 - 公开的 `LockSystem` trait（`lock`、`refresh`、`unlock`、`get`、`covering`、`check`、`remove_tree`），
-  以及 `Lock`、`NewLock`、`LockError`（`Conflict`、`Locked`、`TooManyLocks`、`Unavailable`）。
+  以及 `Lock`、`NewLock`（及供自建锁系统测试用的 `NewLock::new`）、`LockError`（`Conflict`、`Locked`、`TooManyLocks`、`Unavailable`）。
   `MemLocks` 是内存实现，提供 `new(max)`、`set_max`、`len`、`list` 和 `remove(token)`。
   `lock_system(Arc<dyn LockSystem>)` 和 `mem_locks(Arc<MemLocks>)` 指定锁系统；`TooManyLocks` 和
   `Unavailable` 答 503 并带 `Retry-After`，锁不可达期间 `GET` 和 `PROPFIND` 照常服务、不显示锁。
@@ -58,6 +58,12 @@ akit 像 fit 一样通过 WebDAV 提供目录：处理器位于路由中间件�
   请求已不在；文件系统卡住时队列会被占满，之后的请求立即被拒，这正是需要的上限。
 - `max_xml_bytes` 让所有方法的请求体都以流方式接收，由服务器自行汇集，代价是一次复制，与缓冲路径相同。
 - 持有者检查改变了设置 `authenticate` 的服务器的行为：其他用户发来的令牌不再通过。这是 RFC 4918 的要求。
+
+## 更新（2026-12-03）
+
+akio-webdav 的每个 503 都带 `Retry-After: 1`，同 fib 的处理器：最初超过池等待上限的请求给出的是等待的秒数，
+相当于让客户端在磁盘让请求等待了多久就离开多久。`NewLock::new` 构造交给锁系统的请求，供 crate 之外的锁系统测试
+使用（akit 的 Redis 锁与 `MemLocks` 对照检查）。
 
 ## 测试
 

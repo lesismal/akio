@@ -148,7 +148,7 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) 
                 if let Some(f) = &late.inner.on_refused {
                     f();
                 }
-                d.respond(busy(wait));
+                d.respond(busy());
             });
             up.state().waiting = Some(dl);
         }
@@ -159,7 +159,7 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) 
         if let Some(f) = &up.inner.on_refused {
             f();
         }
-        up.fail(busy(wait.unwrap_or_default()));
+        up.fail(busy());
     }
 }
 
@@ -242,7 +242,7 @@ impl Upload {
                 st.running = false;
                 let e = io::Error::other("the pool refused the upload's next write");
                 self.report(&mut st, Some(&e));
-                self.respond(&mut st, busy(std::time::Duration::from_secs(1)));
+                self.respond(&mut st, busy());
             }
         }
     }

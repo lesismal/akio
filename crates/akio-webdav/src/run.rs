@@ -41,11 +41,11 @@ impl Runner {
     }
 }
 
-/// 503 with `Retry-After`, for a request the pool could not take up in time, or a lock store
-/// out of reach.
-pub(crate) fn busy(retry_after: Duration) -> Response {
-    let secs = retry_after.as_secs().max(1);
-    Response::new(503).header("retry-after", secs.to_string())
+/// 503 with `Retry-After: 1`, for a request the pool could not take up in time, or a lock store
+/// out of reach, as fib's `webdav.Handler` answers: the client tries again soon, when the
+/// queue or the store may have room.
+pub(crate) fn busy() -> Response {
+    Response::new(503).header("retry-after", "1")
 }
 
 /// A detached request waiting for a worker of `given.pool`: answered `busy` past the wait.
@@ -65,7 +65,7 @@ pub(crate) fn on_pool(
         if let Some(f) = &late {
             f();
         }
-        d.respond(busy(wait));
+        d.respond(busy());
     });
     let cell: Waiting = Arc::new(Mutex::new(Some(dl)));
     let job_cell = cell.clone();
@@ -84,7 +84,7 @@ pub(crate) fn on_pool(
             if let Some(f) = &refused {
                 f();
             }
-            d.respond(busy(wait));
+            d.respond(busy());
         }
     }
 }

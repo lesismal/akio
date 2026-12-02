@@ -48,7 +48,8 @@ before:
   error it ended with (the file system's, `FileTooLarge` past `max_put_bytes`, `UnexpectedEof`
   for a client gone mid-body, found when the upload is dropped).
 - `LockSystem`, a public trait (`lock`, `refresh`, `unlock`, `get`, `covering`, `check`,
-  `remove_tree`), with `Lock`, `NewLock` and `LockError` (`Conflict`, `Locked`, `TooManyLocks`,
+  `remove_tree`), with `Lock`, `NewLock` (and `NewLock::new`, for a lock system's own tests) and
+  `LockError` (`Conflict`, `Locked`, `TooManyLocks`,
   `Unavailable`). `MemLocks` is the in-memory one, with `new(max)`, `set_max`, `len`, `list` and
   `remove(token)`. `lock_system(Arc<dyn LockSystem>)` and `mem_locks(Arc<MemLocks>)` give one;
   `TooManyLocks` and `Unavailable` answer 503 with `Retry-After`, and while the locks are out of
@@ -73,6 +74,13 @@ as before. Only a `MemLocks` has its locks saved by `persist`.
   cost is one copy, as the buffered path made.
 - The principal check changes behaviour for servers with `authenticate`: a token sent by another
   user no longer passes. RFC 4918 asks for it.
+
+## Update (2026-12-03)
+
+Every 503 akio-webdav answers says `Retry-After: 1`, as fib's handler does: at first a request
+past the pool's wait said the wait in seconds, which told a client to stay away as long as the
+disk had kept the request waiting. `NewLock::new` builds the request a lock system is given, for
+a lock system's tests outside the crate (akit's Redis locks are checked against `MemLocks`).
 
 ## Tests
 

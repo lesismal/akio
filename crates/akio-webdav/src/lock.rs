@@ -119,6 +119,28 @@ pub struct NewLock {
     pub timeout: Option<Duration>,
 }
 
+impl NewLock {
+    /// A lock to ask a [`LockSystem`] for, as a server asks: on `root`, deep or not, exclusive or
+    /// shared, with its `DAV:owner` XML, its user and the timeout to grant.
+    pub fn new(
+        root: DavPath,
+        deep: bool,
+        exclusive: bool,
+        owner: Option<String>,
+        principal: Option<String>,
+        timeout: Option<Duration>,
+    ) -> NewLock {
+        NewLock {
+            root,
+            deep,
+            exclusive,
+            owner,
+            principal,
+            timeout,
+        }
+    }
+}
+
 /// Why a [`LockSystem`] could not do what was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
