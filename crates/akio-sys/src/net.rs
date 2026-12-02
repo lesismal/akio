@@ -931,8 +931,14 @@ mod tests {
                 "the client sent {sent} bytes to a peer that read none"
             );
         }
+        // Some kernels also let the unsent tail skb take writes past SO_SNDBUF while the
+        // peer's window is shut, up to one skb's page frags (17 of 32 KiB): Docker Desktop's
+        // 6.12 on a 64 KiB-MTU loopback queued 535787 unsent bytes against a 131072-byte
+        // buffer (ss: w536619, tb131072); gpu51's 7.0 holds to the buffer at the same MTU.
+        // Still far below tcp_wmem[2] (4-16 MiB) that an unpinned socket would take.
+        const ONE_SKB: usize = 17 * (32 << 10);
         assert!(
-            sent <= 8 * SMALL,
+            sent <= 8 * SMALL + ONE_SKB,
             "the client sent {sent} bytes to a peer that read none"
         );
         drop(a);

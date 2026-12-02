@@ -525,15 +525,23 @@ fn backpressure_from_a_slow_data_connection() {
         }
     });
     // The client does not read: the peer's writes stall well short of the total (socket
-    // buffers on both hops plus the relay's mark, never 64 MiB).
-    thread::sleep(Duration::from_millis(800));
-    let stalled = written.load(std::sync::atomic::Ordering::Relaxed);
-    thread::sleep(Duration::from_millis(400));
-    assert_eq!(
-        stalled,
-        written.load(std::sync::atomic::Ordering::Relaxed),
-        "writes did not stall"
-    );
+    // buffers on both hops plus the relay's mark, never 64 MiB). When they stop is the host's:
+    // the server's own connection to the peer is not one the test can pin, so Linux autotunes
+    // its receive buffer while the relay still reads (up to tcp_rmem[2]: 6 MiB in Docker
+    // Desktop, 16 MiB on gpu51), and that window can go on opening for over a second after the
+    // relay pauses (measured in Docker on io_uring: 5.7 MB written at 800 ms, 6.2 MB at 1.2 s).
+    // So wait for 400 ms without progress, not for a fixed time.
+    let end = Instant::now() + WAIT;
+    let mut stalled = written.load(std::sync::atomic::Ordering::Relaxed);
+    loop {
+        thread::sleep(Duration::from_millis(400));
+        let now = written.load(std::sync::atomic::Ordering::Relaxed);
+        if now == stalled {
+            break;
+        }
+        assert!(Instant::now() < end, "writes did not stall: {now}");
+        stalled = now;
+    }
     assert!(stalled < total / 2, "{stalled}");
     // Now read everything, in order.
     let got = read_exact(&mut data, total);
