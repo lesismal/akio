@@ -20,6 +20,7 @@ CPUs, several rounds, a fresh server per run. Linux only (taskset, `/proc`, perf
 | `udp-dgram.sh` | UDP 64 B echo A/B: per-peer listeners of a base and a new build, connectionless `serve_datagrams` listeners on epoll and io_uring (`bench-server udp-dgram`, ADR-065; server CPU per request from `/proc`) |
 | `stream-compress.sh [tput] [mem]` | compressed streamed responses A/B (ADR-074): a base build and the new one with `Compress::stream` off and on, per coding: throughput of 16 small events and of 16 x 16 KiB writes per response (h2load, server CPU per response, body bytes), and server RSS per held server-sent-events stream after 3 and 6000 events (`stream-bench` example) |
 | `mem.sh [proto:kind:conns ...]` | server memory per idle connection |
+| `webdav.sh [rounds] [out]` | WebDAV (`webdav-serve` example, `LocalFs`) against Go's `golang.org/x/net/webdav` (`tools/bench-ref/webdav-go`) on one local directory: `PUT` / `GET` at 4 KiB, 1 MiB and 100 MiB, `PROPFIND` `Depth: 1` on 1,000 files, `COPY`, `MOVE`, `LOCK` + `UNLOCK`, at 1, 16 and 128 clients, rounds with the server order swapped; req/s, MB/s, p50/p99 and server CPU per request (needs Go) |
 | `profile.sh <case> <kind> [secs]` | perf profile of one server under one load (`h1`, `pipelined`, `h2`, `h2tls`, `ws`, `tcp`), with the CPUs the server kept busy |
 | `all.sh <dir>` | everything above, raw TSV into `<dir>` |
 | `summarize.py` | turns the TSV rows into the tables of BENCHMARKS.md |

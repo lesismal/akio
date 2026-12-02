@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: `LocalFs` checks paths without canonicalizing them (akio-webdav)
+
+`LocalFs` kept every request path inside its root by canonicalizing it (`realpath`: a `readlink`
+per component of the whole local path), several times per request. It now `lstat`s each
+component below the root and canonicalizes only a path with a symbolic link in it; what is
+refused is unchanged. Same-run on gpu51: `MOVE` +10–29%, `COPY` +3–21%, `PROPFIND` +18%,
+`GET` 4 KiB +10%. The first measurements against Go's `golang.org/x/net/webdav` are in
+docs/BENCHMARKS.md (`tools/bench/webdav.sh`). No API change.
+
 ### Changed: the HTTP/1 head parser is faster (akio-ws, akio-buf)
 
 ADR-225. The byte-class scans of `akio_ws::http1` (request target, field value, line end) moved to

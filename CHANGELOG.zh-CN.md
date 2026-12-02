@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：`LocalFs` 检查路径时不再 canonicalize（akio-webdav）
+
+`LocalFs` 原先通过 canonicalize（`realpath`：对整个本地路径的每一段做一次 `readlink`）确保每个请求路径留在根目录内，
+每个请求要做好几次。现在它对根目录之下的每一段做一次 `lstat`，只有路径中含符号链接时才 canonicalize；拒绝的情形
+不变。gpu51 同次运行：`MOVE` +10–29%，`COPY` +3–21%，`PROPFIND` +18%，`GET` 4 KiB +10%。与 Go 的
+`golang.org/x/net/webdav` 的首次对比见 docs/BENCHMARKS.zh-CN.md（`tools/bench/webdav.sh`）。API 不变。
+
 ### 变更：HTTP/1 头部解析更快（akio-ws、akio-buf）
 
 ADR-225。`akio_ws::http1` 的字节类扫描（请求目标、字段值、行尾）移入新的 `#[doc(hidden)]` 模块

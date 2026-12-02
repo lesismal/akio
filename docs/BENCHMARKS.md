@@ -4247,6 +4247,83 @@ io_uring, where the tail grows only while no send is in flight. `baseline` (one 
 one response per tail) is unchanged within noise. The local loop `crates/akio-http/tests/h1_user_path.rs`
 (Apple M-series, alternating runs): about 224 → 215 ns per request.
 
+### WebDAV against Go's `golang.org/x/net/webdav` (`tools/bench/webdav.sh`, 2026-12-02)
+
+Setup: gpu51, both servers on one local directory on ext4 (NVMe): akio-webdav's `webdav-serve`
+example (`LocalFs`, in-memory locks, work stealing) against `tools/bench-ref/webdav-go/server`
+(`webdav.Dir`, `webdav.NewMemLS`, Go 1.27, x/net v0.57.0), servers on CPUs 0–3,8–11, the load
+(`tools/bench-ref/webdav-go/load`, one keep-alive connection per client) on 4–7,12–15. Three
+rounds through `quiet.sh` with the server order rotated, 8 s per cell after a 2 s warm-up (15 s for
+100 MiB); medians of the three, no errors in any cell. CPU is the server's user + system time per
+request over the measured window. `copy` and `move` use 4 KiB files; `lock` counts `LOCK` and
+`UNLOCK` as one request each; `propfind` is `Depth: 1` with no body (allprop) on 1,000 files.
+
+| Operation | Clients | akio req/s | Go req/s | akio/Go | akio p50 / p99 ms | Go p50 / p99 ms | CPU µs/req akio / Go |
+|---|---:|---:|---:|---:|---|---|---|
+| `GET` 4 KiB | 1 | 19,752 | 18,600 | 1.06 | 0.050 / 0.063 | 0.052 / 0.081 | 41 / 56 |
+| | 16 | 168,953 | 159,450 | 1.06 | 0.073 / 0.392 | 0.086 / 0.344 | 43 / 46 |
+| | 128 | 234,285 | 171,051 | 1.37 | 0.447 / 2.135 | 0.521 / 3.428 | 34 / 46 |
+| `GET` 1 MiB | 1 | 3,941 (4,132 MB/s) | 3,541 (3,713 MB/s) | 1.11 | 0.248 / 0.311 | 0.268 / 0.400 | 169 / 207 |
+| | 16 | 25,225 (26,451 MB/s) | 23,879 (25,039 MB/s) | 1.06 | 0.603 / 1.497 | 0.621 / 1.549 | 114 / 137 |
+| | 128 | 24,168 (25,342 MB/s) | 22,904 (24,016 MB/s) | 1.06 | 3.31 / 29.1 | 3.60 / 28.5 | 102 / 123 |
+| `GET` 100 MiB | 1 | 3,586 MB/s | 3,467 MB/s | 1.03 | 28.5 / 34.4 | 30.2 / 33.5 | 5,231 / 6,290 |
+| | 16 | 21,978 MB/s | 21,789 MB/s | 1.01 | 75 / 114 | 76 / 115 | 4,849 / 5,355 |
+| | 128 | 22,013 MB/s | 21,873 MB/s | 1.00 | 592 / 1,027 | 598 / 1,034 | 4,860 / 5,410 |
+| `PUT` 4 KiB | 1 | 8,465 | 10,308 | 0.82 | 0.116 / 0.142 | 0.093 / 0.136 | 100 / 102 |
+| | 16 | 30,930 | 68,741 | 0.45 | 0.476 / 1.169 | 0.191 / 0.670 | 179 / 91 |
+| | 128 | 22,888 | 71,074 | 0.32 | 5.48 / 8.41 | 1.26 / 7.74 | 128 / 91 |
+| `PUT` 1 MiB | 1 | 1,643 (1,723 MB/s) | 1,266 (1,327 MB/s) | 1.30 | 0.533 / 0.617 | 0.774 / 1.102 | 701 / 701 |
+| | 16 | 5,657 (5,932 MB/s) | 6,033 (6,326 MB/s) | 0.94 | 2.68 / 6.22 | 2.43 / 7.19 | 1,021 / 773 |
+| | 128 | 5,240 (5,495 MB/s) | 5,115 (5,364 MB/s) | 1.02 | 23.2 / 38.0 | 21.3 / 108 | 1,100 / 856 |
+| `PUT` 100 MiB | 1 | 2,209 MB/s | 1,699 MB/s | 1.31 | 43 / 49 | 61 / 71 | 59,041 / 62,469 |
+| | 16 | 3,097 MB/s | 3,845 MB/s | 0.81 | 417 / 1,475 | 333 / 1,833 | 99,635 / 89,982 |
+| | 128 | 3,803 MB/s | 4,383 MB/s | 0.86 | 3,219 / 5,033 | 2,572 / 4,825 | 91,141 / 104,928 |
+| `PROPFIND` 1,000 entries | 1 | 152 (108 MB/s) | 40 (24 MB/s) | 3.80 | 6.5 / 7.3 | 24.9 / 26.1 | 6,461 / 27,882 |
+| | 16 | 818 | 200 | 4.09 | 18.9 / 39.2 | 78.0 / 123 | 9,517 / 38,479 |
+| | 128 | 831 | 212 | 3.92 | 152 / 256 | 525 / 1,779 | 9,606 / 36,957 |
+| `COPY` 4 KiB | 1 | 11,386 | 11,594 | 0.98 | 0.086 / 0.109 | 0.083 / 0.110 | 71 / 90 |
+| | 16 | 72,288 | 81,946 | 0.88 | 0.172 / 0.881 | 0.175 / 0.541 | 103 / 91 |
+| | 128 | 65,415 | 63,514 | 1.03 | 1.73 / 8.07 | 1.10 / 13.6 | 122 / 121 |
+| `MOVE` 4 KiB | 1 | 17,470 | 19,898 | 0.88 | 0.054 / 0.071 | 0.048 / 0.073 | 40 / 49 |
+| | 16 | 80,911 | 112,808 | 0.72 | 0.184 / 0.421 | 0.120 / 0.404 | 64 / 58 |
+| | 128 | 52,615 | 56,357 | 0.93 | 2.58 / 3.45 | 2.52 / 7.97 | 66 / 70 |
+| `LOCK` + `UNLOCK` | 1 | 24,340 | 25,351 | 0.96 | 0.041 / 0.054 | 0.037 / 0.089 | 24 / 32 |
+| | 16 | 214,475 | 208,140 | 1.03 | 0.066 / 0.201 | 0.060 / 0.227 | 32 / 30 |
+| | 128 | 306,528 | 259,445 | 1.18 | 0.355 / 1.264 | 0.403 / 1.819 | 25 / 28 |
+
+- The large `PUT`s are bound by the disk's writeback, and both servers had rounds that stalled on
+  it (the slowest round of a 1 MiB or 100 MiB `PUT` cell ran at 2–20% of the median, for either
+  server). Read those rows as a tie within that noise, except a single client, where akio's 256
+  KiB buffered writes into the temporary file lead by 1.3×.
+- `PROPFIND` is 3.8–4.1× Go: for allprop, x/net/webdav opens each member twice through its
+  generic `FileSystem` interface (once for its properties, once more to find its content type);
+  akio-webdav lists the directory once, stats each member, and writes the XML into one buffer.
+- **Small `PUT`s stay behind, by design.** akio-webdav writes a `PUT` into a temporary file in the
+  same directory and renames it over the target when the body is complete (ADR-213), so a reader
+  never sees a half-written file and a failed upload leaves the old one. That is two changes to
+  the directory (create, rename), and Linux takes the directory's inode lock exclusively for each:
+  with 16 or 128 clients writing into one collection, the kernel spins on it (`osq_lock` and
+  `rwsem_spin_on_owner` were 28% of the server's CPU at 16 clients). akio's own region locks
+  are per target (the file exclusive, its parent shared) and are not held while the body is
+  written. `webdav.Dir` opens the existing file with `O_TRUNC` and writes into it: no directory
+  change, but a reader can see a truncated or half-written file, and an upload that fails half
+  way leaves it so. `O_TMPFILE` would not help: replacing an existing file still needs a link and
+  a rename. At one client, without contention, the gap is 0.82×: the temporary file's create,
+  the random name and the extra pool hop between checking the request and writing the body.
+- **`MOVE` and `COPY`** were 0.60–0.83× before this run: `LocalFs` checked that every path stays
+  inside its root by canonicalizing it (glibc's `realpath`, a `readlink` per component of the
+  whole local path), several times per request. It now `lstat`s each component of the request
+  path below the (canonical) root and canonicalizes only when one is a symbolic link; the
+  refusals are unchanged (`local_fs_refuses_links_out_of_the_root` has more cases). Same-run A/B
+  of the two builds (2 rounds): `MOVE` +29% / +20% / +10% at 1 / 16 / 128 clients, `COPY` +21% /
+  +13% / +3%, `PROPFIND` +18%, `GET` 4 KiB +10%, `LOCK` +6%, `PUT` 4 KiB +3–8%, with CPU per
+  request down by the same share. What is left of `MOVE`'s gap is that check (an `lstat` per
+  component, about a quarter of the CPU of a `MOVE`) and the rename itself; `webdav.Dir` joins
+  the path as a string and follows links out of its root.
+- The logical-pool hop per request is not where the time goes: `GET` and `LOCK` run on the pool
+  too and are ahead of Go, and the region-lock table (`Regions::take`) was 1% of a `MOVE`'s
+  profile.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

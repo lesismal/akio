@@ -248,7 +248,33 @@ impl LocalFs {
 
     /// The local path of `path`, checked to stay inside the root: its deepest existing
     /// ancestor (itself, when it exists) must canonicalize to a path under the root.
+    ///
+    /// The root is canonical, so while no component below it is a symbolic link the path
+    /// stays inside: one `lstat` per component of `path` shows that, where canonicalizing
+    /// would read every component of the whole local path (`realpath`). A link found on the
+    /// way sends the path through [`resolve_links`](Self::resolve_links).
     fn resolve(&self, path: &DavPath) -> io::Result<PathBuf> {
+        let mut p = self.root.clone();
+        let mut exists = true;
+        for seg in path.segments() {
+            p.push(seg);
+            if !exists {
+                continue;
+            }
+            match std::fs::symlink_metadata(&p) {
+                Ok(m) if m.file_type().is_symlink() => return self.resolve_links(path),
+                Ok(_) => {}
+                // The rest does not exist yet: nothing below can be a link.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => exists = false,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(p)
+    }
+
+    /// [`resolve`](Self::resolve) for a path with a symbolic link in it: the deepest
+    /// existing ancestor is canonicalized and must be under the root.
+    fn resolve_links(&self, path: &DavPath) -> io::Result<PathBuf> {
         let mut p = self.root.clone();
         for seg in path.segments() {
             p.push(seg);
@@ -884,6 +910,24 @@ mod tests {
         assert_eq!(fs.write(&p("/dangling"), b"x").unwrap_err().kind(), denied);
         assert!(!outside.join("new").exists());
         assert!(!d.join("missing").exists());
+        // Below a link, through missing parts, and a link deeper in the tree.
+        assert_eq!(
+            fs.write(&p("/out/sub/new"), b"x").unwrap_err().kind(),
+            denied
+        );
+        std::os::unix::fs::symlink(&outside, root.join("in/deep")).unwrap();
+        assert_eq!(
+            fs.metadata(&p("/in/deep/secret")).unwrap_err().kind(),
+            denied
+        );
+        assert_eq!(fs.read_dir(&p("/in/deep")).unwrap_err().kind(), denied);
+        // A missing path, and one under a file.
+        assert_eq!(
+            fs.metadata(&p("/in/no/such")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        std::fs::write(root.join("in/file"), b"x").unwrap();
+        assert!(fs.metadata(&p("/in/file/below")).is_err());
         // A link that stays inside works.
         fs.write(&p("/inlink/f"), b"ok").unwrap();
         assert_eq!(std::fs::read(root.join("in/f")).unwrap(), b"ok");

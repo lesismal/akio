@@ -20,6 +20,7 @@
 | `udp-dgram.sh` | UDP 64 B echo A/B：基准构建与新构建的每对端 listener，以及 epoll 和 io_uring 上的无连接 `serve_datagrams` listener（`bench-server udp-dgram`，ADR-065；每请求服务器 CPU 取自 `/proc`） |
 | `stream-compress.sh [tput] [mem]` | 压缩流式响应 A/B（ADR-074）：基准构建，以及关闭和开启 `Compress::stream` 的新构建，按编码分别测：每个响应 16 个小事件和 16 次 16 KiB 写入的吞吐量（h2load，每响应服务器 CPU，消息体字节数），以及 3 个和 6000 个事件后每个保持打开的 server-sent events 流的服务器 RSS（`stream-bench` 示例） |
 | `mem.sh [proto:kind:conns ...]` | 服务端每个空闲连接的内存 |
+| `webdav.sh [rounds] [out]` | WebDAV（`webdav-serve` 示例，`LocalFs`）对比 Go 的 `golang.org/x/net/webdav`（`tools/bench-ref/webdav-go`），服务同一个本地目录：4 KiB、1 MiB、100 MiB 的 `PUT` / `GET`，对 1,000 个文件做 `PROPFIND` `Depth: 1`，`COPY`、`MOVE`、`LOCK` + `UNLOCK`，并发客户端 1、16、128，各轮交换服务器顺序；输出请求/秒、MB/s、p50/p99 与每请求服务端 CPU（需要 Go） |
 | `profile.sh <case> <kind> [secs]` | 某个服务端在某种负载下的 perf 剖析（`h1`、`pipelined`、`h2`、`h2tls`、`ws`、`tcp`），并给出服务端占满了几个 CPU |
 | `all.sh <dir>` | 以上全部，原始 TSV 写到 `<dir>` |
 | `summarize.py` | 把 TSV 行整理成 BENCHMARKS 里的表格 |
