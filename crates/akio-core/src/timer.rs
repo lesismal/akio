@@ -99,6 +99,19 @@ thread_local! {
     static TIMERS: RefCell<Option<LoopTimers>> = const { RefCell::new(None) };
     /// The uid of the wheel installed on this thread (0: none), readable without a borrow.
     static UID: Cell<u64> = const { Cell::new(0) };
+    /// The batch of due timers [`fire`] is running on this thread (0: none), and the last
+    /// batch number handed out here.
+    static FIRING: Cell<u64> = const { Cell::new(0) };
+    static BATCHES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The batch of due loop timers this thread is running, or 0 outside one: each call of
+/// [`fire`] that runs timers is a new batch, with a number of its own on this thread. A batch's
+/// timers run one after the other within microseconds, so they may share what is read once per
+/// batch: akio-http reads the clock for the `Date` of their responses once (ADR-229).
+#[doc(hidden)]
+pub fn firing() -> u64 {
+    FIRING.with(Cell::get)
 }
 
 /// A pending timer set by [`after`]. Dropping it does **not** cancel the timer.
@@ -238,7 +251,13 @@ pub fn fire() -> usize {
     if n == 0 {
         return 0;
     }
-    // Run with the wheel released: a job may set or cancel timers.
+    // Run with the wheel released: a job may set or cancel timers. A job's panic is caught,
+    // so the batch always ends here.
+    let batch = BATCHES.with(|b| {
+        b.set(b.get().wrapping_add(1).max(1));
+        b.get()
+    });
+    let outer = FIRING.with(|f| f.replace(batch));
     for job in due.drain(..) {
         if catch_unwind(AssertUnwindSafe(job)).is_err() {
             crate::telemetry::log_or_stderr(
@@ -247,6 +266,7 @@ pub fn fire() -> usize {
             );
         }
     }
+    FIRING.with(|f| f.set(outer));
     TIMERS.with(|t| {
         if let Some(t) = t.borrow_mut().as_mut() {
             if t.due.capacity() < due.capacity() && due.capacity() <= 4096 {
@@ -287,6 +307,33 @@ mod tests {
             assert!(matches!(after(Duration::ZERO, || {}), Err(Error::Closed)));
             assert_eq!(next_wait(), None);
             assert_eq!(fire(), 0);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn batches_are_numbered() {
+        std::thread::spawn(|| {
+            install();
+            assert_eq!(firing(), 0);
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            // Two timers due together run in one batch; a later one in another.
+            for ms in [0u64, 0] {
+                let seen = seen.clone();
+                let _ = after(Duration::from_millis(ms), move || seen.borrow_mut().push(firing()))
+                    .unwrap();
+            }
+            run_until(|| seen.borrow().len() == 2, Duration::from_secs(5));
+            assert_eq!(firing(), 0);
+            let s = seen.clone();
+            let _ = after(Duration::from_millis(1), move || s.borrow_mut().push(firing())).unwrap();
+            run_until(|| seen.borrow().len() == 3, Duration::from_secs(5));
+            let b = seen.borrow();
+            assert!(b[0] != 0 && b[0] == b[1], "{b:?}");
+            assert!(b[2] != 0 && b[2] != b[0], "{b:?}");
+            assert_eq!(firing(), 0);
+            uninstall();
         })
         .join()
         .unwrap();

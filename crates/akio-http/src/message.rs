@@ -928,11 +928,14 @@ struct DateCache {
     text: String,
     pinned: bool,
     checked: bool,
+    /// The batch of loop timers ([`akio_core::timer::firing`]) the clock was last read in, or
+    /// 0: the responses of one batch share one reading (ADR-229).
+    batch: u64,
 }
 
 thread_local! {
     static DATE: std::cell::RefCell<DateCache> = const {
-        std::cell::RefCell::new(DateCache { secs: 0, text: String::new(), pinned: false, checked: false })
+        std::cell::RefCell::new(DateCache { secs: 0, text: String::new(), pinned: false, checked: false, batch: 0 })
     };
 }
 
@@ -947,7 +950,10 @@ pub fn http_date_now() -> String {
 pub(crate) fn with_http_date<R>(f: impl FnOnce(&str) -> R) -> R {
     DATE.with(|c| {
         let mut c = c.borrow_mut();
-        if !c.checked {
+        // Responses sent from one batch of loop timers (`Context::after` answers) share a
+        // reading too, as the requests of one read do under a pin.
+        let batch = akio_core::timer::firing();
+        if !c.checked && (batch == 0 || batch != c.batch || c.text.is_empty()) {
             let secs = SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
@@ -956,6 +962,7 @@ pub(crate) fn with_http_date<R>(f: impl FnOnce(&str) -> R) -> R {
                 c.text = format_http_date(secs);
             }
             c.checked = c.pinned;
+            c.batch = batch;
         }
         f(&c.text)
     })

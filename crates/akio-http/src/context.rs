@@ -586,6 +586,19 @@ impl Finish {
         }
     }
 
+    /// Nothing to apply to the response: no filters, extra headers, held heads or body
+    /// filters, time header, span or observer.
+    fn is_plain(&self) -> bool {
+        self.filters.is_empty()
+            && self.extra.is_empty()
+            && self.started.is_none()
+            && self.time_header.is_none()
+            && self.span.is_none()
+            && self.asyncs.is_none()
+            && self.observer.is_none()
+            && self.observed.is_none()
+    }
+
     fn asyncs(&mut self) -> &mut Asyncs {
         self.asyncs.get_or_insert_with(Box::default)
     }
@@ -1606,16 +1619,18 @@ impl Context {
             end: self.end_guard(),
             req: self.req.share(),
             params: std::mem::take(&mut self.params).boxed(),
-            fin: Finish {
-                extra: std::mem::take(&mut self.fin.extra),
-                filters: std::mem::take(&mut self.fin.filters),
-                started: self.fin.started,
-                time_header: self.fin.time_header.take(),
-                span: std::mem::take(&mut self.fin.span),
-                asyncs: self.fin.asyncs.take(),
-                observer: self.fin.observer.take(),
-                observed: self.fin.observed.take(),
-            },
+            fin: (!self.fin.is_plain()).then(|| {
+                Box::new(Finish {
+                    extra: std::mem::take(&mut self.fin.extra),
+                    filters: std::mem::take(&mut self.fin.filters),
+                    started: self.fin.started,
+                    time_header: self.fin.time_header.take(),
+                    span: std::mem::take(&mut self.fin.span),
+                    asyncs: self.fin.asyncs.take(),
+                    observer: self.fin.observer.take(),
+                    observed: self.fin.observed.take(),
+                })
+            }),
             responder,
         })
     }
@@ -2407,7 +2422,10 @@ pub struct Detached {
     req: Arc<Request>,
     /// Boxed (and only when there are parameters) to keep `Detached` small.
     params: Option<Box<crate::router::Params>>,
-    fin: Finish,
+    /// Boxed, and only when it holds something (ADR-229): a response without filters, extra
+    /// headers, hooks, span or observer, the usual detached one, carries 8 bytes for it, not
+    /// 208. A request waiting on a timer holds its `Detached` all that time.
+    fin: Option<Box<Finish>>,
     responder: Out,
 }
 
@@ -2475,16 +2493,18 @@ impl Detached {
     pub fn respond(mut self, resp: Response) {
         let end = std::mem::take(&mut self.end);
         let mut req = ReqSrc::Arc(&self.req);
-        self.responder.send(resp, &mut self.fin, &mut req, end);
+        let mut fin = self.fin.take().map_or_else(Finish::new, |f| *f);
+        self.responder.send(resp, &mut fin, &mut req, end);
     }
 
     /// Starts a streamed response, as [`Context::stream_response`] does, from any thread.
     pub fn stream_response(mut self, status: u16, headers: Headers) -> Option<BodyStream> {
         let end = std::mem::take(&mut self.end);
         let mut req = ReqSrc::Arc(&self.req);
+        let mut fin = self.fin.take().map_or_else(Finish::new, |f| *f);
         start_stream(
             self.responder,
-            &mut self.fin,
+            &mut fin,
             &mut req,
             status,
             headers,
