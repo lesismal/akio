@@ -3686,6 +3686,23 @@ gpu51，HttpArena 条目，8 个 worker，main 对比分支，3 轮，轮换顺�
 （+2.7%）；4096 及更多连接时多数项目的 p99 更低。skew-bench（2 个 driver 对比 1 个）：吞吐
 1.001–1.041 倍，p50 更低，p99 1.01–1.23 倍。完整表格见 ADR-226。
 
+### 32000 连接的 `async`（ADR-229，同轮 A/B，2026-12-03）
+
+gpu51，HttpArena `async`（`GET /delay/10`，32000 连接）。事件循环条目分别从 main（e2d122ea）和本改动
+构建，在 io_uring 和 epoll 上各跑一份，`quiet.sh` 下 3 轮，每轮轮换顺序。取三遍中的最好值；峰值来自
+服务端 cgroup 的 `memory.stat`：
+
+| | io_uring main | io_uring ADR-229 | epoll main | epoll ADR-229 |
+|---|---:|---:|---:|---:|
+| req/s，第 1–3 轮 | 760k / 795k / 732k | 803k / 767k / 786k | 649k / 651k / 649k | 651k / 653k / 646k |
+| req/s，平均 | 762k | 785k（1.030 倍） | 650k | 650k（1.000 倍） |
+| 匿名内存峰值 | 115 / 117 / 115 MiB | 112 / 110 / 114 MiB | 78 / 79 / 80 MiB | 76 / 76 / 74 MiB |
+
+io_uring 的 +3.0% 在其轮次间 ±4% 的波动之内。epoll 与 viltrum 的差距在内核：延迟 49 ms
+（32000 / 650k），超过 Linux 延迟 ACK 的 40 ms 下限，内核每个响应发 1.47 个段，viltrum 是 1.02 个
+（`nstat`：每响应 0.154 个延迟 ACK，viltrum 是 0.002 个）。这让每请求多花 8.2K 内核周期。剖析和明细
+见 ADR-229。
+
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 
 单独的一次运行，不属于 2026-11-15 那一轮：同一台主机、同一套脚本、同样的绑核和轮数（5 秒一轮取 3 轮

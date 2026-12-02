@@ -10,6 +10,19 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: a detached request's `Finish` is boxed only when it holds something; one `Date` reading per batch of loop timers (akio-http, akio-core)
+
+ADR-229. `Detached` no longer carries the response's finish state (about 200 bytes) inline. It
+is boxed at `detach()` only when filters, extra fields, a span, async tasks or an observer are
+set, so a plain `ctx.after(..)` or `detach()` answer is that much smaller while it waits.
+`timer::fire` numbers each batch of due loop timers. The new hidden `akio_core::timer::firing()`
+returns the running batch's number, and the responses one batch sends share one `Date` reading,
+as a read's responses already do. In HttpArena `async` at 32000 connections on gpu51:
+anonymous memory peaks about 3.7 MiB lower on both backends; requests/s 1.030× on io_uring
+(within the run-to-run spread) and 1.000× on epoll. The ADR also records why epoll's gap there
+is in the kernel: at 49 ms latency, above the 40 ms delayed-ACK floor, the kernel sends about
+45% more segments.
+
 ### Fixed: a streamed HTTP/1 body's timeout counts from when its held reads are let go (akio-http)
 
 ADR-231. A body deadline armed while a handler held a streamed body's reads (`BodyReads::hold`)

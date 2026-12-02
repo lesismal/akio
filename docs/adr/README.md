@@ -192,4 +192,5 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-226: Work stealing: two drivers and a hub that idle workers wait in](226-work-stealing-driver-hub.md) (accepted 2026-12-02; HttpArena 2026-12-02, latency-1m)
 - [ADR-227: Work stealing: the driver count, configurable and derived from the worker count](227-work-stealing-driver-count.md) (accepted 2026-12-02; follow-up of ADR-226)
 - [ADR-228: HTTP/2 sends DATA once a quarter of the peer's window is open](228-http2-silly-window.md) (accepted 2026-12-02; akit's h2c upload test)
+- [ADR-229: HttpArena `async` at 32000 connections: a boxed `Finish` only when it holds something, one `Date` reading per batch of timers](229-async-32k.md) (accepted 2026-12-03; HttpArena 2026-12-02, async 32000c)
 - [ADR-231: A streamed HTTP/1 body's timeout counts from when its held reads are let go](231-held-reads-body-timeout.md) (accepted 2026-12-02; the intermittent `server_holds_a_streamed_body_and_paces_by_drains_http1`)

@@ -4343,6 +4343,24 @@ echo-ws-limited at 512 (+2.7%); p99 lower on most profiles at 4096 connections a
 skew-bench (2 drivers against 1): throughput 1.001–1.041×, p50 lower, p99 1.01–1.23×. Tables in
 ADR-226.
 
+### `async` at 32000 connections (ADR-229, same-run A/B, 2026-12-03)
+
+gpu51, HttpArena `async` (`GET /delay/10`, 32000 connections), the event-loop entry built from
+main (e2d122ea) and from the change, on io_uring and on epoll, 3 rounds in turned order under
+`quiet.sh`. Best of three passes; peaks from the server cgroup's `memory.stat`:
+
+| | io_uring main | io_uring ADR-229 | epoll main | epoll ADR-229 |
+|---|---:|---:|---:|---:|
+| req/s, rounds 1–3 | 760k / 795k / 732k | 803k / 767k / 786k | 649k / 651k / 649k | 651k / 653k / 646k |
+| req/s, mean | 762k | 785k (1.030×) | 650k | 650k (1.000×) |
+| anonymous memory peak | 115 / 117 / 115 MiB | 112 / 110 / 114 MiB | 78 / 79 / 80 MiB | 76 / 76 / 74 MiB |
+
+io_uring's +3.0% is within its ±4% spread between rounds. On epoll the gap to viltrum is in the
+kernel: at 49 ms latency (32000 / 650k), above Linux's 40 ms delayed-ACK floor, the kernel sends
+1.47 segments per response against viltrum's 1.02 (`nstat`, 0.154 delayed ACKs per response
+against 0.002). That costs 8.2K kernel cycles per request. Profiles and the breakdown are in
+ADR-229.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and
