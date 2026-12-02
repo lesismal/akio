@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：供网关处理器使用的 akio-webdav（akio-webdav）
+
+ADR-232（akit A333）。`WebDav::pool` 让文件系统工作在指定的池上运行，等待超时答 503 并带
+`Retry-After`；`read_only`、`hide`、`listing`、`max_xml_bytes`、`max_propfind_responses` 和
+`extensions(false)`（只提供 RFC 4918）；`principal` 指明每个请求的用户，锁令牌只在其用户的请求中有效
+（设置 `authenticate` 时同样如此，这是修复）；`on_put` 和 `on_refused` 回调；`LockSystem` trait 及
+`Lock`、`NewLock`、`LockError`，以及有上限、可列出的 `MemLocks`，经 `lock_system` 或 `mem_locks` 指定；
+`state` 和 `with_state` 让同一目录树上的服务器共享锁、属性、ACL、版本和区域占用。状态文件的锁行增加持有者。
+
 ### 变更：分离请求的 `Finish` 只在有内容时才装箱；每批循环定时器只读一次 `Date`（akio-http、akio-core）
 
 ADR-229。`Detached` 不再内联携带响应的收尾状态（约 200 字节），只在设置了过滤器、额外字段、

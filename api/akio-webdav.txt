@@ -11,6 +11,27 @@ impl core::marker::Sync for akio_webdav::Content
 impl core::marker::Unpin for akio_webdav::Content
 impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::Content
 impl core::panic::unwind_safe::UnwindSafe for akio_webdav::Content
+#[non_exhaustive] pub enum akio_webdav::LockError
+pub akio_webdav::LockError::Conflict(alloc::boxed::Box<akio_webdav::Lock>)
+pub akio_webdav::LockError::Locked(akio_webdav::DavPath)
+pub akio_webdav::LockError::TooManyLocks
+pub akio_webdav::LockError::Unavailable(alloc::string::String)
+impl core::clone::Clone for akio_webdav::LockError
+pub fn akio_webdav::LockError::clone(&self) -> Self
+impl core::cmp::Eq for akio_webdav::LockError
+impl core::cmp::PartialEq for akio_webdav::LockError
+pub fn akio_webdav::LockError::eq(&self, &Self) -> bool
+impl core::error::Error for akio_webdav::LockError
+impl core::fmt::Debug for akio_webdav::LockError
+pub fn akio_webdav::LockError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for akio_webdav::LockError
+pub fn akio_webdav::LockError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_webdav::LockError
+impl core::marker::Send for akio_webdav::LockError
+impl core::marker::Sync for akio_webdav::LockError
+impl core::marker::Unpin for akio_webdav::LockError
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::LockError
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::LockError
 #[non_exhaustive] pub enum akio_webdav::PathError
 pub akio_webdav::PathError::Invalid
 pub akio_webdav::PathError::OutsidePrefix
@@ -146,6 +167,16 @@ impl core::marker::Sync for akio_webdav::DavPath
 impl core::marker::Unpin for akio_webdav::DavPath
 impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::DavPath
 impl core::panic::unwind_safe::UnwindSafe for akio_webdav::DavPath
+pub struct akio_webdav::DavState
+impl core::clone::Clone for akio_webdav::DavState
+pub fn akio_webdav::DavState::clone(&self) -> Self
+impl core::fmt::Debug for akio_webdav::DavState
+pub fn akio_webdav::DavState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_webdav::DavState
+impl core::marker::Sync for akio_webdav::DavState
+impl core::marker::Unpin for akio_webdav::DavState
+impl !core::panic::unwind_safe::RefUnwindSafe for akio_webdav::DavState
+impl !core::panic::unwind_safe::UnwindSafe for akio_webdav::DavState
 pub struct akio_webdav::Directory
 impl akio_webdav::Directory
 pub fn akio_webdav::Directory::group(self, &str, core::option::Option<&str>, &[&str]) -> akio_webdav::Directory
@@ -189,6 +220,33 @@ impl core::marker::Sync for akio_webdav::LocalFs
 impl core::marker::Unpin for akio_webdav::LocalFs
 impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::LocalFs
 impl core::panic::unwind_safe::UnwindSafe for akio_webdav::LocalFs
+#[non_exhaustive] pub struct akio_webdav::Lock
+pub akio_webdav::Lock::deep: bool
+pub akio_webdav::Lock::exclusive: bool
+pub akio_webdav::Lock::expires: core::option::Option<std::time::Instant>
+pub akio_webdav::Lock::owner: core::option::Option<alloc::string::String>
+pub akio_webdav::Lock::principal: core::option::Option<alloc::string::String>
+pub akio_webdav::Lock::root: akio_webdav::DavPath
+pub akio_webdav::Lock::timeout: core::option::Option<core::time::Duration>
+pub akio_webdav::Lock::token: alloc::string::String
+impl akio_webdav::Lock
+pub fn akio_webdav::Lock::conflicts(&self, &akio_webdav::NewLock) -> bool
+pub fn akio_webdav::Lock::covers(&self, &akio_webdav::DavPath) -> bool
+pub fn akio_webdav::Lock::new(alloc::string::String, akio_webdav::DavPath, bool, bool, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>, core::option::Option<core::time::Duration>, core::option::Option<std::time::Instant>) -> akio_webdav::Lock
+pub fn akio_webdav::Lock::remaining(&self, std::time::Instant) -> core::option::Option<core::time::Duration>
+impl core::clone::Clone for akio_webdav::Lock
+pub fn akio_webdav::Lock::clone(&self) -> Self
+impl core::cmp::Eq for akio_webdav::Lock
+impl core::cmp::PartialEq for akio_webdav::Lock
+pub fn akio_webdav::Lock::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_webdav::Lock
+pub fn akio_webdav::Lock::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_webdav::Lock
+impl core::marker::Send for akio_webdav::Lock
+impl core::marker::Sync for akio_webdav::Lock
+impl core::marker::Unpin for akio_webdav::Lock
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::Lock
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::Lock
 pub struct akio_webdav::MemFs
 impl akio_webdav::MemFs
 pub fn akio_webdav::MemFs::new() -> akio_webdav::MemFs
@@ -214,6 +272,32 @@ impl core::marker::Sync for akio_webdav::MemFs
 impl core::marker::Unpin for akio_webdav::MemFs
 impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::MemFs
 impl core::panic::unwind_safe::UnwindSafe for akio_webdav::MemFs
+pub struct akio_webdav::MemLocks
+impl akio_webdav::MemLocks
+pub fn akio_webdav::MemLocks::is_empty(&self) -> bool
+pub fn akio_webdav::MemLocks::len(&self) -> usize
+pub fn akio_webdav::MemLocks::list(&self) -> alloc::vec::Vec<akio_webdav::Lock>
+pub fn akio_webdav::MemLocks::max(&self) -> usize
+pub fn akio_webdav::MemLocks::new(usize) -> akio_webdav::MemLocks
+pub fn akio_webdav::MemLocks::remove(&self, &str) -> bool
+pub fn akio_webdav::MemLocks::set_max(&self, usize)
+impl akio_webdav::LockSystem for akio_webdav::MemLocks
+pub fn akio_webdav::MemLocks::check(&self, &akio_webdav::DavPath, bool, &[alloc::string::String]) -> core::result::Result<(), akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::covering(&self, &akio_webdav::DavPath) -> core::result::Result<alloc::vec::Vec<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::get(&self, &str) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::lock(&self, akio_webdav::NewLock) -> core::result::Result<akio_webdav::Lock, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::refresh(&self, &str, &akio_webdav::DavPath, core::option::Option<core::time::Duration>) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::remove_tree(&self, &akio_webdav::DavPath) -> core::result::Result<(), akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::unlock(&self, &str, &akio_webdav::DavPath) -> core::result::Result<bool, akio_webdav::LockError>
+impl core::default::Default for akio_webdav::MemLocks
+pub fn akio_webdav::MemLocks::default() -> akio_webdav::MemLocks
+impl core::fmt::Debug for akio_webdav::MemLocks
+pub fn akio_webdav::MemLocks::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_webdav::MemLocks
+impl core::marker::Sync for akio_webdav::MemLocks
+impl core::marker::Unpin for akio_webdav::MemLocks
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::MemLocks
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::MemLocks
 #[non_exhaustive] pub struct akio_webdav::Metadata
 pub akio_webdav::Metadata::created: core::option::Option<std::time::SystemTime>
 pub akio_webdav::Metadata::etag: core::option::Option<alloc::string::String>
@@ -239,6 +323,26 @@ impl core::marker::Sync for akio_webdav::Metadata
 impl core::marker::Unpin for akio_webdav::Metadata
 impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::Metadata
 impl core::panic::unwind_safe::UnwindSafe for akio_webdav::Metadata
+#[non_exhaustive] pub struct akio_webdav::NewLock
+pub akio_webdav::NewLock::deep: bool
+pub akio_webdav::NewLock::exclusive: bool
+pub akio_webdav::NewLock::owner: core::option::Option<alloc::string::String>
+pub akio_webdav::NewLock::principal: core::option::Option<alloc::string::String>
+pub akio_webdav::NewLock::root: akio_webdav::DavPath
+pub akio_webdav::NewLock::timeout: core::option::Option<core::time::Duration>
+impl core::clone::Clone for akio_webdav::NewLock
+pub fn akio_webdav::NewLock::clone(&self) -> Self
+impl core::cmp::Eq for akio_webdav::NewLock
+impl core::cmp::PartialEq for akio_webdav::NewLock
+pub fn akio_webdav::NewLock::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_webdav::NewLock
+pub fn akio_webdav::NewLock::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for akio_webdav::NewLock
+impl core::marker::Send for akio_webdav::NewLock
+impl core::marker::Sync for akio_webdav::NewLock
+impl core::marker::Unpin for akio_webdav::NewLock
+impl core::panic::unwind_safe::RefUnwindSafe for akio_webdav::NewLock
+impl core::panic::unwind_safe::UnwindSafe for akio_webdav::NewLock
 #[non_exhaustive] pub struct akio_webdav::Quota
 pub akio_webdav::Quota::available: core::option::Option<u64>
 pub akio_webdav::Quota::used: u64
@@ -266,15 +370,30 @@ pub fn akio_webdav::WebDav::auto_version(self, bool) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::basic_auth(self, &str, impl core::ops::function::Fn(&str, &str) -> bool + core::marker::Send + core::marker::Sync + 'static) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::default_acl(self, alloc::vec::Vec<akio_webdav::Ace>) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::directory(self, akio_webdav::Directory) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::extensions(self, bool) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::handle(&self, &akio_http::message::Request) -> akio_http::message::Response
+pub fn akio_webdav::WebDav::hide(self, impl core::ops::function::Fn(&str) -> bool + core::marker::Send + core::marker::Sync + 'static) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::listing(self, bool) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::lock_system(self, alloc::rcs::arc::Arc<dyn akio_webdav::LockSystem>) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::lock_timeouts(self, core::time::Duration, core::time::Duration) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::max_propfind_responses(self, usize) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::max_put_bytes(self, u64) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::max_xml_bytes(self, u64) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::mem_locks(self, alloc::rcs::arc::Arc<akio_webdav::MemLocks>) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::mem_locks_of(&self) -> core::option::Option<alloc::rcs::arc::Arc<akio_webdav::MemLocks>>
 pub fn akio_webdav::WebDav::mime_types(self, alloc::rcs::arc::Arc<akio_http::files::mime::MimeTypes>) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::new(impl akio_webdav::FileSystem) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::on_put(self, impl core::ops::function::Fn(&akio_webdav::DavPath, u64, core::option::Option<&core::io::error::Error>) + core::marker::Send + core::marker::Sync + 'static) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::on_refused(self, impl core::ops::function::Fn() + core::marker::Send + core::marker::Sync + 'static) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::persist(self, impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<akio_webdav::WebDav>
+pub fn akio_webdav::WebDav::pool(self, alloc::rcs::arc::Arc<akio_pool::Pool>, core::time::Duration) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::prefix(self, &str) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::principal(self, impl core::ops::function::Fn(&akio_http::context::Context) -> core::option::Option<alloc::string::String> + core::marker::Send + core::marker::Sync + 'static) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::principals(self, &str) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::read_only(self, bool) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::set_acl(&self, &str, alloc::vec::Vec<akio_webdav::Ace>) -> core::result::Result<(), akio_webdav::PathError>
+pub fn akio_webdav::WebDav::state(&self) -> akio_webdav::DavState
+pub fn akio_webdav::WebDav::with_state(self, akio_webdav::DavState) -> akio_webdav::WebDav
 impl akio_http::context::Service for akio_webdav::WebDav
 pub fn akio_webdav::WebDav::body_mode(&self, &akio_http::message::Request) -> akio_http::context::BodyMode
 pub fn akio_webdav::WebDav::call(&self, &mut akio_http::context::Context)
@@ -338,3 +457,21 @@ pub fn alloc::rcs::arc::Arc<F>::write(&self, &akio_webdav::DavPath, &[u8]) -> co
 pub trait akio_webdav::FileWriter: core::marker::Send
 pub fn akio_webdav::FileWriter::commit(alloc::boxed::Box<Self>) -> core::io::error::Result<()>
 pub fn akio_webdav::FileWriter::write(&mut self, &[u8]) -> core::io::error::Result<()>
+pub trait akio_webdav::LockSystem: core::marker::Send + core::marker::Sync + 'static
+pub fn akio_webdav::LockSystem::check(&self, &akio_webdav::DavPath, bool, &[alloc::string::String]) -> core::result::Result<(), akio_webdav::LockError>
+pub fn akio_webdav::LockSystem::covering(&self, &akio_webdav::DavPath) -> core::result::Result<alloc::vec::Vec<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::LockSystem::get(&self, &str) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::LockSystem::lock(&self, akio_webdav::NewLock) -> core::result::Result<akio_webdav::Lock, akio_webdav::LockError>
+pub fn akio_webdav::LockSystem::refresh(&self, &str, &akio_webdav::DavPath, core::option::Option<core::time::Duration>) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::LockSystem::remove_tree(&self, &akio_webdav::DavPath) -> core::result::Result<(), akio_webdav::LockError>
+pub fn akio_webdav::LockSystem::unlock(&self, &str, &akio_webdav::DavPath) -> core::result::Result<bool, akio_webdav::LockError>
+impl akio_webdav::LockSystem for akio_webdav::MemLocks
+pub fn akio_webdav::MemLocks::check(&self, &akio_webdav::DavPath, bool, &[alloc::string::String]) -> core::result::Result<(), akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::covering(&self, &akio_webdav::DavPath) -> core::result::Result<alloc::vec::Vec<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::get(&self, &str) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::lock(&self, akio_webdav::NewLock) -> core::result::Result<akio_webdav::Lock, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::refresh(&self, &str, &akio_webdav::DavPath, core::option::Option<core::time::Duration>) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::remove_tree(&self, &akio_webdav::DavPath) -> core::result::Result<(), akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::unlock(&self, &str, &akio_webdav::DavPath) -> core::result::Result<bool, akio_webdav::LockError>
+pub fn akio_webdav::check_locks<'a>(impl core::iter::traits::iterator::Iterator<Item = &'a akio_webdav::Lock> + core::clone::Clone, &akio_webdav::DavPath, bool, &[alloc::string::String]) -> core::result::Result<(), akio_webdav::LockError>
+pub fn akio_webdav::new_token() -> alloc::string::String

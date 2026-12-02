@@ -85,6 +85,7 @@ impl Inner {
             user,
             version: None,
             tokens: Vec::new(),
+            foreign: false,
             label: None,
         };
         if let Err(resp) = self.need(&call, &DavPath::root(), acl::Privilege::Read) {

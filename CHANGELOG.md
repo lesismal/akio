@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: akio-webdav for a gateway's handler (akio-webdav)
+
+ADR-232 (akit A333). `WebDav::pool` runs the file system work on a given pool and answers 503
+with `Retry-After` past a wait; `read_only`, `hide`, `listing`, `max_xml_bytes`,
+`max_propfind_responses` and `extensions(false)` (RFC 4918 alone); `principal` names the user
+of each request, and a lock's token counts only in its user's requests (also with
+`authenticate`, a fix); `on_put` and `on_refused` hooks; the `LockSystem` trait with `Lock`,
+`NewLock`, `LockError` and the bounded, listable `MemLocks`, given with `lock_system` or
+`mem_locks`; `state` and `with_state` share locks, properties, ACLs, versions and holds between
+servers on one tree. The state file's lock lines gain the principal.
+
 ### Changed: a detached request's `Finish` is boxed only when it holds something; one `Date` reading per batch of loop timers (akio-http, akio-core)
 
 ADR-229. `Detached` no longer carries the response's finish state (about 200 bytes) inline. It

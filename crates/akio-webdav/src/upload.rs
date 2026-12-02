@@ -9,12 +9,15 @@
 //! writer committed: the file is replaced whole, or not at all.
 
 use std::collections::VecDeque;
+use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use akio_http::{BodyEvent, BodyReads, Context, Detached, Executor, Request, Response};
+use akio_http::{BodyEvent, BodyReads, Context, Deadline, Detached, Request, Response};
 
 use crate::dav::{Inner, Refusal, io_status, refuse, status};
 use crate::fs::FileWriter;
+use crate::path::DavPath;
+use crate::run::{Runner, busy};
 
 /// Queued bytes past which the client's reads are held.
 const HIGH: usize = 4 << 20;
@@ -42,21 +45,31 @@ struct State {
     running: bool,
     sink: Sink,
     detached: Option<Detached>,
+    /// The request while it waits for a worker of a given pool, answered 503 past the wait.
+    waiting: Option<Deadline<Detached>>,
+    /// The body's bytes taken by the writer.
+    written: u64,
+    /// The path written, once the request was checked and a writer made: `on_put` is told
+    /// when the upload ends, once (`reported`).
+    target: Option<DavPath>,
+    reported: bool,
 }
 
 struct Upload {
     inner: Arc<Inner>,
-    exec: Executor,
+    run: Runner,
     reads: Option<BodyReads>,
     req: Request,
+    user: Option<String>,
     st: Mutex<State>,
 }
 
 /// Takes over a `PUT`: its body comes as a stream (`BodyMode::Stream`).
-pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context) {
-    let meta = ctx.req().query_param("version").is_some()
-        || crate::path::DavPath::parse(ctx.req().path(), &inner.prefix)
-            .is_ok_and(|p| crate::res::is_meta(&p));
+pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) {
+    let meta = inner.extensions
+        && (ctx.req().query_param("version").is_some()
+            || DavPath::parse(ctx.req().path(), &inner.prefix)
+                .is_ok_and(|p| crate::res::is_meta(&p)));
     if meta {
         // A working resource (or a version, refused): its body gathered, then answered on
         // the pool.
@@ -66,19 +79,18 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context) {
             BodyEvent::Chunk(c) => buf.extend_from_slice(c),
             BodyEvent::End(_) => {
                 req.body = std::mem::take(&mut buf);
-                let (inner, req) = (inner.clone(), req.clone());
-                if ctx.executor().is_some() {
-                    let _queued = ctx.detach_to_pool(move |d| d.respond(inner.handle(&req)));
-                } else {
-                    let r = inner.handle(&req);
-                    ctx.respond(r);
-                }
+                crate::dav::dispatch(inner.clone(), ctx, Some(req.clone()), user.clone());
             }
             BodyEvent::TooLarge => {}
         });
         return;
     }
-    let Some(exec) = ctx.executor() else {
+    let run = match (&inner.pool, ctx.executor()) {
+        (Some(g), _) => Some(Runner::Pool(g.pool.clone())),
+        (None, Some(e)) => Some(Runner::Exec(e)),
+        (None, None) => None,
+    };
+    let Some(run) = run else {
         // No pool to write from (a request served in process without one): gather the body
         // and answer when it has ended.
         let mut req = ctx.req().clone();
@@ -87,7 +99,7 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context) {
             BodyEvent::Chunk(c) => buf.extend_from_slice(c),
             BodyEvent::End(_) => {
                 req.body = std::mem::take(&mut buf);
-                let r = inner.handle(&req);
+                let r = inner.handle(&req, user.clone());
                 ctx.respond(r);
             }
             BodyEvent::TooLarge => {}
@@ -102,9 +114,10 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context) {
     let reads = ctx.body_reads();
     let up = Arc::new(Upload {
         inner,
-        exec,
+        run,
         reads,
         req: ctx.req().clone(),
+        user,
         st: Mutex::new(State {
             queue: VecDeque::new(),
             queued: 0,
@@ -114,6 +127,10 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context) {
             running: true,
             sink: Sink::Pending,
             detached: None,
+            waiting: None,
+            written: 0,
+            target: None,
+            reported: false,
         }),
     });
     {
@@ -121,10 +138,28 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context) {
         ctx.on_body(move |_ctx, ev| up.event(ev));
     }
     let Some(d) = ctx.detach() else { return };
-    up.state().detached = Some(d);
+    let wait = up.inner.pool.as_ref().map(|g| g.wait);
+    match wait {
+        Some(wait) => {
+            // Answered 503 if no worker takes the upload up within the wait.
+            let late = up.clone();
+            let dl = d.deadline(wait, move |d| {
+                late.state().done = true;
+                if let Some(f) = &late.inner.on_refused {
+                    f();
+                }
+                d.respond(busy(wait));
+            });
+            up.state().waiting = Some(dl);
+        }
+        None => up.state().detached = Some(d),
+    }
     let job = up.clone();
-    if up.exec.execute(move || job.prepare()).is_err() {
-        up.fail(status(503));
+    if up.run.start(move || job.prepare()).is_err() {
+        if let Some(f) = &up.inner.on_refused {
+            f();
+        }
+        up.fail(busy(wait.unwrap_or_default()));
     }
 }
 
@@ -148,7 +183,21 @@ impl Upload {
         }
         if let Some(d) = st.detached.take() {
             d.respond(resp);
+        } else if let Some(d) = st.waiting.take().and_then(Deadline::take) {
+            d.respond(resp);
         }
+    }
+
+    /// Tells `on_put` how the upload ended, once, when it got as far as writing.
+    fn report(&self, st: &mut State, err: Option<&io::Error>) {
+        if st.reported {
+            return;
+        }
+        let (Some(hook), Some(path)) = (&self.inner.on_put, &st.target) else {
+            return;
+        };
+        st.reported = true;
+        hook(path, st.written, err);
     }
 
     fn fail(&self, resp: Response) {
@@ -175,6 +224,9 @@ impl Upload {
             }
             BodyEvent::End(_) => st.ended = true,
             BodyEvent::TooLarge => {
+                let e =
+                    io::Error::new(io::ErrorKind::FileTooLarge, "the body passed max_put_bytes");
+                self.report(&mut st, Some(&e));
                 self.respond(&mut st, status(413));
                 return;
             }
@@ -185,20 +237,43 @@ impl Upload {
             // The next step of an upload admitted already (`prepare` was its new work), so the
             // resumed lane: one drain job queued or running at a time (`running`).
             let job = self.clone();
-            if self.exec.resume(Box::new(move || job.drain())).is_err() {
-                self.fail(status(503));
+            if self.run.resume(move || job.drain()).is_err() {
+                let mut st = self.state();
+                st.running = false;
+                let e = io::Error::other("the pool refused the upload's next write");
+                self.report(&mut st, Some(&e));
+                self.respond(&mut st, busy(std::time::Duration::from_secs(1)));
             }
         }
     }
 
     /// Checks the request; on the pool.
     fn prepare(self: Arc<Self>) {
+        {
+            // Taken up: the wait's deadline no longer answers it.
+            let mut st = self.state();
+            if let Some(dl) = st.waiting.take() {
+                match dl.take() {
+                    Some(d) => st.detached = Some(d),
+                    None => {
+                        st.done = true;
+                        st.running = false;
+                        return;
+                    }
+                }
+            }
+            if st.done {
+                st.running = false;
+                return;
+            }
+        }
         let inner = &self.inner;
-        let checked = (|| -> Result<Sink, Refusal> {
-            let mut call = inner.begin(&self.req)?;
+        let checked = (|| -> Result<(Sink, DavPath), Refusal> {
+            let mut call = inner.begin(&self.req, self.user.clone())?;
             let _held = inner.regions.take(inner.regions_for(&call));
             if let Some(h) = self.req.headers.get("if") {
-                call.tokens = inner.if_tokens(&self.req, h, &call.path)?;
+                (call.tokens, call.foreign) =
+                    inner.if_tokens(&self.req, h, &call.path, call.user.as_deref())?;
             }
             if call.version.is_some() {
                 return Err(refuse(405));
@@ -209,14 +284,20 @@ impl Upload {
                 Ok(None) => Sink::Memory(Vec::new()),
                 Err(e) => return Err(refuse(io_status(&e))),
             };
-            Ok(sink)
+            Ok((sink, call.path))
         })();
         match checked {
-            Err(r) => self.fail(*r),
-            Ok(sink) => {
+            Err(r) => {
+                let mut st = self.state();
+                st.running = false;
+                self.respond(&mut st, *r);
+            }
+            Ok((sink, path)) => {
                 {
                     let mut st = self.state();
+                    st.target = Some(path);
                     if st.done {
+                        st.running = false;
                         return;
                     }
                     st.sink = sink;
@@ -255,9 +336,11 @@ impl Upload {
                 let mut st = self.state();
                 if let Err(e) = res {
                     st.running = false;
+                    self.report(&mut st, Some(&e));
                     self.respond(&mut st, status(io_status(&e)));
                     return;
                 }
+                st.written = st.written.saturating_add(chunk.len() as u64);
                 if !st.done {
                     st.sink = sink;
                 }
@@ -266,9 +349,10 @@ impl Upload {
             if st.ended {
                 let sink = std::mem::replace(&mut st.sink, Sink::Busy);
                 drop(st);
-                let resp = self.finish(sink);
+                let (resp, err) = self.finish(sink);
                 let mut st = self.state();
                 st.running = false;
+                self.report(&mut st, err.as_ref());
                 self.respond(&mut st, resp);
                 return;
             }
@@ -278,23 +362,29 @@ impl Upload {
     }
 
     /// The body is in: check again, commit, answer.
-    fn finish(&self, sink: Sink) -> Response {
+    /// The answer, and the error the upload ended with, if any, for `on_put`.
+    fn finish(&self, sink: Sink) -> (Response, Option<io::Error>) {
+        let refused = |r: Refusal| {
+            let e = io::Error::other(format!("refused when the body had come: {}", r.status));
+            (*r, Some(e))
+        };
         let inner = &self.inner;
-        let mut call = match inner.begin(&self.req) {
+        let mut call = match inner.begin(&self.req, self.user.clone()) {
             Ok(c) => c,
-            Err(r) => return *r,
+            Err(r) => return refused(r),
         };
         let held = inner.regions.take(inner.regions_for(&call));
         if let Some(h) = self.req.headers.get("if") {
-            call.tokens = match inner.if_tokens(&self.req, h, &call.path) {
-                Ok(t) => t,
-                Err(r) => return *r,
-            };
+            (call.tokens, call.foreign) =
+                match inner.if_tokens(&self.req, h, &call.path, call.user.as_deref()) {
+                    Ok(t) => t,
+                    Err(r) => return refused(r),
+                };
         }
         // What changed while the body came in decides now (a lock taken meanwhile, say).
         let existed = match inner.put_prepare(&call) {
             Ok(e) => e,
-            Err(r) => return *r,
+            Err(r) => return refused(r),
         };
         let res = match sink {
             Sink::Writer(w) => w.commit(),
@@ -302,11 +392,30 @@ impl Upload {
             Sink::Pending | Sink::Busy => Ok(()),
         };
         if let Err(e) = res {
-            return status(io_status(&e));
+            return (status(io_status(&e)), Some(e));
         }
         let r = inner.put_finish(&call, existed);
         drop(held);
         inner.save();
-        r
+        (r, None)
+    }
+}
+
+impl Drop for Upload {
+    /// An upload let go before it ended (the client went mid-body): `on_put` hears of it.
+    fn drop(&mut self) {
+        let st = self
+            .st
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if st.reported || st.target.is_none() {
+            return;
+        }
+        let (Some(hook), Some(path)) = (&self.inner.on_put, &st.target) else {
+            return;
+        };
+        st.reported = true;
+        let e = io::Error::new(io::ErrorKind::UnexpectedEof, "the request body did not end");
+        hook(path, st.written, Some(&e));
     }
 }

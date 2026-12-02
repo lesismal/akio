@@ -8,7 +8,7 @@
 //! ```text
 //! akio-webdav-state 1
 //! prop <path> <xml>
-//! lock <token> <path> <deep> <exclusive> <timeout-secs|-> <until-unix-ns|-> <owner-xml|->
+//! lock <token> <path> <deep> <exclusive> <timeout-secs|-> <until-unix-ns|-> <owner-xml|-> <principal|->
 //! acl <path> <principal> <grant> <protected> <privilege,...>
 //! owner <path> <user>
 //! hist <id> <collection>
@@ -36,7 +36,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::acl::{Ace, AclStore, Principal, Privilege};
-use crate::lock::{Lock, LockManager};
+use crate::lock::{Lock, MemLocks};
 use crate::path::DavPath;
 use crate::props::PropStore;
 use crate::version::{
@@ -169,7 +169,8 @@ pub(crate) struct StateFile {
 /// What the server keeps beside the file system.
 pub(crate) struct Parts<'a> {
     pub(crate) props: &'a PropStore,
-    pub(crate) locks: &'a LockManager,
+    /// The locks, when they are kept in memory (a lock system of the caller's keeps its own).
+    pub(crate) locks: Option<&'a MemLocks>,
     pub(crate) acls: &'a AclStore,
     pub(crate) versions: &'a VersionStore,
 }
@@ -200,9 +201,9 @@ impl StateFile {
                 ));
             }
         }
-        for (l, until) in parts.locks.snapshot() {
+        for (l, until) in parts.locks.map(MemLocks::snapshot).unwrap_or_default() {
             s.push_str(&format!(
-                "lock {} {} {} {} {} {} {}\n",
+                "lock {} {} {} {} {} {} {} {}\n",
                 enc(&l.token),
                 enc(l.root.as_str()),
                 u8::from(l.deep),
@@ -211,6 +212,7 @@ impl StateFile {
                     .map_or_else(|| "-".to_owned(), |d| d.as_secs().to_string()),
                 until.map_or_else(|| "-".to_owned(), |u| ns(u).to_string()),
                 opt(l.owner.as_deref()),
+                opt(l.principal.as_deref()),
             ));
         }
         let (acls, owners) = parts.acls.snapshot();
@@ -350,7 +352,8 @@ impl StateFile {
                         let el = xml::parse(dec(f[2])?.as_bytes()).ok()?;
                         props.entry(p).or_default().push(el);
                     }
-                    "lock" if f.len() == 8 => {
+                    // A ninth field, the principal, since akio 1.0's gateway options.
+                    "lock" if f.len() == 8 || f.len() == 9 => {
                         let timeout = match f[5] {
                             "-" => None,
                             t => Some(Duration::from_secs(t.parse().ok()?)),
@@ -365,6 +368,10 @@ impl StateFile {
                             f[3] == "1",
                             f[4] == "1",
                             unopt(f[7])?,
+                            match f.get(8) {
+                                Some(x) => unopt(x)?,
+                                None => None,
+                            },
                             timeout,
                         );
                         locks.push((l, until));
@@ -497,9 +504,9 @@ impl StateFile {
         parts
             .props
             .restore(props.into_iter().filter(|(p, _)| exists(p)).collect());
-        parts
-            .locks
-            .restore(locks.into_iter().filter(|(l, _)| exists(&l.root)).collect());
+        if let Some(m) = parts.locks {
+            m.restore(locks.into_iter().filter(|(l, _)| exists(&l.root)).collect());
+        }
         for (p, aces) in acls {
             if exists(&p) {
                 parts.acls.set(&p, aces);
@@ -516,6 +523,7 @@ impl StateFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lock::LockSystem;
     use crate::props::Patch;
     use crate::xml::Name;
 
@@ -534,7 +542,7 @@ mod tests {
         let p = |s: &str| DavPath::parse(s, "").unwrap();
         let (props, locks, acls, versions) = (
             PropStore::default(),
-            LockManager::default(),
+            MemLocks::default(),
             AclStore::default(),
             VersionStore::default(),
         );
@@ -548,6 +556,7 @@ mod tests {
                 deep: false,
                 exclusive: true,
                 owner: Some("<owner xmlns=\"DAV:\">me</owner>".into()),
+                principal: Some("ann b".into()),
                 timeout: Some(Duration::from_secs(600)),
             })
             .unwrap();
@@ -602,7 +611,7 @@ mod tests {
         versions.new_vcc(&p("/sp ace"));
         let parts = Parts {
             props: &props,
-            locks: &locks,
+            locks: Some(&locks),
             acls: &acls,
             versions: &versions,
         };
@@ -611,20 +620,21 @@ mod tests {
 
         let (props2, locks2, acls2, versions2) = (
             PropStore::default(),
-            LockManager::default(),
+            MemLocks::default(),
             AclStore::default(),
             VersionStore::default(),
         );
         let parts2 = Parts {
             props: &props2,
-            locks: &locks2,
+            locks: Some(&locks2),
             acls: &acls2,
             versions: &versions2,
         };
         sf.load(&parts2, |x| x.as_str() != "/gone").unwrap();
         assert_eq!(props2.get(&p("/sp ace/f")), vec![el]);
         assert!(props2.get(&p("/gone")).is_empty());
-        let l2 = locks2.get(&l.token).unwrap();
+        let l2 = locks2.get(&l.token).unwrap().unwrap();
+        assert_eq!(l2.principal.as_deref(), Some("ann b"));
         assert_eq!(
             (l2.root.clone(), l2.exclusive, l2.owner.clone()),
             (l.root, true, l.owner)

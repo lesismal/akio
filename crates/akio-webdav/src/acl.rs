@@ -265,17 +265,23 @@ pub(crate) type AclSnapshot = (Vec<(DavPath, Vec<Ace>)>, Vec<(DavPath, String)>)
 /// The ACLs set on resources and who owns each.
 #[derive(Debug)]
 pub(crate) struct AclStore {
-    acls: Mutex<BTreeMap<DavPath, Vec<Ace>>>,
-    owners: Mutex<BTreeMap<DavPath, String>>,
+    /// What is set, shared with the servers given this one's state.
+    pub(crate) entries: std::sync::Arc<AclEntries>,
     pub(crate) default: Vec<Ace>,
     pub(crate) directory: Directory,
+}
+
+/// The ACLs and owners set.
+#[derive(Debug, Default)]
+pub(crate) struct AclEntries {
+    acls: Mutex<BTreeMap<DavPath, Vec<Ace>>>,
+    owners: Mutex<BTreeMap<DavPath, String>>,
 }
 
 impl Default for AclStore {
     fn default() -> AclStore {
         AclStore {
-            acls: Mutex::default(),
-            owners: Mutex::default(),
+            entries: std::sync::Arc::default(),
             default: vec![Ace::grant(Principal::All, &[Privilege::All])],
             directory: Directory::default(),
         }
@@ -298,17 +304,17 @@ fn under<V>(m: &BTreeMap<DavPath, V>, path: &DavPath) -> Vec<DavPath> {
 impl AclStore {
     /// The ACL set on `path` itself.
     pub(crate) fn own(&self, path: &DavPath) -> Option<Vec<Ace>> {
-        lock(&self.acls).get(path).cloned()
+        lock(&self.entries.acls).get(path).cloned()
     }
 
     pub(crate) fn set(&self, path: &DavPath, aces: Vec<Ace>) {
-        lock(&self.acls).insert(path.clone(), aces);
+        lock(&self.entries.acls).insert(path.clone(), aces);
     }
 
     /// The ACEs that apply to `path`, each with the path it is set on (itself, an ancestor,
     /// or `None` for the server's default), nearest first.
     pub(crate) fn effective(&self, path: &DavPath) -> Vec<(Ace, Option<DavPath>)> {
-        let acls = lock(&self.acls);
+        let acls = lock(&self.entries.acls);
         let mut out = Vec::new();
         let mut at = Some(path.clone());
         while let Some(p) = at {
@@ -350,28 +356,28 @@ impl AclStore {
     /// Whether every ACL is the default, which grants everything to everyone: no checks are
     /// needed then.
     pub(crate) fn open(&self) -> bool {
-        lock(&self.acls).is_empty()
+        lock(&self.entries.acls).is_empty()
             && matches!(self.default.as_slice(), [a] if a.grant
                 && a.principal == Principal::All
                 && a.privileges.contains(&Privilege::All))
     }
 
     pub(crate) fn owner(&self, path: &DavPath) -> Option<String> {
-        lock(&self.owners).get(path).cloned()
+        lock(&self.entries.owners).get(path).cloned()
     }
 
     pub(crate) fn set_owner(&self, path: &DavPath, user: &str) {
-        lock(&self.owners).insert(path.clone(), user.to_owned());
+        lock(&self.entries.owners).insert(path.clone(), user.to_owned());
     }
 
     pub(crate) fn remove_tree(&self, path: &DavPath) {
-        for m in [&self.acls] {
+        for m in [&self.entries.acls] {
             let mut m = lock(m);
             for k in under(&m, path) {
                 m.remove(&k);
             }
         }
-        let mut o = lock(&self.owners);
+        let mut o = lock(&self.entries.owners);
         for k in under(&o, path) {
             o.remove(&k);
         }
@@ -379,14 +385,14 @@ impl AclStore {
 
     pub(crate) fn move_tree(&self, from: &DavPath, to: &DavPath) {
         {
-            let mut m = lock(&self.acls);
+            let mut m = lock(&self.entries.acls);
             for k in under(&m, from) {
                 if let (Some(v), Some(nk)) = (m.remove(&k), from.rebase(&k, to)) {
                     m.insert(nk, v);
                 }
             }
         }
-        let mut o = lock(&self.owners);
+        let mut o = lock(&self.entries.owners);
         for k in under(&o, from) {
             if let (Some(v), Some(nk)) = (o.remove(&k), from.rebase(&k, to)) {
                 o.insert(nk, v);
@@ -395,11 +401,11 @@ impl AclStore {
     }
 
     pub(crate) fn snapshot(&self) -> AclSnapshot {
-        let a = lock(&self.acls)
+        let a = lock(&self.entries.acls)
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let o = lock(&self.owners)
+        let o = lock(&self.entries.owners)
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();

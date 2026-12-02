@@ -1,9 +1,12 @@
-//! Write locks (RFC 4918 sections 6 and 7) held in memory, and the `If` header (section 10.4).
+//! Write locks (RFC 4918 sections 6 and 7), and the `If` header (section 10.4).
 //!
-//! A lock's timeout is checked when the lock table is next consulted: an expired lock is
-//! dropped then, so no timer runs.
+//! The locks are kept by a [`LockSystem`]: [`MemLocks`], in memory, unless one of your own is
+//! given ([`WebDav::lock_system`](crate::WebDav::lock_system)), as one shared by several
+//! servers. In `MemLocks`, a lock's timeout is checked when the table is next consulted: an
+//! expired lock is dropped then, so no timer runs.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -11,30 +14,62 @@ use crate::path::DavPath;
 
 /// One write lock.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Lock {
+#[non_exhaustive]
+pub struct Lock {
     /// The lock token, a `urn:uuid:` URI.
-    pub(crate) token: String,
+    pub token: String,
     /// The resource the lock was taken on.
-    pub(crate) root: DavPath,
+    pub root: DavPath,
     /// `Depth: infinity` (the lock covers every member below `root`) rather than 0.
-    pub(crate) deep: bool,
+    pub deep: bool,
     /// Exclusive rather than shared.
-    pub(crate) exclusive: bool,
+    pub exclusive: bool,
     /// The `DAV:owner` element the client sent, as XML.
-    pub(crate) owner: Option<String>,
+    pub owner: Option<String>,
+    /// Who took the lock ([`WebDav::principal`](crate::WebDav::principal)); `None` for
+    /// anonymous. Its token counts as submitted only in this user's requests (RFC 4918
+    /// section 6.4).
+    pub principal: Option<String>,
     /// The granted timeout, `None` for infinite.
-    pub(crate) timeout: Option<Duration>,
-    expires: Option<Instant>,
+    pub timeout: Option<Duration>,
+    /// When it expires, `None` for never.
+    pub expires: Option<Instant>,
 }
 
 impl Lock {
-    /// A lock as saved, to be [restored](LockManager::restore).
+    /// A lock as a [`LockSystem`] of your own keeps it: `expires` is when it ends on this
+    /// process's clock.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        token: String,
+        root: DavPath,
+        deep: bool,
+        exclusive: bool,
+        owner: Option<String>,
+        principal: Option<String>,
+        timeout: Option<Duration>,
+        expires: Option<Instant>,
+    ) -> Lock {
+        Lock {
+            token,
+            root,
+            deep,
+            exclusive,
+            owner,
+            principal,
+            timeout,
+            expires,
+        }
+    }
+
+    /// A lock as saved, to be [restored](MemLocks::restore).
     pub(crate) fn saved(
         token: String,
         root: DavPath,
         deep: bool,
         exclusive: bool,
         owner: Option<String>,
+        principal: Option<String>,
         timeout: Option<Duration>,
     ) -> Lock {
         Lock {
@@ -43,44 +78,123 @@ impl Lock {
             deep,
             exclusive,
             owner,
+            principal,
             timeout,
             expires: None,
         }
     }
 
     /// Whether this lock covers `path`: it is the root, or below a deep lock's root.
-    pub(crate) fn covers(&self, path: &DavPath) -> bool {
+    pub fn covers(&self, path: &DavPath) -> bool {
         self.root == *path || (self.deep && self.root.contains(path))
     }
 
+    /// Whether this lock conflicts with `new`: they overlap and one of them is exclusive.
+    pub fn conflicts(&self, new: &NewLock) -> bool {
+        let overlaps = self.covers(&new.root) || (new.deep && new.root.contains(&self.root));
+        overlaps && (self.exclusive || new.exclusive)
+    }
+
     /// How long the lock has left, `None` for infinite.
-    pub(crate) fn remaining(&self, now: Instant) -> Option<Duration> {
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
         self.expires.map(|e| e.saturating_duration_since(now))
     }
 }
 
-/// The table of locks, by token.
-#[derive(Debug, Default)]
-pub(crate) struct LockManager {
-    locks: Mutex<HashMap<String, Lock>>,
-}
-
 /// A new lock asked for.
-pub(crate) struct NewLock {
-    pub(crate) root: DavPath,
-    pub(crate) deep: bool,
-    pub(crate) exclusive: bool,
-    pub(crate) owner: Option<String>,
-    pub(crate) timeout: Option<Duration>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NewLock {
+    /// The resource to lock.
+    pub root: DavPath,
+    /// `Depth: infinity` rather than 0.
+    pub deep: bool,
+    /// Exclusive rather than shared.
+    pub exclusive: bool,
+    /// The `DAV:owner` element, as XML.
+    pub owner: Option<String>,
+    /// Who asks for it.
+    pub principal: Option<String>,
+    /// The timeout to grant, `None` for infinite.
+    pub timeout: Option<Duration>,
 }
 
-fn new_token() -> String {
+/// Why a [`LockSystem`] could not do what was asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LockError {
+    /// A lock conflicting with the one asked for is held (answered 423).
+    Conflict(Box<Lock>),
+    /// A change is refused: a lock rooted here covers it and the request submitted none of its
+    /// tokens (answered 423).
+    Locked(DavPath),
+    /// As many locks as allowed are held (answered 503 with `Retry-After`).
+    TooManyLocks,
+    /// The locks cannot be reached now, as a shared store that is down (answered 503 with
+    /// `Retry-After`).
+    Unavailable(String),
+}
+
+impl std::fmt::Display for LockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LockError::Conflict(l) => write!(f, "a conflicting lock is held on {}", l.root),
+            LockError::Locked(p) => write!(f, "{p} is locked"),
+            LockError::TooManyLocks => f.write_str("too many locks"),
+            LockError::Unavailable(why) => write!(f, "the locks are unavailable: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for LockError {}
+
+/// Where a [`WebDav`](crate::WebDav)'s locks are kept. [`MemLocks`] keeps them in memory; one
+/// of your own may keep them where several servers share them. Its calls are made where the
+/// server's file system work runs (off the I/O threads) and may block, within a timeout of
+/// their own: a store that cannot be reached answers [`LockError::Unavailable`].
+///
+/// Every method but [`check`](Self::check) sees only live locks (not expired).
+pub trait LockSystem: Send + Sync + 'static {
+    /// Takes a lock: [`LockError::Conflict`] with a conflicting lock when one is held
+    /// ([`Lock::conflicts`]), [`LockError::TooManyLocks`] past a bound of its own.
+    fn lock(&self, new: NewLock) -> Result<Lock, LockError>;
+
+    /// Gives the lock `token` the timeout `timeout` from now, if it covers `path`; `None` when
+    /// there is no such lock.
+    fn refresh(
+        &self,
+        token: &str,
+        path: &DavPath,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Lock>, LockError>;
+
+    /// Removes the lock `token` if it covers `path`; whether it did.
+    fn unlock(&self, token: &str, path: &DavPath) -> Result<bool, LockError>;
+
+    /// The lock `token`.
+    fn get(&self, token: &str) -> Result<Option<Lock>, LockError>;
+
+    /// The locks covering `path`.
+    fn covering(&self, path: &DavPath) -> Result<Vec<Lock>, LockError>;
+
+    /// Checks a change to `path` (and, with `deep`, to everything below it): when locks cover
+    /// `path`, the token of one of them must be in `submitted` (one holder of shared locks may
+    /// write); with `deep`, the same for each resource below it that holds locks of its own.
+    /// [`LockError::Locked`] names the root of a lock whose token is missing.
+    fn check(&self, path: &DavPath, deep: bool, submitted: &[String]) -> Result<(), LockError>;
+
+    /// Drops the locks rooted at or below `path` (its resources are gone or moved away).
+    fn remove_tree(&self, path: &DavPath) -> Result<(), LockError>;
+}
+
+/// A new `urn:uuid:` lock token.
+pub fn new_token() -> String {
     let mut b = [0u8; 16];
     if akio_crypto::rand::fill_random(&mut b).is_err() {
         // The system's generator failing is not expected; fall back to a unique, if guessable,
         // token rather than refuse the lock.
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let n = N.fetch_add(1, Ordering::Relaxed);
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -100,7 +214,42 @@ fn new_token() -> String {
     )
 }
 
-impl LockManager {
+/// Locks in memory, by token, at most [`max`](Self::set_max) of them (no bound by default).
+#[derive(Debug)]
+pub struct MemLocks {
+    locks: Mutex<HashMap<String, Lock>>,
+    max: AtomicUsize,
+}
+
+impl Default for MemLocks {
+    fn default() -> MemLocks {
+        MemLocks {
+            locks: Mutex::default(),
+            max: AtomicUsize::new(usize::MAX),
+        }
+    }
+}
+
+impl MemLocks {
+    /// An empty table holding at most `max` locks.
+    pub fn new(max: usize) -> MemLocks {
+        MemLocks {
+            locks: Mutex::default(),
+            max: AtomicUsize::new(max),
+        }
+    }
+
+    /// Bounds the locks held; a lock past it is refused ([`LockError::TooManyLocks`]). Those
+    /// held already stay.
+    pub fn set_max(&self, max: usize) {
+        self.max.store(max, Ordering::Relaxed);
+    }
+
+    /// The bound [`set_max`](Self::set_max) set.
+    pub fn max(&self) -> usize {
+        self.max.load(Ordering::Relaxed)
+    }
+
     fn table(&self) -> MutexGuard<'_, HashMap<String, Lock>> {
         let mut t = self
             .locks
@@ -111,107 +260,25 @@ impl LockManager {
         t
     }
 
-    /// Takes a lock, or returns the existing lock it conflicts with.
-    pub(crate) fn lock(&self, new: NewLock) -> Result<Lock, Lock> {
-        let mut t = self.table();
-        for l in t.values() {
-            let overlaps = l.covers(&new.root) || (new.deep && new.root.contains(&l.root));
-            if overlaps && (l.exclusive || new.exclusive) {
-                return Err(l.clone());
-            }
-        }
-        let lock = Lock {
-            token: new_token(),
-            root: new.root,
-            deep: new.deep,
-            exclusive: new.exclusive,
-            owner: new.owner,
-            timeout: new.timeout,
-            expires: new.timeout.map(|d| Instant::now() + d),
-        };
-        t.insert(lock.token.clone(), lock.clone());
-        Ok(lock)
+    /// How many live locks there are.
+    pub fn len(&self) -> usize {
+        self.table().len()
     }
 
-    /// Refreshes the lock `token` if it covers `path`.
-    pub(crate) fn refresh(
-        &self,
-        token: &str,
-        path: &DavPath,
-        timeout: Option<Duration>,
-    ) -> Option<Lock> {
-        let mut t = self.table();
-        let l = t.get_mut(token)?;
-        if !l.covers(path) {
-            return None;
-        }
-        l.timeout = timeout;
-        l.expires = timeout.map(|d| Instant::now() + d);
-        Some(l.clone())
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
-    /// Removes the lock `token` if it covers `path`.
-    pub(crate) fn unlock(&self, token: &str, path: &DavPath) -> bool {
-        let mut t = self.table();
-        if t.get(token).is_some_and(|l| l.covers(path)) {
-            t.remove(token);
-            true
-        } else {
-            false
-        }
+    /// The live locks.
+    pub fn list(&self) -> Vec<Lock> {
+        self.table().values().cloned().collect()
     }
 
-    /// The live lock `token`.
-    pub(crate) fn get(&self, token: &str) -> Option<Lock> {
-        self.table().get(token).cloned()
-    }
-
-    /// The locks covering `path`.
-    pub(crate) fn covering(&self, path: &DavPath) -> Vec<Lock> {
-        self.table()
-            .values()
-            .filter(|l| l.covers(path))
-            .cloned()
-            .collect()
-    }
-
-    /// Checks a change to `path` (and, with `deep`, to everything below it) against the
-    /// locks: when locks cover `path`, the token of one of them must be in `submitted` (one
-    /// holder of shared locks may write); with `deep`, the same for each resource below it
-    /// that holds locks of its own. Returns the root of a lock whose token is missing.
-    pub(crate) fn check(
-        &self,
-        path: &DavPath,
-        deep: bool,
-        submitted: &[String],
-    ) -> Result<(), DavPath> {
-        let t = self.table();
-        let held = |l: &&Lock| submitted.contains(&l.token);
-        let covering: Vec<&Lock> = t.values().filter(|l| l.covers(path)).collect();
-        if !covering.is_empty() && !covering.iter().any(&held) {
-            return Err(covering[0].root.clone());
-        }
-        if deep {
-            for l in t
-                .values()
-                .filter(|l| !l.covers(path) && path.contains(&l.root))
-            {
-                let ok = t.values().any(|o| o.root == l.root && held(&o));
-                if !ok {
-                    return Err(l.root.clone());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Checks adding or removing the member `path` against the locks on its parent
-    /// collection (a depth-0 lock protects the membership of the collection it is on).
-    pub(crate) fn check_member(&self, path: &DavPath, submitted: &[String]) -> Result<(), DavPath> {
-        match path.parent() {
-            Some(parent) => self.check(&parent, false, submitted),
-            None => Ok(()),
-        }
+    /// Removes the lock `token`, wherever it is (an administrator's removal of a lock a
+    /// client left); whether there was one.
+    pub fn remove(&self, token: &str) -> bool {
+        self.table().remove(token).is_some()
     }
 
     /// The live locks, each with when it expires by the wall clock (`None`: never), for
@@ -241,11 +308,168 @@ impl LockManager {
             t.insert(l.token.clone(), l);
         }
     }
+}
 
-    /// Drops the locks rooted at or below `path` (its resources are gone or moved away).
-    pub(crate) fn remove_tree(&self, path: &DavPath) {
-        self.table().retain(|_, l| !path.contains(&l.root));
+impl LockSystem for MemLocks {
+    fn lock(&self, new: NewLock) -> Result<Lock, LockError> {
+        let mut t = self.table();
+        if let Some(l) = t.values().find(|l| l.conflicts(&new)) {
+            return Err(LockError::Conflict(Box::new(l.clone())));
+        }
+        if t.len() >= self.max() {
+            return Err(LockError::TooManyLocks);
+        }
+        let lock = Lock {
+            token: new_token(),
+            root: new.root,
+            deep: new.deep,
+            exclusive: new.exclusive,
+            owner: new.owner,
+            principal: new.principal,
+            timeout: new.timeout,
+            expires: new.timeout.map(|d| Instant::now() + d),
+        };
+        t.insert(lock.token.clone(), lock.clone());
+        Ok(lock)
     }
+
+    fn refresh(
+        &self,
+        token: &str,
+        path: &DavPath,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Lock>, LockError> {
+        let mut t = self.table();
+        let Some(l) = t.get_mut(token) else {
+            return Ok(None);
+        };
+        if !l.covers(path) {
+            return Ok(None);
+        }
+        l.timeout = timeout;
+        l.expires = timeout.map(|d| Instant::now() + d);
+        Ok(Some(l.clone()))
+    }
+
+    fn unlock(&self, token: &str, path: &DavPath) -> Result<bool, LockError> {
+        let mut t = self.table();
+        if t.get(token).is_some_and(|l| l.covers(path)) {
+            t.remove(token);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn get(&self, token: &str) -> Result<Option<Lock>, LockError> {
+        Ok(self.table().get(token).cloned())
+    }
+
+    fn covering(&self, path: &DavPath) -> Result<Vec<Lock>, LockError> {
+        Ok(self
+            .table()
+            .values()
+            .filter(|l| l.covers(path))
+            .cloned()
+            .collect())
+    }
+
+    fn check(&self, path: &DavPath, deep: bool, submitted: &[String]) -> Result<(), LockError> {
+        let t = self.table();
+        check_locks(t.values(), path, deep, submitted)
+    }
+
+    fn remove_tree(&self, path: &DavPath) -> Result<(), LockError> {
+        self.table().retain(|_, l| !path.contains(&l.root));
+        Ok(())
+    }
+}
+
+/// The server's lock system, and its `MemLocks` when it is one.
+#[derive(Clone)]
+pub(crate) struct Locks {
+    pub(crate) sys: std::sync::Arc<dyn LockSystem>,
+    pub(crate) mem: Option<std::sync::Arc<MemLocks>>,
+}
+
+impl Locks {
+    pub(crate) fn mem(m: std::sync::Arc<MemLocks>) -> Locks {
+        Locks {
+            sys: m.clone(),
+            mem: Some(m),
+        }
+    }
+
+    pub(crate) fn of(sys: std::sync::Arc<dyn LockSystem>) -> Locks {
+        Locks { sys, mem: None }
+    }
+
+    pub(crate) fn check(
+        &self,
+        path: &DavPath,
+        deep: bool,
+        submitted: &[String],
+    ) -> Result<(), LockError> {
+        self.sys.check(path, deep, submitted)
+    }
+
+    /// Checks adding or removing the member `path` against the locks on its parent
+    /// collection (a depth-0 lock protects the membership of the collection it is on).
+    pub(crate) fn check_member(
+        &self,
+        path: &DavPath,
+        submitted: &[String],
+    ) -> Result<(), LockError> {
+        match path.parent() {
+            Some(parent) => self.sys.check(&parent, false, submitted),
+            None => Ok(()),
+        }
+    }
+
+    /// The lock `token`.
+    pub(crate) fn get(&self, token: &str) -> Result<Option<Lock>, LockError> {
+        self.sys.get(token)
+    }
+
+    /// The locks covering `path`; none when they cannot be reached.
+    pub(crate) fn covering(&self, path: &DavPath) -> Vec<Lock> {
+        self.sys.covering(path).unwrap_or_default()
+    }
+
+    /// Drops the locks rooted at or below `path`; those of a store out of reach expire.
+    pub(crate) fn remove_tree(&self, path: &DavPath) {
+        let _ = self.sys.remove_tree(path);
+    }
+}
+
+/// [`LockSystem::check`] over `locks`, the live locks of a table, for a lock system of your
+/// own that holds its locks where it can look at them all.
+pub fn check_locks<'a>(
+    locks: impl Iterator<Item = &'a Lock> + Clone,
+    path: &DavPath,
+    deep: bool,
+    submitted: &[String],
+) -> Result<(), LockError> {
+    let held = |l: &Lock| submitted.contains(&l.token);
+    let mut covering = locks.clone().filter(|l| l.covers(path)).peekable();
+    if let Some(first) = covering.peek() {
+        let first = first.root.clone();
+        if !covering.any(held) {
+            return Err(LockError::Locked(first));
+        }
+    }
+    if deep {
+        for l in locks
+            .clone()
+            .filter(|l| !l.covers(path) && path.contains(&l.root))
+        {
+            let ok = locks.clone().any(|o| o.root == l.root && held(o));
+            if !ok {
+                return Err(LockError::Locked(l.root.clone()));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Reads a `Timeout` header: the first of its comma-separated values that parses, capped at
@@ -359,21 +583,22 @@ mod tests {
             deep,
             exclusive,
             owner: None,
+            principal: None,
             timeout: Some(Duration::from_secs(60)),
         }
     }
 
     #[test]
     fn conflicts() {
-        let m = LockManager::default();
+        let m = MemLocks::default();
         let a = m.lock(new("/a", true, true)).unwrap();
         assert!(a.token.starts_with("urn:uuid:"));
         assert_eq!(a.token.len(), "urn:uuid:".len() + 36);
         // Below a deep exclusive lock: conflict.
-        assert_eq!(
-            m.lock(new("/a/b", false, false)).unwrap_err().token,
-            a.token
-        );
+        match m.lock(new("/a/b", false, false)) {
+            Err(LockError::Conflict(l)) => assert_eq!(l.token, a.token),
+            other => panic!("{other:?}"),
+        }
         // A deep lock above it: conflict.
         assert!(m.lock(new("/", true, false)).is_err());
         // A depth-0 lock above it: no conflict.
@@ -388,37 +613,64 @@ mod tests {
             m.check(&p("/s"), false, std::slice::from_ref(&s2.token))
                 .is_ok()
         );
-        assert_eq!(m.check(&p("/s"), false, &[]), Err(p("/s")));
+        assert_eq!(
+            m.check(&p("/s"), false, &[]),
+            Err(LockError::Locked(p("/s")))
+        );
     }
 
     #[test]
     fn checks() {
-        let m = LockManager::default();
+        let m = MemLocks::default();
         let a = m.lock(new("/a", true, true)).unwrap();
         let none: Vec<String> = Vec::new();
-        assert_eq!(m.check(&p("/a/x"), false, &none), Err(p("/a")));
+        assert_eq!(
+            m.check(&p("/a/x"), false, &none),
+            Err(LockError::Locked(p("/a")))
+        );
         assert!(
             m.check(&p("/a/x"), false, std::slice::from_ref(&a.token))
                 .is_ok()
         );
         assert!(m.check(&p("/b"), false, &none).is_ok());
         // Deleting the root deeply touches the lock below it.
-        assert_eq!(m.check(&p("/"), true, &none), Err(p("/a")));
+        assert_eq!(
+            m.check(&p("/"), true, &none),
+            Err(LockError::Locked(p("/a")))
+        );
         assert!(m.check(&p("/"), false, &none).is_ok());
-        assert_eq!(m.check_member(&p("/a/new"), &none), Err(p("/a")));
-        assert!(!m.unlock(&a.token, &p("/b")));
-        assert!(m.unlock(&a.token, &p("/a/x")));
+        assert_eq!(
+            m.check(&p("/a/new").parent().unwrap(), false, &none),
+            Err(LockError::Locked(p("/a")))
+        );
+        assert!(!m.unlock(&a.token, &p("/b")).unwrap());
+        assert!(m.unlock(&a.token, &p("/a/x")).unwrap());
         assert!(m.check(&p("/a/x"), false, &none).is_ok());
     }
 
     #[test]
     fn expiry_without_a_timer() {
-        let m = LockManager::default();
+        let m = MemLocks::default();
         let mut n = new("/a", false, true);
         n.timeout = Some(Duration::ZERO);
         let l = m.lock(n).unwrap();
-        assert!(m.get(&l.token).is_none());
+        assert!(m.get(&l.token).unwrap().is_none());
         assert!(m.lock(new("/a", false, true)).is_ok());
+    }
+
+    #[test]
+    fn bounded() {
+        let m = MemLocks::new(2);
+        let a = m.lock(new("/a", false, true)).unwrap();
+        m.lock(new("/b", false, true)).unwrap();
+        assert_eq!(m.lock(new("/c", false, true)), Err(LockError::TooManyLocks));
+        assert_eq!(m.len(), 2);
+        assert!(m.remove(&a.token));
+        assert!(!m.remove(&a.token));
+        m.lock(new("/c", false, true)).unwrap();
+        m.set_max(usize::MAX);
+        m.lock(new("/d", false, true)).unwrap();
+        assert_eq!(m.list().len(), 3);
     }
 
     #[test]

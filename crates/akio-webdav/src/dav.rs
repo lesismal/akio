@@ -9,14 +9,20 @@ use std::time::{Duration, Instant, SystemTime};
 
 use akio_http::files::MimeTypes;
 use akio_http::message::{format_http_date, reason};
-use akio_http::{BodyMode, Context, FileBody, Method, Request, Response, Service, parse_http_date};
+use akio_http::{
+    BodyEvent, BodyMode, Context, Detached, FileBody, Method, Request, Response, Service,
+    parse_http_date,
+};
 
 use crate::acl::{self, Ace, AclStore, Privilege};
 use crate::fs::{Content, FileSystem, Metadata};
-use crate::lock::{Cond, Lock, LockManager, NewLock, parse_if, parse_timeout};
+use crate::lock::{
+    Cond, Lock, LockError, LockSystem, Locks, MemLocks, NewLock, parse_if, parse_timeout,
+};
 use crate::path::{DavPath, PathError, normalize_prefix, uri_path};
 use crate::props::{Patch, PropStore};
 use crate::region::{Region, Regions};
+use crate::run::{Given, busy};
 use crate::search::{self, Select, Subject};
 use crate::state::{Parts, StateFile};
 use crate::version::VersionStore;
@@ -91,6 +97,16 @@ pub(crate) fn is_live(n: &Name) -> bool {
 /// valid ones, `Err(())` for credentials that are wrong (answered 401).
 type Authenticator = dyn Fn(&Request) -> Result<Option<String>, ()> + Send + Sync;
 
+/// Names who sends a request, as the authentication in front of the server knows them.
+type PrincipalFn = dyn Fn(&Context) -> Option<String> + Send + Sync;
+
+/// Told of each `PUT` that got as far as writing: its path, the body's bytes taken, and the
+/// error it ended with (`None`: it replaced the file).
+type PutHook = dyn Fn(&DavPath, u64, Option<&io::Error>) + Send + Sync;
+
+/// Hides member names (one path segment).
+type HideFn = dyn Fn(&str) -> bool + Send + Sync;
+
 /// A WebDAV server over a [`FileSystem`].
 ///
 /// It is an [`akio_http::Service`]: serve it alone (`akio_http::serve(dav)`) or under a
@@ -117,12 +133,22 @@ pub struct WebDav {
 pub(crate) struct Inner {
     pub(crate) fs: Arc<dyn FileSystem>,
     pub(crate) prefix: String,
-    pub(crate) locks: LockManager,
-    pub(crate) props: PropStore,
+    pub(crate) locks: Locks,
+    pub(crate) props: Arc<PropStore>,
     pub(crate) acls: AclStore,
-    pub(crate) versions: VersionStore,
-    pub(crate) state: Option<StateFile>,
-    pub(crate) regions: Regions,
+    pub(crate) versions: Arc<VersionStore>,
+    pub(crate) state: Option<Arc<StateFile>>,
+    pub(crate) regions: Arc<Regions>,
+    pub(crate) pool: Option<Given>,
+    pub(crate) read_only: bool,
+    pub(crate) hide: Option<Arc<HideFn>>,
+    pub(crate) browse: bool,
+    pub(crate) max_xml: Option<u64>,
+    pub(crate) max_responses: usize,
+    pub(crate) extensions: bool,
+    pub(crate) principal: Option<Arc<PrincipalFn>>,
+    pub(crate) on_put: Option<Arc<PutHook>>,
+    pub(crate) on_refused: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(crate) mime: Arc<MimeTypes>,
     pub(crate) default_timeout: Duration,
     pub(crate) max_timeout: Duration,
@@ -156,12 +182,22 @@ impl Inner {
         Inner {
             fs,
             prefix: String::new(),
-            locks: LockManager::default(),
-            props: PropStore::default(),
+            locks: Locks::mem(Arc::new(MemLocks::default())),
+            props: Arc::default(),
             acls: AclStore::default(),
-            versions: VersionStore::default(),
+            versions: Arc::default(),
             state: None,
-            regions: Regions::default(),
+            regions: Arc::default(),
+            pool: None,
+            read_only: false,
+            hide: None,
+            browse: true,
+            max_xml: None,
+            max_responses: usize::MAX,
+            extensions: true,
+            principal: None,
+            on_put: None,
+            on_refused: None,
             mime: Arc::new(MimeTypes::builtin()),
             default_timeout: Duration::from_secs(3600),
             max_timeout: Duration::from_secs(86400),
@@ -191,6 +227,16 @@ impl Inner {
         i.max_put = o.max_put;
         i.acls.default.clone_from(&o.acls.default);
         i.acls.directory.clone_from(&o.acls.directory);
+        i.pool.clone_from(&o.pool);
+        i.read_only = o.read_only;
+        i.hide.clone_from(&o.hide);
+        i.browse = o.browse;
+        i.max_xml = o.max_xml;
+        i.max_responses = o.max_responses;
+        i.extensions = o.extensions;
+        i.principal.clone_from(&o.principal);
+        i.on_put.clone_from(&o.on_put);
+        i.on_refused.clone_from(&o.on_refused);
         i
     }
 }
@@ -336,13 +382,161 @@ impl WebDav {
         let state = StateFile::new(dir)?;
         let versions = VersionStore::on_disk(dir.join("versions"))?;
         let dav = self.with(|i| {
-            i.versions = versions;
+            i.versions = Arc::new(versions);
         });
         {
             let i = &dav.inner;
             state.load(&i.parts(), |p| i.fs.metadata(p).is_ok())?;
         }
-        Ok(dav.with(|i| i.state = Some(state)))
+        Ok(dav.with(|i| i.state = Some(Arc::new(state))))
+    }
+
+    /// Runs every request's file system work on `pool` rather than the engine's logical
+    /// pool: a request the pool has no room for, or has not taken up within `wait`, is
+    /// answered 503 with `Retry-After` ([`on_refused`](WebDav::on_refused) is told). Once
+    /// taken up, work runs as long as the file system takes. A `PUT`'s later writes resume on
+    /// the same pool.
+    #[must_use]
+    pub fn pool(self, pool: Arc<akio_pool::Pool>, wait: Duration) -> WebDav {
+        self.with(|i| i.pool = Some(Given { pool, wait }))
+    }
+
+    /// Called each time a request is answered 503 because the [`pool`](WebDav::pool) had no
+    /// room or did not take it up in time. It must not block.
+    #[must_use]
+    pub fn on_refused(self, f: impl Fn() + Send + Sync + 'static) -> WebDav {
+        self.with(|i| i.on_refused = Some(Arc::new(f)))
+    }
+
+    /// Serves the tree without changing it: `OPTIONS`, `GET`, `HEAD` and `PROPFIND` are
+    /// answered, every other method (`LOCK` and `UNLOCK` too) 405. `OPTIONS` then reports
+    /// class 1 alone in its `DAV` header, with which macOS and Windows mount the tree
+    /// read-only.
+    #[must_use]
+    pub fn read_only(self, on: bool) -> WebDav {
+        self.with(|i| i.read_only = on)
+    }
+
+    /// Hides members by name (`f` is given one path segment, `.git`): a request whose path
+    /// has a hidden segment is answered 404, a `COPY` or `MOVE` to one 403, and `PROPFIND`,
+    /// `SEARCH` and listings leave hidden members out. A `DELETE`, `COPY` or `MOVE` of their
+    /// collection takes them along.
+    #[must_use]
+    pub fn hide(self, f: impl Fn(&str) -> bool + Send + Sync + 'static) -> WebDav {
+        self.with(|i| i.hide = Some(Arc::new(f)))
+    }
+
+    /// Whether `GET` of a collection is answered with an HTML list of its members (the
+    /// default) or 403, as nginx's `autoindex off`. `PROPFIND` is not affected.
+    #[must_use]
+    pub fn listing(self, on: bool) -> WebDav {
+        self.with(|i| i.browse = on)
+    }
+
+    /// The largest request body of methods other than `PUT` (the XML of `PROPFIND`,
+    /// `PROPPATCH`, `LOCK` and the rest): a larger one is answered 413 (default: no bound but
+    /// the server's).
+    #[must_use]
+    pub fn max_xml_bytes(self, n: u64) -> WebDav {
+        self.with(|i| i.max_xml = Some(n))
+    }
+
+    /// The most resources one `PROPFIND` answers for: past it, the multistatus ends with a
+    /// response of 507 for the request's URL (default: no bound).
+    #[must_use]
+    pub fn max_propfind_responses(self, n: usize) -> WebDav {
+        self.with(|i| i.max_responses = n)
+    }
+
+    /// Whether the methods and resources beyond RFC 4918 are served (the default): access
+    /// control, versioning (and `<prefix>/.webdav/`), `SEARCH`, principals. Off, the server
+    /// is RFC 4918's classes 1 and 2 alone: other methods answer 405 and `OPTIONS` reports
+    /// `DAV: 1, 2`.
+    #[must_use]
+    pub fn extensions(self, on: bool) -> WebDav {
+        self.with(|i| i.extensions = on)
+    }
+
+    /// Names who sends each request, as the authentication in front of the server knows
+    /// them (a middleware's), `None` for anonymous; read on the I/O thread when the request
+    /// comes, so it must not block. It is the request's user where no
+    /// [`authenticate`](WebDav::authenticate) is set. A lock records the user who took it,
+    /// and its token then counts as submitted only in that user's requests (RFC 4918 section
+    /// 6.4): from anyone else a change to the locked resource answers 423, and an `UNLOCK` or
+    /// a refresh of the lock 403.
+    #[must_use]
+    pub fn principal(
+        self,
+        f: impl Fn(&Context) -> Option<String> + Send + Sync + 'static,
+    ) -> WebDav {
+        self.with(|i| i.principal = Some(Arc::new(f)))
+    }
+
+    /// Called once for each `PUT` that got as far as writing, when it ends: with its path,
+    /// the bytes of the body it took, and the error it ended with (the file system's, or one
+    /// saying the body failed or passed [`max_put_bytes`](WebDav::max_put_bytes)), `None`
+    /// when it replaced the file. Called where the work runs; it must not block.
+    #[must_use]
+    pub fn on_put(
+        self,
+        f: impl Fn(&DavPath, u64, Option<&io::Error>) + Send + Sync + 'static,
+    ) -> WebDav {
+        self.with(|i| i.on_put = Some(Arc::new(f)))
+    }
+
+    /// Keeps the locks in `locks` rather than in a [`MemLocks`] of the server's own: one
+    /// shared by servers on the same tree, as a store several machines reach. A `LOCK` it
+    /// refuses as [`LockError::TooManyLocks`] or [`LockError::Unavailable`] is answered 503
+    /// with `Retry-After`, a change it cannot check too; `GET` and `PROPFIND` are served,
+    /// showing no locks. With [`persist`](WebDav::persist), only a `MemLocks` given here has
+    /// its locks saved.
+    #[must_use]
+    pub fn lock_system(self, locks: Arc<dyn LockSystem>) -> WebDav {
+        self.with(|i| i.locks = Locks::of(locks))
+    }
+
+    /// [`lock_system`](WebDav::lock_system) with a [`MemLocks`], which
+    /// [`persist`](WebDav::persist) saves, and which can be listed and bounded.
+    #[must_use]
+    pub fn mem_locks(self, locks: Arc<MemLocks>) -> WebDav {
+        self.with(|i| i.locks = Locks::mem(locks))
+    }
+
+    /// What this server keeps beyond the files: locks, dead properties, ACLs and owners,
+    /// versions, the saved state and the holds that order requests on one part of the tree.
+    /// Give it to another server on the same file system with
+    /// [`with_state`](WebDav::with_state), as one built for a new configuration, so that
+    /// both serve one tree as one.
+    pub fn state(&self) -> DavState {
+        let i = &self.inner;
+        DavState {
+            locks: i.locks.clone(),
+            props: i.props.clone(),
+            acls: i.acls.entries.clone(),
+            versions: i.versions.clone(),
+            file: i.state.clone(),
+            regions: i.regions.clone(),
+        }
+    }
+
+    /// Serves with `state` (another server's [`state`](WebDav::state)) in place of its own:
+    /// set it last, as configuring a server after it replaces its state.
+    #[must_use]
+    pub fn with_state(self, state: DavState) -> WebDav {
+        self.with(|i| {
+            i.locks = state.locks;
+            i.props = state.props;
+            i.acls.entries = state.acls;
+            i.versions = state.versions;
+            i.state = state.file;
+            i.regions = state.regions;
+        })
+    }
+
+    /// The server's locks when they are a [`MemLocks`] (its own, or one given with
+    /// [`mem_locks`](WebDav::mem_locks)).
+    pub fn mem_locks_of(&self) -> Option<Arc<MemLocks>> {
+        self.inner.locks.mem.clone()
     }
 
     /// Sets the ACL of the resource at `path` (a decoded path under the tree, `/a/b`).
@@ -356,36 +550,106 @@ impl WebDav {
     /// Answers `req` on the calling thread (which the file system may block). The body is
     /// `req.body`, whole.
     pub fn handle(&self, req: &Request) -> Response {
-        self.inner.handle(req)
+        self.inner.handle(req, None)
+    }
+}
+
+/// A server's state beyond the files ([`WebDav::state`]), to share with another server on the
+/// same file system ([`WebDav::with_state`]).
+#[derive(Clone)]
+pub struct DavState {
+    locks: Locks,
+    props: Arc<PropStore>,
+    acls: Arc<acl::AclEntries>,
+    versions: Arc<VersionStore>,
+    file: Option<Arc<StateFile>>,
+    regions: Arc<Regions>,
+}
+
+impl std::fmt::Debug for DavState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DavState")
+            .field("persisted", &self.file.is_some())
+            .finish_non_exhaustive()
     }
 }
 
 impl Service for WebDav {
     fn call(&self, ctx: &mut Context) {
         let inner = self.inner.clone();
+        if let Some(r) = inner.refused_early(ctx.req()) {
+            ctx.respond(r);
+            return;
+        }
+        let mut user = inner.principal.as_ref().and_then(|f| f(ctx));
         // A `PUT` with no body (`Content-Length: 0`, an empty file from rclone or Finder) is
         // dispatched whole even though it asks for a stream: its sink would never hear `End`.
         if *ctx.method() == Method::Put && ctx.body_streams() {
-            crate::upload::start(inner, ctx);
+            crate::upload::start(inner, ctx, user);
             return;
         }
-        if ctx.executor().is_some() {
-            let _queued = ctx.detach_to_pool(move |d| {
-                let resp = inner.handle(d.req());
-                d.respond(resp);
+        if ctx.body_streams() {
+            // A body of another method, streamed only so that `max_xml_bytes` bounds it while
+            // it comes: gathered, then dispatched whole.
+            if let Some(max) = inner.max_xml {
+                if !ctx.limit_body(max) {
+                    return;
+                }
+            }
+            let mut req = Some(ctx.req().clone());
+            let mut buf = Vec::new();
+            ctx.on_body(move |ctx, ev| match ev {
+                BodyEvent::Chunk(c) => buf.extend_from_slice(c),
+                BodyEvent::End(_) => {
+                    if let Some(mut r) = req.take() {
+                        r.body = std::mem::take(&mut buf);
+                        dispatch(inner.clone(), ctx, Some(r), user.take());
+                    }
+                }
+                BodyEvent::TooLarge => {}
             });
-        } else {
-            let resp = inner.handle(ctx.req());
-            ctx.respond(resp);
+            return;
         }
+        dispatch(inner, ctx, None, user);
     }
 
     fn body_mode(&self, req: &Request) -> BodyMode {
-        if req.method == Method::Put {
+        if req.method == Method::Put || self.inner.max_xml.is_some() {
             BodyMode::Stream
         } else {
             BodyMode::Buffered
         }
+    }
+}
+
+/// Answers a request on the pool its work runs on (`req`: the request with its body gathered,
+/// when it streamed).
+pub(crate) fn dispatch(
+    inner: Arc<Inner>,
+    ctx: &mut Context,
+    req: Option<Request>,
+    user: Option<String>,
+) {
+    let given = inner.pool.clone();
+    let refused = inner.on_refused.clone();
+    let run = move |d: &Detached| {
+        let r = req.as_ref().unwrap_or_else(|| d.req());
+        inner.handle(r, user)
+    };
+    if let Some(given) = given {
+        let Some(d) = ctx.detach() else { return };
+        crate::run::on_pool(&given, d, refused, move |d| {
+            let resp = run(&d);
+            d.respond(resp);
+        });
+    } else if ctx.executor().is_some() {
+        let _queued = ctx.detach_to_pool(move |d| {
+            let resp = run(&d);
+            d.respond(resp);
+        });
+    } else if let Some(d) = ctx.detach() {
+        let resp = run(&d);
+        d.respond(resp);
     }
 }
 
@@ -657,8 +921,10 @@ pub(crate) struct Call<'a> {
     pub(crate) user: Option<String>,
     /// `?version=N`: the request is for that version of the resource.
     pub(crate) version: Option<u32>,
-    /// The lock tokens the `If` header submitted.
+    /// The lock tokens the `If` header submitted, those of the request's user's locks.
     pub(crate) tokens: Vec<String>,
+    /// The `If` header named a lock of another user's, whose token does not count.
+    pub(crate) foreign: bool,
     /// The `Label` header: the version of a version-controlled resource it selects.
     pub(crate) label: Option<String>,
 }
@@ -715,7 +981,7 @@ impl Inner {
     pub(crate) fn parts(&self) -> Parts<'_> {
         Parts {
             props: &self.props,
-            locks: &self.locks,
+            locks: self.locks.mem.as_deref(),
             acls: &self.acls,
             versions: &self.versions,
         }
@@ -729,14 +995,86 @@ impl Inner {
         }
     }
 
-    pub(crate) fn handle(&self, req: &Request) -> Response {
-        if req.method.as_str() == "OPTIONS" && req.path() == "*" {
-            return options();
+    /// The methods [`read_only`](WebDav::read_only) serves.
+    const READ_ONLY_ALLOW: &'static str = "OPTIONS, GET, HEAD, PROPFIND";
+    /// The methods of RFC 4918, those served without [`extensions`](WebDav::extensions).
+    const RFC4918_ALLOW: &'static str =
+        "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK";
+
+    /// A request refused by its method alone, before anything is looked up.
+    pub(crate) fn refused_early(&self, req: &Request) -> Option<Response> {
+        let m = req.method.as_str();
+        if self.read_only && !matches!(m, "OPTIONS" | "GET" | "HEAD" | "PROPFIND") {
+            return Some(status(405).header("allow", Self::READ_ONLY_ALLOW));
         }
-        if let Some(r) = self.principal_request(req) {
+        if !self.extensions
+            && !matches!(
+                m,
+                "OPTIONS"
+                    | "GET"
+                    | "HEAD"
+                    | "PUT"
+                    | "DELETE"
+                    | "MKCOL"
+                    | "COPY"
+                    | "MOVE"
+                    | "PROPFIND"
+                    | "PROPPATCH"
+                    | "LOCK"
+                    | "UNLOCK"
+            )
+        {
+            return Some(status(405).header("allow", Self::RFC4918_ALLOW));
+        }
+        None
+    }
+
+    /// `OPTIONS`' headers, as the server is configured.
+    pub(crate) fn options_here(&self) -> Response {
+        if self.read_only {
+            return status(200)
+                .header("dav", "1")
+                .header("allow", Self::READ_ONLY_ALLOW)
+                .header("ms-author-via", "DAV");
+        }
+        if !self.extensions {
+            return status(200)
+                .header("dav", "1, 2")
+                .header("allow", Self::RFC4918_ALLOW)
+                .header("ms-author-via", "DAV");
+        }
+        options()
+    }
+
+    /// Whether `path` has a segment [`hide`](WebDav::hide) hides.
+    pub(crate) fn hidden(&self, path: &DavPath) -> bool {
+        self.hide
+            .as_ref()
+            .is_some_and(|h| path.segments().any(|s| h(s)))
+    }
+
+    /// The members of the collection at `path`, but those hidden.
+    pub(crate) fn members(&self, path: &DavPath) -> io::Result<Vec<String>> {
+        let mut names = self.fs.read_dir(path)?;
+        if let Some(h) = &self.hide {
+            names.retain(|n| !h(n));
+        }
+        Ok(names)
+    }
+
+    pub(crate) fn handle(&self, req: &Request, user: Option<String>) -> Response {
+        if let Some(r) = self.refused_early(req) {
             return r;
         }
-        let mut call = tri!(self.begin(req));
+        if req.method.as_str() == "OPTIONS" && req.path() == "*" {
+            return self.options_here();
+        }
+        if self.extensions {
+            if let Some(r) = self.principal_request(req) {
+                return r;
+            }
+        }
+        let mut call = tri!(self.begin(req, user));
         let regions = self.regions_for(&call);
         let held = self.regions.take(regions);
         let resp = self.dispatch(&mut call);
@@ -748,17 +1086,27 @@ impl Inner {
     }
 
     /// The target, the user and the version of `req`.
-    pub(crate) fn begin<'a>(&self, req: &'a Request) -> Result<Call<'a>, Refusal> {
+    pub(crate) fn begin<'a>(
+        &self,
+        req: &'a Request,
+        principal: Option<String>,
+    ) -> Result<Call<'a>, Refusal> {
         let path = match DavPath::parse(req.path(), &self.prefix) {
             Ok(p) => p,
             Err(PathError::OutsidePrefix) => return Err(Box::new(status(404))),
             Err(PathError::Traversal) => return Err(Box::new(status(403))),
             Err(_) => return Err(Box::new(status(400))),
         };
-        let user = self.user_of(req)?;
+        if self.hidden(&path) || (!self.extensions && crate::res::is_meta(&path)) {
+            return Err(Box::new(status(404)));
+        }
+        let user = match self.auth {
+            Some(_) => self.user_of(req)?,
+            None => principal,
+        };
         let version = match req.query_param("version") {
-            None => None,
-            Some(v) => Some(v.parse::<u32>().map_err(|_| status(400))?),
+            Some(v) if self.extensions => Some(v.parse::<u32>().map_err(|_| status(400))?),
+            _ => None,
         };
         let label = req.headers.get("label").map(|l| l.trim().to_owned());
         Ok(Call {
@@ -767,6 +1115,7 @@ impl Inner {
             user,
             version,
             tokens: Vec::new(),
+            foreign: false,
             label,
         })
     }
@@ -872,10 +1221,12 @@ impl Inner {
 
     pub(crate) fn dispatch(&self, call: &mut Call<'_>) -> Response {
         if let Some(h) = call.req.headers.get("if") {
-            call.tokens = match self.eval_if(call.req, h, &call.path) {
-                Ok(t) => t,
-                Err(c) => return status(c),
-            };
+            (call.tokens, call.foreign) =
+                match self.eval_if(call.req, h, &call.path, call.user.as_deref()) {
+                    Ok(t) => t,
+                    Err(503) => return busy(Duration::from_secs(1)),
+                    Err(c) => return status(c),
+                };
         }
         let method = call.req.method.as_str();
         // A `Label` on a read of a version-controlled resource reads the labelled version.
@@ -892,6 +1243,7 @@ impl Inner {
             return self.meta_dispatch(call);
         }
         match method {
+            "OPTIONS" if !self.extensions || self.read_only => self.options_here(),
             "OPTIONS" => self.options_for(call),
             "GET" | "HEAD" => self.get(call),
             "PUT" => self.put(call),
@@ -928,15 +1280,32 @@ impl Inner {
         }
     }
 
-    pub(crate) fn locked(&self, root: &DavPath) -> Response {
-        let collection = self.fs.metadata(root).is_ok_and(|m| m.is_dir);
-        dav_error(
-            423,
-            &format!(
-                "<D:lock-token-submitted><D:href>{}</D:href></D:lock-token-submitted>",
-                escape(&root.href(&self.prefix, collection))
-            ),
-        )
+    /// The answer to a lock system's refusal: 423 for a lock in the way, 503 with
+    /// `Retry-After` for one it cannot check or take now.
+    pub(crate) fn locked(&self, e: &LockError) -> Response {
+        match e {
+            LockError::Locked(root) => {
+                let collection = self.fs.metadata(root).is_ok_and(|m| m.is_dir);
+                dav_error(
+                    423,
+                    &format!(
+                        "<D:lock-token-submitted><D:href>{}</D:href></D:lock-token-submitted>",
+                        escape(&root.href(&self.prefix, collection))
+                    ),
+                )
+            }
+            LockError::Conflict(other) => {
+                let collection = self.fs.metadata(&other.root).is_ok_and(|m| m.is_dir);
+                dav_error(
+                    423,
+                    &format!(
+                        "<D:no-conflicting-lock><D:href>{}</D:href></D:no-conflicting-lock>",
+                        escape(&self.href(&other.root, collection))
+                    ),
+                )
+            }
+            LockError::TooManyLocks | LockError::Unavailable(_) => busy(Duration::from_secs(1)),
+        }
     }
 
     /// The parent of `path` must be an existing collection (409 otherwise).
@@ -1009,20 +1378,42 @@ impl Inner {
         req: &Request,
         h: &str,
         path: &DavPath,
-    ) -> Result<Vec<String>, Refusal> {
-        self.eval_if(req, h, path).map_err(refuse)
+        user: Option<&str>,
+    ) -> Result<(Vec<String>, bool), Refusal> {
+        self.eval_if(req, h, path, user).map_err(|c| {
+            if c == 503 {
+                Box::new(busy(Duration::from_secs(1)))
+            } else {
+                refuse(c)
+            }
+        })
     }
 
     /// Evaluates an `If` header: 400 when malformed, 412 when no list holds. Otherwise the
     /// lock tokens of the lists that hold, which the request has thereby submitted.
+    ///
+    /// A token counts as submitted only when its lock is `user`'s; the `bool` says the header
+    /// named a lock of someone else's. 503 when the lock system cannot be reached.
     pub(crate) fn eval_if(
         &self,
         req: &Request,
         h: &str,
         path: &DavPath,
-    ) -> Result<Vec<String>, u16> {
+        user: Option<&str>,
+    ) -> Result<(Vec<String>, bool), u16> {
         let lists = parse_if(h).ok_or(400u16)?;
+        // Each token's lock, looked up once.
+        let mut seen: Vec<(String, Option<Lock>)> = Vec::new();
+        let mut lookup = |t: &str| -> Result<Option<Lock>, u16> {
+            if let Some((_, l)) = seen.iter().find(|(k, _)| k == t) {
+                return Ok(l.clone());
+            }
+            let l = self.locks.get(t).map_err(|_| 503u16)?;
+            seen.push((t.to_owned(), l.clone()));
+            Ok(l)
+        };
         let mut tokens = Vec::new();
+        let mut foreign = false;
         let mut any = false;
         for list in &lists {
             let target = match &list.resource {
@@ -1031,25 +1422,32 @@ impl Inner {
             };
             let Some(target) = target else { continue };
             let etag = self.fs.metadata(&target).ok().map(|m| m.etag());
-            let holds = list.conds.iter().all(|(not, c)| {
+            let mut holds = true;
+            for (not, c) in &list.conds {
                 let hit = match c {
-                    Cond::Token(t) => self.locks.get(t).is_some_and(|l| l.covers(&target)),
+                    Cond::Token(t) => lookup(t)?.is_some_and(|l| l.covers(&target)),
                     Cond::Etag(e) => etag.as_deref().is_some_and(|x| weak_eq(x, e)),
                 };
-                hit != *not
-            });
+                if hit == *not {
+                    holds = false;
+                    break;
+                }
+            }
             if holds {
                 any = true;
                 for (not, c) in &list.conds {
                     if let (false, Cond::Token(t)) = (not, c) {
-                        if !tokens.contains(t) {
+                        let theirs = lookup(t)?.is_some_and(|l| l.principal.as_deref() != user);
+                        if theirs {
+                            foreign = true;
+                        } else if !tokens.contains(t) {
                             tokens.push(t.clone());
                         }
                     }
                 }
             }
         }
-        if any { Ok(tokens) } else { Err(412) }
+        if any { Ok((tokens, foreign)) } else { Err(412) }
     }
 
     /// The path a `Destination` or tagged `If` URI names: 400 when it is not a URI, 502 when
@@ -1134,6 +1532,9 @@ impl Inner {
             Err(c) => return status(c),
         };
         if meta.is_dir {
+            if !self.browse {
+                return status(403);
+            }
             return self.listing(call);
         }
         if let Some(r) = preconditions(call.req, Some(&meta), true) {
@@ -1243,7 +1644,7 @@ impl Inner {
 
     pub(crate) fn listing(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
-        let mut names = match self.fs.read_dir(path) {
+        let mut names = match self.members(path) {
             Ok(n) => n,
             Err(e) => return status(io_status(&e)),
         };
@@ -1359,7 +1760,11 @@ impl Inner {
         if self.max_put.is_some_and(|m| call.req.body.len() as u64 > m) {
             return status(413);
         }
-        if let Err(e) = self.fs.write(&call.path, &call.req.body) {
+        let res = self.fs.write(&call.path, &call.req.body);
+        if let Some(hook) = &self.on_put {
+            hook(&call.path, call.req.body.len() as u64, res.as_ref().err());
+        }
+        if let Err(e) = res {
             return status(io_status(&e));
         }
         self.put_finish(call, existed)
@@ -1550,6 +1955,9 @@ impl Inner {
             Ok(d) => d,
             Err(c) => return status(c),
         };
+        if self.hidden(&dest) || (!self.extensions && crate::res::is_meta(&dest)) {
+            return status(403);
+        }
         let overwrite = match req.headers.get("overwrite").map(str::trim) {
             None | Some("T" | "t") => true,
             Some("F" | "f") => false,
@@ -1697,8 +2105,14 @@ impl Inner {
             Depth::One => 1,
             Depth::Infinity => usize::MAX,
         };
+        // One more than the bound, to tell a tree that fills it from one larger.
+        let cap = self.max_responses.saturating_add(1);
         if found[0].1.is_dir {
-            self.walk(path, max, &mut found);
+            self.walk_upto(path, max, &mut found, cap);
+        }
+        let cut = found.len() > self.max_responses;
+        if cut {
+            found.truncate(self.max_responses);
         }
         let now = Instant::now();
         let mut s = xml_head();
@@ -1715,6 +2129,15 @@ impl Inner {
                 );
             }
         }
+        if cut {
+            let collection = self.fs.metadata(path).is_ok_and(|m| m.is_dir);
+            let _ = write!(
+                s,
+                "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
+                escape(&self.href(path, collection)),
+                status_line(507)
+            );
+        }
         s.push_str("</D:multistatus>");
         xml_response(207, s)
     }
@@ -1722,14 +2145,28 @@ impl Inner {
     /// Adds the members below `path`, `depth` levels down, to `out` (members whose metadata
     /// cannot be read are left out).
     pub(crate) fn walk(&self, path: &DavPath, depth: usize, out: &mut Vec<(DavPath, Metadata)>) {
-        if depth == 0 {
+        self.walk_upto(path, depth, out, usize::MAX);
+    }
+
+    /// [`walk`](Self::walk), stopping once `out` holds `cap` entries.
+    pub(crate) fn walk_upto(
+        &self,
+        path: &DavPath,
+        depth: usize,
+        out: &mut Vec<(DavPath, Metadata)>,
+        cap: usize,
+    ) {
+        if depth == 0 || out.len() >= cap {
             return;
         }
-        let Ok(mut names) = self.fs.read_dir(path) else {
+        let Ok(mut names) = self.members(path) else {
             return;
         };
         names.sort();
         for n in names {
+            if out.len() >= cap {
+                return;
+            }
             if path.is_root() && n == crate::res::META {
                 continue;
             }
@@ -1740,7 +2177,7 @@ impl Inner {
             let dir = m.is_dir;
             out.push((child.clone(), m));
             if dir {
-                self.walk(&child, depth - 1, out);
+                self.walk_upto(&child, depth - 1, out, cap);
             }
         }
     }
@@ -2116,9 +2553,15 @@ impl Inner {
         if req.body.iter().all(u8::is_ascii_whitespace) {
             // A refresh: the lock's token comes in the `If` header.
             for t in &call.tokens {
-                if let Some(l) = self.locks.refresh(t, path, Some(timeout)) {
-                    return xml_response(200, self.lock_body(&l));
+                match self.locks.sys.refresh(t, path, Some(timeout)) {
+                    Ok(Some(l)) => return xml_response(200, self.lock_body(&l)),
+                    Ok(None) => {}
+                    Err(e) => return self.locked(&e),
                 }
+            }
+            if call.foreign {
+                // The lock is another user's.
+                return status(403);
             }
             return dav_error(412, "<D:lock-token-submitted/>");
         }
@@ -2161,29 +2604,21 @@ impl Inner {
         } else {
             tri!(self.need(call, path, Privilege::WriteContent));
         }
-        let lock = match self.locks.lock(NewLock {
+        let lock = match self.locks.sys.lock(NewLock {
             root: path.clone(),
             deep,
             exclusive,
             owner,
+            principal: call.user.clone(),
             timeout: Some(timeout),
         }) {
             Ok(l) => l,
-            Err(other) => {
-                let collection = self.fs.metadata(&other.root).is_ok_and(|m| m.is_dir);
-                return dav_error(
-                    423,
-                    &format!(
-                        "<D:no-conflicting-lock><D:href>{}</D:href></D:no-conflicting-lock>",
-                        escape(&self.href(&other.root, collection))
-                    ),
-                );
-            }
+            Err(e) => return self.locked(&e),
         };
         if existing.is_none() {
             // Locking an unmapped URL makes an empty resource there (RFC 4918 section 7.3).
             if let Err(e) = self.fs.write(path, b"") {
-                self.locks.unlock(&lock.token, path);
+                let _ = self.locks.sys.unlock(&lock.token, path);
                 return status(io_status(&e));
             }
             self.set_owner(call, path);
@@ -2204,10 +2639,18 @@ impl Inner {
             return status(400);
         };
         tri!(self.need(call, &call.path, Privilege::Unlock));
-        if self.locks.unlock(token, &call.path) {
-            status(204)
-        } else {
-            dav_error(409, "<D:lock-token-matches-request-uri/>")
+        match self.locks.sys.get(token) {
+            Err(e) => return self.locked(&e),
+            Ok(Some(l)) if l.covers(&call.path) && l.principal != call.user => {
+                // Another user's lock (RFC 4918 section 6.4).
+                return status(403);
+            }
+            Ok(_) => {}
+        }
+        match self.locks.sys.unlock(token, &call.path) {
+            Ok(true) => status(204),
+            Ok(false) => dav_error(409, "<D:lock-token-matches-request-uri/>"),
+            Err(e) => self.locked(&e),
         }
     }
 

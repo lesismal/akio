@@ -52,6 +52,7 @@ mod principal;
 mod props;
 mod region;
 mod res;
+mod run;
 mod search;
 mod state;
 mod upload;
@@ -59,6 +60,7 @@ mod version;
 mod xml;
 
 pub use acl::{Ace, Directory, Principal, Privilege};
-pub use dav::WebDav;
+pub use dav::{DavState, WebDav};
 pub use fs::{Content, FileSystem, FileWriter, LocalFs, MemFs, Metadata, Quota};
+pub use lock::{Lock, LockError, LockSystem, MemLocks, NewLock, check_locks, new_token};
 pub use path::{DavPath, PathError};

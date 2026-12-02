@@ -29,6 +29,11 @@ choose.
   that lead out of it. `MemFs` is an in-memory tree with an optional capacity. Request paths are
   normalized, and a `..` that would leave the tree answers 403.
 - Requests on unrelated parts of the tree run at once (region locks).
+- For a gateway's handler (ADR-232): `pool` (a bounded pool, 503 with `Retry-After` past a
+  wait), `read_only`, `hide`, `listing`, `max_xml_bytes`, `max_propfind_responses`,
+  `extensions(false)` for RFC 4918 alone, `principal` (locks belong to their user), `on_put`,
+  a `LockSystem` of your own or a bounded `MemLocks`, and `state`/`with_state` to share locks,
+  properties and holds with another server on the same tree.
 
 ```rust,no_run
 use akio::{Engine, Listener};
@@ -49,4 +54,4 @@ engine.run()?;
 `cargo run -p akio-webdav --example webdav-serve -- DIR ADDR STATE` serves a directory.
 
 `LOCK` with `Depth: 1` is refused (400), as RFC 4918 requires. Not supported: DeltaV fork
-control, subactivities, and merging contents. Design: ADR-212, ADR-213, ADR-214.
+control, subactivities, and merging contents. Design: ADR-212, ADR-213, ADR-214, ADR-232.
