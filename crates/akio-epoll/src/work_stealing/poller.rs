@@ -13,7 +13,7 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     os::fd::{AsRawFd, RawFd},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -151,6 +151,13 @@ pub(crate) struct PollerShared {
     /// The tick a blocking poll in progress waits until (`u64::MAX`: no limit,
     /// [`NOT_WAITING`]: none in progress). A timer due earlier interrupts it.
     wait_until: AtomicU64,
+    /// Driver mode with a hub (ADR-226): the tick the workers waiting on the hub wait until
+    /// (shared by the pool's drivers; same encoding as `wait_until`). A timer due earlier wakes
+    /// this poller, whose descriptor then wakes one of them.
+    hub_until: OnceLock<Arc<AtomicU64>>,
+    /// The loop's own earliest deadline (connect timers, accept backoff, drain ticks) as of its
+    /// last poll, as a tick (`u64::MAX`: none); the hub's waiters wait no longer than this.
+    loop_deadline: AtomicU64,
 }
 
 impl PollerShared {
@@ -160,6 +167,7 @@ impl PollerShared {
         cfg: Arc<Config>,
         stats: Arc<LoopStats>,
         workers: usize,
+        epoch: Instant,
     ) -> io::Result<Arc<PollerShared>> {
         let sh = Arc::new(PollerShared {
             waker: Waker::new(poller, WAKER)?,
@@ -169,11 +177,13 @@ impl PollerShared {
             pool,
             stats,
             cfg,
-            epoch: Instant::now(),
+            epoch,
             table: ConnTable::new(workers),
             draining: AtomicBool::new(false),
             exit_when_empty: AtomicBool::new(false),
             wait_until: AtomicU64::new(NOT_WAITING),
+            hub_until: OnceLock::new(),
+            loop_deadline: AtomicU64::new(u64::MAX),
         });
         let weak = Arc::downgrade(&sh);
         sh.cfg.telemetry.register_loop(
@@ -216,9 +226,26 @@ impl PollerShared {
     fn timers_changed(&self, shard: &TableShard, inner: &TableInner) {
         let next = inner.wheel.next_deadline().unwrap_or(u64::MAX);
         shard.next.store(next, Ordering::SeqCst);
-        if next < self.wait_until.load(Ordering::SeqCst) {
+        if next < self.wait_until.load(Ordering::SeqCst)
+            || self
+                .hub_until
+                .get()
+                .is_some_and(|h| next < h.load(Ordering::SeqCst))
+        {
             self.wake();
         }
+    }
+
+    /// Driver mode with a hub: share the hub's deadline (ADR-226).
+    pub(crate) fn set_hub_until(&self, until: Arc<AtomicU64>) {
+        let _ = self.hub_until.set(until);
+    }
+
+    /// The earliest tick this poller must be polled at for its timers (`u64::MAX`: none).
+    pub(crate) fn poll_deadline(&self) -> u64 {
+        self.loop_deadline
+            .load(Ordering::SeqCst)
+            .min(self.next_deadline().unwrap_or(u64::MAX))
     }
 
     /// Adds `bits` to the connection with this id, if it is still open. False if it is not in
@@ -838,6 +865,11 @@ impl RLoop {
         self.shared.tick()
     }
 
+    /// The descriptor of this loop's poller (registered in the workers' hub, ADR-226).
+    pub(crate) fn poller_fd(&self) -> RawFd {
+        self.poller.as_raw_fd()
+    }
+
     fn cfg(&self) -> &Arc<Config> {
         &self.shared.cfg
     }
@@ -908,7 +940,9 @@ impl RLoop {
         let mut events = std::mem::take(&mut self.events);
         events.clear();
         let t_wait = super::trace::on().then(Instant::now);
+        super::trace::poll_start();
         let r = self.poller.wait(&mut events, timeout);
+        super::trace::poll_end(blocking, events.len());
         if blocking {
             self.shared.wait_until.store(NOT_WAITING, Ordering::SeqCst);
         }
@@ -940,6 +974,10 @@ impl RLoop {
         self.drain_cmds();
         self.fire_timers();
         self.resume_accept();
+        let deadline = self
+            .next_timeout()
+            .map_or(u64::MAX, |t| self.tick() + t.as_millis() as u64);
+        self.shared.loop_deadline.store(deadline, Ordering::SeqCst);
         if let Some(t0) = t_wait {
             // `busy`: from the end of the wait (approximated by the first event's handling)
             // to here; `waited`: the whole wait.
@@ -1369,6 +1407,7 @@ pub(crate) mod tests {
         opens: AtomicUsize,
         shutdowns: AtomicUsize,
         bytes: AtomicUsize,
+        closes: AtomicUsize,
         /// Milliseconds `on_open` / `on_data` take (to make rounds overlap with events).
         slow_open_ms: AtomicU64,
         slow_data_ms: AtomicU64,
@@ -1389,7 +1428,9 @@ pub(crate) mod tests {
             nap(&self.0.slow_data_ms);
             self.0.bytes.fetch_add(data.len(), Ordering::SeqCst);
         }
-        fn on_close(&mut self, _err: Option<Error>) {}
+        fn on_close(&mut self, _err: Option<Error>) {
+            self.0.closes.fetch_add(1, Ordering::SeqCst);
+        }
         fn run_task(&mut self, _task: Task) {}
     }
 
@@ -1510,6 +1551,84 @@ pub(crate) mod tests {
         assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
         g.shutdown();
         g.join();
+    }
+
+    /// Several drivers (ADR-226): with every worker idle in the hub, data on either driver is
+    /// read, and the connections' idle timers fire although no worker waits in a driver.
+    #[test]
+    fn hub_waiters_serve_every_driver_and_its_timers() {
+        let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        if std::env::var("AKIO_WORK_STEALING_POLLERS").as_deref() == Ok("dedicated") {
+            return; // driver mode only
+        }
+        let counts = Arc::new(Counts::default());
+        let mut cfg = Config::default();
+        cfg.shutdown_timeout = Duration::from_millis(500);
+        cfg.idle_timeout = Some(Duration::from_millis(200));
+        let g = WorkStealingGroup::bind(
+            Some((
+                "127.0.0.1:0".parse().expect("addr"),
+                Arc::new(Acc(counts.clone())),
+            )),
+            WorkStealingConfig::new(2, 2),
+            cfg,
+            Pool::new(PoolConfig::default()),
+        )
+        .expect("bind");
+        g.start().expect("start");
+        const N: usize = 6;
+        let mut cs: Vec<TcpStream> = (0..N)
+            .map(|_| TcpStream::connect(g.local_addr()).expect("connect"))
+            .collect();
+        wait_for("opens", || counts.opens.load(Ordering::SeqCst) == N);
+        // Let every worker go idle (into the hub) before the data comes.
+        std::thread::sleep(Duration::from_millis(50));
+        for c in &mut cs {
+            c.write_all(b"hi").expect("write");
+        }
+        wait_for("data", || counts.bytes.load(Ordering::SeqCst) == 2 * N);
+        let t0 = Instant::now();
+        wait_for("idle timeouts", || {
+            counts.closes.load(Ordering::SeqCst) == N
+        });
+        // 200 ms of idleness, then the timer wheel's tick: well under a second.
+        assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+        drop(cs);
+        g.shutdown();
+        g.join();
+    }
+
+    /// Several drivers (ADR-226): a shutdown with many workers idle in the hub ends every one
+    /// of them (a wake of the hub wakes a single waiter on Linux).
+    #[test]
+    fn hub_waiters_all_stop() {
+        let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        if std::env::var("AKIO_WORK_STEALING_POLLERS").as_deref() == Ok("dedicated") {
+            return; // driver mode only
+        }
+        let mut cfg = Config::default();
+        cfg.shutdown_timeout = Duration::from_millis(500);
+        let g = WorkStealingGroup::bind(
+            Some((
+                "127.0.0.1:0".parse().expect("addr"),
+                Arc::new(Acc(Arc::new(Counts::default()))),
+            )),
+            WorkStealingConfig::new(2, 8),
+            cfg,
+            Pool::new(PoolConfig::default()),
+        )
+        .expect("bind");
+        g.start().expect("start");
+        // Let every worker go idle (into the hub).
+        std::thread::sleep(Duration::from_millis(50));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            g.shutdown();
+            g.join();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("every worker stops");
     }
 
     /// Driver mode with fewer workers than pollers: the one worker must not stay blocked in

@@ -15,6 +15,12 @@ pub struct Waker {
 impl Waker {
     /// Creates a waker and registers it with `poller` under `token` (read interest).
     pub fn new(poller: &Poller, token: u64) -> io::Result<Waker> {
+        let w = Waker::unregistered()?;
+        poller.add(w.read.as_raw_fd(), token, true, false)?;
+        Ok(w)
+    }
+
+    fn unregistered() -> io::Result<Waker> {
         #[cfg(target_os = "linux")]
         let w = {
             // SAFETY: plain syscall; the fd is owned by the returned OwnedFd.
@@ -42,7 +48,15 @@ impl Waker {
             crate::poller::set_nonblock_cloexec(write.as_raw_fd())?;
             Waker { read, write }
         };
-        poller.add(w.read.as_raw_fd(), token, true, false)?;
+        Ok(w)
+    }
+
+    /// Creates a waker registered with `poller` under `token` with
+    /// [`Poller::add_edge_read`]: each wake is reported to one of the threads waiting on
+    /// `poller` (ADR-226). The woken thread should [`drain`](Self::drain) it.
+    pub fn new_edge(poller: &Poller, token: u64) -> io::Result<Waker> {
+        let w = Waker::unregistered()?;
+        poller.add_edge_read(w.read.as_raw_fd(), token)?;
         Ok(w)
     }
 

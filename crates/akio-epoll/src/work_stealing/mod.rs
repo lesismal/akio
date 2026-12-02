@@ -39,7 +39,8 @@ pub(crate) const BACKEND: &str = if cfg!(target_os = "linux") {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WorkStealingConfig {
-    /// epoll/kqueue instances the workers poll (default: 1; with dedicated poller threads,
+    /// epoll/kqueue instances the workers poll (default: 2, or 1 with a single worker; with
+    /// more than one, idle workers wait in a hub over them, ADR-226; with dedicated poller threads,
     /// `AKIO_WORK_STEALING_POLLERS=dedicated`: one with 4 CPUs or fewer, else one per 4 CPUs,
     /// at least 2).
     pub pollers: usize,
@@ -56,15 +57,19 @@ impl WorkStealingConfig {
     /// The poller and worker counts this configuration resolves to.
     pub fn resolved(&self) -> (usize, usize) {
         let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let pollers = match self.pollers {
-            // Driver mode: the workers poll; one epoll instance serves them all (as Tokio).
-            0 if driver_mode() => 1,
-            0 if cpus <= 4 => 1,
-            0 => (cpus / 4).max(2),
-            n => n,
-        };
         let workers = match self.workers {
             0 => cpus,
+            n => n,
+        };
+        let pollers = match self.pollers {
+            // Driver mode: the workers poll two epoll instances, idle workers waiting in a hub
+            // over both (ADR-226). With one, a poll at a high request rate collected about 140
+            // connections into one queue at a time and the queues never drained (latency-1m
+            // mean 1.3 ms); two keep the batches small while the poll order stays close to the
+            // order of arrival under saturation.
+            0 if driver_mode() => workers.min(2),
+            0 if cpus <= 4 => 1,
+            0 => (cpus / 4).max(2),
             n => n,
         };
         (pollers, workers)
@@ -301,12 +306,15 @@ impl WorkStealingGroup {
         let (npollers, nworkers) = rc.resolved();
         let workers = Workers::new(nworkers, &cfg, listener_addr);
         let mut slots = Vec::with_capacity(npollers);
+        // One clock for the group's pollers: their ticks compare with each other (the hub's
+        // deadline, ADR-226).
+        let epoch = std::time::Instant::now();
         for i in 0..npollers {
             let poller = Poller::new()?;
             // Pollers are numbered after the workers in the metrics of the listener.
             let meta = LoopMeta::new(BACKEND, listener_addr, nworkers + i);
             let stats = Arc::new(LoopStats::new(meta));
-            let sh = PollerShared::new(&poller, pool.clone(), cfg.clone(), stats, nworkers)?;
+            let sh = PollerShared::new(&poller, pool.clone(), cfg.clone(), stats, nworkers, epoch)?;
             let lp = RLoop::new(poller, sh.clone(), Vec::new(), workers.clone())?;
             slots.push(Slot {
                 shared: sh,
@@ -320,6 +328,8 @@ impl WorkStealingGroup {
                 .filter_map(|s| {
                     s.pending.take().map(|lp| {
                         Arc::new(Driver {
+                            fd: lp.poller_fd(),
+                            pending: AtomicBool::new(false),
                             lp: Mutex::new(Some(lp)),
                             shared: s.shared.clone(),
                             done: AtomicBool::new(false),
@@ -328,7 +338,7 @@ impl WorkStealingGroup {
                     })
                 })
                 .collect();
-            workers.set_drivers(drivers);
+            workers.set_drivers(drivers)?;
         }
         Ok(WorkStealingGroup {
             addr: SocketAddr::from(([0, 0, 0, 0], 0)),

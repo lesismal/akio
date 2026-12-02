@@ -215,6 +215,41 @@ impl Poller {
 }
 
 impl Poller {
+    /// Another handle on the same instance, with its own event buffer: several threads can wait
+    /// on one instance, each through its own handle (work-stealing scheduling, ADR-226).
+    #[must_use]
+    pub fn share(&self) -> Poller {
+        Poller {
+            fd: self.fd.clone(),
+            #[cfg(target_os = "linux")]
+            buf: vec![ffi::epoll_event { events: 0, u64: 0 }; BATCH],
+            // SAFETY: kevent is plain-old-data; all-zero is valid.
+            #[cfg(target_os = "macos")]
+            buf: vec![unsafe { std::mem::zeroed() }; BATCH],
+        }
+    }
+
+    /// The instance's descriptor: readable while it has events to report, so it can itself be
+    /// registered in another poller (ADR-226).
+    pub fn as_raw_fd(&self) -> RawFd {
+        self.fd.as_raw_fd()
+    }
+
+    /// Registers `fd`, a descriptor that is only ever readable (another poller, a waker),
+    /// edge-triggered (`EPOLLET`, `EV_CLEAR`): each time it becomes readable, or gets more to
+    /// read, one thread waiting on this poller is told, once (ADR-226).
+    pub fn add_edge_read(&self, fd: RawFd, token: u64) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let ev = (ffi::EPOLLIN | ffi::EPOLLET) as u32;
+            epoll_ctl(&self.fd, ffi::EPOLL_CTL_ADD, fd, token, ev)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            kq_edge_read(&self.fd, fd, token)
+        }
+    }
+
     /// A handle that registers and deregisters descriptors on this poller from any thread
     /// (work-stealing scheduling, ADR-104: workers deregister the connections they close).
     pub fn registry(&self) -> Registry {
@@ -299,6 +334,32 @@ enum KqOp {
     Level,
     Edge,
     Delete,
+}
+
+/// Edge-triggered read interest in `fd` (`EV_CLEAR`).
+#[cfg(target_os = "macos")]
+fn kq_edge_read(kq: &OwnedFd, fd: RawFd, token: u64) -> io::Result<()> {
+    // SAFETY: kevent is plain-old-data; all-zero is valid.
+    let mut k: ffi::kevent = unsafe { std::mem::zeroed() };
+    k.ident = fd as usize;
+    k.filter = ffi::EVFILT_READ;
+    k.flags = ffi::EV_ADD | ffi::EV_ENABLE | ffi::EV_CLEAR;
+    k.udata = token as usize as *mut ffi::c_void;
+    // SAFETY: `k` is one valid kevent; no event list is requested.
+    let r = unsafe {
+        ffi::kevent(
+            kq.as_raw_fd(),
+            &raw const k,
+            1,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        )
+    };
+    if r < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

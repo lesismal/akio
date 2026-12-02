@@ -271,7 +271,10 @@ pub fn akio_sys::Poller::modify(&self, std::os::fd::raw::RawFd, u64, bool, bool)
 pub fn akio_sys::Poller::new() -> core::io::error::Result<akio_sys::Poller>
 pub fn akio_sys::Poller::wait(&mut self, &mut alloc::vec::Vec<akio_sys::Event>, core::option::Option<core::time::Duration>) -> core::io::error::Result<()>
 impl akio_sys::Poller
+pub fn akio_sys::Poller::add_edge_read(&self, std::os::fd::raw::RawFd, u64) -> core::io::error::Result<()>
+pub fn akio_sys::Poller::as_raw_fd(&self) -> std::os::fd::raw::RawFd
 pub fn akio_sys::Poller::registry(&self) -> akio_sys::Registry
+pub fn akio_sys::Poller::share(&self) -> akio_sys::Poller
 impl core::fmt::Debug for akio_sys::Poller
 pub fn akio_sys::Poller::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Send for akio_sys::Poller
@@ -351,6 +354,7 @@ pub struct akio_sys::Waker
 impl akio_sys::Waker
 pub fn akio_sys::Waker::drain(&self)
 pub fn akio_sys::Waker::new(&akio_sys::Poller, u64) -> core::io::error::Result<akio_sys::Waker>
+pub fn akio_sys::Waker::new_edge(&akio_sys::Poller, u64) -> core::io::error::Result<akio_sys::Waker>
 pub fn akio_sys::Waker::wake(&self)
 impl core::fmt::Debug for akio_sys::Waker
 pub fn akio_sys::Waker::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

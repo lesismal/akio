@@ -6,19 +6,22 @@
 //! * **Dedicated pollers**: poller threads of their own wait in `epoll_wait` and spread the
 //!   connections over the workers' queues in turn.
 //! * **Driver mode** (as Tokio's multi-thread runtime): there are no poller threads. Each poller
-//!   is a *driver* behind a lock; a worker with nothing to run takes a free driver and waits in
-//!   its `epoll_wait`, and the connections it finds go to its own queue (the others steal). A
-//!   busy worker polls the drivers without blocking every [`POLL_INTERVAL`] rounds, so under
-//!   load events are picked up without any thread waking another. Workers take the drivers in
-//!   turn; with fewer idle workers than drivers, a worker blocked in one wakes every 10 ms to
-//!   poll the next, so that no driver is left unpolled.
+//!   is a *driver* behind a lock; the connections a worker's poll finds go to its own queue (the
+//!   others steal). A busy worker polls the drivers without blocking, one in turn every
+//!   [`POLL_INTERVAL`] rounds divided by their number, so under load events are picked up
+//!   without any thread waking another and each driver is polled as often as a single one
+//!   would be. With one driver, an idle worker waits in its `epoll_wait` (taking it in turn; the others
+//!   park). With several, idle workers wait in the *hub* (ADR-226), one more epoll instance in
+//!   which every driver's descriptor is registered edge-triggered: a driver that gets events
+//!   wakes one of them, which polls that driver without blocking. The hub's waiters wait no
+//!   longer than the drivers' earliest timer, and a timer armed earlier wakes its driver.
 //!
 //! A worker that runs dry steals half of another's queue, spins a little, and parks; when every
-//! other worker is already idle, it waits in a free driver at once instead (ADR-205). A poster
+//! other worker is already idle, it waits for events at once instead (ADR-205). A poster
 //! wakes a parked worker when the queue it pushed to belongs to one, or when no worker is
 //! spinning (so some idle worker comes to steal the job instead of it waiting behind a busy one);
-//! in driver mode, a worker blocked in a driver's `epoll_wait` is woken through the driver's
-//! eventfd when no parked worker is left to wake. What a worker's own poll collects wakes no one
+//! in driver mode, when no parked worker is left to wake, a worker waiting for events is woken
+//! through the driver's eventfd or the hub's. What a worker's own poll collects wakes no one
 //! until the poll is over, and then only for the jobs it will not run next itself; a worker that
 //! found work by searching wakes another if more is queued. One parked worker (the watch) wakes
 //! every 10 ms to look at the drivers; the others sleep until woken.
@@ -30,13 +33,14 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{JoinHandle, Thread},
     time::Duration,
 };
 
 use akio_core::{Config, LoopMeta, LoopStats};
+use akio_sys::{Event, Poller, Waker};
 
 use super::conn::RConn;
 use super::poller::{ListenJob, PollerShared, RLoop};
@@ -131,6 +135,8 @@ impl Shard {
             self.len.store(q.len(), Ordering::SeqCst);
             taken
         };
+        super::trace::count(&super::trace::C.steals);
+        super::trace::add(&super::trace::C.stolen_jobs, taken.len() as u64);
         let first = taken.pop_front();
         if !taken.is_empty() {
             let mut q = into.q.lock().unwrap_or_else(|p| p.into_inner());
@@ -162,7 +168,30 @@ pub(crate) struct Driver {
     pub(crate) done: AtomicBool,
     /// A worker is blocked in its `epoll_wait` (the one to interrupt for queued work).
     pub(crate) blocked: AtomicBool,
+    /// Its poller's descriptor (registered in the hub, ADR-226).
+    pub(crate) fd: std::os::fd::RawFd,
+    /// Hub mode: a worker the hub woke for this driver found it held by another; the holder
+    /// polls it again once it lets go (the events that woke the first could be newer than the
+    /// holder's poll).
+    pub(crate) pending: AtomicBool,
 }
+
+/// Driver mode with a hub (ADR-226): one more poller in which every driver's descriptor is
+/// registered edge-triggered. Idle workers wait in the hub rather than in one driver, so a
+/// driver that gets events wakes one idle worker, whichever driver that worker polled last.
+struct Hub {
+    /// Each worker waits through its own handle ([`Poller::share`]).
+    poller: Mutex<Poller>,
+    /// Interrupts one waiter (a job was queued while every idle worker waits in the hub).
+    waker: Waker,
+    /// Waiters and the deadline they share, updated together.
+    waiters: Mutex<usize>,
+    /// The tick the waiters wait until (`u64::MAX`: no limit, 0: nobody waits); the drivers
+    /// wake themselves (and so a waiter) for a timer due earlier.
+    until: Arc<AtomicU64>,
+}
+
+const HUB_WAKER: u64 = u64::MAX;
 
 /// The pool. Built by the group, started with [`Workers::start`].
 pub(crate) struct Workers {
@@ -184,6 +213,7 @@ pub(crate) struct Workers {
     /// before the workers start, cleared when they stop (it holds `Arc`s back to this pool).
     drivers: Mutex<Vec<Arc<Driver>>>,
     driven: OnceLock<Vec<Arc<Driver>>>,
+    hub: OnceLock<Hub>,
 }
 
 impl std::fmt::Debug for Workers {
@@ -243,6 +273,7 @@ impl Workers {
             interval: poll_interval(),
             drivers: Mutex::new(Vec::new()),
             driven: OnceLock::new(),
+            hub: OnceLock::new(),
         })
     }
 
@@ -256,9 +287,27 @@ impl Workers {
     }
 
     /// Driver mode: the workers poll `drivers` themselves. Call before [`start`](Self::start).
-    pub(crate) fn set_drivers(&self, drivers: Vec<Arc<Driver>>) {
+    pub(crate) fn set_drivers(&self, drivers: Vec<Arc<Driver>>) -> std::io::Result<()> {
+        if drivers.len() > 1 {
+            let poller = Poller::new()?;
+            for (i, d) in drivers.iter().enumerate() {
+                poller.add_edge_read(d.fd, i as u64)?;
+            }
+            let waker = Waker::new_edge(&poller, HUB_WAKER)?;
+            let until = Arc::new(AtomicU64::new(0));
+            for d in &drivers {
+                d.shared.set_hub_until(until.clone());
+            }
+            let _ = self.hub.set(Hub {
+                poller: Mutex::new(poller),
+                waker,
+                waiters: Mutex::new(0),
+                until,
+            });
+        }
         *self.drivers.lock().unwrap_or_else(|p| p.into_inner()) = drivers.clone();
         let _ = self.driven.set(drivers);
+        Ok(())
     }
 
     fn drivers(&self) -> &[Arc<Driver>] {
@@ -304,6 +353,9 @@ impl Workers {
         }
         for d in self.drivers() {
             d.shared.wake();
+        }
+        if let Some(hub) = self.hub.get() {
+            hub.waker.wake();
         }
         let hs = std::mem::take(&mut *self.handles.lock().unwrap_or_else(|p| p.into_inner()));
         for h in hs {
@@ -367,6 +419,10 @@ impl Workers {
             return true;
         }
         if !own && self.in_poll.load(Ordering::SeqCst) > 0 {
+            if let Some(hub) = self.hub.get() {
+                hub.waker.wake();
+                return false;
+            }
             // Driver mode with every idle worker in `epoll_wait`: interrupt one, in the driver
             // it is blocked in (waking another would wake nobody).
             if let Some(d) = self
@@ -437,6 +493,17 @@ impl Workers {
     fn poll_drivers(&self, me: usize, block: bool, next: &mut usize) -> bool {
         let drivers = self.drivers();
         let n = drivers.len();
+        if !block && self.hub.get().is_some() {
+            for k in 0..n {
+                let i = (*next + k) % n;
+                if self.poll_driver_now(me, i) {
+                    *next = i + 1;
+                    self.after_poll(me);
+                    return true;
+                }
+            }
+            return false;
+        }
         for k in 0..n {
             let i = (*next + k) % n;
             let d = &drivers[i];
@@ -448,7 +515,10 @@ impl Workers {
             let mut g = match d.lp.try_lock() {
                 Ok(g) => g,
                 Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-                Err(std::sync::TryLockError::WouldBlock) => continue,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    super::trace::count(&super::trace::C.lock_busy);
+                    continue;
+                }
             };
             let Some(lp) = g.as_mut() else {
                 continue;
@@ -478,10 +548,37 @@ impl Workers {
                     timeout = Some(timeout.map_or(WATCH, |t| t.min(WATCH)));
                 }
             }
+            let own_before = self.shards[me].len.load(Ordering::Relaxed);
+            if super::trace::enabled() {
+                let (mut sum, mut mx, mut mn) = (0u64, 0u64, u64::MAX);
+                for sh in &self.shards {
+                    let l = sh.len.load(Ordering::Relaxed) as u64;
+                    sum += l;
+                    mx = mx.max(l);
+                    mn = mn.min(l);
+                }
+                use super::trace::{C, add, count};
+                count(&C.bl_samples);
+                add(&C.bl_sum, sum);
+                add(&C.bl_max_sum, mx);
+                add(&C.bl_min_sum, mn);
+                add(&C.bl_own_sum, own_before as u64);
+            }
+            let t_idle = (block && super::trace::enabled()).then(std::time::Instant::now);
             POLLING.with(|p| p.set(true));
             let r =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lp.poll_once(timeout)));
             POLLING.with(|p| p.set(false));
+            if let Some(t) = t_idle {
+                super::trace::add(
+                    &super::trace::C.idle_poll_us,
+                    t.elapsed().as_micros() as u64,
+                );
+            }
+            super::trace::add(
+                &super::trace::C.poll_jobs,
+                (self.shards[me].len.load(Ordering::Relaxed)).saturating_sub(own_before) as u64,
+            );
             if block {
                 self.in_poll.fetch_sub(1, Ordering::SeqCst);
                 d.blocked.store(false, Ordering::SeqCst);
@@ -504,6 +601,161 @@ impl Workers {
         false
     }
 
+    /// Polls driver `i` without blocking, if no other worker holds it (hub mode: else marks
+    /// it for the holder to poll again). True if it was polled.
+    fn poll_driver_now(&self, me: usize, i: usize) -> bool {
+        let d = &self.drivers()[i];
+        let mut polled = false;
+        loop {
+            if d.done.load(Ordering::Acquire) {
+                return polled;
+            }
+            let mut g = match d.lp.try_lock() {
+                Ok(g) => g,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    super::trace::count(&super::trace::C.lock_busy);
+                    if polled || self.hub.get().is_none() {
+                        return polled;
+                    }
+                    // Mark, then look once more: the holder either sees the mark after it
+                    // lets go, or let go before this second try.
+                    d.pending.store(true, Ordering::SeqCst);
+                    match d.lp.try_lock() {
+                        Ok(g) => g,
+                        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                        Err(std::sync::TryLockError::WouldBlock) => return false,
+                    }
+                }
+            };
+            d.pending.store(false, Ordering::SeqCst);
+            let Some(lp) = g.as_mut() else {
+                return polled;
+            };
+            let own_before = self.shards[me].len.load(Ordering::Relaxed);
+            POLLING.with(|p| p.set(true));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                lp.poll_once(Some(Duration::ZERO))
+            }));
+            POLLING.with(|p| p.set(false));
+            super::trace::count(&super::trace::C.bl_samples);
+            super::trace::add(
+                &super::trace::C.poll_jobs,
+                (self.shards[me].len.load(Ordering::Relaxed)).saturating_sub(own_before) as u64,
+            );
+            drop(g);
+            polled = true;
+            let finished = r.unwrap_or_else(|_| {
+                akio_core::telemetry::log_or_stderr(
+                    akio_log::Level::Error,
+                    format_args!("a callback panicked while a worker polled; polling goes on"),
+                );
+                false
+            });
+            if finished {
+                d.done.store(true, Ordering::Release);
+                d.shared.stats.set_running(false);
+                return true;
+            }
+            if !d.pending.load(Ordering::SeqCst) {
+                return true;
+            }
+        }
+    }
+
+    /// With several drivers (ADR-226): an idle worker waits in the hub until a driver has
+    /// events, a job is queued for it (the hub's waker), or the earliest timer of the drivers
+    /// is due; then it polls the drivers the hub reported (or whose timers are due) without
+    /// blocking. Any number of idle workers can wait: each event wakes one. False without a
+    /// hub or with every driver finished.
+    fn hub_wait(&self, me: usize, h: &mut (Poller, Vec<Event>)) -> bool {
+        let Some(hub) = self.hub.get() else {
+            return false;
+        };
+        let drivers = self.drivers();
+        let live = drivers
+            .iter()
+            .filter(|d| !d.done.load(Ordering::Acquire))
+            .count();
+        if live == 0 {
+            return false;
+        }
+        {
+            let mut w = hub.waiters.lock().unwrap_or_else(|p| p.into_inner());
+            if *w == 0 {
+                // Announce before reading the deadlines: a timer armed meanwhile either is
+                // seen below or sees this and wakes its driver.
+                hub.until.store(u64::MAX, Ordering::SeqCst);
+            }
+            *w += 1;
+        }
+        self.in_poll.fetch_add(1, Ordering::SeqCst);
+        let deadline = drivers
+            .iter()
+            .filter(|d| !d.done.load(Ordering::Acquire))
+            .map(|d| d.shared.poll_deadline())
+            .min()
+            .unwrap_or(u64::MAX);
+        {
+            let _w = hub.waiters.lock().unwrap_or_else(|p| p.into_inner());
+            let cur = hub.until.load(Ordering::SeqCst);
+            hub.until.store(cur.min(deadline).max(1), Ordering::SeqCst);
+        }
+        let now = drivers[0].shared.tick();
+        let mut timeout = akio_core::timer::poll_timeout(None);
+        if deadline != u64::MAX {
+            let t = Duration::from_millis(deadline.saturating_sub(now));
+            timeout = Some(timeout.map_or(t, |w| w.min(t)));
+        }
+        if self.any_queued() || self.stop.load(Ordering::SeqCst) {
+            timeout = Some(Duration::ZERO);
+        }
+        let (poller, evs) = h;
+        evs.clear();
+        let t_idle = super::trace::enabled().then(std::time::Instant::now);
+        let _ = poller.wait(evs, timeout);
+        if let Some(t) = t_idle {
+            super::trace::add(
+                &super::trace::C.idle_poll_us,
+                t.elapsed().as_micros() as u64,
+            );
+            super::trace::count(&super::trace::C.blocking_polls);
+        }
+        self.in_poll.fetch_sub(1, Ordering::SeqCst);
+        {
+            let mut w = hub.waiters.lock().unwrap_or_else(|p| p.into_inner());
+            *w -= 1;
+            if *w == 0 {
+                hub.until.store(0, Ordering::SeqCst);
+            }
+        }
+        let mut polled = false;
+        for ev in evs.iter() {
+            let tok = ev.token;
+            if tok == HUB_WAKER {
+                hub.waker.drain();
+                continue;
+            }
+            let i = tok as usize;
+            if i < drivers.len() {
+                polled |= self.poll_driver_now(me, i);
+            }
+        }
+        if evs.is_empty() {
+            // Timed out: poll the drivers whose timers are due.
+            let now = drivers[0].shared.tick();
+            for (i, d) in drivers.iter().enumerate() {
+                if !d.done.load(Ordering::Acquire) && d.shared.poll_deadline() <= now {
+                    polled |= self.poll_driver_now(me, i);
+                }
+            }
+        }
+        if polled {
+            self.after_poll(me);
+        }
+        true
+    }
+
     /// After a poll: wake parked workers for what it queued. When every other worker is
     /// parked (light load), the first job is this worker's to run next and wakes no one, so a
     /// poll that finds one connection costs no wake-up of another thread; it wakes one parked
@@ -516,10 +768,30 @@ impl Workers {
             return;
         }
         let n = self.shards.len();
-        let sleeping = self.sleeping.load(Ordering::SeqCst);
-        let wakes = if sleeping + 1 < n { queued } else { queued - 1 };
-        for _ in 0..wakes.min(n) {
-            if self.sleeping.load(Ordering::SeqCst) == 0 || !self.kick(me, true) {
+        // Idle: parked, or waiting for events (in a driver or the hub, ADR-226).
+        let idle = self.sleeping.load(Ordering::SeqCst) + self.in_poll.load(Ordering::SeqCst);
+        // With a hub, its waiters come back to the drivers by themselves (a driver's events
+        // wake one), so only the jobs past the first need a worker woken for them.
+        let wakes = if idle + 1 < n && self.hub.get().is_none() {
+            queued
+        } else {
+            queued - 1
+        };
+        for _ in 0..wakes.min(idle) {
+            if self.sleeping.load(Ordering::SeqCst) > 0 {
+                if !self.kick(me, true) {
+                    break;
+                }
+            } else if let Some(hub) = self.hub.get() {
+                // With a hub the idle workers wait in it rather than park: wake one there
+                // (each wake of its waker wakes one waiter) to steal from this queue.
+                if self.spinning.load(Ordering::SeqCst) != 0
+                    || self.in_poll.load(Ordering::SeqCst) == 0
+                {
+                    break;
+                }
+                hub.waker.wake();
+            } else {
                 break;
             }
         }
@@ -541,7 +813,17 @@ impl Workers {
             workers: self.clone(),
         };
         let driving = !self.drivers().is_empty();
+        let mut hub = self.hub.get().map(|h| {
+            let p = h.poller.lock().unwrap_or_else(|p| p.into_inner()).share();
+            (p, Vec::with_capacity(16))
+        });
         let mut since_poll = 0u32;
+        // With a hub, a busy worker polls one driver at a time in turn: every driver is then
+        // polled as often as a single one would be (ADR-226).
+        let interval = match self.hub.get() {
+            Some(_) => (self.interval / self.drivers().len().max(1) as u32).max(1),
+            None => self.interval,
+        };
         // The driver this worker tries first next time (workers start spread over them).
         let mut next_driver = me;
         loop {
@@ -554,7 +836,7 @@ impl Workers {
                 job.run(&mut ctx);
                 if driving {
                     since_poll += 1;
-                    if since_poll >= self.interval {
+                    if since_poll >= interval {
                         since_poll = 0;
                         self.poll_drivers(me, false, &mut next_driver);
                     }
@@ -573,8 +855,14 @@ impl Workers {
                 if self.any_queued() {
                     continue;
                 }
-                if !self.drivers_done() && self.poll_drivers(me, true, &mut next_driver) {
-                    continue;
+                if !self.drivers_done() {
+                    if let Some(h) = hub.as_mut() {
+                        if self.hub_wait(me, h) {
+                            continue;
+                        }
+                    } else if self.poll_drivers(me, true, &mut next_driver) {
+                        continue;
+                    }
                 }
             }
             if driving
@@ -585,6 +873,7 @@ impl Workers {
             }
             // Spin a little: under load, more work arrives within microseconds, and a park /
             // unpark pair costs more than that.
+            let t_spin = super::trace::enabled().then(std::time::Instant::now);
             self.spinning.fetch_add(1, Ordering::SeqCst);
             let mut found = None;
             for _ in 0..self.spin {
@@ -595,6 +884,12 @@ impl Workers {
                 std::hint::spin_loop();
             }
             self.spinning.fetch_sub(1, Ordering::SeqCst);
+            if let Some(t) = t_spin {
+                super::trace::add(
+                    &super::trace::C.idle_spin_us,
+                    t.elapsed().as_micros() as u64,
+                );
+            }
             if let Some(job) = found {
                 self.found_by_search(me);
                 ctx.stats.iterations.add_local(1);
@@ -608,10 +903,21 @@ impl Workers {
                 continue;
             }
             // Nothing to run: wait for events in a free driver, if there is one.
-            if driving && !self.drivers_done() && self.poll_drivers(me, true, &mut next_driver) {
-                continue;
+            if driving && !self.drivers_done() {
+                if let Some(h) = hub.as_mut() {
+                    if self.hub_wait(me, h) {
+                        continue;
+                    }
+                } else if self.poll_drivers(me, true, &mut next_driver) {
+                    continue;
+                }
             }
             if self.stop.load(Ordering::SeqCst) {
+                // Pass the stop on: a wake of the hub wakes one of its waiters (epoll wakes
+                // waiting threads exclusively), so each worker that leaves wakes the next.
+                if let Some(h) = self.hub.get() {
+                    h.waker.wake();
+                }
                 break;
             }
             // Park. Announce it first, then look once more: a poster either sees `parked` (and
@@ -635,9 +941,16 @@ impl Workers {
                         t = Some(t.map_or(WATCH, |w| w.min(WATCH)));
                     }
                     super::trace::count(&super::trace::C.parks);
+                    let t_park = super::trace::enabled().then(std::time::Instant::now);
                     match t {
                         Some(t) => std::thread::park_timeout(t),
                         None => std::thread::park(),
+                    }
+                    if let Some(t) = t_park {
+                        super::trace::add(
+                            &super::trace::C.idle_park_us,
+                            t.elapsed().as_micros() as u64,
+                        );
                     }
                     // Woken for work (a waker cleared `parked`), not by the timeout.
                     let woken = !shard.parked.load(Ordering::SeqCst);
