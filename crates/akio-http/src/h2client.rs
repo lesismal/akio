@@ -66,7 +66,7 @@ use crate::{
         ClientError, ClientRequest, ClientResponse, FutureShared, OrElse, Outcome, ResponseFuture,
         parse_url,
     },
-    h2::{DEFAULT_FRAME, DEFAULT_WINDOW, MAX_WINDOW, PREFACE, err, flag, frame, ty},
+    h2::{DEFAULT_FRAME, DEFAULT_WINDOW, MAX_WINDOW, PREFACE, err, flag, frame, ty, worth_sending},
     message::{Headers, Method},
 };
 
@@ -2199,7 +2199,7 @@ impl H2Conn {
                 .send_window
                 .min(self.conn_send)
                 .min(self.remote_max_frame as i64);
-            if allow <= 0 {
+            if !worth_sending(allow, st.upload.len(), self.remote_initial) {
                 break;
             }
             let n = st.upload.len().min(allow as usize);

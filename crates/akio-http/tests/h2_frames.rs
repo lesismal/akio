@@ -43,6 +43,9 @@ const REFUSED_STREAM: u32 = 7;
 const COMPRESSION: u32 = 9;
 const ENHANCE: u32 = 11;
 
+const PACED_PIECE: usize = (64 << 10) + 7;
+const PACED_PIECES: usize = 64;
+
 fn backend() -> Backend {
     match std::env::var("AKIO_TEST_BACKEND").as_deref() {
         Ok("uring") => Backend::IoUring({
@@ -90,6 +93,24 @@ fn app() -> Router {
                 let mut tr = Headers::new();
                 tr.append("x-done", "yes");
                 s.finish_with_trailers(tr);
+            });
+        })
+        .get("/paced", |ctx: &mut Context| {
+            // A piece at a time, each once the last has drained (as a proxy paces a download).
+            let s = ctx.stream_response(200, Headers::new()).unwrap();
+            thread::spawn(move || {
+                let piece = vec![b'p'; PACED_PIECE];
+                for _ in 0..PACED_PIECES {
+                    s.write(&piece).unwrap();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    s.on_drain(move || {
+                        let _ = tx.send(());
+                    });
+                    if rx.recv_timeout(Duration::from_secs(10)).is_err() {
+                        return;
+                    }
+                }
+                s.finish();
             });
         })
         .post(
@@ -1066,5 +1087,42 @@ fn stalled_uploads_are_answered_408_and_streamed_ones_left_alone() {
     }
     p.send(DATA, END_STREAM, 5, b"y");
     assert_eq!(p.response(5).2, b"xxxxxxy");
+    stop(&e);
+}
+
+/// A client that gives the window back a DATA frame at a time, the stream's and the
+/// connection's, against a response written a piece at a time, each once the last has drained:
+/// frames stay at least a quarter of the window, but for each piece's last bytes. Sending a frame
+/// as soon as any window opened, the frames shrank to a few bytes (HTTP/2's silly window
+/// syndrome, ADR-228).
+#[test]
+fn per_frame_credit_keeps_response_frames_large() {
+    let e = start();
+    let mut p = Peer::open(&e, &[]);
+    p.request(1, "GET", "/paced", true);
+    let mut sizes = Vec::new();
+    loop {
+        let f = p.read();
+        assert!(f.ty != RST_STREAM, "stream reset");
+        if f.ty != DATA || f.sid != 1 {
+            continue;
+        }
+        sizes.push(f.payload.len());
+        if f.flags & END_STREAM != 0 {
+            break;
+        }
+        if !f.payload.is_empty() {
+            let inc = (f.payload.len() as u32).to_be_bytes();
+            p.send(WINDOW_UPDATE, 0, 1, &inc);
+            p.send(WINDOW_UPDATE, 0, 0, &inc);
+        }
+    }
+    assert_eq!(sizes.iter().sum::<usize>(), PACED_PIECE * PACED_PIECES);
+    let small = sizes.iter().filter(|&&n| n < 65_535 / 4).count();
+    assert!(
+        small <= PACED_PIECES + 1,
+        "{small} of {} frames under a quarter of the window",
+        sizes.len()
+    );
     stop(&e);
 }

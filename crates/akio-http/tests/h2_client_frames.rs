@@ -1424,3 +1424,53 @@ fn engine_shutdown_lets_the_stream_in_flight_end_then_closes() {
     assert!(t0.elapsed() < PROMPT, "{:?}", t0.elapsed());
     t.join().unwrap();
 }
+
+/// A server that gives the window back a DATA frame at a time, the stream's and the
+/// connection's, against an upload written a piece at a time, each once the last has drained (as
+/// a proxy paces one): frames stay at least a quarter of the window, but for each piece's last
+/// bytes. Sending a frame as soon as any window opened, a piece's end split the window, each
+/// split stayed (its credit came back as split), and the frames shrank to a few bytes (HTTP/2's
+/// silly window syndrome, ADR-228).
+#[test]
+fn per_frame_credit_keeps_upload_frames_large() {
+    const PIECE: usize = (64 << 10) + 7;
+    const PIECES: usize = 64;
+    let (sizes_tx, sizes_rx) = mpsc::channel();
+    let (e, c, t) = setup_with(H2Options::default(), &[(3, 100)], move |srv| {
+        let (sid, _) = srv.request();
+        let mut sizes = Vec::new();
+        loop {
+            let f = srv.until(|f| f.ty == DATA && f.sid == sid).unwrap();
+            sizes.push(f.payload.len());
+            if f.flags & END_STREAM != 0 {
+                break;
+            }
+            let n = (f.payload.len() as u32).to_be_bytes();
+            srv.send(WINDOW_UPDATE, 0, 0, &n);
+            srv.send(WINDOW_UPDATE, 0, sid, &n);
+        }
+        sizes_tx.send(sizes).unwrap();
+        srv.respond(sid, b"stored");
+    });
+    eventually(|| c.max_concurrent_streams() == 100);
+    let (on_event, evs) = recorder();
+    let up = c.open(ClientRequest::post("http://x/u", Vec::new()), on_event);
+    let piece = vec![7u8; PIECE];
+    for _ in 0..PIECES {
+        assert!(up.write(&piece));
+        let (dtx, drx) = mpsc::channel();
+        up.on_drain(move || dtx.send(()).unwrap());
+        drx.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    assert!(up.finish());
+    assert_eq!(until_over(&evs), ["head 200", "data stored", "end"]);
+    let sizes = sizes_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(sizes.iter().sum::<usize>(), PIECE * PIECES);
+    let small = sizes.iter().filter(|&&n| n < 65_535 / 4).count();
+    assert!(
+        small <= PIECES + 1,
+        "{small} of {} frames under a quarter of the window",
+        sizes.len()
+    );
+    stop(&e, t);
+}

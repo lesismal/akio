@@ -69,6 +69,23 @@ pub(crate) const MAX_WINDOW: i64 = (1 << 31) - 1;
 pub(crate) const DEFAULT_WINDOW: i64 = 65_535;
 pub(crate) const DEFAULT_FRAME: u32 = 16_384;
 
+/// Whether a stream's queued DATA goes out now, with `allow` bytes of window open (the stream's
+/// and the connection's, at most a frame) and `queued` waiting to be sent: when all of it fits,
+/// or when the open window reaches a quarter of the peer's initial stream window (at most the
+/// default 65,535 bytes). Below that the stream waits for more window: a peer that gives the
+/// window back a frame at a time would otherwise be sent a frame for each update, and a frame
+/// split once (by a window that ends inside it) stays split, its parts split again, down to a few
+/// bytes a frame (HTTP/2's silly window syndrome, ADR-228). A peer gives the window back before
+/// three quarters of it is used (akio at a quarter, nghttp2 at half, Go every 4 KiB), so waiting never
+/// stops a stream; one that gives nothing back until the window is used up is not served.
+pub(crate) fn worth_sending(allow: i64, queued: usize, peer_initial: i64) -> bool {
+    if allow <= 0 {
+        return false;
+    }
+    allow >= peer_initial.min(DEFAULT_WINDOW) / 4
+        || usize::try_from(allow).is_ok_and(|a| a >= queued)
+}
+
 /// HTTP/2 limits and options.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -938,7 +955,7 @@ impl Core {
                 }
                 break;
             };
-            if allow <= 0 {
+            if !worth_sending(allow, st.out_bytes, self.remote.initial_window) {
                 break;
             }
             if let OutChunk::Bytes(v, off) = chunk {
