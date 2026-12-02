@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：工作窃取的 driver 数随 worker 数变化；`AKIO_WORK_STEALING_DRIVERS`（akio-epoll、akio）
+
+ADR-227。driver 模式下默认 driver 数改为每四个 worker 一个，至少 1 个、最多 8 个（8 个 worker 时
+2 个，和 ADR-226 一样；7 个 worker 及以下 1 个；16 个时 4 个）。`WorkStealingConfig::pollers` 为 0
+时由 `AKIO_WORK_STEALING_DRIVERS` 设置，数量限制在 worker 数以内。worker 数的默认值本来就考虑了
+CPU 亲和性和 cgroup 的 CPU 限额。gpu51 上 4 个 worker 时，一个 driver 对比两个：latency-10k 每请求
+9.16 对 10.39 µs，skew-bench p99 1 对 1.08–1.23 倍。
+
 ### 修复：面对逐帧归还额度的对端，HTTP/2 的 DATA 帧不再越来越小（akio-http）
 
 ADR-228。HTTP/2 服务端发送响应和客户端发送上传时，只要有任何窗口打开就立即发出一帧。面对每收一帧就

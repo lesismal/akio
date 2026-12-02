@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: work stealing's driver count follows the worker count; `AKIO_WORK_STEALING_DRIVERS` (akio-epoll, akio)
+
+ADR-227. In driver mode the default driver count is now one per four workers, at least 1 and at
+most 8 (2 at 8 workers, as in ADR-226; 1 with up to 7 workers; 4 at 16). `AKIO_WORK_STEALING_DRIVERS`
+sets it when `WorkStealingConfig::pollers` is 0, and the count is clamped to the workers. The
+worker count's default already counts the CPU affinity and the cgroup's CPU quota. On gpu51 with
+4 workers, one driver against two: latency-10k 9.16 against 10.39 µs per request, skew-bench p99
+1 against 1.08–1.23×.
+
 ### Fixed: HTTP/2 DATA frames no longer shrink against a peer that credits each frame (akio-http)
 
 ADR-228. The HTTP/2 server's response sends and the client's upload sends sent a frame as soon
