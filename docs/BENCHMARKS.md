@@ -4450,6 +4450,23 @@ The batch-end replies held both the client's next requests and the server's repl
 of their batches, so the pipeline ran in lock step. An earlier run with the change on both sides
 measured 706k → 531k. Only ADR-235 is taken.
 
+### HTTP/3 date option (ADR-238, same-run A/B, 2026-12-04)
+
+Same harness as "HTTP/3 against fib" below the ADR-235 run: one HttpArena H/3 image built from
+the ADR-238 branch, with `H3Config::date_header` read from the environment (`on`: the default;
+`off`: no `date`), and fib alongside. 3 rounds in turned order, 3 × 5 s per profile, under
+`quiet.sh`. Mean req/s, server CPU (% of one CPU) in brackets.
+
+| | `on` (default) | `off` | fib |
+|---|---:|---:|---:|
+| `baseline-h3` | 2,038,905 (221%) | 2,137,906 (217%), 1.049× | 2,090,294 (390%) |
+| `static-h3` | 402,651 (440%) | 404,700 (439%), 1.005× | 400,212 (497%) |
+
+An earlier run with experimental switches isolated the parts of the response head (`baseline-h3`,
+against akio as is at 2,030,600; fib 2,090,643): `date` as a literal 0.990×, `content-type`
+matching static entry 54 1.009×, no `date` 1.052×, both 1.066×. h2load-h3 is the bottleneck and
+spends its time on work per header field; fib's HTTP/3 responses had one field fewer (no `date`).
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

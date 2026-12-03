@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：HTTP/3 响应可以不自动加 `date` 的选项（akio-h3）
+
+ADR-238，用户的决定。`H3Config::date_header`，默认 `true`：设为 `false` 时不给没有 `date` 的响应添加
+（服务自己设置的 `date` 照常发送），与 hyper 的 `auto_date_header(false)`、fasthttp 的 `NoDefaultDate`
+一致。默认行为不变，符合 RFC 9110。gpu51 上 HttpArena `baseline-h3` 不带 `date` 时为 1.049×（2,137,906
+对 2,038,905 请求/秒；fib 2,090,294），`static-h3` 持平。ADR-235 之后与 fib 剩下的差距就是这一个字段，
+fib 的 HTTP/3 原先不发它。
+
 ### 变更：连接状态按使用顺序排布（akio-core）
 
 ADR-237，跟进 ADR-229。`ConnInner` 和 `WriteState` 改为 `repr(C)`，一次读和一次发送访问的字段排在前面，

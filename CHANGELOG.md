@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: an option to leave the automatic `date` out of HTTP/3 responses (akio-h3)
+
+ADR-238, the user's decision. `H3Config::date_header`, default `true`: `false` adds no `date` to
+responses that have none (a `date` the service sets is still sent), as hyper's
+`auto_date_header(false)` and fasthttp's `NoDefaultDate` do. The default is unchanged and follows
+RFC 9110. On gpu51, HttpArena `baseline-h3` without it: 1.049× (2,137,906 req/s against
+2,038,905; fib 2,090,294); `static-h3` level. The remaining gap to fib after ADR-235 was this one
+field, which fib's HTTP/3 left out.
+
 ### Changed: a connection's state in the order it is used (akio-core)
 
 ADR-237, following ADR-229. `ConnInner` and `WriteState` are `repr(C)` with the fields a read and a

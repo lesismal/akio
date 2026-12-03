@@ -140,6 +140,11 @@ pub struct H3Config {
     /// stream, and CONNECTs (extended or not), stay on the I/O thread. When the pool's queue
     /// is full the request is answered `503`. Default `false`.
     pub handlers_on_logical_pool: bool,
+    /// Add a `date` field to each response that has none (RFC 9110 section 6.6.1 asks an
+    /// origin server with a clock for one). Default `true`; `false` leaves responses without
+    /// it unless the service sets one, as hyper's `auto_date_header(false)` and fasthttp's
+    /// `NoDefaultDate` do (ADR-238).
+    pub date_header: bool,
 }
 
 impl Default for H3Config {
@@ -151,6 +156,7 @@ impl Default for H3Config {
             qpack_blocked_streams: 16,
             handlers_on_logical_pool: false,
             qpack_encoder_capacity: 4096,
+            date_header: true,
         }
     }
 }
@@ -205,6 +211,7 @@ fn serve_inner<S: Service>(
             gones: Arc::default(),
             enc: None,
             observer: observer.as_ref().map(akio_http::transport::conn_observer),
+            date: cfg.date_header,
         };
         ServerConn {
             svc: svc.clone(),
@@ -2089,6 +2096,8 @@ struct H3Out {
     enc: Option<Arc<EncShared>>,
     /// The connection's handle on the listener's response observer (ADR-158).
     observer: Option<Arc<dyn ResponseObserver>>,
+    /// Whether responses get a `date` when they have none ([`H3Config::date_header`]).
+    date: bool,
 }
 
 /// A request's [`ConnSink`] tag: its stream's index (request streams are client-initiated
@@ -2173,7 +2182,15 @@ impl<'a> Sink<'a> {
         let bodyless = resp.status < 200 || resp.status == 204 || resp.status == 304;
         let len = (!bodyless && !streaming).then(|| resp.body_len());
         let enc = self.o.enc.as_deref().map(|e| (e, self.id));
-        put_head(out, Some(resp.status), &[], &resp.headers, true, len, enc);
+        put_head(
+            out,
+            Some(resp.status),
+            &[],
+            &resp.headers,
+            self.o.date,
+            len,
+            enc,
+        );
         !(bodyless || self.head_only)
     }
 

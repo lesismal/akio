@@ -403,3 +403,28 @@ fn qpack_dynamic_table_end_to_end() {
     }
     e.shutdown();
 }
+
+#[test]
+fn date_header_option() {
+    let dates = |r: &akio_http::Response| {
+        r.headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("date"))
+            .count()
+    };
+    // On by default: one `date` per response.
+    let (e, addr) = server(H3Config::default());
+    let c = client(&e, addr, &H3Config::default());
+    let r = c.get("/", T).unwrap();
+    assert_eq!((r.status, dates(&r)), (200, 1));
+    e.shutdown();
+    // Off: none added.
+    let mut cfg = H3Config::default();
+    cfg.date_header = false;
+    let (e, addr) = server(cfg);
+    let c = client(&e, addr, &H3Config::default());
+    let r = c.get("/", T).unwrap();
+    assert_eq!((r.status, dates(&r)), (200, 0));
+    assert_eq!(r.body, b"hello h3");
+    e.shutdown();
+}
