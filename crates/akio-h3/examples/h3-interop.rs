@@ -4,8 +4,8 @@
 //! h3-interop server 127.0.0.1:9401 [qpack] [prefer-v2] [0rtt] [twin 127.0.0.1:9404]
 //!                                    serves /, /user/:id, /echo, /stream (with trailers),
 //!                                    /count (streamed request body), /ws (WebSocket over
-//!                                    HTTP/3); qpack turns on the QPACK encoder's dynamic
-//!                                    table, prefer-v2 moves clients to QUIC v2 (RFC 9368),
+//!                                    HTTP/3); qpack turns on the QPACK dynamic tables
+//!                                    both ways, prefer-v2 moves clients to QUIC v2 (RFC 9368),
 //!                                    0rtt accepts 0-RTT (prints "early request" for a GET /
 //!                                    that came in 0-RTT); twin also serves on a second
 //!                                    address without prefer-v2, with the same TLS
@@ -118,6 +118,7 @@ fn main() {
         let mut cfg = H3Config::default();
         if a.iter().any(|x| x == "qpack") {
             cfg.qpack_encoder_capacity = 4096;
+            cfg.qpack_max_table_capacity = 4096;
         }
         if a.iter().any(|x| x == "0rtt") {
             quic = quic.zero_rtt(true);

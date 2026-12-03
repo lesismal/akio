@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：默认不给对端编码器 QPACK 动态表（akio-h3）
+
+ADR-235，用户的决定。`H3Config::qpack_max_table_capacity` 与 `H3ClientOptions::qpack_max_table_capacity`
+默认为 0，与 quiche、fib 一致；仍可配置，常用值为 4096。本端自己的编码器不变。gpu51 上对比 main：HttpArena
+`baseline-h3` +2.7%（fib 比 main 高 5.4%），`static-h3` +0.9%，`quic-bench h3` +19%。来自会用这张表的客户端的
+请求在线上约多 37 字节，服务端每个请求的 CPU 多 4.7%。
+
 ### 变更：poll 把连接交回运行它上一轮的 worker（akio-epoll）
 
 ADR-230。工作窃取里，一次 poll 收集到的连接以前都放进做 poll 的 worker 的队列，跑满时一个连接几乎每个

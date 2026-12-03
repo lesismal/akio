@@ -4383,6 +4383,47 @@ re-run (main fca358de) measured 798.0k → 800.6k req/s (1.003×), 6.67K user in
 on both, anonymous peak 110.8 → 84.7 MiB. epoll gains only the 24-byte smaller connection slot. See
 ADR-233.
 
+### HTTP/3 against fib (ADR-235, same-run A/B, 2026-12-03)
+
+gpu51, HttpArena's H/3 entry built from main (f33b8832) and from each variant, server on CPUs
+0-3,8-11, h2load-h3 (`-c 64 -m 64 -t 8`) on CPUs 4-7,12-15. Each variant ran 3 rounds in turned
+order, 3 × 5 s per profile, under `quiet.sh`. The table gives mean req/s and, in brackets, the
+server's CPU (% of one CPU). Variants:
+- `q`: ADR-235, no QPACK dynamic table for the peer's encoder by default.
+- `srv`: a receive batch's replies sent together at its end, server connections only (not
+  taken).
+- `sq`: both.
+
+aegon's row comes from a run earlier the same day (same harness; main measured 1,967,924 and
+398,443 there).
+
+| | main | `q` (ADR-235) | `srv` | `sq` | fib | aegon |
+|---|---:|---:|---:|---:|---:|---:|
+| `baseline-h3` | 1,982,646 (210%) | 2,036,528 (226%), 1.027× | 1,998,357 (205%), 1.008× | 2,069,149 (218%), 1.044× | 2,090,307 (392%) | 2,008,080 (316%) |
+| `static-h3` | 396,698 (437%) | 400,343 (445%), 1.009× | 397,875 (436%), 1.003× | 402,555 (445%), 1.015× | 400,061 (498%) | 400,423 (546%) |
+
+h2load-h3 uses 711-719% of its 8 CPUs against every server, so a server's score follows the
+client's cost per request:
+- A QPACK dynamic table for the client's encoder made h2load spend more CPU on encoding than the
+  37 bytes it saved per request (49 against 86 bytes on the wire).
+- akio's replies left as one ~650-byte packet per request datagram: 462k server-to-client packets
+  in 6 s, against fib's 260k packets of ~1,270 bytes. Sending a batch's replies together at its
+  end cut this to 360k, but `quic-bench h3` below shows what that costs a pipelining akio
+  client.
+
+`quic-bench` (`crates/akio-h3/examples/quic-bench.rs`, loopback, CPUs 2-5), 5 rounds in turned
+order, mean:
+
+| | main | `q` (ADR-235) | `srv` | `sq` |
+|---|---:|---:|---:|---:|
+| HTTP/3 GET, one connection, 64 in flight | 704,313 req/s | 840,801 req/s (1.19×) | 526,335 req/s (0.75×) | 702,906 req/s (1.00×) |
+| bulk 2048 MB | 19,080 Mbit/s | 18,801 Mbit/s | 19,357 Mbit/s | 19,296 Mbit/s |
+
+Bulk runs QUIC streams without HTTP/3, so ADR-235 does not reach it; its spread there is noise.
+The batch-end replies held both the client's next requests and the server's replies to the ends
+of their batches, so the pipeline ran in lock step. An earlier run with the change on both sides
+measured 706k → 531k. Only ADR-235 is taken.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

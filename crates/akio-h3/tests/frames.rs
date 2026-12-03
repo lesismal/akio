@@ -114,8 +114,14 @@ fn setup() -> (Arc<Engine>, SocketAddr) {
             ctx.bytes(200, "application/octet-stream", b);
         });
     let quic = akio_h3::server_config(vec![cert], key).unwrap();
+    // The decoder allows the table these tests' encoder streams fill (off by default, ADR-235).
+    let mut cfg = akio_h3::H3Config::default();
+    cfg.qpack_max_table_capacity = 4096;
     let e = Engine::builder()
-        .listen(Listener::udp("127.0.0.1:0".parse().unwrap()).serve(akio_h3::serve(quic, app)))
+        .listen(
+            Listener::udp("127.0.0.1:0".parse().unwrap())
+                .serve(akio_h3::serve_with(quic, cfg, app)),
+        )
         .udp_client_threads(1)
         .build()
         .unwrap();

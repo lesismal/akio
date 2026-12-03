@@ -323,10 +323,13 @@ fn streamed_request_bodies() {
 
 /// Bytes sent by the client and the server for `n` requests with repetitive headers.
 fn header_traffic(server_enc: usize, client_enc: usize, n: usize) -> (u64, u64) {
+    // Both decoders allow a table (off by default, ADR-235); the encoders choose.
     let mut s = H3Config::default();
+    s.qpack_max_table_capacity = 4096;
     s.qpack_encoder_capacity = server_enc;
     let (e, addr) = server(s);
     let mut cc = H3Config::default();
+    cc.qpack_max_table_capacity = 4096;
     cc.qpack_encoder_capacity = client_enc;
     let c = client(&e, addr, &cc);
     // Let SETTINGS arrive both ways first.
@@ -383,6 +386,7 @@ fn qpack_dynamic_table_end_to_end() {
     header_traffic(4096, 0, 20);
     header_traffic(0, 4096, 20);
     let mut s = H3Config::default();
+    s.qpack_max_table_capacity = 4096;
     s.qpack_encoder_capacity = 4096;
     let (e, addr) = server(s);
     let mut cc = H3Config::default();

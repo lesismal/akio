@@ -91,7 +91,7 @@ pub struct H3ClientOptions {
     /// until their head arrives. `None` opts out. Default 30 s.
     pub request_timeout: Option<Duration>,
     /// QPACK dynamic table capacity this client's decoder allows the server
-    /// (as `H3Config::qpack_max_table_capacity`). Default 4096.
+    /// (as `H3Config::qpack_max_table_capacity`). Default 0 (ADR-235).
     pub qpack_max_table_capacity: usize,
     /// Response streams that may wait for QPACK inserts at once
     /// (as `H3Config::qpack_blocked_streams`). Default 16.

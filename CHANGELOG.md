@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: no QPACK dynamic table for the peer's encoder by default (akio-h3)
+
+ADR-235, the user's decision. `H3Config::qpack_max_table_capacity` and
+`H3ClientOptions::qpack_max_table_capacity` default to 0, matching quiche and fib; they are still
+configurable, and 4096 is the usual value. This side's own encoder is unchanged. On gpu51 against
+main: HttpArena `baseline-h3` +2.7% (fib +5.4% over main), `static-h3` +0.9%, `quic-bench h3`
++19%. Requests from a client that uses the table grow by about 37 bytes on the wire, and server
+CPU per request rises by 4.7%.
+
 ### Changed: a poll hands a connection back to the worker that ran its last round (akio-epoll)
 
 ADR-230. In work stealing a poll used to queue every connection it collected on the polling

@@ -427,13 +427,15 @@ fn cancelling_mid_body_does_not_wait_on_itself() {
 }
 
 /// A body streamed up while the response streams down, on one request, with the QPACK
-/// encoders on (`enc`) or off.
+/// dynamic tables on (`enc`) or off.
 fn duplex(enc: usize) {
     let mut cfg = H3Config::default();
     cfg.qpack_encoder_capacity = enc;
+    cfg.qpack_max_table_capacity = enc;
     let s = server(cfg);
     let mut o = H3ClientOptions::default();
     o.qpack_encoder_capacity = enc;
+    o.qpack_max_table_capacity = enc;
     let c = client(&s, 256 << 10, o);
     assert_eq!(c.get("/small", T).unwrap().status, 200);
     for round in 0..4 {

@@ -117,7 +117,9 @@ pub struct H3Config {
     pub max_field_section_bytes: usize,
     /// The QPACK dynamic table the peer's encoder may fill for this side's decoder
     /// (`SETTINGS_QPACK_MAX_TABLE_CAPACITY`), in bytes; 0 allows static references and literals
-    /// only. Default 4096.
+    /// only. Default 0, as quiche and fib (ADR-235): a peer's encoder then spends nothing on
+    /// table inserts and their acknowledgments, for some bytes more per field section; 4096 is
+    /// the usual value for saving those bytes.
     pub qpack_max_table_capacity: usize,
     /// Streams the peer may leave waiting for QPACK inserts (`SETTINGS_QPACK_BLOCKED_STREAMS`).
     /// Default 16.
@@ -145,7 +147,7 @@ impl Default for H3Config {
         H3Config {
             max_body_bytes: 8 << 20,
             max_field_section_bytes: 64 << 10,
-            qpack_max_table_capacity: 4096,
+            qpack_max_table_capacity: 0,
             qpack_blocked_streams: 16,
             handlers_on_logical_pool: false,
             qpack_encoder_capacity: 4096,
@@ -2754,5 +2756,17 @@ mod tests {
         assert!(finish_request(Ok((r.clone(), true)), None, b"abc".to_vec()).is_none());
         assert!(finish_request(Ok((r, true)), Some(Err(())), b"ab".to_vec()).is_none());
         assert!(finish_request(Err(()), None, Vec::new()).is_none());
+    }
+
+    /// By default both ends advertise no QPACK dynamic table for the peer's encoder (ADR-235),
+    /// and still say so explicitly.
+    #[test]
+    fn qpack_decoder_table_off_by_default() {
+        assert_eq!(H3Config::default().qpack_max_table_capacity, 0);
+        assert_eq!(H3ClientOptions::default().qpack_max_table_capacity, 0);
+        let p = control_stream_preamble(&H3Config::default(), true);
+        // Stream type, SETTINGS, length, then SETTINGS_QPACK_MAX_TABLE_CAPACITY = 0.
+        assert_eq!(&p[..2], &[0x00, 0x04]);
+        assert_eq!(&p[3..5], &[0x01, 0x00]);
     }
 }
