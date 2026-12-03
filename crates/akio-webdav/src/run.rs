@@ -16,11 +16,14 @@ pub(crate) struct Given {
 }
 
 /// Where one request's jobs go.
+#[derive(Clone)]
 pub(crate) enum Runner {
     /// The engine's logical pool, for the request's connection.
     Exec(Executor),
     /// A pool of the server's.
     Pool(Arc<Pool>),
+    /// No pool: on the calling thread (a request served in process without one).
+    Here,
 }
 
 impl Runner {
@@ -29,6 +32,10 @@ impl Runner {
         match self {
             Runner::Exec(e) => e.execute(job).map_err(drop),
             Runner::Pool(p) => p.try_execute(Box::new(job)).map_err(drop),
+            Runner::Here => {
+                job();
+                Ok(())
+            }
         }
     }
 
@@ -37,7 +44,17 @@ impl Runner {
         match self {
             Runner::Exec(e) => e.resume(Box::new(job)).map_err(drop),
             Runner::Pool(p) => p.resume(Box::new(job)).map_err(drop),
+            Runner::Here => {
+                job();
+                Ok(())
+            }
         }
+    }
+
+    /// Whether a job may wait for the client: not on the calling thread, which may be the
+    /// connection's own (its writes would then wait for nothing).
+    pub(crate) fn waits(&self) -> bool {
+        !matches!(self, Runner::Here)
     }
 }
 

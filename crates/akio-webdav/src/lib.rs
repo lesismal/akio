@@ -46,6 +46,7 @@ mod acl;
 mod dav;
 mod deltav;
 mod fs;
+mod listing;
 mod lock;
 mod path;
 mod principal;

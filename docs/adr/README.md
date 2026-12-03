@@ -201,3 +201,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-236: The static file cache in shards, with a doorkeeper once full](236-files-cache-shards.md) (accepted 2026-12-03; follow-up of fit's I229)
 - [ADR-237: A connection's state in the order it is used](237-conn-state-layout.md) (accepted 2026-12-04; follow-up of ADR-229)
 - [ADR-238: An option to leave the automatic `date` out of HTTP/3 responses](238-h3-date-header-option.md) (accepted 2026-12-04; the user's decision, HttpArena H/3 against fib)
+- [ADR-239: akio-webdav streams a large PROPFIND multistatus](239-webdav-streamed-multistatus.md) (accepted 2026-12-04; akit's WebDAV benchmark, peak RSS)

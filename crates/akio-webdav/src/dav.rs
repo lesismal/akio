@@ -16,13 +16,14 @@ use akio_http::{
 
 use crate::acl::{self, Ace, AclStore, Privilege};
 use crate::fs::{Content, FileSystem, Metadata};
+use crate::listing::{Answer, Listing, STREAM_MIN};
 use crate::lock::{
     Cond, Lock, LockError, LockSystem, Locks, MemLocks, NewLock, parse_if, parse_timeout,
 };
 use crate::path::{DavPath, PathError, normalize_prefix, uri_path};
 use crate::props::{Patch, PropStore};
 use crate::region::{Region, Regions};
-use crate::run::{Given, busy};
+use crate::run::{Given, Runner, busy};
 use crate::search::{self, Select, Subject};
 use crate::state::{Parts, StateFile};
 use crate::version::VersionStore;
@@ -632,24 +633,25 @@ pub(crate) fn dispatch(
 ) {
     let given = inner.pool.clone();
     let refused = inner.on_refused.clone();
-    let run = move |d: &Detached| {
+    let runner = match (&given, ctx.executor()) {
+        (Some(g), _) => Runner::Pool(g.pool.clone()),
+        (None, Some(e)) => Runner::Exec(e),
+        (None, None) => Runner::Here,
+    };
+    let run = move |d: Detached| {
         let r = req.as_ref().unwrap_or_else(|| d.req());
-        inner.handle(r, user)
+        match inner.answer(r, user) {
+            Answer::Whole(resp) => d.respond(resp),
+            Answer::List(list) => crate::listing::stream(inner, list, d, runner),
+        }
     };
     if let Some(given) = given {
         let Some(d) = ctx.detach() else { return };
-        crate::run::on_pool(&given, d, refused, move |d| {
-            let resp = run(&d);
-            d.respond(resp);
-        });
+        crate::run::on_pool(&given, d, refused, run);
     } else if ctx.executor().is_some() {
-        let _queued = ctx.detach_to_pool(move |d| {
-            let resp = run(&d);
-            d.respond(resp);
-        });
+        let _queued = ctx.detach_to_pool(run);
     } else if let Some(d) = ctx.detach() {
-        let resp = run(&d);
-        d.respond(resp);
+        run(d);
     }
 }
 
@@ -1062,27 +1064,45 @@ impl Inner {
         Ok(names)
     }
 
+    /// Answers `req` whole, on the calling thread.
     pub(crate) fn handle(&self, req: &Request, user: Option<String>) -> Response {
+        match self.answer(req, user) {
+            Answer::Whole(r) => r,
+            Answer::List(mut list) => {
+                let mut s = String::new();
+                self.list_more(&mut list, &mut s, usize::MAX);
+                xml_response(207, s)
+            }
+        }
+    }
+
+    /// Answers `req`: whole, or a large multistatus to write a piece at a time.
+    pub(crate) fn answer(&self, req: &Request, user: Option<String>) -> Answer {
         if let Some(r) = self.refused_early(req) {
-            return r;
+            return r.into();
         }
         if req.method.as_str() == "OPTIONS" && req.path() == "*" {
-            return self.options_here();
+            return self.options_here().into();
         }
         if self.extensions {
             if let Some(r) = self.principal_request(req) {
-                return r;
+                return r.into();
             }
         }
-        let mut call = tri!(self.begin(req, user));
+        let mut call = match self.begin(req, user) {
+            Ok(c) => c,
+            Err(r) => return (*r).into(),
+        };
         let regions = self.regions_for(&call);
         let held = self.regions.take(regions);
-        let resp = self.dispatch(&mut call);
+        let answer = self.dispatch(&mut call);
         drop(held);
-        if mutating(req.method.as_str()) && resp.status < 400 {
-            self.save();
+        if let Answer::Whole(resp) = &answer {
+            if mutating(req.method.as_str()) && resp.status < 400 {
+                self.save();
+            }
         }
-        resp
+        answer
     }
 
     /// The target, the user and the version of `req`.
@@ -1219,13 +1239,13 @@ impl Inner {
         }
     }
 
-    pub(crate) fn dispatch(&self, call: &mut Call<'_>) -> Response {
+    pub(crate) fn dispatch(&self, call: &mut Call<'_>) -> Answer {
         if let Some(h) = call.req.headers.get("if") {
             (call.tokens, call.foreign) =
                 match self.eval_if(call.req, h, &call.path, call.user.as_deref()) {
                     Ok(t) => t,
-                    Err(503) => return busy(),
-                    Err(c) => return status(c),
+                    Err(503) => return busy().into(),
+                    Err(c) => return status(c).into(),
                 };
         }
         let method = call.req.method.as_str();
@@ -1234,15 +1254,15 @@ impl Inner {
             if let Some((_, h)) = self.versions.of(&call.path) {
                 match h.by_label(l) {
                     Some(n) => call.version = Some(n),
-                    None => return dav_error(409, "<D:must-select-version-in-history/>"),
+                    None => return dav_error(409, "<D:must-select-version-in-history/>").into(),
                 }
             }
         }
         let call = &*call;
         if call.version.is_some() || crate::res::is_meta(&call.path) {
-            return self.meta_dispatch(call);
+            return self.meta_dispatch(call).into();
         }
-        match method {
+        let resp = match method {
             "OPTIONS" if !self.extensions || self.read_only => self.options_here(),
             "OPTIONS" => self.options_for(call),
             "GET" | "HEAD" => self.get(call),
@@ -1251,7 +1271,7 @@ impl Inner {
             "MKCOL" => self.mkcol(call),
             "COPY" => self.copy_move(call, false),
             "MOVE" => self.copy_move(call, true),
-            "PROPFIND" => self.propfind(call),
+            "PROPFIND" => return self.propfind(call),
             "PROPPATCH" => self.proppatch(call),
             "LOCK" => self.lock(call),
             "UNLOCK" => self.unlock(call),
@@ -1269,7 +1289,8 @@ impl Inner {
             "BASELINE-CONTROL" => self.baseline_control(call),
             "MKACTIVITY" => status(403),
             _ => status(405).header("allow", ALLOW),
-        }
+        };
+        resp.into()
     }
 
     pub(crate) fn meta(&self, path: &DavPath) -> Result<Option<Metadata>, u16> {
@@ -2078,26 +2099,28 @@ impl Inner {
         }
     }
 
-    pub(crate) fn propfind(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn propfind(&self, call: &Call<'_>) -> Answer {
         let path = &call.path;
         let depth = match call.req.headers.get("depth").map(str::trim) {
             Some("0") => Depth::Zero,
             Some("1") => Depth::One,
             None => Depth::Infinity,
             Some(d) if d.eq_ignore_ascii_case("infinity") => Depth::Infinity,
-            Some(_) => return status(400),
+            Some(_) => return status(400).into(),
         };
         if matches!(depth, Depth::Infinity) && !self.infinite_depth {
-            return dav_error(403, "<D:propfind-finite-depth/>");
+            return dav_error(403, "<D:propfind-finite-depth/>").into();
         }
         let Some(find) = Self::parse_find(&call.req.body) else {
-            return status(400);
+            return status(400).into();
         };
-        tri!(self.need(call, path, Privilege::Read));
+        if let Err(r) = self.need(call, path, Privilege::Read) {
+            return (*r).into();
+        }
         let meta = match self.meta(path) {
             Ok(Some(m)) => m,
-            Ok(None) => return status(404),
-            Err(c) => return status(c),
+            Ok(None) => return status(404).into(),
+            Err(c) => return status(c).into(),
         };
         let mut found = vec![(path.clone(), meta)];
         let max = match depth {
@@ -2114,32 +2137,64 @@ impl Inner {
         if cut {
             found.truncate(self.max_responses);
         }
-        let now = Instant::now();
-        let mut s = xml_head();
-        s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
-        for (p, m) in &found {
+        let mut list = Listing::new(call, find, found, cut);
+        if list.found.len() > STREAM_MIN {
+            Answer::List(Box::new(list))
+        } else {
+            // Under the regions the request holds already.
+            let mut s = String::new();
+            self.fill(&mut list, call, &mut s, usize::MAX);
+            xml_response(207, s).into()
+        }
+    }
+
+    /// Writes `list`'s next resources to `out`, `limit` bytes or a little more (the head first,
+    /// the end last); `true` once the whole multistatus is written. The resources' properties
+    /// are read under the request's regions, taken for this piece alone.
+    pub(crate) fn list_more(&self, list: &mut Listing, out: &mut String, limit: usize) -> bool {
+        let req = list.req.clone();
+        let call = list.call(&req);
+        let _held = self.regions.take(self.regions_for(&call));
+        self.fill(list, &call, out, limit)
+    }
+
+    /// [`list_more`](Self::list_more) under regions held already, as `call`.
+    fn fill(&self, list: &mut Listing, call: &Call<'_>, out: &mut String, limit: usize) -> bool {
+        if !list.begun {
+            list.begun = true;
+            out.push_str(&xml_head());
+            out.push_str("<D:multistatus xmlns:D=\"DAV:\">");
+        }
+        while out.len() < limit {
+            let Some((p, m)) = list.found.get(list.next) else {
+                break;
+            };
             if self.can_read(call, p) {
-                self.write_response(&mut s, call, p, m, &find, now);
+                self.write_response(out, call, p, m, &list.find, list.now);
             } else {
                 let _ = write!(
-                    s,
+                    out,
                     "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
                     escape(&self.href(p, m.is_dir)),
                     status_line(403)
                 );
             }
+            list.next += 1;
         }
-        if cut {
-            let collection = self.fs.metadata(path).is_ok_and(|m| m.is_dir);
+        if list.next < list.found.len() {
+            return false;
+        }
+        if list.cut {
+            let collection = self.fs.metadata(&call.path).is_ok_and(|m| m.is_dir);
             let _ = write!(
-                s,
+                out,
                 "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
-                escape(&self.href(path, collection)),
+                escape(&self.href(&call.path, collection)),
                 status_line(507)
             );
         }
-        s.push_str("</D:multistatus>");
-        xml_response(207, s)
+        out.push_str("</D:multistatus>");
+        true
     }
 
     /// Adds the members below `path`, `depth` levels down, to `out` (members whose metadata

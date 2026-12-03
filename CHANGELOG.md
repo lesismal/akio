@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: a large PROPFIND multistatus is streamed (akio-webdav)
+
+ADR-239, from akit's WebDAV benchmark. Past 256 resources a `PROPFIND` answered through the
+server is no longer built whole: its multistatus goes out in pieces of about 64 KiB from the pool
+(chunked, no `Content-Length`), each piece's properties read under the request's regions taken for
+that piece, and the writing leaves the pool while more than 256 KiB is queued for the client,
+resumed by the stream's drain. Up to 256 resources, and through `WebDav::handle`, it is built
+whole as before, with the same bytes. On gpu51 through akit, `Depth: 1` on 10,000 files: peak RSS
+313 MB to 79 MB at 8 clients and 495 MB to 116 MB at 64, throughput level; 3.7% fewer requests a
+second on 1,000 files.
+
 ### Added: an option to leave the automatic `date` out of HTTP/3 responses (akio-h3)
 
 ADR-238, the user's decision. `H3Config::date_header`, default `true`: `false` adds no `date` to

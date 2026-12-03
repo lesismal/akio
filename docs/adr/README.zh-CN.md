@@ -201,3 +201,4 @@
 - [ADR-236：静态文件缓存分片，满后加 doorkeeper](236-files-cache-shards.zh-CN.md)（2026-12-03 采纳；fit I229 的跟进）
 - [ADR-237：连接状态按使用顺序排布](237-conn-state-layout.zh-CN.md)（2026-12-04 采纳；ADR-229 的跟进）
 - [ADR-238：HTTP/3 响应可以不自动加 `date` 的选项](238-h3-date-header-option.zh-CN.md)（2026-12-04 采纳；用户的决定，HttpArena H/3 对比 fib）
+- [ADR-239：akio-webdav 流式输出大的 PROPFIND multistatus](239-webdav-streamed-multistatus.zh-CN.md)（2026-12-04 采纳；akit 的 WebDAV 基准，峰值 RSS）

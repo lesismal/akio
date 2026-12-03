@@ -962,3 +962,212 @@ fn handle_in_process() {
     assert_eq!(r.status, 207);
     assert!(String::from_utf8_lossy(&r.body).contains("<D:getcontentlength>10<"));
 }
+
+/// The body of a chunked answer, its chunks joined.
+fn dechunk(mut b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let eol = b.windows(2).position(|w| w == b"\r\n").unwrap();
+        let line = std::str::from_utf8(&b[..eol]).unwrap();
+        let n = usize::from_str_radix(line.split(';').next().unwrap().trim(), 16).unwrap();
+        b = &b[eol + 2..];
+        if n == 0 {
+            return out;
+        }
+        out.extend_from_slice(&b[..n]);
+        b = &b[n + 2..];
+    }
+}
+
+/// A streamed answer's body: chunked, or (on a connection the client closes after it) up to the
+/// close.
+fn streamed(r: &Resp) -> Vec<u8> {
+    assert_eq!(r.header("content-length"), None);
+    match r.header("transfer-encoding") {
+        Some("chunked") => dechunk(&r.body),
+        _ => r.body.clone(),
+    }
+}
+
+/// A tree in memory with `n` files in `/d`, made in process.
+fn tree(n: usize) -> WebDav {
+    let dav = WebDav::new(MemFs::new());
+    let mk = akio_http::Request::new(akio_http::Method::parse("MKCOL"), "/d");
+    assert_eq!(dav.handle(&mk).status, 201);
+    for i in 0..n {
+        let mut put = akio_http::Request::new(akio_http::Method::Put, format!("/d/file-{i:05}"));
+        put.body = format!("file {i}").into_bytes();
+        assert_eq!(dav.handle(&put).status, 201);
+    }
+    dav
+}
+
+fn propfind_in_process(dav: &WebDav, path: &str) -> Vec<u8> {
+    let mut req = akio_http::Request::new(akio_http::Method::parse("PROPFIND"), path);
+    req.headers.set("depth", "1");
+    let r = dav.handle(&req);
+    assert_eq!(r.status, 207);
+    r.body
+}
+
+#[test]
+fn a_large_multistatus_is_streamed() {
+    // Past 256 resources the multistatus is streamed, a piece at a time (chunked, or here up to
+    // the close the client asked for), the same bytes as the answer built whole; a small one
+    // keeps its length.
+    let dav = tree(1000);
+    let whole = propfind_in_process(&dav, "/d/");
+    let s = Server::start(dav);
+    let r = s.req("PROPFIND", "/d/", &[("Depth", "1")], b"");
+    assert_eq!(r.status, 207);
+    assert_eq!(
+        r.header("content-type"),
+        Some("application/xml; charset=utf-8")
+    );
+    let body = streamed(&r);
+    assert_eq!(body.len(), whole.len());
+    assert!(body == whole);
+    let t = String::from_utf8(body).unwrap();
+    assert_eq!(t.matches("<D:response>").count(), 1001);
+    assert!(
+        t.ends_with("</D:response></D:multistatus>"),
+        "{}",
+        &t[t.len() - 80..]
+    );
+
+    // On a connection kept open: chunked.
+    let mut c = TcpStream::connect(s.addr()).unwrap();
+    c.write_all(b"PROPFIND /d/ HTTP/1.1\r\nHost: x\r\nDepth: 1\r\nContent-Length: 0\r\n\r\nOPTIONS / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut all = Vec::new();
+    c.read_to_end(&mut all).unwrap();
+    let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&all[..end]).to_ascii_lowercase();
+    assert!(head.contains("transfer-encoding: chunked"), "{head}");
+    let rest = &all[end + 4..];
+    let body = dechunk(rest);
+    assert!(body == whole);
+    // The pipelined request after it is answered after it.
+    let tail = String::from_utf8_lossy(&rest[rest.len() - 2000.min(rest.len())..]).into_owned();
+    assert!(tail.contains("HTTP/1.1 200"), "{tail}");
+
+    let r = s.req("PROPFIND", "/d/file-00001", &[("Depth", "1")], b"");
+    assert_eq!(r.status, 207);
+    assert!(r.header("content-length").is_some());
+    assert_eq!(r.header("transfer-encoding"), None);
+}
+
+#[test]
+fn a_streamed_multistatus_past_the_bound_ends_507() {
+    let dav = tree(1000).max_propfind_responses(300);
+    let s = Server::start(dav);
+    let r = s.req("PROPFIND", "/d/", &[("Depth", "1")], b"");
+    assert_eq!(r.status, 207);
+    let t = String::from_utf8(streamed(&r)).unwrap();
+    assert_eq!(t.matches("<D:response>").count(), 301);
+    assert!(
+        t.ends_with("<D:response><D:href>/d/</D:href><D:status>HTTP/1.1 507 Insufficient Storage</D:status></D:response></D:multistatus>"),
+        "{}",
+        &t[t.len() - 200..]
+    );
+}
+
+#[test]
+fn a_slow_reader_holds_neither_writers_nor_the_answer() {
+    // A client that does not read its multistatus (several MB, far past what is queued before
+    // the writing waits) holds no region: a PUT into the listed collection is answered at once.
+    // Read later, the multistatus is whole.
+    let dav = tree(5000);
+    let whole = propfind_in_process(&dav, "/d/");
+    let s = Server::start(dav);
+    let mut slow = TcpStream::connect(s.addr()).unwrap();
+    slow.write_all(
+        format!(
+            "PROPFIND /d/ HTTP/1.1\r\nHost: {}\r\nDepth: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            s.addr()
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let t0 = std::time::Instant::now();
+    assert_eq!(s.req("PUT", "/d/new", &[], b"new").status, 201);
+    assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+    slow.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut all = Vec::new();
+    slow.read_to_end(&mut all).unwrap();
+    let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    assert!(String::from_utf8_lossy(&all[..end]).contains("207"));
+    let body = all[end + 4..].to_vec();
+    // Listed before the PUT: `/d/new` is not in it.
+    assert!(body == whole);
+}
+
+#[test]
+fn a_client_gone_mid_multistatus() {
+    let s = Server::start(tree(5000));
+    for _ in 0..4 {
+        let mut c = TcpStream::connect(s.addr()).unwrap();
+        c.write_all(
+            format!(
+                "PROPFIND /d/ HTTP/1.1\r\nHost: {}\r\nDepth: 1\r\nContent-Length: 0\r\n\r\n",
+                s.addr()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let mut some = [0u8; 4096];
+        let _ = c.read(&mut some).unwrap();
+        drop(c);
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    let r = s.req("PROPFIND", "/d/", &[("Depth", "1")], b"");
+    assert_eq!(r.status, 207);
+    assert_eq!(
+        String::from_utf8(streamed(&r))
+            .unwrap()
+            .matches("<D:response>")
+            .count(),
+        5001
+    );
+}
+
+#[test]
+fn slow_readers_hold_no_worker_of_a_given_pool() {
+    // One worker: two clients that do not read their multistatus leave it free, a PUT is
+    // answered meanwhile, and both multistatus come whole once read.
+    use akio_pool::{Pool, PoolConfig};
+    let pool = Pool::new({
+        let mut c = PoolConfig::default();
+        c.min_threads = 1;
+        c.max_threads = 1;
+        c.queue_capacity = 16;
+        c.name = "dav-slow".into();
+        c
+    });
+    let dav = tree(5000);
+    let whole = propfind_in_process(&dav, "/d/");
+    let s = Server::start(dav.pool(pool, Duration::from_secs(2)));
+    let ask = || {
+        let mut c = TcpStream::connect(s.addr()).unwrap();
+        c.write_all(
+            b"PROPFIND /d/ HTTP/1.1\r\nHost: x\r\nDepth: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        )
+        .unwrap();
+        c
+    };
+    let slow = [ask(), ask()];
+    std::thread::sleep(Duration::from_millis(300));
+    let t0 = std::time::Instant::now();
+    assert_eq!(s.req("PUT", "/other", &[], b"x").status, 201);
+    assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+    for mut c in slow {
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut all = Vec::new();
+        c.read_to_end(&mut all).unwrap();
+        let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        assert!(all[end + 4..] == whole[..]);
+    }
+}

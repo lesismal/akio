@@ -176,6 +176,8 @@ const SITES: &[Site] = &[
     // akio-webdav: requests on the pool, PUT bodies streamed into the file system.
     site("crates/akio-webdav/src/dav.rs", "dispatch", "ctx.detach_to_pool", New,
         "detach_to_pool answers the request 503 (Retry-After: 1)"),
+    site("crates/akio-webdav/src/listing.rs", "pump", "run.resume", Resume,
+        "the next pieces of a PROPFIND multistatus admitted already, one writer at a time (it waits on the stream's drain off the pool); refused only when the pool or connection is gone: the stream dropped, the request ended Gone"),
     site("crates/akio-webdav/src/run.rs", "on_pool", "given.pool.try_execute", New,
         "a pool given with WebDav::pool: the request is answered 503 (Retry-After: 1) at once and on_refused is told"),
     site("crates/akio-webdav/src/run.rs", "Runner::start", "e.execute", New,
@@ -183,9 +185,9 @@ const SITES: &[Site] = &[
     site("crates/akio-webdav/src/run.rs", "Runner::start", "p.try_execute", New,
         "an upload's checks on a pool given with WebDav::pool: Err to the caller, which answers the PUT 503"),
     site("crates/akio-webdav/src/run.rs", "Runner::resume", "e.resume", Resume,
-        "the next step of an upload admitted already; refused only when the pool or connection is gone: Err to the caller"),
+        "the next step of an upload or a multistatus admitted already; refused only when the pool or connection is gone: Err to the caller"),
     site("crates/akio-webdav/src/run.rs", "Runner::resume", "p.resume", Resume,
-        "the next step of an upload admitted already, on a pool given with WebDav::pool; refused only when the pool is shut down: Err to the caller"),
+        "the next step of an upload or a multistatus admitted already, on a pool given with WebDav::pool; refused only when the pool is shut down: Err to the caller"),
     site("crates/akio-webdav/src/upload.rs", "Upload::event", "self.run.resume", Resume,
         "the next chunks of an upload admitted already, one drain job at a time (`running`); refused only when the pool or connection is gone: answered 503, the temporary file dropped"),
     // akio-socks: name resolution and GSS-API steps, which may block.

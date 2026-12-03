@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：大的 PROPFIND multistatus 以流式输出（akio-webdav）
+
+ADR-239，来自 akit 的 WebDAV 基准。经服务器答复的 `PROPFIND` 超过 256 个资源时不再整体构建：multistatus
+在池上以约 64 KiB 一段发出（chunked，无 `Content-Length`），每段的属性在只为这一段获取的请求区域下读取；
+为客户端排队超过 256 KiB 时写出离开池，由流的 drain 恢复。不超过 256 个资源时以及经 `WebDav::handle` 时
+照旧整体构建，字节相同。在 gpu51 上经 akit 对 10,000 个文件做 `Depth: 1`：8 个客户端时峰值 RSS 从 313 MB
+降到 79 MB，64 个时从 495 MB 降到 116 MB，吞吐持平；1,000 个文件时每秒请求数少 3.7%。
+
 ### 新增：HTTP/3 响应可以不自动加 `date` 的选项（akio-h3）
 
 ADR-238，用户的决定。`H3Config::date_header`，默认 `true`：设为 `false` 时不给没有 `date` 的响应添加
