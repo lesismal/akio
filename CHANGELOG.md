@@ -29,6 +29,19 @@ of each request, and a lock's token counts only in its user's requests (also wit
 `mem_locks`; `state` and `with_state` share locks, properties, ACLs, versions and holds between
 servers on one tree. The state file's lock lines gain the principal.
 
+### Changed: io_uring provided buffers filled in pieces and kept in circulation by load; a smaller `LoopConn` (akio-uring, akio-epoll, akio-timer)
+
+ADR-233. On Linux 6.12 and later the io_uring event loop registers its provided-buffer ring with
+`IOU_PBUF_RING_INC`, so the kernel fills one buffer read after read instead of taking a buffer
+per read; older kernels take whole buffers as before. Only `live` buffers of the 1024 circulate:
+from 64, doubling when a batch of completions uses half or a recv finds the ring empty, halving
+after 4096 batches that used less than a quarter. Buffers out of circulation are returned with
+`madvise(MADV_DONTNEED)`; nothing runs on a timer. `Option<TimerId>` is 8 bytes (was 12), and the
+event loops' `LoopConn` is 128 bytes on epoll (was 152) and 160 on io_uring (was 200). In
+HttpArena on gpu51, io_uring's anonymous memory peak is 21 MiB lower in `async` at 32000
+connections and 23–26 MiB lower in `baseline` and `pipelined`; throughput is unchanged in
+`baseline` and `pipelined` and 0.964× in `async`, within main's spread between rounds.
+
 ### Changed: a detached request's `Finish` is boxed only when it holds something; one `Date` reading per batch of loop timers (akio-http, akio-core)
 
 ADR-229. `Detached` no longer carries the response's finish state (about 200 bytes) inline. It

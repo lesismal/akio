@@ -4361,6 +4361,26 @@ kernel: at 49 ms latency (32000 / 650k), above Linux's 40 ms delayed-ACK floor, 
 against 0.002). That costs 8.2K kernel cycles per request. Profiles and the breakdown are in
 ADR-229.
 
+### Event-loop memory (ADR-233, same-run A/B, 2026-12-03)
+
+gpu51, HttpArena's event-loop entry built from main (07e21ec2) and from ADR-233, on io_uring and
+on epoll, 3 rounds in turned order under `quiet.sh`. Best of three passes; peaks from the server
+cgroup's `memory.stat` (two out-of-range readings left out, marked –):
+
+| | io_uring main | io_uring ADR-233 | epoll main | epoll ADR-233 |
+|---|---:|---:|---:|---:|
+| `async` 32000c req/s, rounds 1–3 | 812k / 800k / 814k | 722k / 831k / 785k | 654k / 654k / 652k | 651k / 652k / 653k |
+| `async` req/s, mean | 809k | 780k (0.964×) | 653k | 652k (0.998×) |
+| `async` anonymous peak | 112 / 108 / 109 MiB | 88 / 88 / 90 MiB | 77 / 74 / 78 MiB | 68 / 77 / 78 MiB |
+| `baseline` req/s, mean | 1,277k | 1,274k (0.998×) | 1,126k | 1,127k (1.001×) |
+| `baseline` anonymous peak | 52 / 55 / – MiB | 31 / 31 / 29 MiB | – / 10 / 10 MiB | 9 / 9 / 10 MiB |
+| `pipelined` req/s, mean | 8,623k | 8,618k (0.999×) | 8,069k | 8,083k (1.002×) |
+| `pipelined` anonymous peak | 55 / 53 / 56 MiB | 30 / 29 / 28 MiB | 10 / 10 / 10 MiB | 9 / 9 / 9 MiB |
+
+io_uring's provided buffers held 32 MiB at any load; incremental consumption and circulation by
+load cut 21–26 MiB of it. io_uring `async` at 0.964× has all three rounds inside main's 742k–826k
+over six rounds. epoll gains only the 24-byte smaller connection slot. See ADR-233.
+
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 
 A separate run, not part of the 2026-11-15 campaign: same host, same harness, same pinning and

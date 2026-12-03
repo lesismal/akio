@@ -196,3 +196,4 @@
 - [ADR-230：工作窃取：poll 把连接交回运行它上一轮的 worker](230-work-stealing-home-worker.zh-CN.md)（2026-12-03 采纳；ADR-226 和 ADR-227 的后续）
 - [ADR-231：HTTP/1 流式请求体的超时从放开读取时算起](231-held-reads-body-timeout.zh-CN.md)（2026-12-02 采纳；`server_holds_a_streamed_body_and_paces_by_drains_http1` 偶发失败）
 - [ADR-232：供网关处理器使用的 akio-webdav](232-webdav-gateway-options.zh-CN.md)（2026-12-03 采纳；akit A333）
+- [ADR-233：事件循环内存：io_uring 预留缓冲分段填充、按负载流转，更小的 `LoopConn`](233-event-loop-memory.zh-CN.md)（2026-12-03 采纳；ADR-229 的后续）

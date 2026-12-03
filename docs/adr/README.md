@@ -196,3 +196,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-230: Work stealing: a poll hands a connection back to the worker that ran its last round](230-work-stealing-home-worker.md) (accepted 2026-12-03; follow-up of ADR-226 and ADR-227)
 - [ADR-231: A streamed HTTP/1 body's timeout counts from when its held reads are let go](231-held-reads-body-timeout.md) (accepted 2026-12-02; the intermittent `server_holds_a_streamed_body_and_paces_by_drains_http1`)
 - [ADR-232: akio-webdav for a gateway's handler](232-webdav-gateway-options.md) (accepted 2026-12-03; akit A333)
+- [ADR-233: Event-loop memory: io_uring provided buffers filled in pieces and kept in circulation by load, a smaller `LoopConn`](233-event-loop-memory.md) (accepted 2026-12-03; follow-up of ADR-229)

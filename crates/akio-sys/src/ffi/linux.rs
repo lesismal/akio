@@ -199,6 +199,7 @@ pub const MAP_POPULATE: c_int = 0x8000;
 pub const MAP_PRIVATE: c_int = 0x02;
 pub const MAP_ANONYMOUS: c_int = 0x20;
 pub const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+pub const MADV_DONTNEED: c_int = 4;
 
 // ---- system call numbers (for `syscall`) ---------------------------------------------------
 #[cfg(target_arch = "x86_64")]
@@ -683,6 +684,7 @@ unsafe extern "C" {
         offset: off_t,
     ) -> *mut c_void;
     pub fn munmap(addr: *mut c_void, len: size_t) -> c_int;
+    pub fn madvise(addr: *mut c_void, len: size_t, advice: c_int) -> c_int;
 
     pub fn getrandom(buf: *mut c_void, len: size_t, flags: c_uint) -> ssize_t;
     pub fn uname(buf: *mut utsname) -> c_int;

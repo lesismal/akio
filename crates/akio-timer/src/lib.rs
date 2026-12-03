@@ -30,7 +30,8 @@ const FREE: u16 = OVERFLOW + 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimerId {
     idx: u32,
-    gen_: u32,
+    /// Never 0, so `Option<TimerId>` is as small as a `TimerId` (ADR-233).
+    gen_: std::num::NonZeroU32,
 }
 
 struct Entry<T> {
@@ -120,7 +121,7 @@ impl<T> Wheel<T> {
                 .expect("timer wheel: too many timers");
             self.entries.push(Entry {
                 deadline,
-                gen_: 0,
+                gen_: 1,
                 prev: NIL,
                 next: NIL,
                 loc: FREE,
@@ -132,14 +133,15 @@ impl<T> Wheel<T> {
         self.place(idx);
         TimerId {
             idx,
-            gen_: self.entries[idx as usize].gen_,
+            gen_: std::num::NonZeroU32::new(self.entries[idx as usize].gen_)
+                .unwrap_or(std::num::NonZeroU32::MIN),
         }
     }
 
     /// Cancels a timer, returning its value if it was still pending.
     pub fn cancel(&mut self, id: TimerId) -> Option<T> {
         let e = self.entries.get(id.idx as usize)?;
-        if e.gen_ != id.gen_ || e.val.is_none() {
+        if e.gen_ != id.gen_.get() || e.val.is_none() {
             return None;
         }
         self.unlink(id.idx);
@@ -246,7 +248,8 @@ impl<T> Wheel<T> {
     fn release(&mut self, i: u32) -> Option<T> {
         let free = self.free;
         let e = &mut self.entries[i as usize];
-        e.gen_ = e.gen_.wrapping_add(1);
+        // Skipping 0, which no `TimerId` holds.
+        e.gen_ = e.gen_.wrapping_add(1).max(1);
         e.loc = FREE;
         e.prev = NIL;
         e.next = free;

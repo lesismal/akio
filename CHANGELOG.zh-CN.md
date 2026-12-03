@@ -26,6 +26,16 @@ ADR-232（akit A333）。`WebDav::pool` 让文件系统工作在指定的池上�
 `Lock`、`NewLock`、`LockError`，以及有上限、可列出的 `MemLocks`，经 `lock_system` 或 `mem_locks` 指定；
 `state` 和 `with_state` 让同一目录树上的服务器共享锁、属性、ACL、版本和区域占用。状态文件的锁行增加持有者。
 
+### 变更：io_uring 预留缓冲分段填充、按负载流转；更小的 `LoopConn`（akio-uring、akio-epoll、akio-timer）
+
+ADR-233。Linux 6.12 及以后，io_uring 事件循环注册预留缓冲 ring 时带 `IOU_PBUF_RING_INC`，内核一次接
+一次地填同一块缓冲，而不是每次读占一块；更早的内核照旧按整块取用。1024 块中只有 `live` 块在流转：从
+64 开始，一批完成事件用掉一半或某次接收发现 ring 为空时翻倍，连续 4096 批用不到四分之一时减半。退出
+流转的缓冲用 `madvise(MADV_DONTNEED)` 归还，不用定时器。`Option<TimerId>` 为 8 字节（原 12），事件循
+环的 `LoopConn` 在 epoll 上为 128 字节（原 152），在 io_uring 上为 160（原 200）。gpu51 上的
+HttpArena：io_uring 的匿名内存峰值在 32000 连接的 `async` 下低 21 MiB，在 `baseline` 和 `pipelined`
+下低 23–26 MiB；`baseline` 和 `pipelined` 的吞吐不变，`async` 为 0.964 倍，在 main 轮次间的波动之内。
+
 ### 变更：分离请求的 `Finish` 只在有内容时才装箱；每批循环定时器只读一次 `Date`（akio-http、akio-core）
 
 ADR-229。`Detached` 不再内联携带响应的收尾状态（约 200 字节），只在设置了过滤器、额外字段、

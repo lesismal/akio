@@ -70,7 +70,7 @@ fn probe_here() -> Result<(), String> {
     // the thread that owns a single-issuer ring, hence the enable call).
     ring.enable_rings().ok();
     crate::reactor::BufRing::new()
-        .and_then(|b| b.register(&ring, crate::reactor::BGID))
+        .and_then(|b| b.register(&ring, crate::reactor::BGID, false))
         .map_err(|e| format!("buffer ring: {e}"))?;
     for (name, code) in [
         ("accept", ring::OP_ACCEPT),

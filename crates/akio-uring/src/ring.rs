@@ -107,6 +107,10 @@ const ASYNC_CANCEL_ANY: u32 = 1 << 2;
 /// `IORING_CQE_F_*`.
 const CQE_F_BUFFER: u32 = 1 << 0;
 const CQE_F_MORE: u32 = 1 << 1;
+/// `IORING_CQE_F_BUF_MORE`: with an incremental buffer ring, the kernel keeps the buffer for more.
+const CQE_F_BUF_MORE: u32 = 1 << 4;
+/// `IOU_PBUF_RING_INC`: buffers of the ring are consumed in pieces (Linux 6.12).
+const PBUF_RING_INC: u16 = 2;
 #[cfg(test)]
 const CQE_F_NOTIF: u32 = 1 << 3;
 /// `IORING_NOTIF_USAGE_ZC_COPIED`: in a `SEND_ZC` notification, the kernel copied the data.
@@ -439,6 +443,12 @@ pub(crate) fn cqe_buffer(flags: u32) -> Option<u16> {
     (flags & CQE_F_BUFFER != 0).then_some((flags >> CQE_BUFFER_SHIFT) as u16)
 }
 
+/// `IORING_CQE_F_BUF_MORE`: the completion's buffer (of an incremental ring) is not used up; the
+/// kernel puts the next data after this completion's.
+pub(crate) fn cqe_buf_more(flags: u32) -> bool {
+    flags & CQE_F_BUF_MORE != 0
+}
+
 // ---- system calls ------------------------------------------------------------------------------
 
 fn cvt(r: c_long) -> io::Result<usize> {
@@ -528,6 +538,12 @@ impl std::fmt::Debug for Ring {
 unsafe impl Send for Ring {}
 
 impl Ring {
+    /// The ring's descriptor (tests read its fdinfo).
+    #[cfg(test)]
+    pub(crate) fn raw_fd(&self) -> RawFd {
+        self.fd.as_raw_fd()
+    }
+
     /// `io_uring_setup(entries)` with setup `flags` (`SETUP_*`), a CQ of `cq_entries` when
     /// `SETUP_CQSIZE` is set and an SQPOLL idle time of `sq_thread_idle` ms, then maps the rings.
     pub(crate) fn new(
@@ -823,7 +839,10 @@ impl Ring {
     }
 
     /// `IORING_REGISTER_PBUF_RING`: registers a provided-buffer ring of `entries` (a power of
-    /// two) `struct io_uring_buf`s at `addr` as buffer group `bgid`.
+    /// two) `struct io_uring_buf`s at `addr` as buffer group `bgid`. `incremental`
+    /// (`IOU_PBUF_RING_INC`, Linux 6.12; `EINVAL` before): the kernel fills a buffer in pieces,
+    /// one completion after the other, and flags each completion that leaves it more
+    /// ([`cqe_buf_more`]).
     ///
     /// # Safety
     ///
@@ -834,12 +853,13 @@ impl Ring {
         addr: u64,
         entries: u16,
         bgid: u16,
+        incremental: bool,
     ) -> io::Result<()> {
         let reg = BufReg {
             ring_addr: addr,
             ring_entries: u32::from(entries),
             bgid,
-            flags: 0,
+            flags: if incremental { PBUF_RING_INC } else { 0 },
             resv: [0; 3],
         };
         // SAFETY: `reg` is a valid `io_uring_buf_reg` read during the call; the memory it names

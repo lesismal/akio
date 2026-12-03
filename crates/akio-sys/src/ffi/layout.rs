@@ -378,6 +378,7 @@ fn linux_constants() {
         MAP_POPULATE,
         MAP_PRIVATE,
         MAP_ANONYMOUS,
+        MADV_DONTNEED,
         SYS_bpf,
         SYS_io_uring_setup,
         SYS_io_uring_enter,

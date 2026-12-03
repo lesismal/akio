@@ -333,12 +333,13 @@ impl BufRing {
         })
     }
 
-    /// Registers the ring with the kernel as buffer group `bgid`.
-    pub(crate) fn register(&self, ring: &Ring, bgid: u16) -> io::Result<()> {
+    /// Registers the ring with the kernel as buffer group `bgid`, consumed in pieces when
+    /// `incremental` (see [`Ring::register_buf_ring`]).
+    pub(crate) fn register(&self, ring: &Ring, bgid: u16, incremental: bool) -> io::Result<()> {
         // SAFETY: `base` points to `BUF_COUNT` zeroed, page-aligned entries that stay allocated
         // until `self` is dropped, which happens after the io_uring instance that holds the
         // registration (see field order in `Loop`) or after `BufGroup::release` unregistered it.
-        unsafe { ring.register_buf_ring(self.base as u64, BUF_COUNT, bgid) }
+        unsafe { ring.register_buf_ring(self.base as u64, BUF_COUNT, bgid, incremental) }
     }
 
     /// Makes buffer `bid` (a `size`-byte slot at `area + bid * size`) available to the kernel.
@@ -485,9 +486,23 @@ impl Drop for KernelBuf {
     }
 }
 
+/// Buffers a group starts with in circulation; it doubles up to `BUF_COUNT` as the load asks
+/// (ADR-233).
+const LIVE_MIN: u16 = 64;
+/// Completion batches over which a group measures its deepest use before it may halve.
+const SHRINK_BATCHES: u32 = 4096;
+
 /// One provided-buffer group: the ring the kernel picks receive buffers from and the memory
 /// they live in. A loop has one, and two while a read-buffer reload moves its connections from
 /// the old group to the new one (each when its multishot recv is re-armed).
+///
+/// Only ids `0..live` circulate (ADR-233). The kernel takes buffers in the ring's order and each
+/// comes back to the ring's tail, so every id in circulation is written in turn: with all
+/// `BUF_COUNT` of them, every loop held a page of each (4 MiB) however light its load. `live`
+/// starts at `LIVE_MIN`, doubles when a batch of completions used half of it or a recv found the
+/// ring empty (`ENOBUFS`), and halves when no batch in `SHRINK_BATCHES` used a quarter; ids
+/// retired that way give their pages back as they return from the kernel. All of it is counted in
+/// completions, with no timer.
 pub(crate) struct BufGroup {
     ring: BufRing,
     bufs: KernelBuf,
@@ -495,33 +510,167 @@ pub(crate) struct BufGroup {
     bgid: u16,
     /// Multishot recvs on this group whose final completion has not been reaped.
     armed: usize,
+    /// Ids in circulation: `0..live`.
+    live: u16,
+    /// Ids given to the kernel and not handed back yet.
+    given: [u64; BUF_COUNT as usize / 64],
+    /// Completion batches since the last shrink check, and the most buffers one of them took.
+    batches: u32,
+    peak: u16,
+    /// Grown in the current batch already: the `ENOBUFS` of many recvs in one batch double it
+    /// once.
+    grown: bool,
+    /// Registered as an incremental ring: the kernel puts many reads into one buffer, each
+    /// after the last, and keeps it until it is used up (ADR-233). Then `used[bid]` is how much
+    /// of buffer `bid` the kernel filled since it was given; empty when not incremental.
+    incremental: bool,
+    used: Vec<u32>,
 }
 
 impl BufGroup {
-    /// `BUF_COUNT` buffers of `size` bytes, for group `bgid` (not registered yet).
-    fn alloc(size: usize, bgid: u16) -> io::Result<BufGroup> {
+    /// `BUF_COUNT` buffers of `size` bytes, `live` of them to circulate, for group `bgid` (not
+    /// registered yet).
+    fn alloc(size: usize, bgid: u16, live: u16) -> io::Result<BufGroup> {
         Ok(BufGroup {
             ring: BufRing::new()?,
             bufs: KernelBuf::new(size * BUF_COUNT as usize)?,
             size,
             bgid,
             armed: 0,
+            live: live.clamp(LIVE_MIN, BUF_COUNT),
+            given: [0; BUF_COUNT as usize / 64],
+            batches: 0,
+            peak: 0,
+            grown: false,
+            incremental: false,
+            used: Vec::new(),
         })
     }
 
-    /// Hands the group to the kernel with every buffer in it. On the ring's own thread.
+    /// Hands the group to the kernel with the buffers in circulation. On the ring's own thread.
     fn install(&mut self, ring: &Ring) -> io::Result<()> {
-        self.ring.register(ring, self.bgid)?;
-        for bid in 0..BUF_COUNT {
-            self.ring.give(&self.bufs, self.size, bid);
+        // Incremental where the kernel has it (6.12): small reads of many connections then share
+        // pages, instead of each taking a page of its own buffer.
+        self.incremental = match self.ring.register(ring, self.bgid, true) {
+            Ok(()) => true,
+            Err(e) if e.raw_os_error() == Some(ffi::EINVAL) => {
+                self.ring.register(ring, self.bgid, false)?;
+                false
+            }
+            Err(e) => return Err(e),
+        };
+        if self.incremental {
+            self.used = vec![0; BUF_COUNT as usize];
+        }
+        for bid in 0..self.live {
+            self.give(bid);
         }
         self.ring.publish();
         Ok(())
     }
 
-    /// Returns buffer `bid` to the kernel (published with `publish`).
-    fn give_back(&mut self, bid: u16) {
+    fn is_given(&self, bid: u16) -> bool {
+        self.given[bid as usize / 64] & (1 << (bid % 64)) != 0
+    }
+
+    fn give(&mut self, bid: u16) {
+        self.given[bid as usize / 64] |= 1 << (bid % 64);
         self.ring.give(&self.bufs, self.size, bid);
+    }
+
+    /// Takes back buffer `bid`, which the kernel handed over in a completion: into the ring
+    /// again (published with `publish`), or retired when it is out of circulation.
+    fn give_back(&mut self, bid: u16) {
+        if bid >= BUF_COUNT {
+            return;
+        }
+        self.given[bid as usize / 64] &= !(1 << (bid % 64));
+        if let Some(u) = self.used.get_mut(bid as usize) {
+            *u = 0;
+        }
+        if bid < self.live {
+            self.give(bid);
+        } else {
+            self.retire(bid);
+        }
+    }
+
+    /// Where a completion's `n` bytes are in buffer `bid`: its offset in the area, and how many
+    /// fit. An incremental ring puts them after what the kernel filled before.
+    fn piece(&self, bid: u16, n: usize) -> (usize, usize) {
+        let before = self.used.get(bid as usize).map_or(0, |&u| u as usize);
+        let before = before.min(self.size);
+        (bid as usize * self.size + before, n.min(self.size - before))
+    }
+
+    /// A completion took `n` bytes of buffer `bid`: whether the kernel is done with the buffer
+    /// (then it is handed back with `give_back`). An incremental ring keeps it while the
+    /// completion says `BUF_MORE`.
+    fn took(&mut self, bid: u16, n: usize, flags: u32) -> bool {
+        match self.used.get_mut(bid as usize) {
+            Some(u) if ring::cqe_buf_more(flags) => {
+                *u = u.saturating_add(n as u32);
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// Returns the pages of buffer `bid` (out of circulation, held by nobody) to the system.
+    fn retire(&self, bid: u16) {
+        const PAGE: usize = 4096;
+        let start = (bid as usize * self.size).next_multiple_of(PAGE);
+        let end = (bid as usize + 1) * self.size / PAGE * PAGE;
+        if end > start && self.bufs.len() >= KernelBuf::MAPPED {
+            // SAFETY: the range is inside the group's own anonymous mapping (`KernelBuf::new`
+            // maps from `MAPPED` bytes on) and inside buffer `bid`, which the kernel handed back
+            // and no slice borrows: the pages just read as zeros again when next written.
+            unsafe {
+                ffi::madvise(
+                    self.bufs.as_ptr().add(start).cast(),
+                    end - start,
+                    ffi::MADV_DONTNEED,
+                )
+            };
+        }
+    }
+
+    /// Doubles the buffers in circulation (up to `BUF_COUNT`) and publishes them, at most once
+    /// per batch of completions.
+    fn grow(&mut self) {
+        if self.live >= BUF_COUNT || self.grown {
+            return;
+        }
+        self.grown = true;
+        let new = (self.live * 2).min(BUF_COUNT);
+        for bid in self.live..new {
+            // A retired id still in the kernel comes back into circulation by itself.
+            if !self.is_given(bid) {
+                self.give(bid);
+            }
+        }
+        self.live = new;
+        self.ring.publish();
+    }
+
+    /// One batch of completions took `used` buffers of this group: grows the group when that
+    /// was half of it, and halves it after `SHRINK_BATCHES` batches that took less than a
+    /// quarter each.
+    fn note_batch(&mut self, used: usize) {
+        let used = used.min(BUF_COUNT as usize) as u16;
+        self.grown = false;
+        if used * 2 >= self.live {
+            self.grow();
+        }
+        self.peak = self.peak.max(used);
+        self.batches += 1;
+        if self.batches >= SHRINK_BATCHES {
+            if self.live > LIVE_MIN && self.peak * 4 < self.live {
+                self.live /= 2;
+            }
+            self.batches = 0;
+            self.peak = 0;
+        }
     }
 
     /// Unregisters the group, once no recv uses it, and frees it; leaks it if the kernel
@@ -928,12 +1077,44 @@ impl LoopLink for LoopShared {
     }
 }
 
+/// `LoopConn::held_in`: input kept while reads are paused, which few connections ever have, so
+/// it takes one word until they do (ADR-233).
+#[derive(Default)]
+#[allow(clippy::box_collection)] // one word while empty, which is the point
+struct HeldIn(Option<Box<Vec<u8>>>);
+
+impl HeldIn {
+    fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(|v| v.is_empty())
+    }
+
+    fn extend_from_slice(&mut self, data: &[u8]) {
+        self.0
+            .get_or_insert_with(Default::default)
+            .extend_from_slice(data);
+    }
+
+    fn take(&mut self) -> Vec<u8> {
+        self.0.take().map(|v| *v).unwrap_or_default()
+    }
+
+    fn put(&mut self, data: Vec<u8>) {
+        self.0 = (!data.is_empty()).then(|| Box::new(data));
+    }
+}
+
+/// A queued-bytes count as `LoopConn::q_hint` keeps it: 4 bytes, a count past `u32::MAX`
+/// saturating (it is only compared with the write watermarks) (ADR-233).
+fn q_hint(q: usize) -> Option<u32> {
+    Some(u32::try_from(q).unwrap_or(u32::MAX))
+}
+
 struct LoopConn {
     inner: Arc<ConnInner>,
     handler: Box<dyn DynHandler>,
     acceptor: Arc<dyn DynAcceptor>,
-    /// The listener it was accepted on (ADR-130), or `NO_LISTENER` when dialed.
-    lid: usize,
+    /// The listener it was accepted on (ADR-130), or `u32::MAX` when dialed: see `lid()`.
+    lid: u32,
     /// A multishot recv is in flight (until a completion without `F_MORE` arrives).
     recv_armed: bool,
     /// The buffer group that recv takes its buffers from.
@@ -952,7 +1133,7 @@ struct LoopConn {
     /// Input that arrived while reads were paused (backpressure, `hold_reads`): a multishot recv
     /// keeps completing until its cancel lands, so what it read waits here for `on_data` until
     /// reads resume (epoll simply stops reading instead).
-    held_in: Vec<u8>,
+    held_in: HeldIn,
     /// The peer's EOF arrived behind `held_in`: it takes effect once that is delivered.
     held_eof: bool,
     last_active: u64,
@@ -967,7 +1148,7 @@ struct LoopConn {
     hs_timer: Option<TimerId>,
     /// Bytes queued as the last `uncork_flush` / `flush_queue` reported them, for the next
     /// `refresh` (saves it a lock); taken by it.
-    q_hint: Option<usize>,
+    q_hint: Option<u32>,
     /// Tick when it opened, and bytes read (connection table).
     opened: u64,
     bytes_in: u64,
@@ -986,6 +1167,17 @@ struct LoopConn {
     send_unsent: bool,
     /// Header of multi-buffer ring sends, allocated on first use.
     send_msg: Option<Box<SendMsg>>,
+}
+
+impl LoopConn {
+    /// The listener it was accepted on, or `NO_LISTENER`.
+    fn lid(&self) -> usize {
+        if self.lid == u32::MAX {
+            NO_LISTENER
+        } else {
+            self.lid as usize
+        }
+    }
 }
 
 /// Turns the send described in `rs` into an entry for connection `id` and marks it in flight;
@@ -1142,7 +1334,10 @@ fn reads_paused(lc: &LoopConn, high: usize) -> bool {
         || lc.rx_offload
         || lc.inner.read_held()
         || (lc.inner.write_backpressure()
-            && lc.q_hint.unwrap_or_else(|| lc.inner.queued_bytes()) >= high)
+            && lc
+                .q_hint
+                .map_or_else(|| lc.inner.queued_bytes(), |q| q as usize)
+                >= high)
 }
 
 /// Runs `on_data` with `data`, then flushes what it queued.
@@ -1167,7 +1362,7 @@ fn feed(
     }
     match lc.inner.uncork_flush_ring(rs) {
         Ok(q) => {
-            lc.q_hint = Some(q);
+            lc.q_hint = q_hint(q);
             Done::No
         }
         Err(e) => Done::Err(e),
@@ -1221,7 +1416,7 @@ impl Loop {
         let backlog = live.backlog();
         Ok(Loop {
             ring,
-            bufs: BufGroup::alloc(buf_size, BGID)?,
+            bufs: BufGroup::alloc(buf_size, BGID, LIVE_MIN)?,
             old_bufs: None,
             needs_enable,
             sq_cpu,
@@ -1439,6 +1634,21 @@ impl Loop {
             cqes.clear();
             self.ring.reap_into(&mut cqes);
             self.shared.stats.events.add_local(cqes.len() as u64);
+            if !cqes.is_empty() {
+                // How deep this batch reached into the provided buffers (ADR-233).
+                let op = recv_op(self.bufs.bgid);
+                let used = cqes
+                    .iter()
+                    .filter(|&&(data, _, flags)| {
+                        // Buffers used up: an incremental ring's pieces count when the last
+                        // one comes.
+                        data & 0xf == op
+                            && cqe_buffer(flags).is_some()
+                            && !ring::cqe_buf_more(flags)
+                    })
+                    .count();
+                self.bufs.note_batch(used);
+            }
             self.clock = Instant::now();
             for (i, &(data, res, flags)) in cqes.iter().enumerate() {
                 self.on_cqe(data, res, flags);
@@ -1773,6 +1983,12 @@ impl Loop {
 
     fn on_recv(&mut self, id: u64, bgid: u16, res: i32, flags: u32) {
         let bid = cqe_buffer(flags);
+        if res == -ffi::ENOBUFS {
+            // The ring ran dry: more buffers into circulation (ADR-233).
+            if let Some(g) = self.group(bgid) {
+                g.grow();
+            }
+        }
         let more = cqe_more(flags);
         if !more {
             if let Some(g) = self.group(bgid) {
@@ -1801,7 +2017,7 @@ impl Loop {
                         } else {
                             return; // cannot happen: a group lives while recvs use it
                         };
-                        let off = bid as usize * g.size;
+                        let (off, room) = g.piece(bid, n);
                         lc.last_active = now;
                         lc.bytes_in += n as u64;
                         let st = &self.shared.stats;
@@ -1810,7 +2026,7 @@ impl Loop {
                         // SAFETY: the kernel handed buffer `bid` over in this completion; it is
                         // not in the ring again until `give_back` below, so nothing writes it
                         // while `data` lives. `slice` bounds-checks the range.
-                        let data = unsafe { g.bufs.slice(off, n.min(g.size)) };
+                        let data = unsafe { g.bufs.slice(off, room) };
                         // `refresh` ran after the previous completion, so `bp` is current.
                         if !lc.held_in.is_empty() || lc.bp || lc.rx_offload || lc.inner.read_held()
                         {
@@ -1864,7 +2080,7 @@ impl Loop {
                     }
                     Ok(akio_core::KernelRead::Control) => {
                         match lc.inner.uncork_flush_ring(&mut self.rs) {
-                            Ok(q) => lc.q_hint = Some(q),
+                            Ok(q) => lc.q_hint = q_hint(q),
                             Err(e) => done = Done::Err(e),
                         }
                     }
@@ -1889,8 +2105,10 @@ impl Loop {
         self.submit_send(id);
         if let Some(bid) = bid {
             if let Some(g) = self.group(bgid) {
-                g.give_back(bid);
-                g.ring.publish();
+                if g.took(bid, res.max(0) as usize, flags) {
+                    g.give_back(bid);
+                    g.ring.publish();
+                }
             }
         }
         if self.old_bufs.as_ref().is_some_and(|g| g.armed == 0) {
@@ -1907,7 +2125,7 @@ impl Loop {
         let mut done = Done::No;
         let mut fed = false;
         if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-            let mut data = std::mem::take(&mut lc.held_in);
+            let mut data = lc.held_in.take();
             let mut off = 0;
             while off < data.len() && lc.inner.is_open() && !reads_paused(lc, high) {
                 let end = data.len().min(off + chunk);
@@ -1927,7 +2145,7 @@ impl Loop {
                 }
             }
             data.drain(..off);
-            lc.held_in = data;
+            lc.held_in.put(data);
             if matches!(done, Done::No) && lc.held_in.is_empty() && lc.held_eof {
                 lc.held_eof = false;
                 done = peer_eof(lc);
@@ -2023,7 +2241,7 @@ impl Loop {
                 inner,
                 handler,
                 acceptor,
-                lid,
+                lid: u32::try_from(lid).unwrap_or(u32::MAX),
                 recv_armed: false,
                 recv_bgid: 0,
                 cancel_sent: false,
@@ -2031,7 +2249,7 @@ impl Loop {
                 bp: false,
                 dropped_in: false,
                 eof: false,
-                held_in: Vec::new(),
+                held_in: HeldIn::default(),
                 held_eof: false,
                 last_active: now,
                 idle_timer,
@@ -2258,7 +2476,7 @@ impl Loop {
         // The count the last flush on this thread reported, if nothing ran since: output
         // queued by another thread meanwhile either went out directly or woke the loop.
         let q = match lc.q_hint.take() {
-            Some(q) => q,
+            Some(q) => q as usize,
             None => lc.inner.queued_bytes(),
         };
         let arm = q > 0 && lc.write_timer.is_none() && self.cfg.telemetry.live().write_ms() != 0;
@@ -2390,7 +2608,7 @@ impl Loop {
         let _ = catch_unwind(AssertUnwindSafe(|| lc.handler.on_close(err)));
         self.check_slow("on_close", id, t0);
         self.shared.stats.closed.add_local(1);
-        self.cfg.telemetry.conn_closed(lc.lid != NO_LISTENER);
+        self.cfg.telemetry.conn_closed(lc.lid() != NO_LISTENER);
     }
 
     // ---- commands -------------------------------------------------------------------------
@@ -2489,7 +2707,7 @@ impl Loop {
     fn info(&self, id: u64, lc: &LoopConn, now: u64) -> ConnInfo {
         let mut ci = ConnInfo::new(id, &lc.inner, self.shared.stats.meta().clone());
         // A shared group's threads serve several listeners (ADR-130): name the connection's.
-        if let Some(e) = self.ears.get(lc.lid).and_then(Option::as_ref) {
+        if let Some(e) = self.ears.get(lc.lid()).and_then(Option::as_ref) {
             ci.owner.listener = Some(e.ear.addr);
         }
         ci.age = Duration::from_millis(now.saturating_sub(lc.opened));
@@ -2705,7 +2923,7 @@ impl Loop {
             let ids: Vec<u64> = self
                 .slots
                 .iter()
-                .filter_map(|(id, s)| matches!(s, Slot::Conn(lc) if lc.lid == lid).then_some(*id))
+                .filter_map(|(id, s)| matches!(s, Slot::Conn(lc) if lc.lid() == lid).then_some(*id))
                 .collect();
             for id in ids {
                 self.finalize(id, None);
@@ -2815,7 +3033,7 @@ impl Loop {
         if want == self.bufs.size || self.old_bufs.is_some() {
             return;
         }
-        let mut g = match BufGroup::alloc(want, 1 - self.bufs.bgid) {
+        let mut g = match BufGroup::alloc(want, 1 - self.bufs.bgid, self.bufs.live) {
             Ok(g) => g,
             Err(e) => {
                 log_or_stderr(
@@ -2868,7 +3086,7 @@ impl Loop {
         let ids: Vec<u64> = self.slots.keys().copied().collect();
         for id in ids {
             match self.slots.get_mut(&id) {
-                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == lc.lid) => {
+                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == lc.lid()) => {
                     let (acc, inner) = (lc.acceptor.clone(), lc.inner.clone());
                     if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
                         self.finalize(id, Some(panic_error()));
@@ -2903,7 +3121,7 @@ impl Loop {
                 failed = Some(panic_error());
             } else {
                 match lc.inner.uncork_flush_ring(&mut self.rs) {
-                    Ok(q) => lc.q_hint = Some(q),
+                    Ok(q) => lc.q_hint = q_hint(q),
                     Err(e) => failed = Some(Error::Io(e)),
                 }
             }
@@ -3215,12 +3433,43 @@ mod tests {
         };
         assert_eq!(r.sq_cpu, Some(cpu));
         assert!(!r.needs_enable);
+        // The ring's own polling thread, as its fdinfo names it (`SqThread`, Linux 5.18 on):
+        // other tests of this binary may start SQPOLL rings at the same time, so threads that
+        // appeared meanwhile are not necessarily this ring's.
+        let fdinfo = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", r.ring.raw_fd()))
+            .unwrap_or_default();
+        let own = fdinfo
+            .lines()
+            .find_map(|l| l.strip_prefix("SqThread:"))
+            .and_then(|t| t.trim().parse::<i64>().ok())
+            .filter(|&t| t > 0)
+            .map(|t| t.to_string());
         let new: Vec<_> = sqp_threads()
             .into_iter()
             .filter(|(t, _)| !before.contains(t))
             .collect();
-        assert_eq!(new.len(), 1, "{new:?}");
-        assert_eq!(new[0].1, vec![cpu]);
+        // `SqThread` is the id in the kernel's first PID namespace: in a container it may be
+        // none that `/proc/self/task` shows (nor its `NSpid` line), and then this checks that
+        // some new polling thread is pinned there.
+        let ns_ids = |t: &str| {
+            std::fs::read_to_string(format!("/proc/self/task/{t}/status"))
+                .unwrap_or_default()
+                .lines()
+                .find_map(|l| l.strip_prefix("NSpid:"))
+                .map_or_else(
+                    || vec![t.to_owned()],
+                    |ids| {
+                        ids.split_whitespace()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    },
+                )
+        };
+        let mine = own.and_then(|tid| new.iter().find(|(t, _)| ns_ids(t).contains(&tid)));
+        match mine {
+            Some((_, cpus)) => assert_eq!(*cpus, vec![cpu]),
+            None => assert!(new.iter().any(|(_, c)| *c == vec![cpu]), "{new:?}"),
+        }
         drop(r);
 
         // A CPU that does not exist: created without SQ_AFF.
@@ -3281,6 +3530,104 @@ mod tests {
             let _ = unsafe { b.slice(60, 5) };
         }));
         assert!(r.is_err());
+    }
+
+    /// ADR-233: on a kernel with incremental buffer rings, small reads share a buffer, each
+    /// after the last, until the kernel is done with it; `piece` and `took` follow that. Where
+    /// the kernel lacks them, the group falls back to whole buffers.
+    #[test]
+    fn incremental_buffers_take_reads_one_after_the_other() {
+        use std::io::Write;
+        let Ok(nr) = make_ring_here(8, false, None) else {
+            return;
+        };
+        let mut ring = nr.ring;
+        if nr.needs_enable {
+            ring.enable_rings().unwrap();
+        }
+        let mut g = BufGroup::alloc(4096, 0, LIVE_MIN).unwrap();
+        g.install(&ring).unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        // SAFETY: the group's memory outlives the recv (it is cancelled with the socket's close
+        // below, before `g` is dropped).
+        unsafe { ring.push(&Sqe::recv_multi(s.as_raw_fd(), 0).user_data(1)) }.unwrap();
+        ring.submit().unwrap();
+        let mut got = Vec::new();
+        let mut seen = Vec::new();
+        for msg in [&b"one"[..], b"three", b"seven!!"] {
+            c.write_all(msg).unwrap();
+            let mut cqes = Vec::new();
+            while cqes.is_empty() {
+                ring.submit_and_wait(1).unwrap();
+                ring.reap_into(&mut cqes);
+            }
+            for &(_, res, flags) in &cqes {
+                assert!(res > 0, "{res}");
+                let bid = cqe_buffer(flags).unwrap();
+                let (off, room) = g.piece(bid, res as usize);
+                // SAFETY: the kernel handed this piece over in the completion.
+                got.extend_from_slice(unsafe { g.bufs.slice(off, room) });
+                seen.push((bid, off % g.size));
+                if g.took(bid, res as usize, flags) {
+                    g.give_back(bid);
+                    g.ring.publish();
+                }
+            }
+        }
+        assert_eq!(got, b"onethreeseven!!");
+        if g.incremental {
+            assert_eq!(seen, [(0, 0), (0, 3), (0, 8)], "one buffer, in order");
+        } else {
+            assert!(seen.iter().all(|&(_, o)| o == 0), "{seen:?}");
+        }
+        drop(s);
+        drop(c);
+        let mut cqes = Vec::new();
+        while !cqes.iter().any(|&(_, _, f)| !cqe_more(f)) {
+            ring.submit_and_wait(1).unwrap();
+            ring.reap_into(&mut cqes);
+        }
+    }
+
+    /// ADR-233: the buffers in circulation follow the load: doubled when a batch takes half of
+    /// them, halved after a long stretch of batches under a quarter, retired ids leaving
+    /// circulation as they come back and rejoining it when it grows.
+    #[test]
+    fn buf_group_circulation_follows_the_load() {
+        let mut g = BufGroup::alloc(4096, 0, 1).unwrap();
+        assert_eq!(g.live, LIVE_MIN);
+        for bid in 0..g.live {
+            g.give(bid);
+        }
+        g.note_batch(10);
+        assert_eq!(g.live, LIVE_MIN);
+        g.note_batch(32);
+        assert_eq!(g.live, 2 * LIVE_MIN);
+        assert!((0..2 * LIVE_MIN).all(|b| g.is_given(b)));
+        assert!(!g.is_given(2 * LIVE_MIN));
+        for _ in 0..2 * SHRINK_BATCHES {
+            g.note_batch(4);
+        }
+        assert_eq!(g.live, LIVE_MIN);
+        g.give_back(100);
+        assert!(!g.is_given(100), "retired");
+        g.give_back(10);
+        assert!(g.is_given(10), "back in the ring");
+        g.grow();
+        assert_eq!(g.live, 2 * LIVE_MIN);
+        assert!(g.is_given(100), "rejoined");
+        g.grow();
+        assert_eq!(g.live, 2 * LIVE_MIN, "once per batch");
+        for _ in 0..4 {
+            g.note_batch(0);
+            g.grow();
+        }
+        assert_eq!(g.live, BUF_COUNT);
+        g.note_batch(0);
+        g.grow();
+        assert_eq!(g.live, BUF_COUNT);
     }
 
     #[test]

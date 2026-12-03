@@ -474,12 +474,18 @@ pub(crate) const BACKEND: &str = if cfg!(target_os = "linux") {
     "kqueue"
 };
 
+/// A queued-bytes count as `LoopConn::q_hint` keeps it: 4 bytes, a count past `u32::MAX`
+/// saturating (it is only compared with the write watermarks) (ADR-233).
+fn q_hint(q: usize) -> Option<u32> {
+    Some(u32::try_from(q).unwrap_or(u32::MAX))
+}
+
 struct LoopConn {
     inner: Arc<ConnInner>,
     handler: Box<dyn DynHandler>,
     acceptor: Arc<dyn DynAcceptor>,
-    /// The listener it was accepted on (ADR-130), or `NO_LISTENER` when dialed.
-    lid: usize,
+    /// The listener it was accepted on (ADR-130), or `u32::MAX` when dialed: see `lid()`.
+    lid: u32,
     reg_read: bool,
     reg_write: bool,
     /// Reads paused by backpressure (queue above the high watermark).
@@ -499,10 +505,21 @@ struct LoopConn {
     hs_timer: Option<TimerId>,
     /// Bytes queued as the last `uncork_flush` / `flush_queue` reported them, for the next
     /// `refresh` (saves it a lock); taken by it.
-    q_hint: Option<usize>,
+    q_hint: Option<u32>,
     /// Wheel tick when it opened, and bytes read (connection table).
     opened: u64,
     bytes_in: u64,
+}
+
+impl LoopConn {
+    /// The listener it was accepted on, or `NO_LISTENER`.
+    fn lid(&self) -> usize {
+        if self.lid == u32::MAX {
+            NO_LISTENER
+        } else {
+            self.lid as usize
+        }
+    }
 }
 
 enum Slot {
@@ -743,7 +760,7 @@ impl Loop {
                 failed = Some(panic_error());
             } else {
                 match lc.inner.uncork_flush() {
-                    Ok(q) => lc.q_hint = Some(q),
+                    Ok(q) => lc.q_hint = q_hint(q),
                     Err(e) => failed = Some(Error::Io(e)),
                 }
             }
@@ -1123,7 +1140,7 @@ impl Loop {
             let ids: Vec<u64> = self
                 .slots
                 .iter()
-                .filter_map(|(id, s)| matches!(s, Slot::Conn(lc) if lc.lid == lid).then_some(*id))
+                .filter_map(|(id, s)| matches!(s, Slot::Conn(lc) if lc.lid() == lid).then_some(*id))
                 .collect();
             for id in ids {
                 self.finalize(id, None);
@@ -1260,7 +1277,7 @@ impl Loop {
     fn info(&self, id: u64, lc: &LoopConn, now: u64) -> ConnInfo {
         let mut ci = ConnInfo::new(id, &lc.inner, self.shared.stats.meta().clone());
         // A shared group's threads serve several listeners (ADR-130): name the connection's.
-        if let Some(e) = self.ears.get(lc.lid).and_then(Option::as_ref) {
+        if let Some(e) = self.ears.get(lc.lid()).and_then(Option::as_ref) {
             ci.owner.listener = Some(e.ear.addr);
         }
         ci.age = Duration::from_millis(now.saturating_sub(lc.opened));
@@ -1332,7 +1349,7 @@ impl Loop {
         let ids: Vec<u64> = self.slots.keys().copied().collect();
         for id in ids {
             match self.slots.get_mut(&id) {
-                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == lc.lid) => {
+                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == lc.lid()) => {
                     let (acc, inner) = (lc.acceptor.clone(), lc.inner.clone());
                     if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
                         self.finalize(id, Some(panic_error()));
@@ -1516,7 +1533,7 @@ impl Loop {
                 inner,
                 handler,
                 acceptor,
-                lid,
+                lid: u32::try_from(lid).unwrap_or(u32::MAX),
                 reg_read: true,
                 reg_write: false,
                 bp: false,
@@ -1742,7 +1759,7 @@ impl Loop {
                                 break;
                             }
                         };
-                        lc.q_hint = Some(q);
+                        lc.q_hint = q_hint(q);
                         // Stop early on a short read (socket drained), or if the handler asked to
                         // stop reading / close / the queue got long.
                         if n < self.scratch.len()
@@ -1789,7 +1806,7 @@ impl Loop {
         // The count the last flush on this thread reported, if nothing ran since: output
         // queued by another thread meanwhile either went out directly or woke the loop.
         let q = match lc.q_hint.take() {
-            Some(q) => q,
+            Some(q) => q as usize,
             None => lc.inner.queued_bytes(),
         };
         if q >= high && lc.inner.write_backpressure() {
@@ -1844,6 +1861,6 @@ impl Loop {
         let _ = catch_unwind(AssertUnwindSafe(|| lc.handler.on_close(err)));
         self.check_slow("on_close", id, t0);
         self.shared.stats.closed.add_local(1);
-        self.cfg.telemetry.conn_closed(lc.lid != NO_LISTENER);
+        self.cfg.telemetry.conn_closed(lc.lid() != NO_LISTENER);
     }
 }
