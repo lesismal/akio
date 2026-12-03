@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：连接状态按使用顺序排布（akio-core）
+
+ADR-237，跟进 ADR-229。`ConnInner` 和 `WriteState` 改为 `repr(C)`，一次读和一次发送访问的字段排在前面，
+`async` 的 10 ms 延迟中被逐出缓存的连接只需读回 5 行，而不是 9 行。大小不变。gpu51 同次 A/B：`async` 每请求
+DRAM 填充 epoll 降 15%、io_uring 降 13%（6 轮），epoll 用户态周期降 3.4%；两种后端在 `async`、`baseline`、`pipelined`
+下吞吐持平（epoll 的成本在内核）。
+
 ### 变更：静态文件缓存分片，满后加 doorkeeper（akio-http）
 
 ADR-236，跟进 fit 的 I229。`Files` 的每次填充和淘汰都在整个缓存唯一的一把锁下进行，并在锁内线性查找其环

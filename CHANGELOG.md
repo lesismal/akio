@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: a connection's state in the order it is used (akio-core)
+
+ADR-237, following ADR-229. `ConnInner` and `WriteState` are `repr(C)` with the fields a read and a
+send touch first, so a connection whose lines the cache lost during `async`'s 10 ms delay is read
+back in 5 lines, not 9. Sizes are unchanged. Same-run A/B on gpu51: DRAM fills per request in
+`async` -15% on epoll and -13% on io_uring (6 rounds), user cycles -3.4% on epoll; throughput level on both
+backends in `async`, `baseline` and `pipelined` (epoll's cost is in the kernel).
+
 ### Changed: the static file cache in shards, with a doorkeeper once full (akio-http)
 
 ADR-236, following fit's I229. `Files` filled and evicted every entry under one lock for the whole
