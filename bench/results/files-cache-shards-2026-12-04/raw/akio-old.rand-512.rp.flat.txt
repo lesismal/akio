@@ -1,0 +1,30 @@
+    32.91%  [.] <std::path::Components as core::iter::traits::double_ended::DoubleEndedIterator>::next_back
+    31.67%  [.] <std::path::Components>::parse_next_component_back
+    11.66%  [.] <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+     8.97%  [.] <std::path::PathBuf as core::cmp::PartialEq<std::path::Path>>::eq
+     2.83%  [.] <std::path::Path>::components
+     2.80%  [.] __memcmp_evex_movbe
+     0.88%  [.] <akio_http::files::Rings>::remove
+     0.43%  [.] __memmove_avx512_unaligned_erms
+     0.32%  [k] entry_SYSRETQ_unsafe_stack
+     0.15%  [k] __d_free
+     0.14%  [k] srso_alias_return_thunk
+     0.13%  [k] tcp_v4_rcv
+     0.12%  [k] _copy_to_iter
+     0.12%  [k] nf_hook_slow
+     0.11%  [k] check_heap_object
+     0.10%  [k] dequeue_entity
+     0.10%  [k] link_path_walk
+     0.10%  [k] srso_alias_safe_ret
+     0.10%  [k] nf_conntrack_tcp_packet
+     0.09%  [k] file_close_fd
+     0.09%  [.] <std::path::Path as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>
+     0.08%  [k] xas_load
+     0.08%  [.] std::sys::fs::unix::try_statx
+     0.08%  [k] futex_hash
+     0.08%  [.] alloc::fmt::format::format_inner
+     0.08%  [.] statx
+     0.08%  [k] __pi__text
+     0.07%  [k] shmem_file_read_iter
+     0.07%  [.] <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data
+     0.06%  [k] __ip_queue_xmit

@@ -1,0 +1,38 @@
+locked 05:15:28
+generated 2099201 files in 4s, 17G
+akio-old.rand-256.r1 rps=2081.97 srvcpu=1.08 clicpu=0.11 rss_kb=84828 50%=122.62ms 90%=154.52ms 99%=164.52ms  errs=0
+akio-new.rand-256.r1 rps=244897.41 srvcpu=7.94 clicpu=3.02 rss_kb=94936 50%=0.86ms 90%=2.65ms 99%=5.57ms  errs=0
+nginx.rand-256.r1 rps=333219.70 srvcpu=7.94 clicpu=5.65 rss_kb=290400 50%=733.00us 90%=0.97ms 99%=1.09ms  errs=0
+akio-old.rand-512.r1 rps=2061.97 srvcpu=1.08 clicpu=0.07 rss_kb=85752 50%=244.83ms 90%=311.50ms 99%=328.58ms  errs=0
+akio-new.rand-512.r1 rps=248357.45 srvcpu=7.92 clicpu=3.09 rss_kb=95688 50%=1.78ms 90%=3.83ms 99%=6.72ms  errs=0
+nginx.rand-512.r1 rps=328692.87 srvcpu=7.94 clicpu=5.62 rss_kb=290824 50%=1.48ms 90%=1.80ms 99%=1.96ms  errs=0
+akio-old.hot-256.r1 rps=616152.54 srvcpu=7.93 clicpu=6.88 rss_kb=6784 50%=368.00us 90%=634.00us 99%=781.00us  errs=0
+akio-new.hot-256.r1 rps=614923.74 srvcpu=7.93 clicpu=6.97 rss_kb=6832 50%=376.00us 90%=565.00us 99%=791.00us  errs=0
+nginx.hot-256.r1 rps=486061.34 srvcpu=7.94 clicpu=7.52 rss_kb=263452 50%=501.00us 90%=599.00us 99%=655.00us  errs=0
+akio-old8.rand-512.r1 rps=2063.42 srvcpu=1.07 clicpu=0.07 rss_kb=86288 50%=248.74ms 90%=311.02ms 99%=326.87ms  errs=0
+akio-new8.rand-512.r1 rps=248815.89 srvcpu=7.93 clicpu=3.29 rss_kb=95124 50%=1.77ms 90%=3.83ms 99%=6.84ms  errs=0
+akio-old.rand-256.r2 rps=2068.64 srvcpu=1.08 clicpu=0.06 rss_kb=84996 50%=122.73ms 90%=157.16ms 99%=165.99ms  errs=0
+akio-new.rand-256.r2 rps=245508.92 srvcpu=7.93 clicpu=3.05 rss_kb=94924 50%=0.85ms 90%=2.63ms 99%=5.54ms  errs=0
+nginx.rand-256.r2 rps=328735.10 srvcpu=7.94 clicpu=5.62 rss_kb=291016 50%=783.00us 90%=0.89ms 99%=1.04ms  errs=0
+akio-old.rand-512.r2 rps=2081.60 srvcpu=1.08 clicpu=0.07 rss_kb=85864 50%=244.09ms 90%=307.86ms 99%=322.55ms  errs=0
+akio-new.rand-512.r2 rps=247969.25 srvcpu=7.91 clicpu=3.12 rss_kb=95684 50%=1.79ms 90%=3.79ms 99%=6.68ms  errs=0
+nginx.rand-512.r2 rps=334741.03 srvcpu=7.93 clicpu=5.71 rss_kb=290972 50%=1.49ms 90%=1.73ms 99%=1.94ms  errs=0
+akio-old.hot-256.r2 rps=617552.18 srvcpu=7.94 clicpu=6.87 rss_kb=6636 50%=371.00us 90%=606.00us 99%=788.00us  errs=0
+akio-new.hot-256.r2 rps=614761.24 srvcpu=7.93 clicpu=6.87 rss_kb=6832 50%=371.00us 90%=612.00us 99%=799.00us  errs=0
+nginx.hot-256.r2 rps=481168.90 srvcpu=7.93 clicpu=7.45 rss_kb=264240 50%=513.00us 90%=627.00us 99%=703.00us  errs=0
+akio-old8.rand-512.r2 rps=2054.20 srvcpu=1.07 clicpu=0.07 rss_kb=85768 50%=247.60ms 90%=310.34ms 99%=328.72ms  errs=0
+akio-new8.rand-512.r2 rps=248531.42 srvcpu=7.93 clicpu=3.33 rss_kb=95072 50%=1.77ms 90%=3.82ms 99%=6.71ms  errs=0
+akio-old.rand-256.r3 rps=2064.13 srvcpu=1.08 clicpu=0.06 rss_kb=84968 50%=123.25ms 90%=156.89ms 99%=168.05ms  errs=0
+akio-new.rand-256.r3 rps=247380.14 srvcpu=7.94 clicpu=3.06 rss_kb=94892 50%=843.00us 90%=2.65ms 99%=5.53ms  errs=0
+nginx.rand-256.r3 rps=333724.46 srvcpu=7.94 clicpu=5.69 rss_kb=290432 50%=730.00us 90%=0.89ms 99%=1.05ms  errs=0
+akio-old.rand-512.r3 rps=2075.68 srvcpu=1.07 clicpu=0.06 rss_kb=85764 50%=244.15ms 90%=309.58ms 99%=323.37ms  errs=0
+akio-new.rand-512.r3 rps=248652.36 srvcpu=7.93 clicpu=3.12 rss_kb=95688 50%=1.77ms 90%=3.82ms 99%=6.74ms  errs=0
+nginx.rand-512.r3 rps=332101.91 srvcpu=7.93 clicpu=5.67 rss_kb=291076 50%=1.53ms 90%=1.74ms 99%=1.95ms  errs=0
+akio-old.hot-256.r3 rps=616390.29 srvcpu=7.94 clicpu=6.94 rss_kb=6572 50%=373.00us 90%=594.00us 99%=785.00us  errs=0
+akio-new.hot-256.r3 rps=617066.80 srvcpu=7.93 clicpu=6.91 rss_kb=6804 50%=369.00us 90%=616.00us 99%=788.00us  errs=0
+nginx.hot-256.r3 rps=487082.76 srvcpu=7.94 clicpu=7.54 rss_kb=263444 50%=515.00us 90%=593.00us 99%=630.00us  errs=0
+akio-old8.rand-512.r3 rps=2049.49 srvcpu=1.07 clicpu=0.07 rss_kb=85900 50%=249.47ms 90%=311.61ms 99%=323.47ms  errs=0
+akio-new8.rand-512.r3 rps=247610.89 srvcpu=7.93 clicpu=3.10 rss_kb=95036 50%=1.79ms 90%=3.82ms 99%=6.77ms  errs=0
+akio-old.rand-512.rp rps=2051.36 srvcpu=1.08 clicpu=0.09 rss_kb=85824 50%=249.19ms 90%=310.05ms 99%=325.26ms  errs=0
+akio-new.rand-512.rp rps=246000.87 srvcpu=7.92 clicpu=3.16 rss_kb=95964 50%=1.81ms 90%=3.81ms 99%=6.80ms  errs=0
+done 05:30:55

@@ -1757,6 +1757,32 @@ The greedy variants (dynamic Huffman codes, libdeflate's approach) were not kept
 their microbenchmark. The ADR-206 row is a separate run (akio-steal 222.5k / 215.3k in it, three alternating rounds);
 the others are one four-way run. Logs: gpu51 `/root/arena/logs/wsjc-ab1`, `wsjc-ab2`, `wsjc-abf`.
 
+### Static file cache in shards (ADR-236, same-run A/B, gpu51, 2026-12-04)
+
+`crates/akio-http/examples/files-bench.rs` serves `Files` at its defaults (64 MiB, 32 shards) on
+8 epoll event loops (CPUs 0-3,8-11). wrk runs with 8 threads on the other 8 CPUs. The files are
+2.1 M random 8 KiB files on a tmpfs. The method is fit's I229.
+
+The table compares the commit before (`788dd4de`), ADR-236 (`78d9e2fc`) and nginx 1.31.4 with
+`open_file_cache`. Each figure is the median of three alternating rounds of 20 s:
+
+| Scenario | Before QPS | ADR-236 QPS | ADR-236 / before | nginx QPS | ADR-236 / nginx |
+|---|---:|---:|---:|---:|---:|
+| random, 256 connections | 2,069 | 245,509 | 118.7x | 333,220 | 73.7% |
+| random, 512 connections | 2,076 | 248,357 | 119.7x | 332,102 | 74.8% |
+| random, 512, akit's defaults (8 shards) | 2,054 | 248,531 | 121.0x | – | 74.8% |
+| one hot file, 256 connections | 616,390 | 614,924 | −0.2% | 486,061 | 126.5% |
+
+At 512 connections:
+
+- **CPU per request:** 520 µs before (one CPU busy), 31.9 µs now, 23.9 µs for nginx.
+- **Latency:** p50 / p99 were 244 / 323 ms, now 1.78 / 6.74 ms; nginx 1.49 / 1.95 ms.
+
+Before ADR-236, 88% of the busy CPU went to `Path` comparisons in the linear ring search under the
+cache's one lock. Now locks are about 0.3% of the profile, and the rest of the gap to nginx is
+the open, stat, read and close of every miss. Report, scripts and every run:
+`bench/results/files-cache-shards-2026-12-04`.
+
 ### Brotli and Zstandard (`akio-brotli`, `akio-zstd`, `tools/codec-bench`, CPU 2, 2026-11-19)
 
 Against the C reference libraries in the same process: libzstd 1.5.7 (the `zstd` crate, one-shot

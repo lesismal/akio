@@ -1472,6 +1472,31 @@ HttpArena `json-comp`：akio-steal（main 4eedcbd6）对比分别加入各项改
 贪心变体（动态 Huffman 编码，libdeflate 的思路）没有保留；其微基准见 ADR-206。ADR-206 那一行是单独一次运行（其中 akio-steal 为 222.5k / 215.3k，三轮交替），其余行来自同一次四路运行。
 日志：gpu51 的 `/root/arena/logs/wsjc-ab1`、`wsjc-ab2`、`wsjc-abf`。
 
+### 静态文件缓存分片（ADR-236，同次运行 A/B，gpu51，2026-12-04）
+
+`crates/akio-http/examples/files-bench.rs` 以默认值（64 MiB，32 个分片）提供 `Files`，跑在 8 个 epoll 事件
+循环上（CPU 0-3、8-11）。wrk 用 8 个线程，跑在另外 8 个 CPU 上。文件是 tmpfs 上 210 万个随机 8 KiB 文件。
+测法同 fit I229。
+
+下表对比上一个提交（`788dd4de`）、ADR-236（`78d9e2fc`）和开了 `open_file_cache` 的 nginx 1.31.4，每个数是
+交替三轮（每轮 20 s）的中位数：
+
+| 场景 | 之前 QPS | ADR-236 QPS | ADR-236 / 之前 | nginx QPS | ADR-236 / nginx |
+|---|---:|---:|---:|---:|---:|
+| 随机，256 连接 | 2,069 | 245,509 | 118.7 倍 | 333,220 | 73.7% |
+| 随机，512 连接 | 2,076 | 248,357 | 119.7 倍 | 332,102 | 74.8% |
+| 随机，512，akit 默认配置（8 个分片） | 2,054 | 248,531 | 121.0 倍 | – | 74.8% |
+| 单个热点文件，256 连接 | 616,390 | 614,924 | −0.2% | 486,061 | 126.5% |
+
+512 连接时：
+
+- **每请求 CPU：** 之前 520 µs（只有一个 CPU 在忙），现在 31.9 µs，nginx 23.9 µs。
+- **延迟：** p50 / p99 之前为 244 / 323 ms，现在为 1.78 / 6.74 ms；nginx 为 1.49 / 1.95 ms。
+
+ADR-236 之前，忙着的那个 CPU 有 88% 花在缓存唯一那把锁下线性查找环时的 `Path` 比较上。现在锁约占 profile 的
+0.3%，与 nginx 剩下的差距在于每次未命中的 open、stat、read、close。报告、脚本和每次运行：
+`bench/results/files-cache-shards-2026-12-04`。
+
 ### Brotli 与 Zstandard（`akio-brotli`、`akio-zstd`、`tools/codec-bench`，CPU 2，2026-11-19）
 
 在同一进程内与 C 参考库对比：libzstd 1.5.7（`zstd` crate，在复用的上下文上一次性调用，与我们一样

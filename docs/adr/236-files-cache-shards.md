@@ -67,10 +67,27 @@ request was added on the hit path beyond the seeded hash replacing FNV-1a.
   kept then.
 - akit's static handler uses `Files`; it gets this when it moves to the akio commit.
 
-## Not measured
+## Measured (2026-12-04)
 
-A feature task (rule 20): the benchmark is left to a benchmark task, in DEV-PLAN section 4.
-To measure, as fit's I229: gpu51, 8 server threads, about 2 M random 8 KiB files on a tmpfs,
-`wrk` with a random-path script at 256 and 512 connections, plus a single hot file, against
-the previous main and nginx (`open_file_cache`); report QPS, server CPU per request, p50/p99,
-and the disk-pool threads' time waiting for the shard locks.
+The 2026-12-04 benchmark is in `bench/results/files-cache-shards-2026-12-04`. It ran as fit's I229
+did:
+
+- gpu51, 8 epoll event loops (`examples/files-bench.rs`) with `Files` at its defaults (32 shards).
+- 2.1 M random 8 KiB files on a tmpfs.
+- `wrk`, three alternating rounds, against the commit before (`788dd4de`) and nginx with
+  `open_file_cache`.
+
+Results:
+
+- **Random files, 512 connections:** 2,076 to 248,357 QPS (119.7x), 74.8% of nginx. 256
+  connections give 118.7x.
+- **akit's defaults** (8 shards of 8 MiB): 121.0x.
+- **The hot file:** unchanged (−0.2%), 1.27x nginx.
+- **CPU per request at rand-512:** from 520 µs to 31.9 µs (nginx 23.9 µs).
+- **Latency at rand-512:** p50 from 244 ms to 1.78 ms, p99 from 323 ms to 6.74 ms (nginx 1.95 ms).
+
+The old build kept one CPU busy, 88% of it comparing `Path`s in the linear ring search under the
+one lock. The new build spends about 0.3% on locks; what is left against nginx is the open, stat,
+read and close of every miss.
+
+The shard locks' waits were not timed directly; akio has no lock statistics.

@@ -26,8 +26,9 @@ files), and kept every miss. Each shard (32 by default, fewer for a small `max_c
 has its own CLOCK ring and share of the bound, found by a seeded hash; once a shard is full, a
 path is kept only the second time it is read lately (a two-bit doorkeeper). A hit on the I/O
 thread no longer waits for a shard's lock: when a fill holds it, the request goes to the disk
-pool. A file larger than a shard's share is served and not kept. Not benchmarked yet (DEV-PLAN
-section 4); fit measured 1.95x on random files with the same change.
+pool. A file larger than a shard's share is served and not kept. On gpu51 at 512 connections
+over 2.1 M random 8 KiB files: 2,076 to 248,357 requests a second (119.7x, 74.8% of nginx), CPU
+per request 520 to 31.9 µs; a hot file unchanged (`bench/results/files-cache-shards-2026-12-04`).
 
 ### Changed: no QPACK dynamic table for the peer's encoder by default (akio-h3)
 
