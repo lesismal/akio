@@ -469,22 +469,17 @@ struct Below {
     max: usize,
 }
 
+/// `repr(C)`, hot fields first (ADR-237): the flags, transport, counters and the head of the
+/// queue that every send reads sit right after the lock, in the same cache lines as it.
 #[derive(Default)]
+#[repr(C)]
 struct WriteState {
     /// UDP: every chunk is one datagram; never coalesced, never partially written.
     datagram: bool,
-    transport: Option<Box<dyn Transport>>,
     /// The transport's send direction is in the kernel ([`Transport::offload`]): application
     /// bytes go to the socket as they are.
     #[cfg(target_os = "linux")]
     kernel_tx: bool,
-    queue: InlineDeque<Chunk>,
-    queued: usize,
-    /// The connection's own bound of `queued` ([`ConnInner::set_max_queued_bytes`], akit
-    /// A234) in place of the engine's `Config::max_queued_bytes`; `None`: the engine's.
-    max_queued: Option<usize>,
-    /// Bytes of queued file chunks: they use no memory, so they are not in `queued`.
-    file_bytes: u64,
     corked: bool,
     close_after_send: bool,
     /// [`ConnInner::shutdown_write_after_send`]: asked (the send direction shuts down once the
@@ -494,28 +489,36 @@ struct WriteState {
     /// The peer finished sending ([`ConnInner::note_peer_eof`]): once the send direction is
     /// shut as well, the connection closes.
     peer_eof: bool,
-    /// Called once the queue is empty again (see [`Conn::on_drain`]).
-    drain: Option<Box<dyn FnOnce() + Send>>,
-    /// [`ConnInner::on_queued_below`] waiters; `None` for almost every connection, so a flush
-    /// pays one test of a field the write lock already holds in cache.
-    below: Option<Box<Below>>,
-    /// Called when the peer goes ([`ConnInner::on_peer_gone`]), by their callers' keys. Empty
-    /// for almost every connection.
-    peer_gone: Vec<(u64, Box<dyn FnOnce() + Send>)>,
     /// The peer went: callbacks registered from now on run at once.
     peer_went: bool,
+    /// io_uring ring sends (ADR-106): the owning loop's flushes hand queued bytes to the
+    /// backend ([`RingSend`]) instead of writing them.
+    ring: bool,
+    transport: Option<Box<dyn Transport>>,
+    queued: usize,
+    /// The connection's own bound of `queued` ([`ConnInner::set_max_queued_bytes`], akit
+    /// A234) in place of the engine's `Config::max_queued_bytes`; `None`: the engine's.
+    max_queued: Option<usize>,
     /// Bytes written to the socket so far.
     sent: u64,
     /// Counters of the owning I/O thread.
     stats: Option<Arc<LoopStats>>,
-    /// io_uring ring sends (ADR-106): the owning loop's flushes hand queued bytes to the
-    /// backend ([`RingSend`]) instead of writing them.
-    ring: bool,
+    /// [`ConnInner::on_queued_below`] waiters; `None` for almost every connection, so a flush
+    /// pays one test of a field the write lock already holds in cache.
+    below: Option<Box<Below>>,
     /// Bytes at the head of the queue that an in-flight ring send reads. Until its completion
     /// ([`ConnInner::ring_sent`]) nothing else writes to the socket and those bytes are neither
     /// freed nor moved (appending to the chunk within its capacity is fine). A connection closed
     /// meanwhile keeps its chunks (no longer counted) until [`ConnInner::ring_release`].
     ring_inflight: usize,
+    /// Called once the queue is empty again (see [`Conn::on_drain`]).
+    drain: Option<Box<dyn FnOnce() + Send>>,
+    queue: InlineDeque<Chunk>,
+    /// Bytes of queued file chunks: they use no memory, so they are not in `queued`.
+    file_bytes: u64,
+    /// Called when the peer goes ([`ConnInner::on_peer_gone`]), by their callers' keys. Empty
+    /// for almost every connection.
+    peer_gone: Vec<(u64, Box<dyn FnOnce() + Send>)>,
 }
 
 /// Owned buffers up to this size that are queued (with ring sends, or inside a callback: the
@@ -1060,18 +1063,27 @@ enum Sock {
 /// Type-erased shared connection state: socket, lifecycle, send queue and its lock (ADR-002).
 ///
 /// Public only so that backend crates can drive it; applications use [`Conn`].
+///
+/// `repr(C)`, in the order of use (ADR-237): what a read and a send touch (flags, socket, link,
+/// the ordered-response lock and the write lock with the hot part of [`WriteState`]) comes
+/// first, so a connection whose state the cache lost between its request and its response (a
+/// timer's 10 ms at tens of thousands of connections) is read back in 5 cache lines, not 9.
+/// The addresses, read once per request, and the rarely used fields come last.
 #[doc(hidden)]
+#[repr(C)]
 pub struct ConnInner {
     id: u64,
+    /// `Config::max_pending_responses`, resolved once (`usize::MAX`: none).
+    pending_limit: usize,
+    /// UDP: the index of the interface the datagram being delivered arrived on (0: not
+    /// reported).
+    rx_interface: AtomicU32,
     state: AtomicU8,
     /// Read holds by reason ([`HoldBy`], one bit each): the application's and a relay's.
     hold: AtomicU8,
     /// Reads paused because too many ordered responses are pending (see
     /// `Config::max_pending_responses`); separate from `hold`, which is the application's.
     ordered_hold: AtomicBool,
-    /// The episode of `Config::max_pending_bytes` in which this connection was parked (ADR-172);
-    /// 0: none yet.
-    budget_epoch: BudgetSlot,
     /// The loop corked the connection around a callback ([`set_corked`](Self::set_corked)):
     /// an atomic, so corking costs no lock. Read together with `WriteState::corked` (the
     /// application's [`cork`](Self::cork)) under the write lock; cleared under it too.
@@ -1079,18 +1091,8 @@ pub struct ConnInner {
     /// A drain waiter was moved to `drained`: lets [`run_drained`](Self::run_drained) skip its
     /// lock in the usual case of none.
     drain_pending: AtomicBool,
-    /// `Config::max_pending_responses`, resolved once (`usize::MAX`: none).
-    pending_limit: usize,
     /// Exempt from the write backpressure (see [`set_relayed`](Self::set_relayed)).
     relayed: AtomicBool,
-    /// UDP: the traffic class byte (DSCP and ECN) of the datagram being delivered (set by the
-    /// loop).
-    rx_tos: AtomicU8,
-    /// UDP: the TTL / hop limit of the datagram being delivered (0: not reported).
-    rx_ttl: AtomicU8,
-    /// UDP: the index of the interface the datagram being delivered arrived on (0: not
-    /// reported).
-    rx_interface: AtomicU32,
     /// Kernel offload of the transport (Linux, [`Transport::offload`]): `OFFLOAD_NONE`,
     /// `OFFLOAD_PENDING` (ask after reads and flushes) and `OFFLOAD_RX` (bit: the read
     /// direction is in the kernel). Read without the lock by the loop's hot paths.
@@ -1098,36 +1100,44 @@ pub struct ConnInner {
     /// The backend allows the read direction to move into the kernel (no read can be in
     /// flight between its reads; see [`set_rx_offload_ok`](Self::set_rx_offload_ok)).
     rx_offload_ok: AtomicBool,
-    /// The connection's own idle timeout ([`Conn::set_idle_timeout`], akit A78): `IDLE_ENGINE`
-    /// (the engine's), 0 (none) or milliseconds. Read by the loop only when told to
-    /// ([`LoopLink::retime_conn`]), so it costs the I/O path nothing.
-    idle_ms: AtomicU64,
-    /// Outbound data counts as activity for the idle timeout ([`Conn::set_idle_counts_writes`]).
-    idle_writes: AtomicBool,
-    /// The close deadline in force ([`ConnHandle::close_at`], akit A232): a timer closes the
-    /// connection only if this still holds the generation it was set with; setting or
-    /// cancelling a deadline moves it on.
-    close_gen: AtomicU64,
-    write: Mutex<WriteState>,
-    /// Waiters whose condition was met while the write lock was held (the drain waiter, and
-    /// [`on_queued_below`](Self::on_queued_below) ones); run right after.
-    drained: Mutex<Drained>,
-    /// Allocated by the first `reserve_response` (HTTP), so plain TCP connections, idle ones
-    /// above all, do not carry it.
-    ordered: Mutex<Option<Box<Ordered>>>,
     /// `ordered` holds no position, as of its last unlock: positions are added on the I/O
     /// thread only, so there it may take an inline one without the lock (ADR-215).
     ordered_empty: AtomicBool,
     /// The inline position's state: `INLINE_NONE`, `INLINE_OUT` or `INLINE_IN`.
     inline: AtomicU8,
+    /// Outbound data counts as activity for the idle timeout ([`Conn::set_idle_counts_writes`]).
+    idle_writes: AtomicBool,
+    /// UDP: the traffic class byte (DSCP and ECN) of the datagram being delivered (set by the
+    /// loop).
+    rx_tos: AtomicU8,
+    /// UDP: the TTL / hop limit of the datagram being delivered (0: not reported).
+    rx_ttl: AtomicU8,
     sock: Sock,
     link: Arc<dyn LoopLink>,
     cfg: Arc<Config>,
-    local: SocketAddr,
-    peer: SocketAddr,
+    /// Allocated by the first `reserve_response` (HTTP), so plain TCP connections, idle ones
+    /// above all, do not carry it.
+    ordered: Mutex<Option<Box<Ordered>>>,
+    write: Mutex<WriteState>,
+    /// Waiters whose condition was met while the write lock was held (the drain waiter, and
+    /// [`on_queued_below`](Self::on_queued_below) ones); run right after.
+    drained: Mutex<Drained>,
+    /// The episode of `Config::max_pending_bytes` in which this connection was parked (ADR-172);
+    /// 0: none yet.
+    budget_epoch: BudgetSlot,
+    /// The connection's own idle timeout ([`Conn::set_idle_timeout`], akit A78): `IDLE_ENGINE`
+    /// (the engine's), 0 (none) or milliseconds. Read by the loop only when told to
+    /// ([`LoopLink::retime_conn`]), so it costs the I/O path nothing.
+    idle_ms: AtomicU64,
+    /// The close deadline in force ([`ConnHandle::close_at`], akit A232): a timer closes the
+    /// connection only if this still holds the generation it was set with; setting or
+    /// cancelling a deadline moves it on.
+    close_gen: AtomicU64,
     /// Set once by the layer that read the connection's first bytes (a PROXY header, ADR-095);
     /// read without a lock.
     attachment: OnceLock<Arc<dyn Any + Send + Sync>>,
+    local: SocketAddr,
+    peer: SocketAddr,
 }
 
 #[doc(hidden)]
