@@ -68,7 +68,13 @@ pub use mime::{MimeTypes, SNIFF_LEN, sniff};
 ///   4096 queued requests; past that the answer is `503` with `Retry-After: 1`, and so it is
 ///   past [`disk_timeout`](Files::disk_timeout)), and the response is sent from there.
 /// * At most [`max_cache_bytes`](Files::max_cache_bytes) (64 MiB) of files are kept in memory,
-///   the entries used least recently evicted first.
+///   the entries used least recently evicted first. The cache is split in shards by a seeded
+///   hash of the path (ADR-236), each with its own lock, CLOCK ring and share of the bound, so
+///   that filling and evicting entries of different paths do not wait for each other. Once a
+///   shard (or the open handles) is full, a file is kept only the second time it is read within
+///   a while (a doorkeeper), so that files asked for once, as from a set far larger than the
+///   cache asked for at random, do not each push out another. A hit on the I/O thread never
+///   waits for a shard's lock: when one is taken, the request goes to the disk pool.
 /// * With [`watch`](Files::watch) on, the cache follows the disk through change notifications
 ///   (inotify on Linux, kqueue on macOS) instead of re-checking: an entry is dropped as soon as
 ///   its file, a compressed twin, or a directory on its path changes, and until then it is
@@ -102,11 +108,23 @@ struct Inner {
     check_interval: Duration,
     cache_control: Option<String>,
     max_open: usize,
-    /// The cache, sharded by path: a hit takes one shard's read lock.
-    shards: Box<[RwLock<HashMap<PathBuf, Entry>>]>,
-    /// The entries holding an open file, and those holding bytes in memory, in CLOCK order.
-    /// Only cache fills and evictions (on the disk pool) take it, always before a shard lock.
-    ring: Mutex<Rings>,
+    /// The cache, sharded by [`hash`](Inner::hash) (ADR-236): each shard holds its paths'
+    /// entries, and those of them holding bytes in memory in CLOCK order, within
+    /// [`shard_bytes`](Inner::shard_bytes). A hit takes one shard's read lock, without waiting
+    /// for it on the I/O thread. A power of two of them, from [`shard_count`].
+    shards: Box<[Shard]>,
+    /// Each shard's share of [`max_cache_bytes`](Inner::max_cache_bytes).
+    shard_bytes: u64,
+    /// Seeds [`hash`](Inner::hash), so that a client cannot aim its paths at one shard.
+    hasher: std::collections::hash_map::RandomState,
+    /// Which paths were read lately, admitting a path to a full shard or open ring.
+    seen: Doorkeeper,
+    /// The entries holding an open file, in CLOCK order: at most `max_open`, for every shard.
+    /// Only fills and evictions of such entries (on the disk pool) take it, always before a
+    /// shard's lock.
+    open: Mutex<Ring>,
+    /// `open` holds `max_open` entries: one more pushes another out.
+    open_full: AtomicBool,
     /// Whether [`Files::watch`] asked for change notifications, and how many watches at most.
     watch_on: bool,
     max_watches: usize,
@@ -159,7 +177,155 @@ impl Drop for Inner {
     }
 }
 
-const SHARDS: usize = 16;
+/// The threads of [`disk_pool`], which fill the cache.
+const DISK_THREADS: usize = 16;
+
+/// How many shards a cache of `max_bytes` whose files are up to `max_file` bytes is split in
+/// (ADR-236): twice the disk pool's threads, which fill it, from 16 to 256; but no more than
+/// leaves each shard room for eight of its largest entries (a file with its twins and
+/// copies), so that a file the cache may keep fits a shard's share. A power of two, at least 1.
+fn shard_count(max_bytes: u64, max_file: u64) -> usize {
+    let want = (2 * DISK_THREADS).next_power_of_two().clamp(16, 256);
+    let room = max_bytes / max_file.max(4096).saturating_mul(8);
+    let n = want.min(usize::try_from(room).unwrap_or(usize::MAX)).max(1);
+    1 << (usize::BITS - 1 - n.leading_zeros())
+}
+
+/// One shard of the cache (see [`Inner::shards`]), on cache lines of its own.
+#[repr(align(128))]
+#[derive(Default)]
+struct Shard {
+    state: RwLock<ShardState>,
+    /// Keeping one more entry in memory would push another out: the doorkeeper decides then.
+    full: AtomicBool,
+}
+
+#[derive(Default)]
+struct ShardState {
+    map: HashMap<PathBuf, Slot>,
+    /// The entries holding bytes in memory, in CLOCK order, with what each is charged.
+    mem: Ring,
+    /// What `mem` holds in all.
+    bytes: u64,
+}
+
+struct Slot {
+    entry: Entry,
+    /// The entry's place in its shard's `mem`, when it holds bytes.
+    mem: Option<usize>,
+}
+
+impl ShardState {
+    fn get(&self, path: &Path) -> Option<&Entry> {
+        self.map.get(path).map(|s| &s.entry)
+    }
+
+    /// Drops `path`'s entry (not from the open ring, which is the caller's), returning it.
+    fn remove(&mut self, path: &Path) -> Option<Entry> {
+        let slot = self.map.remove(path)?;
+        if let Some(i) = slot.mem {
+            let (_, _, n) = self.mem.slots.swap_remove(i);
+            self.bytes = self.bytes.saturating_sub(n);
+            if let Some((moved, ..)) = self.mem.slots.get(i) {
+                if let Some(s) = self.map.get_mut(moved) {
+                    s.mem = Some(i);
+                }
+            }
+        }
+        Some(slot.entry)
+    }
+
+    /// Keeps `entry` for `path`, charged `bytes` (a file's [`mem_bytes`](Cached::mem_bytes)),
+    /// returning the entry it replaces.
+    fn insert(&mut self, path: PathBuf, entry: Entry, bytes: u64) -> Option<Entry> {
+        let old = self.remove(&path);
+        let mem = match &entry {
+            Entry::File(c) if bytes > 0 => {
+                self.mem.slots.push((path.clone(), c.clone(), bytes));
+                self.bytes += bytes;
+                Some(self.mem.slots.len() - 1)
+            }
+            _ => None,
+        };
+        self.map.insert(path, Slot { entry, mem });
+        old
+    }
+
+    /// Evicts the entries used least recently until `room` bytes more fit in `max`, adding the
+    /// files evicted to `gone`. Returns whether any was.
+    fn evict(&mut self, max: u64, room: u64, gone: &mut Vec<Arc<Cached>>) -> bool {
+        let mut any = false;
+        while self.bytes.saturating_add(room) > max && !self.mem.slots.is_empty() {
+            let v = self.mem.victim();
+            let path = self.mem.slots[v].0.clone();
+            // The last slot moves into the victim's: the hand considers it next.
+            self.mem.hand = v;
+            if let Some(Entry::File(c)) = self.remove(&path) {
+                gone.push(c);
+            }
+            any = true;
+        }
+        any
+    }
+}
+
+/// Remembers, roughly, which paths were read lately: two bits of a bitmap for each, from its
+/// hash, which a path read before finds both set (ADR-236, after fit's I229). Once a quarter
+/// of the bits are set it forgets them all, so a path is taken for seen when it was not with a
+/// chance of one in sixteen at most, and it remembers about as many paths as the cache keeps.
+/// It takes no lock: two reads at once may lose a bit or a count, which only admits a path a
+/// read later, or clears the bitmap a little early or late.
+struct Doorkeeper {
+    words: Box<[AtomicU64]>,
+    mask: u64,
+    /// Bits set since the bitmap was last cleared; `limit` of them clear it.
+    set: AtomicU64,
+    limit: u64,
+    clearing: AtomicBool,
+}
+
+impl Doorkeeper {
+    /// A bitmap of eight bits for each of `n` entries.
+    fn new(n: usize) -> Doorkeeper {
+        let bits = n.saturating_mul(8).next_power_of_two().max(64);
+        Doorkeeper {
+            words: (0..bits / 64).map(|_| AtomicU64::new(0)).collect(),
+            mask: bits as u64 - 1,
+            set: AtomicU64::new(0),
+            limit: bits as u64 / 4,
+            clearing: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether the path whose hash is `h` was seen since the bitmap was last cleared; it is
+    /// remembered either way.
+    fn admit(&self, h: u64) -> bool {
+        let b1 = h & self.mask;
+        let b2 = (h.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) & self.mask;
+        let mut seen = true;
+        let mut fresh = 0;
+        for b in [b1, b2] {
+            let (w, bit) = (&self.words[(b / 64) as usize], 1u64 << (b % 64));
+            if w.load(Ordering::Relaxed) & bit == 0 {
+                seen = false;
+                if w.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+                    fresh += 1;
+                }
+            }
+        }
+        if fresh > 0
+            && self.set.fetch_add(fresh, Ordering::Relaxed) + fresh >= self.limit
+            && !self.clearing.swap(true, Ordering::Acquire)
+        {
+            for w in &*self.words {
+                w.store(0, Ordering::Relaxed);
+            }
+            self.set.store(0, Ordering::Relaxed);
+            self.clearing.store(false, Ordering::Release);
+        }
+        seen
+    }
+}
 
 /// The `.br`, `.zst` and `.gz` twins of a file: `Content-Encoding` token and file extension,
 /// in order of preference.
@@ -188,45 +354,10 @@ struct Ring {
     hand: usize,
 }
 
-/// The cache's two bounds: the entries holding an open file (at most `max_open`), and those
-/// holding bytes in memory (at most `max_cache_bytes` of them, `bytes` in all).
-#[derive(Default)]
-struct Rings {
-    open: Ring,
-    mem: Ring,
-    bytes: u64,
-}
-
-impl Rings {
-    /// Drops `path` from both rings (not from the cache's map).
-    fn remove(&mut self, path: &Path) {
-        if let Some(i) = self.open.position(path) {
-            self.open.slots.swap_remove(i);
-        }
-        if let Some(i) = self.mem.position(path) {
-            let (_, _, n) = self.mem.slots.swap_remove(i);
-            self.bytes = self.bytes.saturating_sub(n);
-        }
-    }
-
-    /// Drops every slot whose path satisfies `pred` from both rings.
-    fn retain(&mut self, pred: impl Fn(&Path) -> bool) {
-        self.open.slots.retain(|(p, ..)| !pred(p));
-        let mut freed = 0;
-        self.mem.slots.retain(|(p, _, n)| {
-            let keep = !pred(p);
-            if !keep {
-                freed += *n;
-            }
-            keep
-        });
-        self.bytes = self.bytes.saturating_sub(freed);
-    }
-}
-
 impl Ring {
-    fn position(&self, path: &Path) -> Option<usize> {
-        self.slots.iter().position(|(p, ..)| p == path)
+    /// The slot of the entry `c` (a linear search: the open ring holds `max_open` at most).
+    fn position_of(&self, c: &Arc<Cached>) -> Option<usize> {
+        self.slots.iter().position(|(_, e, _)| Arc::ptr_eq(e, c))
     }
 
     /// The slot of the entry to evict: the first one from the hand that was not used since the
@@ -272,8 +403,10 @@ struct Cached {
     mtime_secs: u64,
     /// Device and inode: a file renamed over the cached one has another.
     id: (u64, u64),
-    /// Used since the CLOCK hand last passed (open-file entries).
+    /// Used since the CLOCK hand last passed.
     used: AtomicBool,
+    /// The shard holding it, plus one; 0 before it is kept (see [`Inner::charge`]).
+    kept_in: std::sync::atomic::AtomicUsize,
     /// When the disk was last consulted, in [`clock_ms`] milliseconds.
     checked: AtomicU64,
     /// Change notifications cover the file, its twins and its directories: the entry is
@@ -358,6 +491,7 @@ impl Cached {
             mtime_secs: secs,
             id,
             used: AtomicBool::new(false),
+            kept_in: std::sync::atomic::AtomicUsize::new(0),
             checked: AtomicU64::new(clock_ms()),
             watched: AtomicBool::new(false),
             trackable: track.0,
@@ -412,7 +546,7 @@ pub(crate) fn disk_pool() -> &'static Arc<Pool> {
     static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
     POOL.get_or_init(|| {
         let mut cfg = PoolConfig::default();
-        cfg.max_threads = 16;
+        cfg.max_threads = DISK_THREADS;
         cfg.queue_capacity = 4096;
         cfg.name = "akio-http-disk".to_owned();
         Pool::new(cfg)
@@ -450,8 +584,12 @@ impl Files {
                 check_interval: Duration::from_secs(5),
                 cache_control: None,
                 max_open: 64,
-                shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
-                ring: Mutex::default(),
+                shards: Box::default(),
+                shard_bytes: 0,
+                hasher: std::collections::hash_map::RandomState::new(),
+                seen: Doorkeeper::new(0),
+                open: Mutex::default(),
+                open_full: AtomicBool::new(false),
                 watch_on: false,
                 max_watches: 1024,
                 watch: OnceLock::new(),
@@ -463,11 +601,28 @@ impl Files {
                 list_max: 0,
             }),
         }
+        .reshard()
     }
 
     /// The settings, while the `Files` is being built (nothing else holds it yet).
     fn cfg(&mut self) -> &mut Inner {
         Arc::get_mut(&mut self.inner).expect("Files is configured before it serves")
+    }
+
+    /// Sizes the shards and the doorkeeper for the bounds set (still empty: nothing is cached
+    /// while the `Files` is being built).
+    fn reshard(mut self) -> Files {
+        let c = self.cfg();
+        let n = shard_count(c.max_cache_bytes, c.max_cached);
+        c.shards = (0..n).map(|_| Shard::default()).collect();
+        c.shard_bytes = c.max_cache_bytes / n as u64;
+        // As many paths as the cache keeps: at a page each, and the open handles.
+        let entries = usize::try_from(c.max_cache_bytes / 4096)
+            .unwrap_or(usize::MAX)
+            .saturating_add(c.max_open)
+            .clamp(64, 1 << 20);
+        c.seen = Doorkeeper::new(entries);
+        self
     }
 
     /// The file served for a directory (default `index.html`); see
@@ -546,10 +701,15 @@ impl Files {
     /// ([`compress`](Files::compress)) included (ADR-124; default 64 MiB). Past it, the
     /// entries used least recently (CLOCK) are evicted; a file larger than the bound alone is
     /// read for its request and not kept. 0 keeps nothing in memory.
+    ///
+    /// The bound is shared among the cache's shards (ADR-236): each evicts within its share,
+    /// and a file (with its twins and copies) larger than a share is not kept. There are as
+    /// many shards as leave each room for eight files of
+    /// [`max_cached_bytes`](Files::max_cached_bytes), from 1 to 32 (32 by default).
     #[must_use]
     pub fn max_cache_bytes(mut self, n: u64) -> Files {
         self.cfg().max_cache_bytes = n;
-        self
+        self.reshard()
     }
 
     /// How long a request waits on the disk pool (ADR-124): one not answered from it within
@@ -566,7 +726,7 @@ impl Files {
     #[must_use]
     pub fn max_cached_bytes(mut self, n: u64) -> Files {
         self.cfg().max_cached = n;
-        self
+        self.reshard()
     }
 
     /// How many files larger than [`max_cached_bytes`](Files::max_cached_bytes) keep an open
@@ -577,7 +737,7 @@ impl Files {
     #[must_use]
     pub fn max_open_files(mut self, n: usize) -> Files {
         self.cfg().max_open = n;
-        self
+        self.reshard()
     }
 
     /// How long a cached file is trusted before the disk is consulted again (default 5 s).
@@ -770,13 +930,53 @@ impl Files {
 }
 
 impl Inner {
-    fn shard(&self, path: &Path) -> &RwLock<HashMap<PathBuf, Entry>> {
-        // FNV-1a: cheap, and only spreads paths over the shards (each map hashes again).
-        let mut h = 0xcbf2_9ce4_8422_2325u64;
-        for b in path.as_os_str().as_encoded_bytes() {
-            h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    /// `path`'s seeded hash, which picks its shard and its doorkeeper bits.
+    fn hash(&self, path: &Path) -> u64 {
+        self.hasher.hash_one(path.as_os_str().as_encoded_bytes())
+    }
+
+    /// The index of the shard of the path whose hash is `h` (from bits the doorkeeper's first
+    /// bit does not use).
+    fn shard_index(&self, h: u64) -> usize {
+        (h >> 40) as usize & (self.shards.len() - 1)
+    }
+
+    fn shard(&self, path: &Path) -> &Shard {
+        &self.shards[self.shard_index(self.hash(path))]
+    }
+
+    /// Whether a shard holding `bytes` may take one more entry without pushing another out:
+    /// within a sixteenth of its share, it is taken for full.
+    fn roomy(&self, bytes: u64) -> bool {
+        bytes < self.shard_bytes - self.shard_bytes / 16
+    }
+
+    /// Drops `gone`'s entries holding an open file from the open ring (with its lock held, or
+    /// taking it): an entry evicted from or replaced in a shard. Only the entry itself goes; a
+    /// newer one of the same path stays.
+    fn unopen(&self, ring: Option<&mut Ring>, gone: &[Arc<Cached>]) {
+        let mut gone = gone
+            .iter()
+            .filter(|c| matches!(c.body, Body::File(_)))
+            .peekable();
+        if gone.peek().is_none() {
+            return;
         }
-        &self.shards[(h as usize) % self.shards.len()]
+        let mut held;
+        let ring = match ring {
+            Some(r) => r,
+            None => {
+                held = lock(&self.open);
+                &mut *held
+            }
+        };
+        for c in gone {
+            if let Some(i) = ring.position_of(c) {
+                ring.slots.swap_remove(i);
+            }
+        }
+        self.open_full
+            .store(ring.slots.len() >= self.max_open, Ordering::Relaxed);
     }
 
     fn is_fresh(&self, checked: &AtomicU64, watched: &AtomicBool) -> bool {
@@ -792,9 +992,11 @@ impl Inner {
     /// `dir`: the path was asked for as a directory (with its trailing slash), so a file is not
     /// served for it; and, with [`Files::redirect_directories`], a directory asked for without
     /// it goes to the disk pool, which redirects it.
+    /// It does not wait for a shard's lock (a fill or an eviction on the disk pool holds it):
+    /// when one is taken, `None` sends the request to the disk pool, as a miss.
     fn fresh(&self, path: &Path, dir: bool) -> Option<Arc<Cached>> {
         let index = {
-            let g = read_lock(self.shard(path));
+            let g = self.shard(path).state.try_read().ok()?;
             match g.get(path)? {
                 Entry::File(c) => {
                     return (!dir && self.is_fresh(&c.checked, &c.watched)).then(|| {
@@ -810,8 +1012,8 @@ impl Inner {
                 }
             }
         };
-        let g = read_lock(self.shard(&index));
-        match g.get(&*index)? {
+        let g = self.shard(&index).state.try_read().ok()?;
+        match g.get(&index)? {
             Entry::File(c) if self.is_fresh(&c.checked, &c.watched) => {
                 c.used.store(true, Ordering::Relaxed);
                 Some(c.clone())
@@ -821,18 +1023,36 @@ impl Inner {
     }
 
     /// Drops the entry of a path that is gone, freeing its open-file slot.
+    /// A path never kept (a request for one that does not exist) takes only a read lock.
     fn forget(&self, path: &Path) {
-        let mut ring = lock(&self.ring);
-        ring.remove(path);
-        write_lock(self.shard(path)).remove(path);
+        let shard = self.shard(path);
+        if !read_lock(&shard.state).map.contains_key(path) {
+            return;
+        }
+        let gone = {
+            let mut g = write_lock(&shard.state);
+            let gone = g.remove(path);
+            shard.full.store(!self.roomy(g.bytes), Ordering::Relaxed);
+            gone
+        };
+        if let Some(Entry::File(c)) = gone {
+            self.unopen(None, &[c]);
+        }
     }
 
     /// Drops every entry whose path satisfies `pred`.
     fn forget_where(&self, pred: impl Fn(&Path) -> bool) {
-        let mut ring = lock(&self.ring);
-        ring.retain(&pred);
-        for s in &self.shards {
-            write_lock(s).retain(|p, _| !pred(p));
+        let mut ring = lock(&self.open);
+        ring.slots.retain(|(p, ..)| !pred(p));
+        self.open_full
+            .store(ring.slots.len() >= self.max_open, Ordering::Relaxed);
+        for s in &*self.shards {
+            let mut g = write_lock(&s.state);
+            let doomed: Vec<PathBuf> = g.map.keys().filter(|p| pred(p)).cloned().collect();
+            for p in doomed {
+                g.remove(&p);
+            }
+            s.full.store(!self.roomy(g.bytes), Ordering::Relaxed);
         }
     }
 
@@ -879,7 +1099,10 @@ impl Inner {
                 checked: AtomicU64::new(clock_ms()),
                 watched: AtomicBool::new(false),
             });
-            write_lock(self.shard(&dir)).insert(dir, Entry::Dir(entry.clone()));
+            let old = write_lock(&self.shard(&dir).state).insert(dir, Entry::Dir(entry.clone()), 0);
+            if let Some(Entry::File(c)) = old {
+                self.unopen(None, &[c]);
+            }
             if let Some(t) = &ticket {
                 t.finish(&entry.watched, dirs_ok);
             }
@@ -945,7 +1168,8 @@ impl Inner {
     /// is still inside its trust window too.
     fn tried_fresh(&self, asked: &str) -> Option<Arc<Cached>> {
         let file = {
-            let g = read_lock(&self.tried);
+            // On the I/O thread: a lock the disk pool holds sends the request there.
+            let g = self.tried.try_read().ok()?;
             let t = g.get(asked)?;
             let age = clock_ms().saturating_sub(t.checked);
             if u128::from(age) >= self.check_interval.as_millis() {
@@ -1174,30 +1398,26 @@ impl Inner {
     /// A copy of `c`'s (made after `c` was cached) adds `bytes` to what `c` is charged, and
     /// evicts entries used least recently while the cache holds more than its bound.
     fn charge(&self, c: &Arc<Cached>, bytes: u64) {
-        let mut ring = lock(&self.ring);
-        let Some(i) = ring
-            .mem
-            .slots
-            .iter()
-            .position(|(_, e, _)| Arc::ptr_eq(e, c))
+        let Some(shard) = c
+            .kept_in
+            .load(Ordering::Acquire)
+            .checked_sub(1)
+            .and_then(|i| self.shards.get(i))
         else {
-            return; // not cached (any more): the copy goes with the entry
+            return; // never kept: the copy goes with the entry
         };
-        ring.mem.slots[i].2 += bytes;
-        ring.bytes += bytes;
-        self.evict_mem(&mut ring, 0);
-    }
-
-    /// Evicts the in-memory entries used least recently until the cache holds no more than its
-    /// bound with `room` bytes more.
-    fn evict_mem(&self, ring: &mut Rings, room: u64) {
-        while ring.bytes.saturating_add(room) > self.max_cache_bytes && !ring.mem.slots.is_empty() {
-            let v = ring.mem.victim();
-            let gone = ring.mem.slots[v].0.clone();
-            ring.mem.hand = v + 1;
-            ring.remove(&gone);
-            write_lock(self.shard(&gone)).remove(&gone);
+        let mut gone = Vec::new();
+        {
+            let mut g = write_lock(&shard.state);
+            let Some(i) = g.mem.position_of(c) else {
+                return; // not cached (any more)
+            };
+            g.mem.slots[i].2 += bytes;
+            g.bytes += bytes;
+            g.evict(self.shard_bytes, 0, &mut gone);
+            shard.full.store(!self.roomy(g.bytes), Ordering::Relaxed);
         }
+        self.unopen(None, &gone);
     }
 
     /// [`load_tracked`](Inner::load_tracked) without change notifications.
@@ -1216,9 +1436,13 @@ impl Inner {
         md: &fs::Metadata,
         track: Option<&Ticket>,
     ) -> Result<Arc<Cached>, u16> {
-        let old = match read_lock(self.shard(path)).get(path) {
-            Some(Entry::File(c)) => Some(c.clone()),
-            _ => None,
+        let h = self.hash(path);
+        let si = self.shard_index(h);
+        let shard = &self.shards[si];
+        let (known, old) = match read_lock(&shard.state).get(path) {
+            Some(Entry::File(c)) => (true, Some(c.clone())),
+            Some(Entry::Dir(_)) => (true, None),
+            None => (false, None),
         };
         let watch = track.map(|t| &t.w);
         let ext_type = self.ext_type(path);
@@ -1251,7 +1475,7 @@ impl Inner {
                     .ok(),
             }
         });
-        let c = match old {
+        let c = match &old {
             Some(o) if o.matches(md) => {
                 let same = o.twins.iter().zip(&twins).all(|(a, b)| match (a, b) {
                     (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -1266,7 +1490,7 @@ impl Inner {
                     if let Some(t) = track {
                         t.finish(&o.watched, o.vouched());
                     }
-                    return Ok(o);
+                    return Ok(o.clone());
                 }
                 // Same file, other twins: keep its content.
                 let packs = self.packable(&o.body, o.len, &o.mime, None);
@@ -1288,30 +1512,59 @@ impl Inner {
         };
         let open = matches!(c.body, Body::File(_));
         let bytes = c.mem_bytes();
-        if (open && self.max_open == 0) || bytes > self.max_cache_bytes {
+        // Once keeping it would push another out, a path not kept before is kept only when the
+        // doorkeeper saw it lately (ADR-236).
+        let full = (open && self.open_full.load(Ordering::Relaxed))
+            || (bytes > 0 && shard.full.load(Ordering::Relaxed));
+        if (open && self.max_open == 0)
+            || bytes > self.shard_bytes
+            || (full && !known && !self.seen.admit(h))
+        {
             // Not cached: opened, or read, for this request only.
-            self.forget(path);
+            if known {
+                self.forget(path);
+            }
             return Ok(c);
         }
-        let mut ring = lock(&self.ring);
-        ring.remove(path);
-        if open {
-            if ring.open.slots.len() >= self.max_open {
-                // Every slot is taken: the new file replaces the CLOCK victim.
-                let v = ring.open.victim();
-                let gone = ring.open.slots[v].0.clone();
-                ring.open.hand = v + 1;
-                ring.remove(&gone);
-                write_lock(self.shard(&gone)).remove(&gone);
+        let mut gone = Vec::new();
+        let mut ring = open.then(|| lock(&self.open));
+        if let Some(ring) = ring.as_mut() {
+            if let Some(o) = &old {
+                if let Some(i) = ring.position_of(o) {
+                    ring.slots.swap_remove(i);
+                }
             }
-            ring.open.slots.push((path.to_owned(), c.clone(), 0));
+            if ring.slots.len() >= self.max_open {
+                // Every slot is taken: the new file replaces the CLOCK victim.
+                let v = ring.victim();
+                let (p, victim, _) = ring.slots.swap_remove(v);
+                ring.hand = v;
+                let vs = self.shard(&p);
+                let mut g = write_lock(&vs.state);
+                if matches!(g.get(&p), Some(Entry::File(e)) if Arc::ptr_eq(e, &victim)) {
+                    g.remove(&p);
+                    vs.full.store(!self.roomy(g.bytes), Ordering::Relaxed);
+                }
+            }
+            ring.slots.push((path.to_owned(), c.clone(), 0));
+            self.open_full
+                .store(ring.slots.len() >= self.max_open, Ordering::Relaxed);
         }
-        if bytes > 0 {
-            self.evict_mem(&mut ring, bytes);
-            ring.bytes += bytes;
-            ring.mem.slots.push((path.to_owned(), c.clone(), bytes));
+        {
+            let mut g = write_lock(&shard.state);
+            // The entry replaced first: its bytes make room too.
+            if let Some(Entry::File(o)) = g.remove(path) {
+                gone.push(o);
+            }
+            let pushed = bytes > 0 && g.evict(self.shard_bytes, bytes, &mut gone);
+            c.kept_in.store(si + 1, Ordering::Release);
+            g.insert(path.to_owned(), Entry::File(c.clone()), bytes);
+            shard
+                .full
+                .store(pushed || !self.roomy(g.bytes), Ordering::Relaxed);
         }
-        write_lock(self.shard(path)).insert(path.to_owned(), Entry::File(c.clone()));
+        // The open ring dropped the replaced entry above already (when it held it).
+        self.unopen(ring.as_deref_mut(), &gone);
         drop(ring);
         if let Some(t) = track {
             t.finish(&c.watched, c.vouched());
@@ -2616,47 +2869,62 @@ mod tests {
     }
 
     /// The cache invariants: the open ring lists exactly the open-file entries, at most `max`;
-    /// the memory ring lists exactly the entries holding bytes, charged what they hold, within
-    /// the bound.
+    /// each shard's memory ring lists exactly its entries holding bytes, charged what they
+    /// hold, within its share of the bound.
     fn check_ring(f: &Files, max: usize) {
-        let ring = lock(&f.inner.ring);
+        let open = lock(&f.inner.open);
         assert!(
-            ring.open.slots.len() <= max,
+            open.slots.len() <= max,
             "{} open files > {max}",
-            ring.open.slots.len()
+            open.slots.len()
         );
-        let (mut files, mut mems, mut bytes) = (0, 0, 0);
-        for s in &f.inner.shards {
-            for (p, e) in read_lock(s).iter() {
-                if let Entry::File(c) = e {
-                    if matches!(c.body, Body::File(_)) {
-                        files += 1;
-                        let i = ring
-                            .open
-                            .position(p)
-                            .expect("an open file outside the ring");
-                        assert!(Arc::ptr_eq(&ring.open.slots[i].1, c), "a stale ring entry");
-                    }
-                    if c.mem_bytes() > 0 {
-                        mems += 1;
-                        let i = ring.mem.position(p).expect("bytes outside the ring");
-                        assert!(Arc::ptr_eq(&ring.mem.slots[i].1, c), "a stale ring entry");
-                        assert_eq!(ring.mem.slots[i].2, c.mem_bytes(), "charged otherwise");
-                        bytes += c.mem_bytes();
-                    }
+        let mut files = 0;
+        for (si, s) in f.inner.shards.iter().enumerate() {
+            let g = read_lock(&s.state);
+            let (mut mems, mut bytes) = (0, 0);
+            for (p, slot) in &g.map {
+                assert_eq!(
+                    f.inner.shard_index(f.inner.hash(p)),
+                    si,
+                    "an entry in another's shard"
+                );
+                let Entry::File(c) = &slot.entry else {
+                    assert!(slot.mem.is_none());
+                    continue;
+                };
+                if matches!(c.body, Body::File(_)) {
+                    files += 1;
+                    let i = open.position_of(c).expect("an open file outside the ring");
+                    assert_eq!(&open.slots[i].0, p, "a stale ring entry");
+                }
+                if c.mem_bytes() > 0 {
+                    mems += 1;
+                    let i = slot.mem.expect("bytes outside the ring");
+                    assert_eq!(&g.mem.slots[i].0, p, "a ring slot of another path");
+                    assert!(Arc::ptr_eq(&g.mem.slots[i].1, c), "a stale ring entry");
+                    assert_eq!(g.mem.slots[i].2, c.mem_bytes(), "charged otherwise");
+                    bytes += c.mem_bytes();
+                } else {
+                    assert!(slot.mem.is_none(), "a ring slot without bytes");
                 }
             }
+            assert_eq!(mems, g.mem.slots.len());
+            assert_eq!(bytes, g.bytes);
+            assert!(g.bytes <= f.inner.shard_bytes);
         }
-        assert_eq!(files, ring.open.slots.len());
-        assert_eq!(mems, ring.mem.slots.len());
-        assert_eq!(bytes, ring.bytes);
-        assert!(ring.bytes <= f.inner.max_cache_bytes);
-        for r in [&ring.open, &ring.mem] {
-            let mut sorted: Vec<&PathBuf> = r.slots.iter().map(|(p, ..)| p).collect();
-            sorted.sort();
-            sorted.dedup();
-            assert_eq!(sorted.len(), r.slots.len(), "a path twice in the ring");
-        }
+        assert_eq!(files, open.slots.len());
+        let mut sorted: Vec<&PathBuf> = open.slots.iter().map(|(p, ..)| p).collect();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), open.slots.len(), "a path twice in the ring");
+    }
+
+    /// The bytes every shard holds in memory, and how many entries hold them.
+    fn mem_held(f: &Files) -> (u64, usize) {
+        f.inner.shards.iter().fold((0, 0), |(b, n), s| {
+            let g = read_lock(&s.state);
+            (b + g.bytes, n + g.mem.slots.len())
+        })
     }
 
     fn open_cached(f: &Files, p: &Path) -> Arc<Cached> {
@@ -2664,7 +2932,7 @@ mod tests {
     }
 
     fn cached_entry(f: &Files, p: &Path) -> Option<Arc<Cached>> {
-        match read_lock(f.inner.shard(p)).get(p) {
+        match read_lock(&f.inner.shard(p).state).get(p) {
             Some(Entry::File(c)) => Some(c.clone()),
             _ => None,
         }
@@ -2703,12 +2971,155 @@ mod tests {
         open_cached(&f, hot);
         check_ring(&f, 4);
         assert!(matches!(cached_entry(&f, hot).unwrap().body, Body::Mem(_)));
-        assert_eq!(lock(&f.inner.ring).open.slots.len(), 3);
-        let victim = lock(&f.inner.ring).open.slots[0].0.clone();
+        assert_eq!(lock(&f.inner.open).slots.len(), 3);
+        let victim = lock(&f.inner.open).slots[0].0.clone();
         f.inner.forget(&victim);
         check_ring(&f, 4);
-        assert_eq!(lock(&f.inner.ring).open.slots.len(), 2);
+        assert_eq!(lock(&f.inner.open).slots.len(), 2);
         assert!(cached_entry(&f, &victim).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shards_leave_room_for_the_largest_files() {
+        // The default: twice the disk pool's threads.
+        assert_eq!(shard_count(DEFAULT_MAX_CACHE_BYTES, 256 << 10), 32);
+        // A small bound keeps a share eight largest files wide, a power of two.
+        assert_eq!(shard_count(8 << 20, 256 << 10), 4);
+        assert_eq!(shard_count(12 << 20, 256 << 10), 4);
+        assert_eq!(shard_count(5_200, 256 << 10), 1);
+        assert_eq!(shard_count(0, 256 << 10), 1);
+        // Small files: still no more than the pool's threads call for.
+        assert_eq!(shard_count(1 << 40, 0), 32);
+        let f = Files::new("/");
+        assert_eq!(f.inner.shards.len(), 32);
+        assert_eq!(f.inner.shard_bytes, 2 << 20);
+        let f = f.max_cache_bytes(8 << 20);
+        assert_eq!(f.inner.shards.len(), 4);
+        assert_eq!(f.inner.shard_bytes, 2 << 20);
+    }
+
+    #[test]
+    fn doorkeeper_admits_a_path_seen_before_and_few_others() {
+        let d = Doorkeeper::new(1024);
+        let hasher = std::collections::hash_map::RandomState::new();
+        let h = |i: u64| hasher.hash_one(i);
+        assert!(!d.admit(h(1)), "a first sighting");
+        assert!(d.admit(h(1)), "a second");
+        // Paths never seen are taken for seen once in sixteen at most, until the bitmap clears.
+        let wrong = (2..1_000u64).filter(|&i| d.admit(h(i))).count();
+        assert!(wrong < 1_000 / 16, "{wrong} false positives");
+        // It forgets: past a quarter of its bits set, the bitmap starts over.
+        for i in 10_000..20_000u64 {
+            d.admit(h(i));
+        }
+        assert!(d.set.load(Ordering::Relaxed) < d.limit);
+    }
+
+    #[test]
+    fn a_full_shard_keeps_a_path_the_second_time() {
+        let dir = scratch("doorkeeper");
+        let paths: Vec<PathBuf> = (0..64)
+            .map(|i| {
+                let p = dir.join(format!("f{i}.txt"));
+                fs::write(&p, vec![b'a'; 1000]).unwrap();
+                p
+            })
+            .collect();
+        // One shard, with room for four files.
+        let f = Files::new(&dir).max_cache_bytes(4_000);
+        assert_eq!(f.inner.shards.len(), 1);
+        for p in &paths[..4] {
+            open_cached(&f, p);
+        }
+        assert!(f.inner.shards[0].full.load(Ordering::Relaxed));
+        // Full: a path read once is served, not kept, and pushes nothing out.
+        let cold = &paths[10];
+        assert_eq!(open_cached(&f, cold).len, 1000);
+        assert!(cached_entry(&f, cold).is_none());
+        assert!(paths[..4].iter().all(|p| cached_entry(&f, p).is_some()));
+        // Read again: kept.
+        open_cached(&f, cold);
+        assert!(cached_entry(&f, cold).is_some());
+        check_ring(&f, 64);
+        // A file kept already is replaced when it changes, full or not.
+        fs::write(cold, vec![b'b'; 900]).unwrap();
+        assert_eq!(open_cached(&f, cold).len, 900);
+        assert_eq!(cached_entry(&f, cold).unwrap().len, 900);
+        check_ring(&f, 64);
+        // Forgetting makes room: the next path is kept the first time.
+        for p in &paths {
+            f.inner.forget(p);
+        }
+        assert!(!f.inner.shards[0].full.load(Ordering::Relaxed));
+        open_cached(&f, &paths[20]);
+        assert!(cached_entry(&f, &paths[20]).is_some());
+        check_ring(&f, 64);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hit_does_not_wait_for_a_shard_held_by_a_fill() {
+        let dir = scratch("trylock");
+        let p = dir.join("a.txt");
+        fs::write(&p, b"hello").unwrap();
+        let f = Files::new(&dir);
+        open_cached(&f, &p);
+        assert!(f.inner.fresh(&p, false).is_some());
+        let held = write_lock(&f.inner.shard(&p).state);
+        // A miss, not a wait: the request goes to the disk pool.
+        assert!(f.inner.fresh(&p, false).is_none());
+        drop(held);
+        assert!(f.inner.fresh(&p, false).is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shards_hold_their_bounds_under_concurrent_fills() {
+        let dir = scratch("concurrent");
+        let paths: Arc<Vec<PathBuf>> = Arc::new(
+            (0..400)
+                .map(|i| {
+                    let p = dir.join(format!("f{i}.bin"));
+                    // Small files in memory, and every fifth one large, kept open.
+                    let n = if i % 5 == 0 { 5_000 } else { 2_000 + i };
+                    fs::write(&p, vec![(i % 251) as u8; n]).unwrap();
+                    p
+                })
+                .collect(),
+        );
+        // Eight shards of 32 KiB each: room for about fifteen small files a shard.
+        let f = Files::new(&dir)
+            .max_cached_bytes(4_000)
+            .max_cache_bytes(256 << 10)
+            .max_open_files(8);
+        assert_eq!(f.inner.shards.len(), 8);
+        let threads: Vec<_> = (0..8u64)
+            .map(|t| {
+                let (inner, paths) = (f.inner.clone(), paths.clone());
+                std::thread::spawn(move || {
+                    let mut x = t + 1;
+                    for _ in 0..2_000 {
+                        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                        let p = &paths[(x >> 33) as usize % paths.len()];
+                        let md = fs::metadata(p).unwrap();
+                        let c = inner
+                            .fresh(p, false)
+                            .unwrap_or_else(|| inner.load(p, &md).unwrap());
+                        assert_eq!(c.len, md.len());
+                        if x % 97 == 0 {
+                            inner.forget(p);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        check_ring(&f, 8);
+        let (bytes, kept) = mem_held(&f);
+        assert!(bytes <= 256 << 10 && kept > 0, "{bytes} bytes in {kept}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2740,9 +3151,8 @@ mod tests {
             assert_eq!(c.len, 1000);
         }
         assert!(cached_entry(&f, hot).is_some(), "the hot file was evicted");
-        let ring = lock(&f.inner.ring);
-        assert!(ring.mem.slots.len() >= 4, "{}", ring.mem.slots.len());
-        drop(ring);
+        let (_, kept) = mem_held(&f);
+        assert!(kept >= 4, "{kept}");
         // A file larger than the bound alone is served, never kept.
         let huge = dir.join("huge.txt");
         fs::write(&huge, vec![b'x'; 6_000]).unwrap();
@@ -2785,7 +3195,7 @@ mod tests {
             cached_entry(&f, &a).is_none() || cached_entry(&f, &b).is_none()
         });
         check_ring(&f, 64);
-        assert!(lock(&f.inner.ring).bytes <= bound);
+        assert!(mem_held(&f).0 <= bound);
         drop((ca, cb));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2817,7 +3227,7 @@ mod tests {
         h.read_exact_at(&mut b, 0).unwrap();
         assert_eq!(b[0], 2, "served from the old inode");
         check_ring(&f, 64);
-        assert_eq!(lock(&f.inner.ring).open.slots.len(), 1, "replaced in place");
+        assert_eq!(lock(&f.inner.open).slots.len(), 1, "replaced in place");
         let _ = fs::remove_dir_all(&dir);
     }
 
