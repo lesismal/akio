@@ -198,3 +198,4 @@
 - [ADR-232：供网关处理器使用的 akio-webdav](232-webdav-gateway-options.zh-CN.md)（2026-12-03 采纳；akit A333）
 - [ADR-233：事件循环内存：io_uring 预留缓冲分段填充、按负载流转，更小的 `LoopConn`](233-event-loop-memory.zh-CN.md)（2026-12-03 采纳；ADR-229 的后续）
 - [ADR-235：默认不给对端编码器 QPACK 动态表](235-qpack-decoder-table-off.zh-CN.md)（2026-12-03 采纳；用户的决定，HttpArena H/3 对比 fib）
+- [ADR-236：静态文件缓存分片，满后加 doorkeeper](236-files-cache-shards.zh-CN.md)（2026-12-03 采纳；fit I229 的跟进）

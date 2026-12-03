@@ -198,3 +198,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-232: akio-webdav for a gateway's handler](232-webdav-gateway-options.md) (accepted 2026-12-03; akit A333)
 - [ADR-233: Event-loop memory: io_uring provided buffers filled in pieces and kept in circulation by load, a smaller `LoopConn`](233-event-loop-memory.md) (accepted 2026-12-03; follow-up of ADR-229)
 - [ADR-235: No QPACK dynamic table for the peer's encoder by default](235-qpack-decoder-table-off.md) (accepted 2026-12-03; the user's decision, HttpArena H/3 against fib)
+- [ADR-236: The static file cache in shards, with a doorkeeper once full](236-files-cache-shards.md) (accepted 2026-12-03; follow-up of fit's I229)

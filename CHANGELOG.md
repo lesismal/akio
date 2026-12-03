@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: the static file cache in shards, with a doorkeeper once full (akio-http)
+
+ADR-236, following fit's I229. `Files` filled and evicted every entry under one lock for the whole
+cache, searching its rings linearly under it (thousands of paths per miss at 64 MiB of 8 KiB
+files), and kept every miss. Each shard (32 by default, fewer for a small `max_cache_bytes`) now
+has its own CLOCK ring and share of the bound, found by a seeded hash; once a shard is full, a
+path is kept only the second time it is read lately (a two-bit doorkeeper). A hit on the I/O
+thread no longer waits for a shard's lock: when a fill holds it, the request goes to the disk
+pool. A file larger than a shard's share is served and not kept. Not benchmarked yet (DEV-PLAN
+section 4); fit measured 1.95x on random files with the same change.
+
 ### Changed: no QPACK dynamic table for the peer's encoder by default (akio-h3)
 
 ADR-235, the user's decision. `H3Config::qpack_max_table_capacity` and

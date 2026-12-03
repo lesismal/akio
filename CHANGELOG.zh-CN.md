@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：静态文件缓存分片，满后加 doorkeeper（akio-http）
+
+ADR-236，跟进 fit 的 I229。`Files` 的每次填充和淘汰都在整个缓存唯一的一把锁下进行，并在锁内线性查找其环
+（64 MiB、8 KiB 文件时每次未命中要查几千个路径），而且每次未命中都会保存。现在每个分片（默认 32 个，
+`max_cache_bytes` 较小时更少）有自己的 CLOCK 环和上限份额，由带种子的哈希选择；分片满后，路径只有在近期
+第二次被读取时才保存（两位的 doorkeeper）。I/O 线程上的命中不再等待分片锁：填充持有时，请求转到磁盘池。
+比分片份额更大的文件照常返回但不保存。尚未做基准（DEV-PLAN 第 4 节）；fit 同样的改动在随机文件上测得 1.95 倍。
+
 ### 变更：默认不给对端编码器 QPACK 动态表（akio-h3）
 
 ADR-235，用户的决定。`H3Config::qpack_max_table_capacity` 与 `H3ClientOptions::qpack_max_table_capacity`
