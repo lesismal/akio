@@ -40,7 +40,7 @@ after 4096 batches that used less than a quarter. Buffers out of circulation are
 event loops' `LoopConn` is 128 bytes on epoll (was 152) and 160 on io_uring (was 200). In
 HttpArena on gpu51, io_uring's anonymous memory peak is 21 MiB lower in `async` at 32000
 connections and 23–26 MiB lower in `baseline` and `pipelined`; throughput is unchanged in
-`baseline` and `pipelined` and 0.964× in `async`, within main's spread between rounds.
+`baseline` and `pipelined`, and level in `async` (1.003× over 6 rounds, with 26 MiB less).
 
 ### Changed: a detached request's `Finish` is boxed only when it holds something; one `Date` reading per batch of loop timers (akio-http, akio-core)
 

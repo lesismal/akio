@@ -3720,7 +3720,9 @@ gpu51，HttpArena 的事件循环条目分别从 main（07e21ec2）和 ADR-233 �
 | `pipelined` 匿名内存峰值 | 55 / 53 / 56 MiB | 30 / 29 / 28 MiB | 10 / 10 / 10 MiB | 9 / 9 / 9 MiB |
 
 io_uring 的预留缓冲在任何负载下都占 32 MiB；分段消费和按负载流转省下其中的 21–26 MiB。io_uring
-`async` 的 0.964 倍，三轮都落在 main 六轮的 742k–826k 范围内。epoll 只得到每槽位小 24 字节。见 ADR-233。
+`async` 的 0.964 倍三轮都在 main 的波动之内；6 轮复测（main fca358de）为 798.0k → 800.6k req/s
+（1.003 倍），两者每请求用户态指令都是 6.67K，
+匿名内存峰值 110.8 → 84.7 MiB。epoll 只得到每槽位小 24 字节。见 ADR-233。
 
 ### monoio（2026-11-21，同一次运行，`tools/bench-ref/monoio-ref`）
 

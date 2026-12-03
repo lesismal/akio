@@ -34,7 +34,7 @@ ADR-233。Linux 6.12 及以后，io_uring 事件循环注册预留缓冲 ring �
 流转的缓冲用 `madvise(MADV_DONTNEED)` 归还，不用定时器。`Option<TimerId>` 为 8 字节（原 12），事件循
 环的 `LoopConn` 在 epoll 上为 128 字节（原 152），在 io_uring 上为 160（原 200）。gpu51 上的
 HttpArena：io_uring 的匿名内存峰值在 32000 连接的 `async` 下低 21 MiB，在 `baseline` 和 `pipelined`
-下低 23–26 MiB；`baseline` 和 `pipelined` 的吞吐不变，`async` 为 0.964 倍，在 main 轮次间的波动之内。
+下低 23–26 MiB；`baseline` 和 `pipelined` 的吞吐不变，`async` 持平（6 轮 1.003 倍，少 26 MiB）。
 
 ### 变更：分离请求的 `Finish` 只在有内容时才装箱；每批循环定时器只读一次 `Date`（akio-http、akio-core）
 

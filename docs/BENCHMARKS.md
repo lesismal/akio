@@ -4377,9 +4377,11 @@ cgroup's `memory.stat` (two out-of-range readings left out, marked –):
 | `pipelined` req/s, mean | 8,623k | 8,618k (0.999×) | 8,069k | 8,083k (1.002×) |
 | `pipelined` anonymous peak | 55 / 53 / 56 MiB | 30 / 29 / 28 MiB | 10 / 10 / 10 MiB | 9 / 9 / 9 MiB |
 
-io_uring's provided buffers held 32 MiB at any load; incremental consumption and circulation by
-load cut 21–26 MiB of it. io_uring `async` at 0.964× has all three rounds inside main's 742k–826k
-over six rounds. epoll gains only the 24-byte smaller connection slot. See ADR-233.
+io_uring's provided buffers held 32 MiB at any load; incremental consumption and circulation by load
+cut 21–26 MiB of it. io_uring `async` at 0.964× had all three rounds inside main's spread; a 6-round
+re-run (main fca358de) measured 798.0k → 800.6k req/s (1.003×), 6.67K user instructions per request
+on both, anonymous peak 110.8 → 84.7 MiB. epoll gains only the 24-byte smaller connection slot. See
+ADR-233.
 
 ### monoio (2026-11-21, same run, `tools/bench-ref/monoio-ref`)
 

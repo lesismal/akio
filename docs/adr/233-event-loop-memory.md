@@ -132,7 +132,8 @@ while HttpArena's own reading of the cgroup was 82 MiB and 43 MiB), so they are 
   averages 0.964×: one low round (722k) against one high one (831k). Main ran 742k–826k in six
   rounds over both A/Bs, and all three rounds of the change fall in that range, so this A/B does
   not separate a cost from the spread. A loop that starts at 64 buffers re-arms after `ENOBUFS`
-  a few times while `live` grows, once per loop and burst, not per request.
+  a few times while `live` grows, once per loop and burst, not per request. A 6-round re-run
+  (below) puts io_uring `async` at 1.003×.
 - **epoll** gains only the smaller `LoopConn` and `TimerId`, 24 bytes a slot: about 1.5 MiB in
   `async` at 32000 connections with the map's slack, inside the 74–78 MiB spread between rounds.
 - **The first A/B**, with circulation by load but whole buffers, measured io_uring `async` at
@@ -150,3 +151,31 @@ while HttpArena's own reading of the cgroup was 82 MiB and 43 MiB), so they are 
   alone, so it is load-only. The x86_64 matrix passed: clippy, the public API check, work
   stealing, epoll and io_uring event loops. MSRV 1.85 checks the changed crates for
   `x86_64-unknown-linux-gnu`.
+
+### Addendum: io_uring `async`, 6 rounds (2026-12-03)
+
+The 3-round A/B left io_uring `async` at 0.964×, not shown to be neutral. A second same-run A/B
+on gpu51 under `quiet.sh`: main (fca358de) against this change (f33b8832), both on io_uring, 6
+rounds in turned order. Each of the three passes of a run got a 5 s `perf stat` of the server
+CPUs (0-3, 8-11), 3 s into the pass. Per request is the counters over the pass's rate × 5 s,
+averaged over the 18 passes:
+
+| | io_uring main | io_uring ADR-233 |
+|---|---:|---:|
+| req/s, best of a run, rounds 1–6 | 785k / 807k / 796k / 810k / 780k / 811k | 812k / 811k / 796k / 803k / 822k / 761k |
+| req/s, mean of best (sd) | 798.0k (13.2k) | **800.6k (21.4k), 1.003×** |
+| req/s, mean of all 18 passes | 768.4k | 764.5k (0.995×) |
+| cycles per request (user + kernel) | 49.6K | 50.0K |
+| instructions per request | 27.8K | 28.1K |
+| user cycles per request | 8.66K | 8.61K |
+| user instructions per request | 6.67K | 6.67K |
+| anonymous peak | 111 / 111 / 109 / 112 / 109 / 113 MiB | **83 / 88 / 82 / 85 / 87 / 83 MiB** |
+| cgroup peak | 338 / 339 / 329 / 324 / 347 / 337 MiB | **304 / 307 / 307 / 304 / 305 / 311 MiB** |
+
+Throughput is level: 1.003× on the best passes, 0.995× over all passes, against a spread of
+13–21k between rounds. The server CPUs run the same 190G cycles in every 5 s window, so per-request
+cost follows the rate. Its user-space part, where the change is, is the same: 6.67K instructions
+on both. The kernel's share is 0.3K instructions per request higher (+1%), within the
+pass-to-pass spread of the 5 s windows. The 0.964× of the first A/B was noise. Anonymous memory
+is 26 MiB lower (110.8 → 84.7 MiB mean) and the cgroup peak 29 MiB lower (336 → 306 MiB). No
+change to the grow and shrink rules.
