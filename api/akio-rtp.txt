@@ -537,10 +537,12 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_rtp::fec::PartialPacket
 impl core::panic::unwind_safe::UnwindSafe for akio_rtp::fec::PartialPacket
 pub struct akio_rtp::fec::ProtectionPolicy
 impl akio_rtp::fec::ProtectionPolicy
+pub fn akio_rtp::fec::ProtectionPolicy::last_frame(&self) -> core::option::Option<std::time::Instant>
 pub fn akio_rtp::fec::ProtectionPolicy::new(bool) -> akio_rtp::fec::ProtectionPolicy
 pub fn akio_rtp::fec::ProtectionPolicy::on_frame(&mut self, std::time::Instant, usize, usize, bool)
 pub fn akio_rtp::fec::ProtectionPolicy::on_loss(&mut self, std::time::Instant, f64)
 pub fn akio_rtp::fec::ProtectionPolicy::protection(&self, std::time::Instant) -> akio_rtp::fec::FecProtection
+pub fn akio_rtp::fec::ProtectionPolicy::resumed_protection(&self, std::time::Instant) -> akio_rtp::fec::FecProtection
 pub fn akio_rtp::fec::ProtectionPolicy::set_mask(&mut self, akio_rtp::fec::FecMaskType)
 pub fn akio_rtp::fec::ProtectionPolicy::set_nack(&mut self, bool)
 pub fn akio_rtp::fec::ProtectionPolicy::set_pixels(&mut self, core::option::Option<u32>)
