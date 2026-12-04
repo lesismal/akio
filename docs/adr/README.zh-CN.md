@@ -202,3 +202,5 @@
 - [ADR-237：连接状态按使用顺序排布](237-conn-state-layout.zh-CN.md)（2026-12-04 采纳；ADR-229 的跟进）
 - [ADR-238：HTTP/3 响应可以不自动加 `date` 的选项](238-h3-date-header-option.zh-CN.md)（2026-12-04 采纳；用户的决定，HttpArena H/3 对比 fib）
 - [ADR-239：akio-webdav 流式输出大的 PROPFIND multistatus](239-webdav-streamed-multistatus.zh-CN.md)（2026-12-04 采纳；akit 的 WebDAV 基准，峰值 RSS）
+- [ADR-240：承载隧道的 HTTP/2 连接按 relay 处理，隧道按实际写出限速](240-h2-tunnel-relayed.zh-CN.md)（2026-12-04 采纳；akit decisions-pending 第 67 行）
+- [ADR-241：暂停后第一帧的 FEC 保护](241-fec-after-a-pause.zh-CN.md)（2026-12-04 采纳；akit decisions-pending 第 68 行）

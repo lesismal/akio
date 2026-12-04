@@ -10,6 +10,20 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：暂停后第一帧的 FEC 保护（akio-rtp、akio-webrtc）
+
+ADR-241，akit decisions-pending 第 68 行。暂停超过一秒的发送流，下一帧时被当作空闲流测量，启用 NACK 时
+混合模式随即关闭 FEC：暂停后一秒内的帧都无保护发出。现在这样的间隔之后的第一帧按暂停前流运行时的样子评估
+（`ProtectionPolicy::resumed_protection`，配合 `last_frame`），丢包取当前的值。`protection(now)` 对空闲流
+仍给出 0。
+
+### 修复：承载隧道的 HTTP/2 连接按 relay 处理（akio-http、akio-socks）
+
+ADR-240，akit decisions-pending 第 67 行。HTTP/2 流上的 `CONNECT` 隧道没有让连接免于按自身输出停读，
+读方等待写方的客户端（Go 的 net/http2 Transport）可能与代理死锁。现在一个流成为隧道时，把它的连接标为
+relay。HTTP/2 上 `StreamWriter::queued_bytes` 还计入连接的发送队列，`on_drain` 等到这个队列降到
+`write_high_watermark`，所以隧道（以及流上提供的文件）按实际写出限速，而不是按分帧。
+
 ### 变更：大的 PROPFIND multistatus 以流式输出（akio-webdav）
 
 ADR-239，来自 akit 的 WebDAV 基准。经服务器答复的 `PROPFIND` 超过 256 个资源时不再整体构建：multistatus

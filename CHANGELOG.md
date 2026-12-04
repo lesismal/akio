@@ -10,6 +10,23 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: the FEC protection of the first frame after a pause (akio-rtp, akio-webrtc)
+
+ADR-241, akit decisions-pending row 68. A sent stream paused for more than a second was measured
+as idle on its next frame, and with NACK the hybrid then turned FEC off: the frames of the second
+after a pause went out unprotected. The first frame after such a gap is now evaluated on the
+stream as it ran before the pause (`ProtectionPolicy::resumed_protection`, with `last_frame`),
+with the loss as of now. `protection(now)` still gives an idle stream none.
+
+### Fixed: an HTTP/2 connection carrying a tunnel is relayed (akio-http, akio-socks)
+
+ADR-240, akit decisions-pending row 67. A `CONNECT` tunnel on an HTTP/2 stream left its connection
+pausing reads on its own output, so a client whose frame reader waits on its writer (Go's
+net/http2 Transport) could deadlock against the proxy. A stream that becomes a tunnel now marks
+its connection relayed. On HTTP/2, `StreamWriter::queued_bytes` also counts the connection's send
+queue, and `on_drain` waits until that queue is down to `write_high_watermark`, so the tunnel (and
+a file served on the stream) is paced on what is written, not what is framed.
+
 ### Changed: a large PROPFIND multistatus is streamed (akio-webdav)
 
 ADR-239, from akit's WebDAV benchmark. Past 256 resources a `PROPFIND` answered through the
