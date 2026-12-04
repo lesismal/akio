@@ -3009,7 +3009,8 @@ mod tests {
         );
         t.join().unwrap();
         // Nobody listening: a connect error, quickly.
-        let url = format!("rtsp://{addr}/s");
+        let (dead, _held) = crate::reconnect::refusing_addr();
+        let url = format!("rtsp://{dead}/s");
         let r = pull(&e, &url, &hub, "live/y", RtspClientConfig::default());
         assert!(matches!(r.unwrap_err(), ClientError::Connect(_)));
         // A busy path is refused before dialing.
@@ -3869,10 +3870,7 @@ mod tests {
     #[test]
     fn sessions_walk_the_addresses_of_a_name() {
         let (hub, e, media, stop) = media_server();
-        let dead = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap()
-        };
+        let (dead, _held) = crate::reconnect::refusing_addr();
         crate::reconnect::names::set("cam-walk.test", &[dead, dead, media]);
         let pulled = pull(
             &e,

@@ -2727,10 +2727,7 @@ mod tests {
     #[test]
     fn reconnects_look_the_name_up_again_and_walk_its_addresses() {
         use crate::reconnect::names;
-        let dead = {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap()
-        };
+        let (dead, _held) = crate::reconnect::refusing_addr();
         let a = TcpListener::bind("127.0.0.1:0").unwrap();
         let b = TcpListener::bind("127.0.0.1:0").unwrap();
         let (aa, ba) = (a.local_addr().unwrap(), b.local_addr().unwrap());
