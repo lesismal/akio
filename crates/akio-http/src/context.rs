@@ -586,6 +586,18 @@ impl Finish {
         }
     }
 
+    /// Nothing to apply to a response, and no held head or body filter: one sent from this
+    /// context goes out as the handler gave it ([`Context::respond_plain`]).
+    #[inline]
+    fn is_quiet(&self) -> bool {
+        self.filters.is_empty()
+            && self.extra.is_empty()
+            && self.time_header.is_none()
+            && self.span.is_none()
+            && self.observed.is_none()
+            && self.asyncs.is_none()
+    }
+
     /// Nothing to apply to the response: no filters, extra headers, held heads or body
     /// filters, time header, span or observer.
     fn is_plain(&self) -> bool {
@@ -721,6 +733,40 @@ impl Responder {
         close
     }
 
+    /// [`send`](Self::send) of `Response::with_body(status, content_type, body)`, encoded from
+    /// the parts (ADR-242). Such a response never asks to close the connection itself.
+    fn send_plain(mut self, status: u16, content_type: &str, body: &[u8]) {
+        self.forget_gone();
+        let (version, keep_alive, head_only) = (self.version, self.keep_alive, self.head_only);
+        let encode = |out: &mut Vec<u8>| {
+            crate::message::encode_plain(
+                status,
+                content_type,
+                body,
+                version,
+                keep_alive,
+                head_only,
+                out,
+            );
+        };
+        if self.into_queue {
+            // `send_into_queue`'s hint: its field line is the name, the value and 4 bytes.
+            let hint = 192 + "Content-Type".len() + content_type.len() + 4 + body.len();
+            self.slot.fill_with(hint, |out| {
+                encode(out);
+                !keep_alive
+            });
+            return;
+        }
+        let mut head = akio_buf::get(192 + body.len());
+        encode(&mut head);
+        if keep_alive {
+            self.slot.fill(head);
+        } else {
+            self.slot.fill_close(head);
+        }
+    }
+
     /// [`send`](Self::send) of a response without a file, encoded by the connection where it
     /// goes: into its send queue's tail when it can be (ADR-223).
     fn send_into_queue(self, resp: Response) -> bool {
@@ -748,7 +794,12 @@ impl Responder {
 #[allow(clippy::large_enum_variant)]
 enum ReqCell {
     Own(Request),
+    /// HTTP/1: the request parsed into this thread's spare one (ADR-242), handed back to the
+    /// thread once the handler is done ([`Context::recycle_request`]).
+    Boxed(Box<Request>),
     Shared(Arc<Request>),
+    /// Handed back: nothing reads it any more.
+    Gone,
 }
 
 impl ReqCell {
@@ -757,6 +808,10 @@ impl ReqCell {
         let a = match self {
             ReqCell::Shared(a) => return a.clone(),
             ReqCell::Own(r) => Arc::new(std::mem::replace(r, Request::new(Method::Get, ""))),
+            ReqCell::Boxed(r) => {
+                Arc::new(std::mem::replace(&mut **r, Request::new(Method::Get, "")))
+            }
+            ReqCell::Gone => Arc::new(Request::new(Method::Get, "")),
         };
         *self = ReqCell::Shared(a.clone());
         a
@@ -768,7 +823,9 @@ impl std::ops::Deref for ReqCell {
     fn deref(&self) -> &Request {
         match self {
             ReqCell::Own(r) => r,
+            ReqCell::Boxed(r) => r,
             ReqCell::Shared(a) => a,
+            ReqCell::Gone => &crate::message::EMPTY_REQUEST,
         }
     }
 }
@@ -806,6 +863,48 @@ thread_local! {
     /// this thread finds it still in cache, as the allocator's own free list would (a buffer
     /// kept per connection is cold when that connection's turn comes again; measured on h2c).
     static SPARE_TARGET: std::cell::Cell<String> = const { std::cell::Cell::new(String::new()) };
+}
+
+thread_local! {
+    /// The last HTTP/1 request this thread finished with, emptied, for the next request parsed
+    /// here (ADR-242): its target and field storage are kept with it, and moving it from the
+    /// parser to the handler's context moves a pointer.
+    static SPARE_H1_REQUEST: std::cell::Cell<Option<Box<Request>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// An empty request for the HTTP/1 parser to fill in: this thread's spare one (see
+/// [`SPARE_H1_REQUEST`]), or a new one.
+#[inline]
+pub(crate) fn h1_request() -> Box<Request> {
+    SPARE_H1_REQUEST
+        .take()
+        .unwrap_or_else(|| Box::new(Request::new(Method::Get, String::new())))
+}
+
+/// Empties `r` and keeps it as this thread's spare HTTP/1 request; storage larger than a spare
+/// keeps ([`SPARE_TARGET_MAX`], `Headers::recycle`'s bounds, 4 KiB of body) is let go.
+fn recycle_h1_request(mut r: Box<Request>) {
+    if r.target.capacity() > SPARE_TARGET_MAX {
+        r.target = String::new();
+    } else {
+        r.target.clear();
+    }
+    r.headers.clear_for_reuse();
+    if !r.trailers.is_empty() {
+        r.trailers = Headers::new();
+    }
+    // A small body buffer stays, for the next request body read here.
+    if r.body.capacity() > crate::message::SPARE_BODY_MAX {
+        r.body = Vec::new();
+    } else {
+        r.body.clear();
+    }
+    r.protocol = None;
+    r.peer_certificates = None;
+    r.absolute = None;
+    // `try_with`: not during the thread's TLS teardown.
+    let _ = SPARE_H1_REQUEST.try_with(|c| c.set(Some(r)));
 }
 
 /// A new request's target: `target` written into this thread's spare buffer (see
@@ -905,8 +1004,9 @@ pub struct WsOptions {
 }
 
 impl Context {
+    /// An HTTP/1 request's context; `req` is the parser's ([`h1_request`]).
     pub(crate) fn new(
-        req: Request,
+        req: Box<Request>,
         slot: ResponseSlot,
         keep_alive: bool,
         into_queue: bool,
@@ -922,7 +1022,7 @@ impl Context {
                 into_queue,
             })),
             fin: Finish::new(),
-            req: ReqCell::Own(req),
+            req: ReqCell::Boxed(req),
             params: Default::default(),
             locals: Vec::new(),
             status: None,
@@ -954,11 +1054,18 @@ impl Context {
     }
 
     /// Once the handler is done: if this context still owns the request (the handler neither
-    /// detached nor upgraded it), its target buffer and its header storage become the thread's
-    /// spares for the next request's (see [`new_target`] and `Headers::spare`), unless they
-    /// grew past what is worth keeping.
+    /// detached nor upgraded it), an HTTP/1 request becomes the thread's spare for the next one
+    /// parsed there ([`h1_request`]); another's target buffer and header storage become the
+    /// thread's spares for the next request's (see [`new_target`] and `Headers::spare`). Either
+    /// keeps no more than is worth keeping.
     #[inline]
     pub(crate) fn recycle_request(&mut self) {
+        if matches!(self.req, ReqCell::Boxed(_)) {
+            if let ReqCell::Boxed(r) = std::mem::replace(&mut self.req, ReqCell::Gone) {
+                recycle_h1_request(r);
+            }
+            return;
+        }
         if let ReqCell::Own(r) = &mut self.req {
             // A request moved out ([`suspend`](Self::suspend)) left an empty one: nothing to keep.
             if r.target.capacity() == 0 {
@@ -1050,7 +1157,9 @@ impl Context {
         self.params.pin(self.req.path());
         match &mut self.req {
             ReqCell::Own(r) => Some(r),
+            ReqCell::Boxed(r) => Some(r),
             ReqCell::Shared(a) => Arc::get_mut(a),
+            ReqCell::Gone => None,
         }
     }
 
@@ -1595,12 +1704,42 @@ impl Context {
 
     /// Sends a `text/plain` response.
     pub fn text(&mut self, status: u16, body: impl Into<String>) {
+        if let Some(s) = akio_buf::text::as_str(&body) {
+            if self.respond_plain(status, crate::message::TEXT_PLAIN, s.as_bytes()) {
+                return;
+            }
+        }
         self.respond(Response::text(status, body));
     }
 
     /// Sends a response with the given content type.
     pub fn bytes(&mut self, status: u16, content_type: &str, body: Vec<u8>) {
+        if self.respond_plain(status, content_type, &body) {
+            // As the transport does with a response's body once it is in its output.
+            crate::message::recycle_body(body);
+            return;
+        }
         self.respond(Response::with_body(status, content_type, body));
+    }
+
+    /// [`respond`](Self::respond) with `Response::with_body(status, content_type, body)`, over
+    /// HTTP/1 when nothing applies to the response on its way (no filter, extra field, timing,
+    /// span, observer, held head or body filter): encoded straight from the parts, the same
+    /// bytes, without a `Response` built and moved through the send path (ADR-242). `false`
+    /// (and nothing done) otherwise, for `respond` to send it.
+    #[inline]
+    fn respond_plain(&mut self, status: u16, content_type: &str, body: &[u8]) -> bool {
+        if !self.fin.is_quiet() {
+            return false;
+        }
+        let Some(Out::H1(r)) = self.responder.take_if(|o| matches!(o, Out::H1(_))) else {
+            return false;
+        };
+        let mut end = self.end_guard();
+        r.send_plain(status, content_type, body);
+        end.sent();
+        self.status = Some(status);
+        true
     }
 
     /// Sends `value` as an `application/json` response, written by [`crate::json`] into a

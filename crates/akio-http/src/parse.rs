@@ -2,20 +2,13 @@
 
 use akio_ws::http1::{self, Header, Resume};
 
-use crate::message::{Headers, Method, Spare, Version};
+use crate::message::{Headers, Method, Request, Version};
 
-/// A parsed request head.
-#[derive(Debug)]
-pub(crate) struct Head {
-    pub method: Method,
-    /// The target in origin form (`/a?b`), `*` (`OPTIONS`) or a `CONNECT`'s authority: a target
-    /// in absolute form is given here by its path and query (see [`absolute_form`]).
-    pub target: String,
-    /// The target as sent when it was in absolute form (`http://a.example/b?c`), else `None`.
-    pub absolute: Option<Box<str>>,
-    pub version: Version,
-    pub headers: Headers,
-}
+/// A parsed request head: this thread's spare request ([`crate::context::h1_request`]) with
+/// its method, target (in origin form, `/a?b`; `*` for `OPTIONS`; a `CONNECT`'s authority: one
+/// in absolute form is given by its path and query, see [`absolute_form`], and kept as sent in
+/// `absolute`), version and fields filled in. The rest is the server's to fill.
+pub(crate) type Head = Box<Request>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ParseError {
@@ -74,7 +67,14 @@ fn head(
     text: Option<&str>,
     req: http1::Request<'_, '_>,
 ) -> Result<Option<(Head, usize)>, ParseError> {
-    let version = if req.minor == 0 {
+    // Header values must be text we can hand out as `&str`. The method, target and names are
+    // ASCII, so the head is UTF-8 exactly when every value is: the parser's one check of the
+    // whole head says (a check per value cost ~3% of pipelined throughput), and the values are
+    // sliced from it.
+    let text = text.ok_or(ParseError::Bad)?;
+    // Written where it stays (ADR-242): the request moves on as a pointer.
+    let mut r = crate::context::h1_request();
+    r.version = if req.minor == 0 {
         Version::Http10
     } else {
         Version::Http11
@@ -84,29 +84,15 @@ fn head(
         .iter()
         .map(|h| h.name.len() + h.value.len())
         .sum();
-    // Header values must be text we can hand out as `&str`. The method, target and names are
-    // ASCII, so the head is UTF-8 exactly when every value is: the parser's one check of the
-    // whole head says (a check per value cost ~3% of pipelined throughput), and the values are
-    // sliced from it.
-    let text = text.ok_or(ParseError::Bad)?;
-    let mut headers = Headers::spare(Spare::Req, req.headers.len(), bytes);
+    r.headers.reserve(req.headers.len(), bytes);
     for h in req.headers {
         let at = h.value.as_ptr().addr() - buf.as_ptr().addr();
         let v = text.get(at..at + h.value.len()).ok_or(ParseError::Bad)?;
-        headers.append(h.name, v);
+        r.headers.append(h.name, v);
     }
-    let method = Method::parse(req.method);
-    let (target, absolute) = target(&method, req.target)?;
-    Ok(Some((
-        Head {
-            method,
-            target,
-            absolute,
-            version,
-            headers,
-        },
-        req.len,
-    )))
+    r.method = Method::parse(req.method);
+    r.absolute = target(&r.method, req.target, &mut r.target)?;
+    Ok(Some((r, req.len)))
 }
 
 /// The request's target and, for one in absolute form, the target as sent (RFC 9112 §3.2): a
@@ -117,22 +103,25 @@ fn head(
 /// `Session::on_head`). Any other target, authority form included, is refused (400): routed by
 /// a target that is not a path, a request would miss the routes of the path a proxy forwards it
 /// to (akit A200).
-fn target(method: &Method, target: &str) -> Result<(String, Option<Box<str>>), ParseError> {
+///
+/// The target in origin form is written into `out` (empty); the one sent, when it was in
+/// absolute form, is returned.
+fn target(method: &Method, target: &str, out: &mut String) -> Result<Option<Box<str>>, ParseError> {
     if target.starts_with('/')
         || *method == Method::Connect
         || (target == "*" && *method == Method::Options)
     {
-        return Ok((crate::context::new_target(target), None));
+        out.push_str(target);
+        return Ok(None);
     }
     let Some((_, rest)) = absolute_form(target) else {
         return Err(ParseError::Bad);
     };
-    let mut t = crate::context::new_target("");
     if !rest.starts_with('/') {
-        t.push('/');
+        out.push('/');
     }
-    t.push_str(rest);
-    Ok((t, Some(target.into())))
+    out.push_str(rest);
+    Ok(Some(target.into()))
 }
 
 /// The host and the rest of a request target in absolute form, `scheme "://" authority

@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: HTTP/1 requests parsed in place, plain responses encoded from their parts (akio-http)
+
+From HttpArena, where akio trailed viltrum and aegon on HTTP/1.1. The gap was all user space, and
+on gpu51's Zen 4 mostly loads stalled on stores they could not take from: requests, parser heads
+and responses built field by field and then copied whole (ADR-242). The HTTP/1 parser now fills in
+the thread's spare `Box<Request>`, which the context holds and hands back for the next request;
+`Context::text`, `bytes` and `json`, with nothing to apply to the response, encode it from its
+parts into the send queue. Same bytes on the wire; no API change. Same-run A/B, three rounds:
+`pipelined` 1.108× on epoll event loops, 1.161× on io_uring (10.17M req/s, 1.13× viltrum), 1.108×
+with work stealing; `baseline` 1.015–1.024×; user cycles per pipelined request 1866 to 1403.
+
 ### Added: `LockSystem::release`, so UNLOCK looks its lock up once (akio-webdav)
 
 From akit's WebDAV benchmark. `UNLOCK` got the lock (to check whose it is) and then called

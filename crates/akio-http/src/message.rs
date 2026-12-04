@@ -269,8 +269,11 @@ thread_local! {
     static SPARE_BODY: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
+/// The content type of [`Response::text`] and [`Context::text`](crate::Context::text).
+pub(crate) const TEXT_PLAIN: &str = "text/plain; charset=utf-8";
+
 /// A spare body buffer larger than this is not kept.
-const SPARE_BODY_MAX: usize = 4096;
+pub(crate) const SPARE_BODY_MAX: usize = 4096;
 
 /// The bytes of a [`Response::text`] body: a `&str` copied into this thread's spare body
 /// buffer (allocating only when there is none or it is too small), anything else through
@@ -339,6 +342,27 @@ impl Headers {
         h.s.buf.reserve(bytes);
         h.s.fields.reserve(fields);
         h
+    }
+
+    /// Room for `fields` more fields of `bytes` more bytes of names and values.
+    #[inline]
+    pub(crate) fn reserve(&mut self, fields: usize, bytes: usize) {
+        self.s.buf.reserve(bytes);
+        self.s.fields.reserve(fields);
+    }
+
+    /// Empties `self` for another head, keeping its storage unless it is larger than a spare
+    /// is kept ([`recycle`](Self::recycle)'s bounds).
+    #[inline]
+    pub(crate) fn clear_for_reuse(&mut self) {
+        if self.s.buf.capacity() > SPARE_HEADERS_MAX
+            || self.s.fields.heap_capacity() > SPARE_FIELDS_MAX
+        {
+            *self = Headers::new();
+        } else {
+            self.s.buf.clear();
+            self.s.fields.clear();
+        }
     }
 
     /// Empties `self` and keeps its storage for the next [`spare`](Self::spare) on this
@@ -523,6 +547,28 @@ pub struct Request {
     /// An HTTP/1 target in absolute form, as sent (`raw_target`).
     pub(crate) absolute: Option<Box<str>>,
 }
+
+/// An empty request, for a [`Context`](crate::Context) whose own was handed back to the thread
+/// (ADR-242): nothing reads it after that, but `Deref` needs one.
+pub(crate) static EMPTY_REQUEST: Request = Request {
+    method: Method::Get,
+    target: String::new(),
+    version: Version::Http11,
+    headers: Headers::EMPTY,
+    trailers: Headers::EMPTY,
+    body: Vec::new(),
+    peer: SocketAddr::V4(std::net::SocketAddrV4::new(
+        std::net::Ipv4Addr::UNSPECIFIED,
+        0,
+    )),
+    local: SocketAddr::V4(std::net::SocketAddrV4::new(
+        std::net::Ipv4Addr::UNSPECIFIED,
+        0,
+    )),
+    protocol: None,
+    peer_certificates: None,
+    absolute: None,
+};
 
 impl Request {
     /// A request with `method` for `target` (`/a/b?x=1`): HTTP/1.1, no headers, an empty body
@@ -727,7 +773,7 @@ impl Response {
     pub fn text(status: u16, body: impl Into<String>) -> Response {
         // A `&str` is copied into this thread's spare body buffer instead of a new `String`;
         // the transport gives the buffer back once the body is in its output (ADR-081).
-        Response::with_body(status, "text/plain; charset=utf-8", text_body(body))
+        Response::with_body(status, TEXT_PLAIN, text_body(body))
     }
 
     /// A response with the given content type and body.
@@ -761,16 +807,7 @@ impl Response {
         head_only: bool,
         out: &mut Vec<u8>,
     ) -> bool {
-        match status_line(self.status) {
-            Some(line) => out.extend_from_slice(line),
-            None => {
-                out.extend_from_slice(b"HTTP/1.1 ");
-                push_uint(out, u64::from(self.status));
-                out.push(b' ');
-                out.extend_from_slice(reason(self.status).as_bytes());
-                out.extend_from_slice(b"\r\n");
-            }
-        }
+        push_status_line(out, self.status);
         let (mut has_len, mut has_date, mut has_conn) = (false, false, false);
         let mut close = false;
         for (n, v) in self.headers.iter() {
@@ -784,44 +821,108 @@ impl Response {
                 14 => has_len |= n.eq_ignore_ascii_case("content-length"),
                 _ => {}
             }
-            out.extend_from_slice(n.as_bytes());
-            out.extend_from_slice(b": ");
-            // Header injection guard: a value cannot contain a line break.
-            if v.bytes().any(|b| b == b'\r' || b == b'\n') {
-                out.extend(v.bytes().filter(|b| *b != b'\r' && *b != b'\n'));
-            } else {
-                out.extend_from_slice(v.as_bytes());
-            }
-            out.extend_from_slice(b"\r\n");
+            push_field(out, n, v);
         }
         let bodyless = self.status < 200 || self.status == 204 || self.status == 304;
         if !has_len && !bodyless && !self.streaming {
-            out.extend_from_slice(b"Content-Length: ");
-            push_uint(out, self.body_len());
-            out.extend_from_slice(b"\r\n");
+            push_content_length(out, self.body_len());
         }
-        if !has_date {
-            out.extend_from_slice(b"Date: ");
-            with_http_date(|d| match <&[u8; IMF_FIXDATE_LEN]>::try_from(d.as_bytes()) {
-                // The usual length: a copy of known size, done inline.
-                Ok(d) => out.extend_from_slice(d),
-                Err(_) => out.extend_from_slice(d.as_bytes()),
-            });
-            out.extend_from_slice(b"\r\n");
-        }
-        if !has_conn {
-            if !keep_alive {
-                out.extend_from_slice(b"Connection: close\r\n");
-            } else if version == Version::Http10 {
-                out.extend_from_slice(b"Connection: keep-alive\r\n");
-            }
-        }
-        out.extend_from_slice(b"\r\n");
+        push_head_end(out, version, keep_alive, has_date, has_conn);
         if !head_only && !bodyless {
             out.extend_from_slice(&self.body);
         }
         close
     }
+}
+
+/// Encodes what `Response::with_body(status, content_type, body)` would encode, from the parts
+/// themselves (ADR-242): the same bytes, with no `Response` built, moved and taken apart on the
+/// way. The response's only field, `Content-Type`, asks for neither close nor anything else.
+#[inline]
+pub(crate) fn encode_plain(
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    version: Version,
+    keep_alive: bool,
+    head_only: bool,
+    out: &mut Vec<u8>,
+) {
+    push_status_line(out, status);
+    push_field(out, "Content-Type", content_type);
+    let bodyless = status < 200 || status == 204 || status == 304;
+    if !bodyless {
+        push_content_length(out, body.len() as u64);
+    }
+    push_head_end(out, version, keep_alive, false, false);
+    if !head_only && !bodyless {
+        out.extend_from_slice(body);
+    }
+}
+
+/// A response's status line.
+#[inline]
+fn push_status_line(out: &mut Vec<u8>, status: u16) {
+    match status_line(status) {
+        Some(line) => out.extend_from_slice(line),
+        None => {
+            out.extend_from_slice(b"HTTP/1.1 ");
+            push_uint(out, u64::from(status));
+            out.push(b' ');
+            out.extend_from_slice(reason(status).as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+    }
+}
+
+/// One field line of a response head.
+#[inline]
+fn push_field(out: &mut Vec<u8>, n: &str, v: &str) {
+    out.extend_from_slice(n.as_bytes());
+    out.extend_from_slice(b": ");
+    // Header injection guard: a value cannot contain a line break.
+    if v.bytes().any(|b| b == b'\r' || b == b'\n') {
+        out.extend(v.bytes().filter(|b| *b != b'\r' && *b != b'\n'));
+    } else {
+        out.extend_from_slice(v.as_bytes());
+    }
+    out.extend_from_slice(b"\r\n");
+}
+
+#[inline]
+fn push_content_length(out: &mut Vec<u8>, len: u64) {
+    out.extend_from_slice(b"Content-Length: ");
+    push_uint(out, len);
+    out.extend_from_slice(b"\r\n");
+}
+
+/// The fields a response head gets unless it has them (`Date`, `Connection`), then the blank
+/// line.
+#[inline]
+fn push_head_end(
+    out: &mut Vec<u8>,
+    version: Version,
+    keep_alive: bool,
+    has_date: bool,
+    has_conn: bool,
+) {
+    if !has_date {
+        out.extend_from_slice(b"Date: ");
+        with_http_date(|d| match <&[u8; IMF_FIXDATE_LEN]>::try_from(d.as_bytes()) {
+            // The usual length: a copy of known size, done inline.
+            Ok(d) => out.extend_from_slice(d),
+            Err(_) => out.extend_from_slice(d.as_bytes()),
+        });
+        out.extend_from_slice(b"\r\n");
+    }
+    if !has_conn {
+        if !keep_alive {
+            out.extend_from_slice(b"Connection: close\r\n");
+        } else if version == Version::Http10 {
+            out.extend_from_slice(b"Connection: keep-alive\r\n");
+        }
+    }
+    out.extend_from_slice(b"\r\n");
 }
 
 /// The length of an IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) of a four-digit year.
@@ -1439,6 +1540,38 @@ mod tests {
             let mut out = Vec::new();
             push_uint(&mut out, n);
             assert_eq!(out, n.to_string().as_bytes());
+        }
+    }
+
+    #[test]
+    fn plain_encoding_matches_a_built_response() {
+        // One `Date` for both encodings of each case.
+        let _date = DatePin::new();
+        for status in [100, 101, 200, 201, 204, 304, 404, 418, 500, 599, 999] {
+            for ct in [TEXT_PLAIN, "application/json", "", "a\r\nInjected: 1"] {
+                for body in [&b""[..], b"ok", &[0u8; 300][..]] {
+                    for version in [Version::Http10, Version::Http11] {
+                        for (keep_alive, head_only) in
+                            [(true, false), (false, false), (true, true), (false, true)]
+                        {
+                            let mut built = Vec::new();
+                            let close = Response::with_body(status, ct, body.to_vec())
+                                .encode(version, keep_alive, head_only, &mut built);
+                            let mut plain = Vec::new();
+                            encode_plain(
+                                status, ct, body, version, keep_alive, head_only, &mut plain,
+                            );
+                            assert!(!close);
+                            assert_eq!(
+                                String::from_utf8_lossy(&plain),
+                                String::from_utf8_lossy(&built),
+                                "{status} {ct:?} {} bytes {version:?} {keep_alive} {head_only}",
+                                body.len()
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 

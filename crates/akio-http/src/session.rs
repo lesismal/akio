@@ -764,7 +764,7 @@ impl<S: Service> Session<S> {
                     }
                     req.body = body;
                     let upgrade = req.headers.get("upgrade").is_some();
-                    self.dispatch(c, *req, keep_alive, upgrade);
+                    self.dispatch(c, req, keep_alive, upgrade);
                 }
                 State::Stream {
                     ctx, kind, scratch, ..
@@ -846,13 +846,13 @@ impl<S: Service> Session<S> {
     }
 
     /// Validates a head, decides how the body is framed, and either dispatches or waits for it.
-    fn on_head(&mut self, c: &Conn<Self>, mut head: Head, early: bool) {
+    fn on_head(&mut self, c: &Conn<Self>, mut req: Head, early: bool) {
         if early {
             // Arrived as TLS early data (maybe a replay): marked as an RFC 8470 intermediary
             // would, so the application can answer 425 Too Early.
-            head.headers.append("early-data", "1");
+            req.headers.append("early-data", "1");
         }
-        let h = &head.headers;
+        let h = &req.headers;
         // One pass over the fields for everything framing needs (a lookup per header name
         // cost ~4% of pipelined throughput).
         let (mut hosts, mut close, mut keep, mut te, mut te_n, mut expect, mut upgrade) =
@@ -884,11 +884,11 @@ impl<S: Service> Session<S> {
         }
         // RFC 9112 §3.2: no Host in HTTP/1.1, or more than one in any version, is a 400 (an
         // intermediary behind this server could route by either one).
-        if (head.version == Version::Http11 && hosts == 0) || hosts > 1 {
+        if (req.version == Version::Http11 && hosts == 0) || hosts > 1 {
             return self.fail(c, 400);
         }
         let keep_alive = !self.draining
-            && match head.version {
+            && match req.version {
                 Version::Http11 => !close,
                 Version::Http10 => keep,
                 Version::Http2 | Version::Http3 => true,
@@ -912,30 +912,21 @@ impl<S: Service> Session<S> {
             }
             (None, true) => None,
         };
-        let expect_continue = head.version == Version::Http11
+        let expect_continue = req.version == Version::Http11
             && expect.is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
         // A target in absolute form names the host (RFC 9112 §3.2.2): an origin server ignores
         // the `Host` field and takes the target's authority, without user information.
-        if let Some((host, _)) = head
+        if let Some((host, _)) = req
             .absolute
             .as_deref()
             .and_then(crate::parse::absolute_form)
         {
-            head.headers.set("host", host);
+            req.headers.set("host", host);
         }
-        let req = Request {
-            method: head.method,
-            target: head.target,
-            absolute: head.absolute,
-            version: head.version,
-            headers: head.headers,
-            trailers: Headers::new(),
-            body: Vec::new(),
-            peer: akio_mux::proxy::client_addr(c),
-            local: c.local_addr(),
-            protocol: None,
-            peer_certificates: peer_chain(&mut self.peer_known, &mut self.peer_chain, c.inner()),
-        };
+        // The parser filled the request in where it stays (ADR-242); the rest is the server's.
+        req.peer = akio_mux::proxy::client_addr(c);
+        req.local = c.local_addr();
+        req.peer_certificates = peer_chain(&mut self.peer_known, &mut self.peer_chain, c.inner());
         let Some(kind) = kind else {
             return self.dispatch(c, req, keep_alive, upgrade);
         };
@@ -961,10 +952,12 @@ impl<S: Service> Session<S> {
             if let Some(s) = continue_slot {
                 s.fill(CONTINUE.to_vec());
             }
+            // The body grows in the buffer the thread's spare request kept (ADR-242).
+            let body = std::mem::take(&mut req.body);
             self.state = State::Body {
-                req: Box::new(req),
+                req,
                 kind,
-                body: Vec::new(),
+                body,
                 keep_alive,
             };
             return;
@@ -1025,7 +1018,7 @@ impl<S: Service> Session<S> {
 
     /// `upgrade`: the request has an `Upgrade` field (only such a request may switch to `h2c`;
     /// most have none, which spares them the look for one).
-    fn dispatch(&mut self, c: &Conn<Self>, req: Request, keep_alive: bool, upgrade: bool) {
+    fn dispatch(&mut self, c: &Conn<Self>, req: Head, keep_alive: bool, upgrade: bool) {
         if upgrade && self.cfg.h2.is_some() && req.body.is_empty() {
             if let Some(settings) = h2c_settings(&req) {
                 // HTTP/2 takes the connection over: no HTTP/1 response slot is needed.
@@ -1040,7 +1033,7 @@ impl<S: Service> Session<S> {
                     self.service.clone(),
                     akio_mux::proxy::client_addr(c),
                     &[],
-                    Some((req, settings)),
+                    Some((*req, settings)),
                     self.early_len > 0,
                     self.observer.clone(),
                 )));

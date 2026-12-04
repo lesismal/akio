@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：HTTP/1 请求就地解析，简单响应按各部分直接编码（akio-http）
+
+来自 HttpArena：akio 的 HTTP/1.1 落后于 viltrum 和 aegon。差距全部在用户态，在 gpu51 的 Zen 4
+上主要是 load 等待无法转发给它的 store：请求、解析器的头和响应逐字段构造后又整体拷贝
+（ADR-242）。HTTP/1 解析器现在填写线程备用的 `Box<Request>`，由 context 持有，用完交还给下一个
+请求；没有东西要作用于响应时，`Context::text`、`bytes` 和 `json` 直接按各部分编码进发送队列。
+线上字节相同，API 不变。同次 A/B，3 轮：`pipelined` 在 epoll 事件循环上 1.108 倍，io_uring 上
+1.161 倍（10.17M req/s，viltrum 的 1.13 倍），work stealing 1.108 倍；`baseline` 1.015–1.024 倍；
+流水线每请求用户态周期从 1866 降到 1403。
+
 ### 新增：`LockSystem::release`，UNLOCK 只查一次锁（akio-webdav）
 
 来自 akit 的 WebDAV 基准。`UNLOCK` 先取锁（检查是谁的锁），再调用 `unlock(token, path)`，而放在别处的锁系统
