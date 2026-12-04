@@ -193,6 +193,14 @@ pub trait LockSystem: Send + Sync + 'static {
     /// Removes the lock `token` if it covers `path`; whether it did.
     fn unlock(&self, token: &str, path: &DavPath) -> Result<bool, LockError>;
 
+    /// Removes `lock`, as [`get`](Self::get) returned it, once the caller has checked that it
+    /// covers the request's path; whether it was still held. `UNLOCK` ends with it. By default
+    /// [`unlock`](Self::unlock) at the lock's root; a system whose every call is a round trip
+    /// (one in Redis, say) removes the token alone, without looking the lock up again.
+    fn release(&self, lock: &Lock) -> Result<bool, LockError> {
+        self.unlock(&lock.token, &lock.root)
+    }
+
     /// The lock `token`.
     fn get(&self, token: &str) -> Result<Option<Lock>, LockError>;
 

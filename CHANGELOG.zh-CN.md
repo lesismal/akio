@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：`LockSystem::release`，UNLOCK 只查一次锁（akio-webdav）
+
+来自 akit 的 WebDAV 基准。`UNLOCK` 先取锁（检查是谁的锁），再调用 `unlock(token, path)`，而放在别处的锁系统
+会再取一次锁来检查：akit 的 `shared_locks` 因此要向 Redis 往返三次，fit 只要两次。现在 `UNLOCK` 只取一次锁，
+不覆盖该 URL 时就在这里答 409，最后调用 `release(&lock)`；它是带默认实现的方法，在锁的根上调用 `unlock`，
+每次调用都是一次往返的锁系统可以覆盖它，只删除令牌。gpu51 上，akit 的锁放在回环上的 Redis，对已存在的文件做 LOCK 与
+UNLOCK（64 个客户端，两轮）：每个循环的脚本执行从 4 次降到 3 次，与 fit 相同；每秒循环数从 12,083 到 15,204
+（+26%；fit 15,192），p99 从 8.6 到 6.5 ms。
+
 ### 修复：暂停后第一帧的 FEC 保护（akio-rtp、akio-webrtc）
 
 ADR-241，akit decisions-pending 第 68 行。暂停超过一秒的发送流，下一帧时被当作空闲流测量，启用 NACK 时

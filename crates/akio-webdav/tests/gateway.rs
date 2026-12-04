@@ -600,3 +600,88 @@ fn a_lock_system_out_of_reach() {
     assert_eq!(srv.req("PUT", "/f", &[], b"x").status, 423);
     assert_eq!(srv.req("PUT", "/f", &[("if", &iff)], b"x").status, 204);
 }
+
+/// A lock system that records the calls made to it.
+#[derive(Default)]
+struct Counted {
+    calls: Mutex<Vec<&'static str>>,
+    mem: MemLocks,
+}
+
+impl Counted {
+    fn note(&self, c: &'static str) {
+        self.calls.lock().unwrap().push(c);
+    }
+
+    fn take(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+}
+
+impl LockSystem for Counted {
+    fn lock(&self, new: NewLock) -> Result<Lock, LockError> {
+        self.note("lock");
+        self.mem.lock(new)
+    }
+    fn refresh(
+        &self,
+        token: &str,
+        path: &DavPath,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Lock>, LockError> {
+        self.note("refresh");
+        self.mem.refresh(token, path, timeout)
+    }
+    fn unlock(&self, token: &str, path: &DavPath) -> Result<bool, LockError> {
+        self.note("unlock");
+        self.mem.unlock(token, path)
+    }
+    fn release(&self, lock: &Lock) -> Result<bool, LockError> {
+        self.note("release");
+        self.mem.release(lock)
+    }
+    fn get(&self, token: &str) -> Result<Option<Lock>, LockError> {
+        self.note("get");
+        self.mem.get(token)
+    }
+    fn covering(&self, path: &DavPath) -> Result<Vec<Lock>, LockError> {
+        self.note("covering");
+        self.mem.covering(path)
+    }
+    fn check(&self, path: &DavPath, deep: bool, submitted: &[String]) -> Result<(), LockError> {
+        self.note("check");
+        self.mem.check(path, deep, submitted)
+    }
+    fn remove_tree(&self, path: &DavPath) -> Result<(), LockError> {
+        self.note("remove_tree");
+        self.mem.remove_tree(path)
+    }
+}
+
+/// `UNLOCK` looks its lock up once and releases it: two calls, each a round trip for a lock
+/// system kept elsewhere (Redis); a token that does not cover the URL is answered on the lookup.
+#[test]
+fn unlock_looks_its_lock_up_once() {
+    let counted = Arc::new(Counted::default());
+    let srv = Server::start(WebDav::new(MemFs::new()).lock_system(counted.clone()));
+    let l = srv.req("LOCK", "/f", &[], LOCKINFO.as_bytes());
+    assert_eq!(l.status, 201);
+    let tok = format!("<{}>", lock_token(&l));
+    assert_eq!(srv.req("PUT", "/g", &[], b"x").status, 201);
+    counted.take();
+    assert_eq!(
+        srv.req("UNLOCK", "/g", &[("lock-token", &tok)], b"").status,
+        409
+    );
+    assert_eq!(counted.take(), ["get"]);
+    assert_eq!(
+        srv.req("UNLOCK", "/f", &[("lock-token", &tok)], b"").status,
+        204
+    );
+    assert_eq!(counted.take(), ["get", "release"]);
+    assert_eq!(
+        srv.req("UNLOCK", "/f", &[("lock-token", &tok)], b"").status,
+        409
+    );
+    assert_eq!(counted.take(), ["get"]);
+}

@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: `LockSystem::release`, so UNLOCK looks its lock up once (akio-webdav)
+
+From akit's WebDAV benchmark. `UNLOCK` got the lock (to check whose it is) and then called
+`unlock(token, path)`, which a lock system kept elsewhere checks again by getting the lock: three
+round trips to Redis in akit's `shared_locks`, where fit makes two. `UNLOCK` now gets the lock
+once, answers 409 there when it does not cover the URL, and ends with `release(&lock)`, a provided
+method that calls `unlock` at the lock's root; a system whose calls are round trips overrides it
+to remove the token alone. On gpu51, LOCK and UNLOCK of an existing file with akit's Redis locks
+on loopback (64 clients, two rounds): 4 to 3 script runs a cycle, as fit, and 12,083 to 15,204
+cycles a second (+26%; fit 15,192), p99 8.6 to 6.5 ms.
+
 ### Fixed: the FEC protection of the first frame after a pause (akio-rtp, akio-webrtc)
 
 ADR-241, akit decisions-pending row 68. A sent stream paused for more than a second was measured

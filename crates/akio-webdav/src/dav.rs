@@ -2694,15 +2694,17 @@ impl Inner {
             return status(400);
         };
         tri!(self.need(call, &call.path, Privilege::Unlock));
-        match self.locks.sys.get(token) {
+        // One lookup: the lock, whether it covers the URL and whose it is; then its release.
+        let l = match self.locks.sys.get(token) {
             Err(e) => return self.locked(&e),
-            Ok(Some(l)) if l.covers(&call.path) && l.principal != call.user => {
-                // Another user's lock (RFC 4918 section 6.4).
-                return status(403);
-            }
-            Ok(_) => {}
+            Ok(Some(l)) if l.covers(&call.path) => l,
+            Ok(_) => return dav_error(409, "<D:lock-token-matches-request-uri/>"),
+        };
+        if l.principal != call.user {
+            // Another user's lock (RFC 4918 section 6.4).
+            return status(403);
         }
-        match self.locks.sys.unlock(token, &call.path) {
+        match self.locks.sys.release(&l) {
             Ok(true) => status(204),
             Ok(false) => dav_error(409, "<D:lock-token-matches-request-uri/>"),
             Err(e) => self.locked(&e),

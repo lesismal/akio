@@ -287,6 +287,7 @@ pub fn akio_webdav::MemLocks::covering(&self, &akio_webdav::DavPath) -> core::re
 pub fn akio_webdav::MemLocks::get(&self, &str) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::lock(&self, akio_webdav::NewLock) -> core::result::Result<akio_webdav::Lock, akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::refresh(&self, &str, &akio_webdav::DavPath, core::option::Option<core::time::Duration>) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::release(&self, &akio_webdav::Lock) -> core::result::Result<bool, akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::remove_tree(&self, &akio_webdav::DavPath) -> core::result::Result<(), akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::unlock(&self, &str, &akio_webdav::DavPath) -> core::result::Result<bool, akio_webdav::LockError>
 impl core::default::Default for akio_webdav::MemLocks
@@ -465,6 +466,7 @@ pub fn akio_webdav::LockSystem::covering(&self, &akio_webdav::DavPath) -> core::
 pub fn akio_webdav::LockSystem::get(&self, &str) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
 pub fn akio_webdav::LockSystem::lock(&self, akio_webdav::NewLock) -> core::result::Result<akio_webdav::Lock, akio_webdav::LockError>
 pub fn akio_webdav::LockSystem::refresh(&self, &str, &akio_webdav::DavPath, core::option::Option<core::time::Duration>) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::LockSystem::release(&self, &akio_webdav::Lock) -> core::result::Result<bool, akio_webdav::LockError>
 pub fn akio_webdav::LockSystem::remove_tree(&self, &akio_webdav::DavPath) -> core::result::Result<(), akio_webdav::LockError>
 pub fn akio_webdav::LockSystem::unlock(&self, &str, &akio_webdav::DavPath) -> core::result::Result<bool, akio_webdav::LockError>
 impl akio_webdav::LockSystem for akio_webdav::MemLocks
@@ -473,6 +475,7 @@ pub fn akio_webdav::MemLocks::covering(&self, &akio_webdav::DavPath) -> core::re
 pub fn akio_webdav::MemLocks::get(&self, &str) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::lock(&self, akio_webdav::NewLock) -> core::result::Result<akio_webdav::Lock, akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::refresh(&self, &str, &akio_webdav::DavPath, core::option::Option<core::time::Duration>) -> core::result::Result<core::option::Option<akio_webdav::Lock>, akio_webdav::LockError>
+pub fn akio_webdav::MemLocks::release(&self, &akio_webdav::Lock) -> core::result::Result<bool, akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::remove_tree(&self, &akio_webdav::DavPath) -> core::result::Result<(), akio_webdav::LockError>
 pub fn akio_webdav::MemLocks::unlock(&self, &str, &akio_webdav::DavPath) -> core::result::Result<bool, akio_webdav::LockError>
 pub fn akio_webdav::check_locks<'a>(impl core::iter::traits::iterator::Iterator<Item = &'a akio_webdav::Lock> + core::clone::Clone, &akio_webdav::DavPath, bool, &[alloc::string::String]) -> core::result::Result<(), akio_webdav::LockError>
