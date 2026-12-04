@@ -75,8 +75,12 @@ Not done:
   report would then measure batches, not callbacks.
 - `date` stays on by default everywhere else (ADR-238's decision for HTTP).
 
-### Decisions taken while the user was away (for review)
+### Decisions taken while the user was away, and the user's review
 
+- **Confirmed by the user (2026-12-04): the default stays off**, following the official gRPC
+  implementations (grpc-go, grpc-java and gRPC C-core send no `date`). `date_header(true)` is
+  there for an application that wants RFC 9110 section 6.6.1 strictly (an origin server with a
+  clock sends `Date`). What was proposed for review:
 - gRPC responses without `date` by default. This differs from ADR-238, where the user chose
   `date` on by default for HTTP/3 with an option to turn it off. The reasons for treating gRPC
   apart: the gRPC protocol has no `date`, the reference implementations send none, and clients

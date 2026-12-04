@@ -61,8 +61,11 @@ epoll 与 io_uring 之间 10% 的差距来自系统调用次数，只有经由 r
   `akio_loop_callback_seconds_total` 和逐回调的慢回调报告衡量的就是批次而不是回调了。
 - 其他地方的 `date` 仍默认开启（ADR-238 对 HTTP 的决定）。
 
-### 用户不在时做出的决定（待复核）
+### 用户不在时做出的决定及用户的复核
 
+- **用户已确认（2026-12-04）：默认保持不带**，按照 gRPC 官方实现（grpc-go、grpc-java 和 gRPC C-core 都不发
+  `date`）。需要严格遵循 RFC 9110 第 6.6.1 节（有时钟的源服务器发送 `Date`）的应用可以设置
+  `date_header(true)`。当时提交复核的内容：
 - gRPC 响应默认不带 `date`。这与 ADR-238 不同：在那里用户为 HTTP/3 选择了默认带 `date`、提供关闭选项。
   把 gRPC 区别对待的理由：gRPC 协议中没有 `date`，参考实现都不发，客户端也从不读取；添加 `date` 的 HTTP
   库（hyper，因而 tonic）是作为 HTTP 服务器这样做的。如果用户希望这里也沿用 ADR-238 的规则，默认值改成

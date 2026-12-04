@@ -14,7 +14,7 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ADR-243，来自 HttpArena 上 gRPC 和 WebSocket 与 aegon 的差距。akio-grpc 的响应不再自动加 `date`
 （`GrpcServer::date_header(true)` 可恢复）：gRPC 的线上格式中没有它，grpc-go、grpc-java 和 gRPC C-core
-都不发。这是用户不在时做出的决定，待复核：ADR-238 为 HTTP/3 保留了默认的 `date`。akio-http 新增
+都不发。这个默认值经用户确认，按照 gRPC 官方实现（ADR-238 为 HTTP/3 保留了默认的 `date`）。akio-http 新增
 `Response::set_date_header` / `date_header`（HTTP/1、HTTP/2、HTTP/3 都遵守）和
 `Context::stream_head` / `Detached::stream_head`（以 `Response` 作为响应头的流式响应）；其他响应仍带
 `date`。HTTP/2 解码器保留最近一个"不索引"字段的 Huffman 编码值，下一个相同的值只比较、不解码：nghttp2

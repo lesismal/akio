@@ -14,8 +14,8 @@ All notable changes to `akio` are documented here. The format follows
 
 ADR-243, from HttpArena's gRPC and WebSocket gaps to aegon. akio-grpc's responses no longer get
 the automatic `date` (`GrpcServer::date_header(true)` brings it back): gRPC's wire format has none
-and grpc-go, grpc-java and gRPC C-core send none. A decision taken while the user was away, for
-review: ADR-238 kept `date` on by default for HTTP/3. akio-http gains
+and grpc-go, grpc-java and gRPC C-core send none. The default was confirmed by the user, following
+the official gRPC implementations (ADR-238 keeps `date` on by default for HTTP/3). akio-http gains
 `Response::set_date_header` / `date_header` (honoured on HTTP/1, HTTP/2 and HTTP/3) and
 `Context::stream_head` / `Detached::stream_head` (a streamed response whose head is a
 `Response`); every other response keeps its `date`. The HTTP/2 decoder keeps the last
