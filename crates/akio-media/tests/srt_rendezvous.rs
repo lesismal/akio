@@ -53,12 +53,14 @@ fn spawn_slt(args: &[String], stdout: Stdio) -> Child {
         .expect("spawn srt-live-transmit")
 }
 
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// A free UDP port and the socket that holds it until it is handed over (dropped right before
+/// the port's real bind). A port picked by binding port 0 and dropping the socket at once can be
+/// taken by anything binding UDP in the gap before its real bind (200 ms and more here; with a
+/// process cycling UDP binds beside the test, 11 runs in 20 failed so).
+fn held_udp_port() -> (std::net::UdpSocket, u16) {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = s.local_addr().unwrap().port();
+    (s, port)
 }
 
 fn engine() -> Arc<Engine> {
@@ -82,24 +84,77 @@ fn cfg(pass: Option<&str>) -> Config {
     c
 }
 
+/// Runs `attempt` on fresh ports until its binds keep their ports. A held port can still be lost:
+/// in the instant between a hold's drop and the real bind, and on macOS to a child process that
+/// another test spawns while the holding socket is being made (std sets `FD_CLOEXEC` there only
+/// after `socket(2)`, so a concurrent spawn can inherit the socket and keep the port for the
+/// child's life). That is what failed `rendezvous_only_to_only` beside the srt-live-transmit
+/// tests in macOS workspace runs. `Transport` (the only error a rendezvous returns here) or
+/// srt-live-transmit exiting at once means a port was lost.
+fn on_fresh_ports<T>(mut attempt: impl FnMut() -> Result<T, String>) -> T {
+    for _ in 0..5 {
+        match attempt() {
+            Ok(t) => return t,
+            Err(err) => eprintln!("a port was taken before its bind ({err}); new ports"),
+        }
+    }
+    panic!("no free UDP ports held in 5 tries");
+}
+
+/// A rendezvous's result, with `Transport` (a bind that lost its port) as `Err` to retry.
+fn bound(r: Result<srt::SrtSession, srt::SrtError>) -> Result<srt::SrtSession, String> {
+    match r {
+        Ok(s) => Ok(s),
+        Err(srt::SrtError::Transport(err)) => Err(err),
+        Err(err) => panic!("{err:?}"),
+    }
+}
+
+/// Waits until `s` has met srt-live-transmit, or that has exited: it could not bind a port it
+/// was given, taken in the gap before it started (`Err`, to retry on fresh ports; `s` closed).
+fn met(s: srt::SrtSession, relay: &mut Child) -> Result<srt::SrtSession, String> {
+    let end = Instant::now() + Duration::from_secs(8);
+    while !s.is_connected() {
+        if let Ok(Some(st)) = relay.try_wait() {
+            s.close();
+            return Err(format!("srt-live-transmit exited, {st}"));
+        }
+        assert!(Instant::now() < end, "rendezvous never connected");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(s)
+}
+
 fn pull(pass: Option<&str>) {
-    let (input, mine, theirs) = (free_udp_port(), free_udp_port(), free_udp_port());
-    // srt-live-transmit: UDP in (from ffmpeg), SRT rendezvous out to us.
-    let mut relay = spawn_slt(
-        &[
-            "-q".into(),
-            "-a:no".into(),
-            "-t:20".into(),
-            format!("udp://127.0.0.1:{input}"),
-            srt_url(mine, theirs, pass),
-        ],
-        Stdio::null(),
-    );
-    std::thread::sleep(Duration::from_millis(300));
     let hub = Hub::default();
     let e = engine();
-    let s =
-        srt::pull_rendezvous(&e, addr(mine), addr(theirs), cfg(pass), &hub, "live/rdv").unwrap();
+    let (s, mut relay, input) = on_fresh_ports(|| {
+        let ((hi, input), (hm, mine), (ht, theirs)) =
+            (held_udp_port(), held_udp_port(), held_udp_port());
+        drop((hi, ht));
+        // srt-live-transmit: UDP in (from ffmpeg), SRT rendezvous out to us.
+        let mut relay = spawn_slt(
+            &[
+                "-q".into(),
+                "-a:no".into(),
+                "-t:20".into(),
+                format!("udp://127.0.0.1:{input}"),
+                srt_url(mine, theirs, pass),
+            ],
+            Stdio::null(),
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        drop(hm);
+        let r = srt::pull_rendezvous(&e, addr(mine), addr(theirs), cfg(pass), &hub, "live/rdv");
+        match bound(r).and_then(|s| met(s, &mut relay)) {
+            Ok(s) => Ok((s, relay, input)),
+            Err(err) => {
+                let _ = relay.kill();
+                let _ = relay.wait();
+                Err(err)
+            }
+        }
+    });
     let mut ff = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi"])
         .args(["-i", "testsrc=size=320x240:rate=25:duration=10"])
@@ -144,21 +199,6 @@ fn pull(pass: Option<&str>) {
 }
 
 fn push(pass: Option<&str>) {
-    let (mine, theirs) = (free_udp_port(), free_udp_port());
-    let dir = std::env::temp_dir().join(format!("akio-srt-rdv-{mine}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let out = dir.join("out.ts");
-    // srt-live-transmit: SRT rendezvous in (from us), the stream to a file.
-    let mut relay = spawn_slt(
-        &[
-            "-q".into(),
-            "-a:no".into(),
-            "-t:12".into(),
-            srt_url(mine, theirs, pass),
-            "file://con".into(),
-        ],
-        Stdio::from(std::fs::File::create(&out).unwrap()),
-    );
     let hub = Hub::default();
     let ts = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/h264_aac.ts")).unwrap();
     let mut d = Demuxer::new();
@@ -170,12 +210,44 @@ fn push(pass: Option<&str>) {
     };
     let publisher = hub.publish("live/s", tracks, PeerInfo::default()).unwrap();
     let e = engine();
-    let s = srt::push_rendezvous(&e, addr(mine), addr(theirs), cfg(pass), &hub, "live/s").unwrap();
-    let end = Instant::now() + Duration::from_secs(8);
-    while !s.is_connected() {
-        assert!(Instant::now() < end, "rendezvous never connected");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (s, mut relay, dir, out) = on_fresh_ports(|| {
+        let ((hm, mine), (ht, theirs)) = (held_udp_port(), held_udp_port());
+        // Ours binds before srt-live-transmit starts: on macOS a socket dropped just after a
+        // spawn can stay held for a moment by the new child (15 rebinds in 100 failed so).
+        drop(hm);
+        let s = bound(srt::push_rendezvous(
+            &e,
+            addr(mine),
+            addr(theirs),
+            cfg(pass),
+            &hub,
+            "live/s",
+        ))?;
+        drop(ht);
+        let dir = std::env::temp_dir().join(format!("akio-srt-rdv-{mine}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("out.ts");
+        // srt-live-transmit: SRT rendezvous in (from us), the stream to a file.
+        let mut relay = spawn_slt(
+            &[
+                "-q".into(),
+                "-a:no".into(),
+                "-t:12".into(),
+                srt_url(mine, theirs, pass),
+                "file://con".into(),
+            ],
+            Stdio::from(std::fs::File::create(&out).unwrap()),
+        );
+        match met(s, &mut relay) {
+            Ok(s) => Ok((s, relay, dir, out)),
+            Err(err) => {
+                let _ = relay.kill();
+                let _ = relay.wait();
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(err)
+            }
+        }
+    });
     let start = Instant::now();
     for e in evs.into_iter().skip(1) {
         if let TsEvent::Packet(p) = e {
@@ -253,7 +325,6 @@ fn rendezvous_push_to_srt_live_transmit_encrypted() {
 /// Two `akio` engines meet each other: a push and a pull over one rendezvous.
 #[test]
 fn rendezvous_only_to_only() {
-    let (a, b) = (free_udp_port(), free_udp_port());
     let src = Hub::default();
     let dst = Hub::default();
     let ts = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/h264_aac.ts")).unwrap();
@@ -267,9 +338,18 @@ fn rendezvous_only_to_only() {
     let publisher = src.publish("live/a", tracks, PeerInfo::default()).unwrap();
     let e = engine();
     let pass = Some("0123456789abcdef");
-    let pusher = srt::push_rendezvous(&e, addr(a), addr(b), cfg(pass), &src, "live/a").unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-    let puller = srt::pull_rendezvous(&e, addr(b), addr(a), cfg(pass), &dst, "live/b").unwrap();
+    let (pusher, puller) = on_fresh_ports(|| {
+        let ((ha, a), (hb, b)) = (held_udp_port(), held_udp_port());
+        drop(ha);
+        let r = srt::push_rendezvous(&e, addr(a), addr(b), cfg(pass), &src, "live/a");
+        let pusher = bound(r)?;
+        std::thread::sleep(Duration::from_millis(200));
+        drop(hb);
+        let r = srt::pull_rendezvous(&e, addr(b), addr(a), cfg(pass), &dst, "live/b");
+        bound(r)
+            .map(|puller| (pusher.clone(), puller))
+            .inspect_err(|_| pusher.close())
+    });
     let end = Instant::now() + Duration::from_secs(5);
     while !(pusher.is_connected() && puller.is_connected()) {
         assert!(Instant::now() < end, "never connected");
