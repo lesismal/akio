@@ -113,3 +113,55 @@ The remaining user-side cost is the session's and the handler's state read back 
 layout of `ConnInner` cannot reach: it would take keeping a connection's request, session and
 response state in fewer lines, or touching them less between the read and the response. Neither
 would reach the cliff by itself while the kernel's part stays at 50K cycles per request.
+
+## Addendum: the io_uring bimodality is the delayed-ACK cliff (2026-12-04)
+
+io_uring `async` above split into rounds near 760–820k and rounds near 660–690k, while epoll
+stayed at 650k. That was looked into on gpu51 (kernel 7.0.0-42), at main `bcc7879e` and
+`9cf623aa`, in five sets under `quiet.sh`. The split comes from the kernel's delayed ACKs, not
+from io_uring.
+
+- **A mode lasts as long as its server.** benchmark.sh starts the server once and runs gcannon
+  three times against it. In the rounds above the three runs mostly share a mode (687 / 657 /
+  667k in one, 783 / 795 / 751k in another). A few runs change mode part-way through.
+- **A small disturbance pushes it into the low mode.** In one set of 8 servers, the servers
+  that ran a sampler (perf stat on io_uring and scheduler tracepoints, pidstat, mpstat) ran at
+  640–694k, all 12 of their runs. The others ran at 688–817k.
+- **io_uring is not short of anything in the low mode.** 24 runs, every one low, were taken
+  with perf stat on the server's CPUs and bpftrace on the completions:
+  - CQ overflows, requests punted to io-wq and failed requests: none;
+  - no completion had a negative result, so no recv found the provided-buffer ring empty
+    (ENOBUFS);
+  - the eight loops completed within 7 % of each other;
+  - the server's CPUs were fully busy: about 17 % user, 50 % system, 32 % softirq.
+- **The extra segments are the server's ACKs.**
+  - `nstat` over four rounds of the same image: per data segment, io_uring sent 1.00–1.25
+    segments with 0.002–0.07 delayed ACKs; epoll sent 1.500 with 0.16. On epoll that is one
+    extra segment per request and response pair.
+  - bpftrace (fentry) counted the low mode on both backends. The server sends about one
+    `tcp_send_ack` per response and the client none. The server's delayed-ACK timer fires
+    for 0.43 of the requests on epoll and 0.28 on io_uring.
+- **The kernel caps the wait at 40 ms here.** `tcp_send_delayed_ack` caps the wait at
+  `max(srtt, 40 ms)`, and on loopback srtt is microseconds. Latency is 32000 connections
+  over the rate, so 40 ms is 800k. io_uring runs at 38–42 ms, right at the cliff. Once
+  something slows it, more requests wait past 40 ms, each costs a pure ACK through TCP and
+  netfilter on both ends, and the extra work keeps it slow. epoll, at 49 ms, is always past
+  the cliff, so it is steady.
+
+**Tried: re-entering ping-pong mode before each send.** `TCP_QUICKACK` set to 0 makes the
+kernel delay ACKs again. It was set before every write, behind an environment switch, in four
+rounds of 3 runs, the same image on and off:
+
+| | off | on |
+|---|---|---|
+| epoll req/s | 637–652k | 637–651k |
+| epoll segments per data segment | 1.500 | 1.500 |
+| io_uring req/s (12 runs each) | 739–807k, mean 769k | 694–819k, mean 780k |
+
+It cannot help past the cliff: a request that waits more than 40 ms is acknowledged anyway. At
+the cliff the difference is inside the spread. A system call per response was not worth it,
+and the change was not kept.
+
+Nothing in akio sets that 40 ms. The per-socket delayed-ACK bounds are set only from BPF
+(`bpf_setsockopt`) or by route options, which a library should not set (ADR-229). What moves
+the cliff is throughput: io_uring would leave it at about 850k (37.6 ms) and epoll at 800k.
