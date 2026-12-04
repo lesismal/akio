@@ -284,7 +284,7 @@ fn parse_header(role: Role, h: &[u8]) -> Result<Header, ProtocolError> {
 }
 
 /// Hands a complete data message to `f`, checking that text is UTF-8.
-#[inline]
+#[inline(always)]
 fn emit_data(
     text: bool,
     payload: &[u8],
@@ -425,6 +425,31 @@ impl Decoder {
     ) -> Result<Option<(usize, bool)>, ProtocolError> {
         if input.len() < 2 {
             return Ok(None);
+        }
+        // The common frame to a server, checked from its first two bytes: FIN, no reserved
+        // bits, text or binary, masked, under 126 bytes. Everything else (and a frame over the
+        // size limit) takes the general path below.
+        let (b0, b1) = (input[0], input[1]);
+        if self.role == Role::Server
+            && (b0 == 0x81 || b0 == 0x82)
+            && b1 & 0x80 != 0
+            && b1 & 0x7f < 126
+        {
+            let len = usize::from(b1 & 0x7f);
+            if len <= self.max_message {
+                let Some(frame) = input.get(..6 + len) else {
+                    return Ok(None);
+                };
+                let m = [frame[2], frame[3], frame[4], frame[5]];
+                let buf = &mut self.mbuf;
+                if buf.len() < len {
+                    buf.resize(len, 0);
+                }
+                let out = &mut buf[..len];
+                unmask_copy(&frame[6..], out, m);
+                let go = emit_data(b0 == 0x81, out, f)?;
+                return Ok(Some((6 + len, go)));
+            }
         }
         let hl = header_len(input[1]);
         if input.len() < hl {
@@ -1158,6 +1183,56 @@ mod tests {
             true
         })
         .unwrap();
+    }
+
+    /// Short masked text and binary frames (the decoder's fast path): every length up to 125,
+    /// whole, split at every byte, and back to back; over the size limit and invalid UTF-8 are
+    /// still refused.
+    #[test]
+    fn short_masked_frames_decode_whole_split_and_back_to_back() {
+        for len in 0..=125usize {
+            for (op, text) in [(Opcode::Text, true), (Opcode::Binary, false)] {
+                let payload: Vec<u8> = (0..len).map(|i| b'a' + (i % 26) as u8).collect();
+                let mut wire = Vec::new();
+                encode_frame_masked(op, true, false, &payload, [9, 8, 7, 6], &mut wire);
+                let want = || {
+                    if text {
+                        Event::Text(String::from_utf8(payload.clone()).unwrap())
+                    } else {
+                        Event::Binary(payload.clone())
+                    }
+                };
+                for cut in 0..=wire.len() {
+                    let mut d = Decoder::new(Role::Server, 1 << 20, None);
+                    let mut out = Vec::new();
+                    d.decode(&wire[..cut], &mut out).unwrap();
+                    d.decode(&wire[cut..], &mut out).unwrap();
+                    assert_eq!(out, vec![want()], "len {len} cut {cut}");
+                }
+                let twice = [wire.clone(), wire.clone()].concat();
+                let mut d = Decoder::new(Role::Server, 1 << 20, None);
+                let mut out = Vec::new();
+                d.decode(&twice, &mut out).unwrap();
+                assert_eq!(out.len(), 2, "len {len}");
+                if len > 0 {
+                    let mut d = Decoder::new(Role::Server, len - 1, None);
+                    let e = d.decode(&wire, &mut Vec::new()).unwrap_err();
+                    assert_eq!(e.code, close::TOO_BIG, "len {len}");
+                }
+            }
+        }
+        let mut wire = Vec::new();
+        encode_frame_masked(
+            Opcode::Text,
+            true,
+            false,
+            &[0xff, 0xfe],
+            [1, 2, 3, 4],
+            &mut wire,
+        );
+        let mut d = Decoder::new(Role::Server, 1 << 20, None);
+        let e = d.decode(&wire, &mut Vec::new()).unwrap_err();
+        assert_eq!(e.code, close::INVALID_DATA);
     }
 
     #[test]

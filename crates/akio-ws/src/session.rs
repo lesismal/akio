@@ -505,10 +505,11 @@ fn encode_plain(op: Opcode, payload: &[u8], frame: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// Ends a batch when `on_data` returns or unwinds.
-struct BatchGuard(WsSender);
+/// Ends a batch when `on_data` returns or unwinds. It borrows the session's sender: a clone
+/// would cost two reference counts up and down per read.
+struct BatchGuard<'a>(&'a WsSender);
 
-impl Drop for BatchGuard {
+impl Drop for BatchGuard<'_> {
     fn drop(&mut self) {
         self.0.end_batch();
     }
@@ -704,7 +705,9 @@ impl WsSender {
     }
 
     /// The owner's path for an unfragmented message: appended to the batch. `None` when this
-    /// thread does not own this sender's batch.
+    /// thread does not own this sender's batch. Inlined into the senders: a short message that
+    /// fits the reservation (an echo) costs the append and nothing else.
+    #[inline]
     fn batch_send(&self, op: Opcode, payload: &[u8]) -> Option<Result<()>> {
         let id = self.id();
         BATCH.with(|b| {
@@ -715,37 +718,50 @@ impl WsSender {
             if self.closed() {
                 return Some(Err(Error::Closed));
             }
-            let (h, n) = frame_header(op, true, false, payload.len(), None);
-            let need = n + payload.len();
-            if b.buf.len() + need > b.room {
-                // The reservation is used up: send the batch and reserve again, with what other
-                // threads sent late counted.
-                let mut l = self.late_lock();
-                let free = match self.flush_batch(&mut b, &mut l) {
-                    Ok(free) => free,
-                    Err(e) => return Some(Err(e)),
-                };
-                if need > b.room {
-                    if need > free {
-                        return Some(Err(Error::Overloaded));
-                    }
-                    // Too large for a batch: send it as is (under the late lock, so it cannot
-                    // take the late bytes' room), and reserve again.
-                    let r = self.tcp().send_parts(&h[..n], payload);
-                    self.reserve(&mut b, &mut l);
-                    return Some(r);
-                }
+            let len = payload.len();
+            if len < 126 && b.buf.len() + 2 + len <= b.room {
+                // The header of a short unmasked frame is two bytes: FIN and the opcode, and
+                // the length.
+                b.buf.reserve(2 + len);
+                b.buf.extend_from_slice(&[0x80 | op as u8, len as u8]);
+                b.buf.extend_from_slice(payload);
+                return Some(Ok(()));
             }
-            b.buf.reserve(need);
-            // Constant lengths, so the header is stored inline rather than through memcpy.
-            match n {
-                2 => b.buf.extend_from_slice(&h[..2]),
-                4 => b.buf.extend_from_slice(&h[..4]),
-                _ => b.buf.extend_from_slice(&h[..n]),
-            }
-            b.buf.extend_from_slice(payload);
-            Some(Ok(()))
+            Some(self.batch_send_long(&mut b, op, payload))
         })
+    }
+
+    /// [`batch_send`](Self::batch_send) for a message of 126 bytes or more, or one past the
+    /// batch's reservation.
+    #[inline(never)]
+    fn batch_send_long(&self, b: &mut Batch, op: Opcode, payload: &[u8]) -> Result<()> {
+        let (h, n) = frame_header(op, true, false, payload.len(), None);
+        let need = n + payload.len();
+        if b.buf.len() + need > b.room {
+            // The reservation is used up: send the batch and reserve again, with what other
+            // threads sent late counted.
+            let mut l = self.late_lock();
+            let free = self.flush_batch(b, &mut l)?;
+            if need > b.room {
+                if need > free {
+                    return Err(Error::Overloaded);
+                }
+                // Too large for a batch: send it as is (under the late lock, so it cannot
+                // take the late bytes' room), and reserve again.
+                let r = self.tcp().send_parts(&h[..n], payload);
+                self.reserve(b, &mut l);
+                return r;
+            }
+        }
+        b.buf.reserve(need);
+        // Constant lengths, so the header is stored inline rather than through memcpy.
+        match n {
+            2 => b.buf.extend_from_slice(&h[..2]),
+            4 => b.buf.extend_from_slice(&h[..4]),
+            _ => b.buf.extend_from_slice(&h[..n]),
+        }
+        b.buf.extend_from_slice(payload);
+        Ok(())
     }
 
     /// Another thread's path while the batch is open: `out` encodes the frames into the late
@@ -826,15 +842,27 @@ impl WsSender {
     }
 
     /// Sends one message, split into frames of at most `frame` payload bytes (0: one frame).
+    /// The batch's path is inlined into the senders; the rest is [`send_other`](Self::send_other).
+    #[inline]
     fn send_data(&self, op: Opcode, payload: &[u8], frame: usize) -> Result<()> {
+        if self.tx.plain && frame == 0 {
+            if let Some(r) = self.batch_send(op, payload) {
+                return r;
+            }
+        }
+        self.send_other(op, payload, frame)
+    }
+
+    /// [`send_data`](Self::send_data) outside the batch: from another thread, fragmented,
+    /// compressed or masked.
+    #[inline(never)]
+    fn send_other(&self, op: Opcode, payload: &[u8], frame: usize) -> Result<()> {
         if self.tx.plain {
             let len = plain_len(payload.len(), frame);
-            if frame == 0 {
-                if let Some(r) = self.batch_send(op, payload) {
+            if frame != 0 {
+                if let Some(r) = self.owner_send(len, || self.send_locked(op, payload, frame)) {
                     return r;
                 }
-            } else if let Some(r) = self.owner_send(len, || self.send_locked(op, payload, frame)) {
-                return r;
             }
             if let Some(r) = self.late_send(len, |out| {
                 encode_plain(op, payload, frame, out);
@@ -879,11 +907,13 @@ impl WsSender {
     }
 
     /// Sends a text message.
+    #[inline]
     pub fn send_text(&self, text: &str) -> Result<()> {
         self.send_data(Opcode::Text, text.as_bytes(), 0)
     }
 
     /// Sends a binary message.
+    #[inline]
     pub fn send_binary(&self, data: &[u8]) -> Result<()> {
         self.send_data(Opcode::Binary, data, 0)
     }
@@ -1343,18 +1373,16 @@ impl WsSession {
         if self.ended || self.sender.aborted() {
             return;
         }
-        // A plain session collects what its handler sends during this read and sends it to
-        // the connection once at the end (or on unwinding).
-        let _batch = self
-            .sender
-            .begin_batch()
-            .then(|| BatchGuard(self.sender.clone()));
         let WsSession {
             decoder,
             handler,
             sender,
             ended,
         } = self;
+        let sender = &*sender;
+        // A plain session collects what its handler sends during this read and sends it to
+        // the connection once at the end (or on unwinding).
+        let _batch = sender.begin_batch().then(|| BatchGuard(sender));
         let res = decoder.decode_ref(data, |ev| {
             match ev {
                 EventRef::Text(t) => handler.on_message_ref(sender, MessageRef::Text(t)),
@@ -1375,9 +1403,10 @@ impl WsSession {
             !*ended && !sender.aborted()
         });
         if let Err(e) = res {
-            if !self.ended && !self.sender.aborted() {
-                self.sender.close_with(Some(e.code), e.reason, true);
-                self.end(Some(e.code), e.reason);
+            if !*ended && !sender.aborted() {
+                sender.close_with(Some(e.code), e.reason, true);
+                *ended = true;
+                handler.on_close(Some(e.code), e.reason);
             }
         }
     }
