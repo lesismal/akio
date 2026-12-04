@@ -91,3 +91,9 @@ one lock. The new build spends about 0.3% on locks; what is left against nginx i
 read and close of every miss.
 
 The shard locks' waits were not timed directly; akio has no lock statistics.
+
+On io_uring, in a separate run the same day:
+
+- Random files at 512 connections: 2,065 to 249,689 QPS (120.9x), 75.4% of nginx.
+- The hot file: unchanged, 1.37x nginx.
+- Random files are level with epoll; the bound is the disk pool's syscalls on both backends.

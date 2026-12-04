@@ -1,7 +1,8 @@
 #!/bin/bash
 # A/B of akio-http Files (old = 788dd4de, before ADR-236; new = 78d9e2fc, ADR-236) against
 # nginx on 16 GiB of random 8 KiB files, as fit I229 (fit bench/results/static-lookup-shards-2026-11-21).
-# Run under /root/akio-bench/quiet.sh run (exclusive /root/bench.lock).
+# Run under /root/akio-bench/quiet.sh run (exclusive /root/bench.lock). BACKEND=epoll (default) or uring;
+# the 8-shard variant (akit's defaults) runs on epoll only.
 set -u
 D=/root/fsbench
 SRV=0-3,8-11
@@ -10,6 +11,7 @@ OUT=$D/results
 ROUNDS=${ROUNDS:-3}
 DUR=${DUR:-20}
 MNT=/mnt/akiorand
+BACKEND=${BACKEND:-epoll}
 mkdir -p $OUT
 ulimit -n 1000000
 exec 8>/root/wsfn/bench.lock; flock -x 8
@@ -38,9 +40,9 @@ start() { # server
 		docker run -d --name fsbench-nginx --network host --cpuset-cpus $SRV --ulimit nofile=1000000:1000000 \
 			-v $D/nginx.conf:/etc/nginx/nginx.conf:ro -v $MNT:/mnt/fitrand:ro nginx:1.31.4 >/dev/null ;;
 	akio-old|akio-new)
-		taskset -c $SRV $D/bin/$1 127.0.0.1:8090 8 epoll $MNT >/dev/null 2>&1 & PID=$! ;;
+		taskset -c $SRV $D/bin/$1 127.0.0.1:8090 8 $BACKEND $MNT >/dev/null 2>&1 & PID=$! ;;
 	akio-old8|akio-new8) # akit static defaults: 64 MiB, max_file_bytes 1 MiB (8 shards)
-		AKIO_BENCH_MAX_CACHED=1048576 taskset -c $SRV $D/bin/${1%8} 127.0.0.1:8090 8 epoll $MNT >/dev/null 2>&1 & PID=$! ;;
+		AKIO_BENCH_MAX_CACHED=1048576 taskset -c $SRV $D/bin/${1%8} 127.0.0.1:8090 8 $BACKEND $MNT >/dev/null 2>&1 & PID=$! ;;
 	esac
 	for _ in $(seq 100); do curl -sf -o /dev/null http://127.0.0.1:8090/hot.bin && return 0; sleep 0.1; done
 	echo "$1 did not start"; return 1
@@ -81,7 +83,7 @@ for r in $(seq $ROUNDS); do
 	for sc in rand-256 rand-512 hot-256; do
 		for srv in akio-old akio-new nginx; do one $srv $sc $r; done
 	done
-	for srv in akio-old8 akio-new8; do one $srv rand-512 $r; done
+	[ $BACKEND = epoll ] && for srv in akio-old8 akio-new8; do one $srv rand-512 $r; done
 done
 for srv in akio-old akio-new; do one $srv rand-512 p perf; done
 for f in $OUT/*.perf.data; do perf report -i $f --no-children --sort sym --stdio 2>/dev/null | grep -v "^#" | grep "%" | head -25 > ${f%.data}.top; done

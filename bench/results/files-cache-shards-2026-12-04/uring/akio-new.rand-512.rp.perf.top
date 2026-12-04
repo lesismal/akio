@@ -1,0 +1,25 @@
+     7.78%  [k] entry_SYSRETQ_unsafe_stack
+            |--1.84%--std::sys::fs::unix::try_statx
+            |          |--1.31%--std::sys::fs::metadata
+            |          |          |--0.73%--<akio_http::files::Inner>::load_tracked
+            |          |           --0.58%--<akio_http::files::Files>::serve_prefixed::{closure#2}
+            |           --0.50%--std::fs::read::inner
+            |--0.97%--__errno_location
+            |--0.59%--alloc::io::read::default_read_to_end::<std::fs::File>
+             --0.54%--std::fs::read::inner
+                        --0.52%--<akio_http::files::Inner>::read
+     2.64%  [k] srso_alias_safe_ret
+     2.28%  [.] __memmove_avx512_unaligned_erms
+             --1.44%--__memmove_avx512_unaligned_erms
+     2.02%  [k] srso_alias_return_thunk
+     1.88%  [k] _copy_to_iter
+             --1.19%--_copy_to_iter
+                        --1.17%--copy_page_to_iter
+     1.48%  [k] link_path_walk
+     1.15%  [.] _int_malloc
+     1.07%  [k] kernel_init_pages
+             --1.01%--kernel_init_pages
+     0.94%  [k] _copy_from_iter
+             --0.80%--_copy_from_iter
+     0.90%  [k] __d_lookup_rcu
+     0.86%  [.] _int_free

@@ -1,0 +1,13 @@
+Running 20s test @ http://127.0.0.1:8090/hot.bin
+  8 threads and 256 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   383.18us  175.01us  11.15ms   99.35%
+    Req/Sec    83.79k     2.89k  108.93k    90.94%
+  Latency Distribution
+     50%  374.00us
+     75%  386.00us
+     90%  398.00us
+     99%  479.00us
+  13342646 requests in 20.03s, 104.68GB read
+Requests/sec: 666044.68
+Transfer/sec:      5.23GB

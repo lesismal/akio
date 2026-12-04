@@ -1,0 +1,30 @@
+    33.35%  [.] <std::path::Components as core::iter::traits::double_ended::DoubleEndedIterator>::next_back
+    30.38%  [.] <std::path::Components>::parse_next_component_back
+    12.75%  [.] <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+     8.55%  [.] <std::path::PathBuf as core::cmp::PartialEq<std::path::Path>>::eq
+     3.15%  [.] __memcmp_evex_movbe
+     2.98%  [.] <std::path::Path>::components
+     1.09%  [.] <akio_http::files::Rings>::remove
+     0.38%  [.] __memmove_avx512_unaligned_erms
+     0.34%  [k] entry_SYSRETQ_unsafe_stack
+     0.22%  [k] srso_alias_safe_ret
+     0.18%  [k] entry_SYSCALL_64
+     0.17%  [k] dput.part.0
+     0.15%  [k] ima_file_check
+     0.15%  [.] <akio_http::context::Out>::send
+     0.11%  [k] link_path_walk
+     0.10%  [k] _copy_to_iter
+     0.09%  [k] srso_alias_return_thunk
+     0.09%  [k] restore_fpregs_from_fpstate
+     0.09%  [k] __pi__text
+     0.09%  [k] tcp_v4_rcv
+     0.09%  [.] <akio_http::files::Inner>::load_tracked
+     0.08%  [k] dequeue_entity
+     0.08%  [k] perf_event_sched_in
+     0.08%  [k] finish_dput
+     0.08%  [k] perf_pmu_nop_void
+     0.08%  [k] _copy_from_iter
+     0.07%  [k] pick_next_task
+     0.07%  [k] ip_local_deliver
+     0.06%  [k] syscall_return_via_sysret
+     0.06%  [k] __mod_timer

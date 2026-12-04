@@ -1783,6 +1783,18 @@ cache's one lock. Now locks are about 0.3% of the profile, and the rest of the g
 the open, stat, read and close of every miss. Report, scripts and every run:
 `bench/results/files-cache-shards-2026-12-04`.
 
+On io_uring (a separate run the same day, nginx again in it):
+
+| Scenario | Before QPS | ADR-236 QPS | ADR-236 / before | nginx QPS | ADR-236 / nginx |
+|---|---:|---:|---:|---:|---:|
+| random, 256 connections | 2,083 | 246,556 | 118.4x | 332,761 | 74.1% |
+| random, 512 connections | 2,065 | 249,689 | 120.9x | 331,317 | 75.4% |
+| one hot file, 256 connections | 666,045 | 665,181 | −0.1% | 484,478 | 137.3% |
+
+Random files are level with epoll: the disk pool's syscalls bound both backends. The hot file is
+8.2% faster than on epoll (p99 479 against 791 µs): it is served from the cache on the I/O
+thread, where the backend matters.
+
 ### Brotli and Zstandard (`akio-brotli`, `akio-zstd`, `tools/codec-bench`, CPU 2, 2026-11-19)
 
 Against the C reference libraries in the same process: libzstd 1.5.7 (the `zstd` crate, one-shot

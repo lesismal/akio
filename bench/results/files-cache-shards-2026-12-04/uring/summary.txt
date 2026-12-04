@@ -1,0 +1,32 @@
+locked 11:20:33
+generated 2099201 files in 4s, 17G
+akio-old.rand-256.r1 rps=2103.16 srvcpu=1.08 clicpu=0.06 rss_kb=89100 50%=120.16ms 90%=154.26ms 99%=164.79ms  errs=0
+akio-new.rand-256.r1 rps=246555.63 srvcpu=7.94 clicpu=3.09 rss_kb=104192 50%=0.86ms 90%=2.56ms 99%=5.39ms  errs=0
+nginx.rand-256.r1 rps=332051.25 srvcpu=7.94 clicpu=5.67 rss_kb=289564 50%=735.00us 90%=0.95ms 99%=1.08ms  errs=0
+akio-old.rand-512.r1 rps=2064.87 srvcpu=1.08 clicpu=0.06 rss_kb=90084 50%=244.89ms 90%=311.23ms 99%=324.23ms  errs=0
+akio-new.rand-512.r1 rps=249589.08 srvcpu=7.93 clicpu=3.15 rss_kb=105052 50%=1.79ms 90%=3.69ms 99%=6.47ms  errs=0
+nginx.rand-512.r1 rps=331316.66 srvcpu=7.92 clicpu=5.65 rss_kb=291508 50%=1.51ms 90%=1.90ms 99%=2.05ms  errs=0
+akio-old.hot-256.r1 rps=666645.28 srvcpu=7.93 clicpu=7.66 rss_kb=18732 50%=373.00us 90%=401.00us 99%=482.00us  errs=0
+akio-new.hot-256.r1 rps=664282.72 srvcpu=7.94 clicpu=7.66 rss_kb=18704 50%=374.00us 90%=400.00us 99%=479.00us  errs=0
+nginx.hot-256.r1 rps=484478.26 srvcpu=7.91 clicpu=7.49 rss_kb=263732 50%=530.00us 90%=585.00us 99%=630.00us  errs=0
+akio-old.rand-256.r2 rps=2082.54 srvcpu=1.08 clicpu=0.06 rss_kb=88848 50%=122.37ms 90%=155.81ms 99%=162.96ms  errs=0
+akio-new.rand-256.r2 rps=247417.75 srvcpu=7.93 clicpu=3.10 rss_kb=104172 50%=0.85ms 90%=2.58ms 99%=5.40ms  errs=0
+nginx.rand-256.r2 rps=332760.89 srvcpu=7.94 clicpu=5.69 rss_kb=289672 50%=712.00us 90%=1.12ms 99%=1.19ms  errs=0
+akio-old.rand-512.r2 rps=2040.80 srvcpu=1.07 clicpu=0.06 rss_kb=89980 50%=247.75ms 90%=312.88ms 99%=326.54ms  errs=0
+akio-new.rand-512.r2 rps=251494.82 srvcpu=7.93 clicpu=3.17 rss_kb=105580 50%=1.77ms 90%=3.69ms 99%=6.61ms  errs=0
+nginx.rand-512.r2 rps=331626.79 srvcpu=7.93 clicpu=5.67 rss_kb=289272 50%=1.52ms 90%=1.94ms 99%=2.03ms  errs=0
+akio-old.hot-256.r2 rps=665640.85 srvcpu=7.94 clicpu=7.67 rss_kb=18708 50%=372.00us 90%=404.00us 99%=483.00us  errs=0
+akio-new.hot-256.r2 rps=667411.10 srvcpu=7.94 clicpu=7.70 rss_kb=18976 50%=373.00us 90%=394.00us 99%=473.00us  errs=0
+nginx.hot-256.r2 rps=493493.70 srvcpu=7.93 clicpu=7.58 rss_kb=264260 50%=498.00us 90%=639.00us 99%=685.00us  errs=0
+akio-old.rand-256.r3 rps=2075.87 srvcpu=1.08 clicpu=0.06 rss_kb=88876 50%=123.10ms 90%=155.32ms 99%=164.71ms  errs=0
+akio-new.rand-256.r3 rps=245958.24 srvcpu=7.93 clicpu=3.07 rss_kb=104140 50%=0.86ms 90%=2.57ms 99%=5.39ms  errs=0
+nginx.rand-256.r3 rps=336157.06 srvcpu=7.91 clicpu=5.73 rss_kb=289404 50%=735.00us 90%=0.93ms 99%=1.04ms  errs=0
+akio-old.rand-512.r3 rps=2083.34 srvcpu=1.14 clicpu=0.16 rss_kb=89708 50%=243.74ms 90%=307.76ms 99%=325.70ms  errs=0
+akio-new.rand-512.r3 rps=249689.04 srvcpu=7.93 clicpu=3.18 rss_kb=105308 50%=1.79ms 90%=3.69ms 99%=6.51ms  errs=0
+nginx.rand-512.r3 rps=327647.73 srvcpu=7.92 clicpu=5.60 rss_kb=289664 50%=1.49ms 90%=1.85ms 99%=2.00ms  errs=0
+akio-old.hot-256.r3 rps=666044.68 srvcpu=7.94 clicpu=7.67 rss_kb=18800 50%=374.00us 90%=398.00us 99%=479.00us  errs=0
+akio-new.hot-256.r3 rps=665180.62 srvcpu=7.94 clicpu=7.66 rss_kb=19104 50%=374.00us 90%=399.00us 99%=479.00us  errs=0
+nginx.hot-256.r3 rps=483754.77 srvcpu=7.94 clicpu=7.48 rss_kb=262916 50%=527.00us 90%=611.00us 99%=651.00us  errs=0
+akio-old.rand-512.rp rps=2032.08 srvcpu=1.09 clicpu=0.08 rss_kb=89976 50%=249.46ms 90%=312.50ms 99%=331.92ms  errs=0
+akio-new.rand-512.rp rps=246666.20 srvcpu=7.93 clicpu=3.15 rss_kb=105148 50%=1.81ms 90%=3.73ms 99%=6.49ms  errs=0
+done 11:33:22

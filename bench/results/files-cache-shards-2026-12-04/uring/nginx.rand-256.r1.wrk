@@ -1,0 +1,13 @@
+Running 20s test @ http://127.0.0.1:8090/
+  8 threads and 256 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   754.47us  161.51us   4.73ms   62.94%
+    Req/Sec    41.79k     2.01k   74.07k    83.30%
+  Latency Distribution
+     50%  735.00us
+     75%    0.88ms
+     90%    0.95ms
+     99%    1.08ms
+  6674154 requests in 20.10s, 52.50GB read
+Requests/sec: 332051.25
+Transfer/sec:      2.61GB

@@ -1,0 +1,25 @@
+    33.35%  [.] <std::path::Components as core::iter::traits::double_ended::DoubleEndedIterator>::next_back
+            |--24.73%--<std::path::Components as core::iter::traits::double_ended::DoubleEndedIterator>::next_back
+            |           --24.41%--<core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+            |                     |--3.73%--0x7af643010201
+            |                      --3.32%--0x7af642010201
+            |--6.37%--<core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+            |           --0.58%--0x7af642010201
+             --2.06%--__memcmp_evex_movbe
+                        --0.51%--0x7af643010201
+    30.38%  [.] <std::path::Components>::parse_next_component_back
+            |--24.14%--<std::path::Components as core::iter::traits::double_ended::DoubleEndedIterator>::next_back
+            |           --23.71%--<core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+            |                     |--3.39%--0x7af642010201
+            |                      --3.02%--0x7af643010201
+             --5.66%--<core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+    12.75%  [.] <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+            |--9.00%--<std::path::Components as core::iter::traits::double_ended::DoubleEndedIterator>::next_back
+            |           --8.38%--<core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+            |                     |--0.67%--0x7af642010201
+            |                      --0.64%--0x7af643010201
+             --3.19%--<core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+     8.55%  [.] <std::path::PathBuf as core::cmp::PartialEq<std::path::Path>>::eq
+             --7.74%--<std::path::Components as core::iter::traits::double_ended::DoubleEndedIterator>::next_back
+                        --7.26%--<core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq_by::<core::iter::adapters::rev::Rev<std::path::Components>, <core::iter::adapters::rev::Rev<std::path::Components> as core::iter::traits::iterator::Iterator>::eq<core::iter::adapters::rev::Rev<std::path::Components>>::{closure#0}>
+     3.15%  [.] __memcmp_evex_movbe
