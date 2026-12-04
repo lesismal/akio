@@ -3007,7 +3007,9 @@ impl BodyStream {
         }
     }
 
-    /// Bytes written but not yet on the wire, for pacing the producer.
+    /// Bytes written but not yet on the wire, for pacing the producer. On HTTP/2, the stream's
+    /// bytes not framed yet plus the connection's send queue, which holds every stream's frames
+    /// (ADR-240).
     pub fn queued_bytes(&self) -> usize {
         match &self.inner {
             Inner::H1 { stream, .. } => stream.queued_bytes(),
@@ -3024,7 +3026,8 @@ impl BodyStream {
     ///
     /// - HTTP/1.1: the connection's send queue is empty (one waiter per connection, as
     ///   `akio_core::Conn::on_drain`).
-    /// - HTTP/2: the stream's queued bytes were all framed, as its flow-control window allowed.
+    /// - HTTP/2: the stream's queued bytes were all framed, as its flow-control window allowed,
+    ///   and the connection's send queue is down to its `write_high_watermark` (ADR-240).
     /// - HTTP/3: as the transport says ([`BodySink::on_drain`]).
     ///
     /// [`BodySink::on_drain`]: crate::transport::BodySink::on_drain

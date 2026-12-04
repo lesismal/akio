@@ -235,7 +235,7 @@ struct Stream {
     pushed: bool,
     /// The handler holds the request body's reads: the window consumed is not given back.
     held: bool,
-    /// Waits for the queued response bytes to be framed ([`H2Stream::on_drain`]).
+    /// Waits for the queued response bytes to be framed and written ([`H2Stream::on_drain`]).
     drain: Option<Waiter>,
     /// Runs if the stream goes before its response ended ([`H2Responder::on_gone`], ADR-108):
     /// dropped with the stream, unless disarmed once the response ended.
@@ -2064,6 +2064,7 @@ impl H2Responder {
                 return None;
             }
             let end = self.head_only;
+            let mut tunnel = false;
             c.write_headers(self.sid, Some(resp.status), &resp.headers, true, None, end);
             if let Some(st) = c.streams.get_mut(&self.sid) {
                 st.head_sent = true;
@@ -2072,10 +2073,19 @@ impl H2Responder {
                 // separately from now on.
                 if st.connect && (200..300).contains(&resp.status) {
                     st.tunnel = true;
+                    tunnel = true;
                 }
                 if end {
                     st.sent_end = true;
                 }
+            }
+            // A connection carrying a tunnel is relayed (ADR-240): its reads go on whatever it
+            // has queued for the client, which is the far side's data. A client whose frame
+            // reader waits on its writer (Go's Transport sends WINDOW_UPDATE from its read loop
+            // under the write lock) would otherwise wait on us while we wait on it. The tunnel
+            // is paced on what is written instead ([`drain_stream`]).
+            if tunnel {
+                c.conn.set_relayed(true);
             }
             c.finish_if_done(self.sid);
             c.flush();
@@ -2110,6 +2120,8 @@ impl H2Responder {
             st.head_sent = true;
             st.tunnel = true;
         }
+        // Relayed, as a CONNECT tunnel's ([`H2Responder::start_stream`], ADR-240).
+        c.conn.set_relayed(true);
         c.flush();
         true
     }
@@ -2226,14 +2238,20 @@ fn hold_stream(core: &Weak<CoreCell>, sid: u32, hold: bool) {
     c.flush();
 }
 
-/// Runs `f` once the queued bytes of stream `sid` are all framed (at once if they are), or when
-/// the stream or the connection goes away. Replaces an earlier waiter.
+/// Runs `f` once the queued bytes of stream `sid` are all framed and the connection's send queue
+/// is down to its `write_high_watermark` (at once if both are), or when the stream or the
+/// connection goes away. Replaces an earlier waiter.
+///
+/// Framed is not written: the frames wait in the connection's send queue for the client to read
+/// them, and a connection carrying a tunnel is relayed (its reads no longer pause on that queue,
+/// ADR-240), so a producer paced on framing alone could queue without bound behind a client that
+/// reads slowly.
 fn drain_stream(core: &Weak<CoreCell>, sid: u32, f: Box<dyn FnOnce() + Send>) {
     let Some(core) = core.upgrade() else {
         return f();
     };
     let mut c = lock(&core);
-    let mut f = Some(f);
+    let mut f = Some(written(c.conn.clone(), f));
     if let Some(st) = c.streams.get_mut(&sid).filter(|s| s.out_bytes > 0) {
         if let Some(mut old) = st.drain.replace(Waiter(f.take())) {
             old.0 = None; // replaced, not run
@@ -2243,6 +2261,54 @@ fn drain_stream(core: &Weak<CoreCell>, sid: u32, f: Box<dyn FnOnce() + Send>) {
     if let Some(f) = f {
         f();
     }
+}
+
+/// Bytes written on stream `sid` and not on the wire yet: its own not framed yet, and the
+/// connection's send queue, which holds its frames among the other streams'. A producer paced on
+/// the first alone would see nothing queued behind a client with wide windows that reads slowly
+/// (its frames all go out at once, to wait in the connection's queue), and a relayed connection
+/// no longer stops reading on that queue (ADR-240).
+fn stream_queued(core: &Weak<CoreCell>, sid: u32) -> usize {
+    let Some(core) = core.upgrade() else {
+        return 0;
+    };
+    let (own, conn) = {
+        let c = lock(&core);
+        (
+            c.streams.get(&sid).map_or(0, |s| s.out_bytes),
+            c.conn.clone(),
+        )
+    };
+    own + conn.queued_bytes()
+}
+
+/// `f`, run once `conn`'s send queue is down to its `write_high_watermark` (at once if it is), or
+/// when the connection closes: the second half of [`drain_stream`].
+fn written(conn: Arc<ConnInner>, f: Box<dyn FnOnce() + Send>) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
+        let low = conn.telemetry().live().write_high_watermark();
+        if conn.queued_bytes() <= low {
+            return f();
+        }
+        let cell = Arc::new(Mutex::new(Some(f)));
+        let c = cell.clone();
+        let take = |c: &Mutex<Option<Box<dyn FnOnce() + Send>>>| {
+            c.lock().unwrap_or_else(|p| p.into_inner()).take()
+        };
+        // `false`: down to `low` already (or closing), and the closure is dropped unrun.
+        if !conn.on_queued_below(
+            low,
+            Box::new(move || {
+                if let Some(f) = take(&c) {
+                    f();
+                }
+            }),
+        ) {
+            if let Some(f) = take(&cell) {
+                f();
+            }
+        }
+    })
 }
 
 /// A response body being written in pieces on an HTTP/2 stream.
@@ -2276,14 +2342,15 @@ impl H2Stream {
         Ok(())
     }
 
+    /// The stream's bytes not framed yet, plus what the connection has queued for the client
+    /// (every stream's frames: [`stream_queued`]).
     pub(crate) fn queued_bytes(&self) -> usize {
-        self.core.upgrade().map_or(0, |c| {
-            lock(&c).streams.get(&self.sid).map_or(0, |s| s.out_bytes)
-        })
+        stream_queued(&self.core, self.sid)
     }
 
-    /// Runs `f` once the stream's queued bytes are all framed (at once if they are), or when
-    /// the stream or the connection goes away. Replaces an earlier waiter.
+    /// Runs `f` once the stream's queued bytes are all framed and the connection has written
+    /// them down to its high watermark ([`drain_stream`]), or when the stream or the connection
+    /// goes away. Replaces an earlier waiter.
     pub(crate) fn on_drain(&self, f: Box<dyn FnOnce() + Send>) {
         drain_stream(&self.core, self.sid, f);
     }
@@ -2428,9 +2495,7 @@ impl WsLink for H2WsLink {
     }
 
     fn queued_bytes(&self) -> usize {
-        self.core.upgrade().map_or(0, |c| {
-            lock(&c).streams.get(&self.sid).map_or(0, |s| s.out_bytes)
-        })
+        stream_queued(&self.core, self.sid)
     }
 
     /// The stream's reads, as a streamed request body's (`BodyReads::hold`): its window is not
@@ -2439,7 +2504,7 @@ impl WsLink for H2WsLink {
         hold_stream(&self.core, self.sid, hold);
     }
 
-    /// Once the stream's queued bytes are all framed, as a streamed response's.
+    /// Once the stream's queued bytes are all framed and written, as a streamed response's.
     fn on_drain(&self, f: Box<dyn FnOnce() + Send>) {
         drain_stream(&self.core, self.sid, f);
     }

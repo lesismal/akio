@@ -367,6 +367,7 @@ dependencies = [
  "akio-quic",
  "akio-ws",
  "akio-x509",
+ "libc",
 ]
 
 [[package]]

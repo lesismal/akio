@@ -162,8 +162,16 @@ struct Windows {
     streams: HashMap<u32, i64>,
 }
 
-/// What goes out on the connection, in order, written by a thread of its own.
-type Writer = mpsc::Sender<Vec<u8>>;
+/// What goes out on the connection, in order.
+#[derive(Clone)]
+enum Writer {
+    /// Written by a thread of its own: the reader never waits for a write.
+    Queued(mpsc::Sender<Vec<u8>>),
+    /// Written under a lock by whoever sends, the reader included (its WINDOW_UPDATEs and
+    /// acknowledgements), as Go's net/http2 Transport does: a write the proxy does not take
+    /// stops the reader too.
+    Locked(Arc<Mutex<TcpStream>>),
+}
 
 fn send_frame(w: &Writer, ty: u8, flags: u8, sid: u32, payload: &[u8]) {
     let mut b = (payload.len() as u32).to_be_bytes()[1..].to_vec();
@@ -171,8 +179,47 @@ fn send_frame(w: &Writer, ty: u8, flags: u8, sid: u32, payload: &[u8]) {
     b.push(flags);
     b.extend_from_slice(&sid.to_be_bytes());
     b.extend_from_slice(payload);
-    // Fails only once the writer is gone (its write failed, and said so).
-    let _ = w.send(b);
+    match w {
+        // Fails only once the writer is gone (its write failed, and said so).
+        Writer::Queued(tx) => {
+            let _ = tx.send(b);
+        }
+        // A write the proxy never takes (`WAIT`, the write timeout) is the deadlock.
+        Writer::Locked(s) => {
+            let r = s.lock().unwrap_or_else(|p| p.into_inner()).write_all(&b);
+            if let Err(e) = r {
+                panic!("writing to the proxy (it stopped reading): {e}");
+            }
+        }
+    }
+}
+
+/// 64 KiB socket buffers each way, fixed (the kernel's autotuning off): loopback's own grow to
+/// megabytes, enough to hide a stalled peer for tens of them.
+fn small_buffers(s: &TcpStream) {
+    use std::os::fd::AsRawFd;
+    let n: libc::c_int = 64 << 10;
+    for opt in [libc::SO_RCVBUF, libc::SO_SNDBUF] {
+        // SAFETY: a valid socket, and a pointer to an int of the size given.
+        let r = unsafe {
+            libc::setsockopt(
+                s.as_raw_fd(),
+                libc::SOL_SOCKET,
+                opt,
+                std::ptr::from_ref(&n).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(r, 0, "setsockopt");
+    }
+}
+
+/// Bytes that are not a frame (the connection preface).
+fn send_raw(w: &Writer, b: &[u8]) {
+    match w {
+        Writer::Queued(tx) => tx.send(b.to_vec()).unwrap(),
+        Writer::Locked(s) => s.lock().unwrap().write_all(b).unwrap(),
+    }
 }
 
 /// Writes what is queued on `rx` until the connection ends.
@@ -298,15 +345,58 @@ fn read_frames(
     }
 }
 
+/// Sends `data` on `sid` as the server's windows allow (waiting for them, bounded, outside any
+/// write lock).
+fn write_windowed(w: &Writer, win: &(Mutex<Windows>, Condvar), sid: u32, data: &[u8]) {
+    let mut off = 0;
+    while off < data.len() {
+        let deadline = Instant::now() + WAIT;
+        let mut g = win.0.lock().unwrap();
+        let room = loop {
+            let room = g
+                .conn
+                .min(g.streams[&sid])
+                .min(16_384)
+                .min((data.len() - off) as i64);
+            if room > 0 {
+                break room;
+            }
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .expect("the server's window stayed shut");
+            g = win.1.wait_timeout(g, left).unwrap().0;
+        };
+        g.conn -= room;
+        *g.streams.get_mut(&sid).unwrap() -= room;
+        drop(g);
+        let n = room as usize;
+        send_frame(w, DATA, 0, sid, &data[off..off + n]);
+        off += n;
+    }
+}
+
 impl H2 {
     fn open(e: &Engine) -> H2 {
+        H2::open_with(e, false)
+    }
+
+    /// `locked`: frames are written under a lock by whoever sends them, the reader included
+    /// ([`Writer::Locked`]).
+    fn open_with(e: &Engine, locked: bool) -> H2 {
         let s = TcpStream::connect(e.local_addrs()[0]).unwrap();
         s.set_write_timeout(Some(WAIT)).unwrap();
-        let (w, out) = mpsc::channel();
+        if locked {
+            small_buffers(&s);
+        }
         let ws = s.try_clone().unwrap();
-        thread::spawn(move || write_frames(ws, out));
-        w.send(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec())
-            .unwrap();
+        let w = if locked {
+            Writer::Locked(Arc::new(Mutex::new(ws)))
+        } else {
+            let (w, out) = mpsc::channel();
+            thread::spawn(move || write_frames(ws, out));
+            Writer::Queued(w)
+        };
+        send_raw(&w, b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
         // INITIAL_WINDOW_SIZE as large as it goes, and the connection's the same.
         send_frame(&w, SETTINGS, 0, 0, &[0, 4, 0x7f, 0xff, 0xff, 0xff]);
         send_frame(
@@ -400,31 +490,7 @@ impl H2 {
 
     /// Sends `data` on `sid` as the server's windows allow (waiting for them, bounded).
     fn write(&self, sid: u32, data: &[u8]) {
-        let mut off = 0;
-        while off < data.len() {
-            let deadline = Instant::now() + WAIT;
-            let mut g = self.win.0.lock().unwrap();
-            let room = loop {
-                let room = g
-                    .conn
-                    .min(g.streams[&sid])
-                    .min(16_384)
-                    .min((data.len() - off) as i64);
-                if room > 0 {
-                    break room;
-                }
-                let left = deadline
-                    .checked_duration_since(Instant::now())
-                    .expect("the server's window stayed shut");
-                g = self.win.1.wait_timeout(g, left).unwrap().0;
-            };
-            g.conn -= room;
-            *g.streams.get_mut(&sid).unwrap() -= room;
-            drop(g);
-            let n = room as usize;
-            self.send(DATA, 0, sid, &data[off..off + n]);
-            off += n;
-        }
+        write_windowed(&self.w, &self.win, sid, data);
     }
 
     /// Reads one DATA into `got` / `ended`.
@@ -438,6 +504,85 @@ impl H2 {
             }
             ev => panic!("{ev:?}"),
         }
+    }
+}
+
+/// A client whose frame reader waits on its writer (Go's net/http2 Transport: WINDOW_UPDATE is
+/// written from the read loop under the connection's write lock), pushing 16 MiB through an
+/// echo upstream on two tunnels. The proxy's output to it passes `write_high_watermark` while
+/// its writer is in a write the proxy must read to finish; a proxy that stopped reading there
+/// (a connection carrying tunnels not relayed) left both waiting for good, the writer's write
+/// timing out (ADR-240). Relayed, the proxy reads on and paces each tunnel on what is written.
+#[test]
+fn h2_a_client_whose_reader_waits_on_its_writer_is_not_deadlocked() {
+    let echo = echo_server(None);
+    let e = h2_proxy(loopback_ok());
+    let mut h = H2::open_with(&e, true);
+    h.connect(1, &echo.to_string());
+    h.connect(3, &echo.to_string());
+    assert_eq!(h.head(1), (200, false));
+    assert_eq!(h.head(3), (200, false));
+    const N: usize = 16 << 20;
+    let (a, b) = (pattern(N, 3), pattern(N, 4));
+    // The writes from this thread (`write_windowed` waits for the windows outside the write
+    // lock), the reads on a thread of their own, as an application does: only the reader's
+    // own writes can stop it.
+    let w = H2Writes {
+        w: h.w.clone(),
+        win: h.win.clone(),
+    };
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        // Late to start, as an application busy elsewhere: the proxy's output to us passes its
+        // watermark meanwhile, while the writer is in a write.
+        thread::sleep(Duration::from_millis(300));
+        let (mut got, mut ended) = (HashMap::new(), HashMap::new());
+        while ended.len() < 2 {
+            match h.rx.recv_timeout(WAIT) {
+                Ok(Ev::Data(sid, p, end)) => {
+                    got.entry(sid).or_insert_with(Vec::new).extend(p);
+                    if end {
+                        ended.insert(sid, true);
+                    }
+                }
+                Ok(ev) => panic!("{ev:?}"),
+                Err(_) => break,
+            }
+        }
+        let _ = done_tx.send(got);
+    });
+    for chunk in 0..N / (256 << 10) {
+        let r = chunk * (256 << 10)..(chunk + 1) * (256 << 10);
+        w.write(1, &a[r.clone()]);
+        w.write(3, &b[r]);
+    }
+    send_frame(&w.w, DATA, END_STREAM, 1, &[]);
+    send_frame(&w.w, DATA, END_STREAM, 3, &[]);
+    let got = done_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the echo came back");
+    for (sid, want) in [(1, &a), (3, &b)] {
+        let g = got.get(&sid).map_or(&[][..], |g| &g[..]);
+        assert!(
+            g == &want[..],
+            "stream {sid}: {} bytes of {}",
+            g.len(),
+            want.len()
+        );
+    }
+    stop(&e);
+}
+
+/// The sending half of [`H2`], for a thread of its own.
+struct H2Writes {
+    w: Writer,
+    win: Arc<(Mutex<Windows>, Condvar)>,
+}
+
+impl H2Writes {
+    /// As [`H2::write`].
+    fn write(&self, sid: u32, data: &[u8]) {
+        write_windowed(&self.w, &self.win, sid, data);
     }
 }
 

@@ -30,6 +30,8 @@ akio-x509 = { workspace = true }
 # CONNECT on HTTP/3 streams (tests/connect_streams.rs).
 akio-h3 = { path = "../akio-h3" }
 akio-quic = { workspace = true }
+# Small, fixed socket buffers for the client whose reader waits on its writer.
+libc = "0.2"
 
 [lints]
 workspace = true
