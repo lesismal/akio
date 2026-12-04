@@ -118,6 +118,7 @@ impl core::marker::Unpin for akio_h3::H3ClientOptions
 impl core::panic::unwind_safe::RefUnwindSafe for akio_h3::H3ClientOptions
 impl core::panic::unwind_safe::UnwindSafe for akio_h3::H3ClientOptions
 #[non_exhaustive] pub struct akio_h3::H3Config
+pub akio_h3::H3Config::date_header: bool
 pub akio_h3::H3Config::handlers_on_logical_pool: bool
 pub akio_h3::H3Config::max_body_bytes: usize
 pub akio_h3::H3Config::max_field_section_bytes: usize
