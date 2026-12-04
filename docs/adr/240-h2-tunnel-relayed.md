@@ -58,3 +58,25 @@ than it did then. akio-socks needs no change: it already paces on `queued_bytes`
 - HTTP/1.1 tunnels and HTTP/3 are unchanged: the first already take the connection over as a
   relay; HTTP/3's streams are paced by QUIC.
 - akit decisions-pending row 67 is closed by this; the row is struck when akit's pin moves.
+
+## Addendum: the test's stall under load was the kernel's (2026-12-04)
+
+The test failed about once in 40 to 120 runs on gpu51 with copies running beside it and a CPU
+hog, always the same way: the client's write timed out after about 31 s. Snapshots taken during
+the stall (`Engine::connections` and `ss`) showed the proxy had read everything the kernel gave
+it, echoed it all, and queued nothing; the client's socket, whose receive buffer the test had
+fixed at 64 KiB (`SO_RCVBUF`, which locks it), was over that buffer, had acknowledged nothing for
+6 s and was backing off its retransmissions. Tracing `skb:kfree_skb` named the drops: in-window
+data the locked buffer had no memory for (`PROTO_MEM`), then every later segment from the proxy,
+which was now ahead of the client's window, as `TCP_INVALID_SEQUENCE`, `TCP_INVALID_END_SEQUENCE`
+or `TCP_OLD_SEQUENCE`: dropped whole by Linux 7.0, their acknowledgements unread. The client's
+writer waited for those acknowledgements and its reader waited for the writer. gpu51's `lo` has
+an MTU of 1500, which makes the overrun likelier. An unlocked receive buffer grows to take
+in-window data instead.
+
+The test no longer locks a receive buffer. Both sides send from a fixed 64 KiB (`SO_SNDBUF`; the
+proxy's accepted sockets take its listener's), and on Linux both receive windows are capped at
+64 KiB with `TCP_WINDOW_CLAMP`, which limits what is advertised, not what may be held. With the
+relay mark taken out it still fails as before (11 runs in 12 on gpu51 across work stealing,
+event loops and io_uring, against 10 in 12 for the old settings; 3 in 3 on macOS); with it, it
+passed 3600 runs in 3600 under the same load. akio was never the one that stopped.

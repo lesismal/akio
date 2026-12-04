@@ -102,6 +102,11 @@ fn pattern(n: usize, seed: usize) -> Vec<u8> {
 
 /// An h2c proxy (prior knowledge) serving `connect_proxy_with(cfg)`.
 fn h2_proxy(cfg: ProxyConfig) -> Arc<Engine> {
+    h2_proxy_on(cfg, Listener::tcp("127.0.0.1:0".parse().unwrap()))
+}
+
+/// [`h2_proxy`] on listener `l`.
+fn h2_proxy_on(cfg: ProxyConfig, l: Listener) -> Arc<Engine> {
     let er = EngineRef::new();
     let mut hc = HttpConfig::default();
     hc.h2 = Some(H2Config::default());
@@ -113,8 +118,7 @@ fn h2_proxy(cfg: ProxyConfig) -> Arc<Engine> {
                 v
             })
             .listen(
-                Listener::tcp("127.0.0.1:0".parse().unwrap())
-                    .backend(backend())
+                l.backend(backend())
                     .threads(2)
                     .serve(serve_with(hc, connect_proxy_with(er.clone(), cfg))),
             )
@@ -194,24 +198,40 @@ fn send_frame(w: &Writer, ty: u8, flags: u8, sid: u32, payload: &[u8]) {
     }
 }
 
-/// 64 KiB socket buffers each way, fixed (the kernel's autotuning off): loopback's own grow to
+/// A 64 KiB send buffer, fixed (the kernel's autotuning off for it): loopback's own grows to
 /// megabytes, enough to hide a stalled peer for tens of them.
-fn small_buffers(s: &TcpStream) {
-    use std::os::fd::AsRawFd;
-    let n: libc::c_int = 64 << 10;
-    for opt in [libc::SO_RCVBUF, libc::SO_SNDBUF] {
-        // SAFETY: a valid socket, and a pointer to an int of the size given.
-        let r = unsafe {
-            libc::setsockopt(
-                s.as_raw_fd(),
-                libc::SOL_SOCKET,
-                opt,
-                std::ptr::from_ref(&n).cast(),
-                size_of::<libc::c_int>() as libc::socklen_t,
-            )
-        };
-        assert_eq!(r, 0, "setsockopt");
-    }
+fn small_send_buffer(s: &impl std::os::fd::AsRawFd) {
+    set_int(s, libc::SOL_SOCKET, libc::SO_SNDBUF, 64 << 10);
+}
+
+/// A receive window of at most 64 KiB, on Linux, where loopback's grows to megabytes (macOS
+/// keeps it small enough). Not a small fixed receive buffer (`SO_RCVBUF`, which locks it): on a
+/// socket whose reader has stopped, Linux drops in-window segments a locked buffer has no
+/// memory for, where an unlocked one grows to take them. The sender, ahead of the receiver from
+/// then on, sends only segments past its window; Linux 7.0 drops those whole, their
+/// acknowledgements unread, and a writer waiting for those acknowledgements never lets the
+/// reader go: a stall of the kernel's own, the proxy having read and answered everything (1 run
+/// in 40 to 100 on gpu51, whose `lo` has an MTU of 1500, with eight copies of the test and a
+/// CPU hog beside it).
+fn small_receive_window(s: &impl std::os::fd::AsRawFd) {
+    #[cfg(target_os = "linux")]
+    set_int(s, libc::IPPROTO_TCP, libc::TCP_WINDOW_CLAMP, 64 << 10);
+    #[cfg(not(target_os = "linux"))]
+    let _ = s;
+}
+
+fn set_int(s: &impl std::os::fd::AsRawFd, level: libc::c_int, opt: libc::c_int, v: libc::c_int) {
+    // SAFETY: a valid socket, and a pointer to an int of the size given.
+    let r = unsafe {
+        libc::setsockopt(
+            s.as_raw_fd(),
+            level,
+            opt,
+            std::ptr::from_ref(&v).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    assert_eq!(r, 0, "setsockopt");
 }
 
 /// Bytes that are not a frame (the connection preface).
@@ -386,7 +406,8 @@ impl H2 {
         let s = TcpStream::connect(e.local_addrs()[0]).unwrap();
         s.set_write_timeout(Some(WAIT)).unwrap();
         if locked {
-            small_buffers(&s);
+            small_send_buffer(&s);
+            small_receive_window(&s);
         }
         let ws = s.try_clone().unwrap();
         let w = if locked {
@@ -516,7 +537,13 @@ impl H2 {
 #[test]
 fn h2_a_client_whose_reader_waits_on_its_writer_is_not_deadlocked() {
     let echo = echo_server(None);
-    let e = h2_proxy(loopback_ok());
+    // The proxy's sockets are as small (accepted ones take the listener's settings), so its
+    // output to us waits in its own queue, past the watermark, and ours to it soon blocks our
+    // writer: neither is hidden in the kernel's buffers.
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    small_send_buffer(&l);
+    small_receive_window(&l);
+    let e = h2_proxy_on(loopback_ok(), Listener::tcp_from_std(l));
     let mut h = H2::open_with(&e, true);
     h.connect(1, &echo.to_string());
     h.connect(3, &echo.to_string());
