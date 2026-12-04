@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：更短的 WebSocket 回显路径（akio-ws）
+
+ADR-244，针对 ADR-243 剖析过的 WebSocket 与 aegon 的差距。短的带掩码文本或二进制帧只凭前两个字节
+解码，不走通用帧头解析；`send_text` 与 `send_binary` 把短消息内联追加到本次读的批次，两字节帧头
+直接写入；批次守卫借用会话的发送端，不再每次读都克隆。帧与顺序不变，无 API 变化。gpu51 上同轮
+A/B，3 轮：`echo-ws-pipeline` 在 io_uring 事件循环上 1.019–1.029×（512 连接 21.60M msg/s，与
+aegon 的 21.58M 持平），epoll 事件循环 1.024–1.034×，工作窃取 1.014–1.033×；`echo-ws` 在 ±1% 内；
+`baseline` 持平。"每批数据回调读一次时钟、而不是每个回调一次"也测过，未落地：持平
+（0.992–1.010×），不值得把 `akio_loop_callback_seconds_total` 和慢回调报告改成按批统计。
+
 ### 变更：gRPC 响应不带 `date`；重复的 HPACK 字面值不再重新解码（akio-grpc、akio-http、akio-h3）
 
 ADR-243，来自 HttpArena 上 gRPC 和 WebSocket 与 aegon 的差距。akio-grpc 的响应不再自动加 `date`

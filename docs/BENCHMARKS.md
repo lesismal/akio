@@ -4462,6 +4462,29 @@ The batch-end replies held both the client's next requests and the server's repl
 of their batches, so the pipeline ran in lock step. An earlier run with the change on both sides
 measured 706k → 531k. Only ADR-235 is taken.
 
+### WebSocket echo path trimmed (ADR-244, same-run A/B, 2026-12-05)
+
+HttpArena on gpu51 (`lesismal` fork, server CPUs 0-3,8-11, load generators in Docker on the other
+eight). 13 entries built from `main` `a47c2589`, 3 rounds in turned order under `quiet.sh`, each
+profile best of 3 × 5 s; median msg/s and, in brackets, the median of the per-round ratios
+(min–max) against `main` of the same scheduling. tuned = event loops on io_uring, evloop = event
+loops on epoll, steal = work stealing on epoll.
+
+| Profile, connections | tuned `main` | tuned ADR-244 | evloop `main` | evloop ADR-244 | steal `main` | steal ADR-244 |
+|---|---:|---:|---:|---:|---:|---:|
+| `echo-ws-pipeline` 512c | 20,985,000 | 21,599,000 (1.029, 1.018–1.040) | 18,896,000 | 19,545,000 (1.034, 1.022–1.036) | 18,143,000 | 18,712,000 (1.033, 1.030–1.034) |
+| `echo-ws-pipeline` 4096c | 20,052,000 | 20,637,000 (1.029, 1.027–1.031) | 18,343,000 | 18,805,000 (1.025, 1.024–1.026) | 17,531,000 | 18,031,000 (1.030, 1.025–1.031) |
+| `echo-ws-pipeline` 16384c | 16,325,000 | 16,630,000 (1.019, 1.006–1.030) | 15,271,000 | 15,720,000 (1.024, 1.022–1.044) | 14,962,000 | 15,171,000 (1.014, 1.004–1.022) |
+| `echo-ws` 512c | 1,463,000 | 1,473,000 (1.007, 1.006–1.007) | 1,310,000 | 1,312,000 (0.999, 0.996–1.001) | 1,247,000 | 1,255,000 (1.004, 1.003–1.022) |
+| `echo-ws` 4096c | 1,425,000 | 1,432,000 (1.005, 1.003–1.018) | 1,278,000 | 1,289,000 (1.009, 0.996–1.011) | 1,222,000 | 1,228,000 (1.005, 1.004–1.009) |
+| `echo-ws` 16384c | 1,131,000 | 1,134,000 (1.002, 0.998–1.003) | 1,061,000 | 1,067,000 (1.008, 0.996–1.013) | 1,031,000 | 1,028,000 (0.994, 0.993–1.010) |
+| `baseline` 4096c | 1,304,000 | 1,302,000 (0.995, 0.995–1.000) | 1,144,000 | 1,137,000 (0.998, 0.985–1.003) | 1,081,000 | 1,084,000 (1.004, 0.996–1.005) |
+
+The same run measured one clock read per batch of data callbacks instead of one per callback
+(not landed, see ADR-244): alone 0.992–1.010 on every row and scheduling; with callback timing
+switched off entirely (io_uring, `main`) 1.000–1.012. Server CPU and memory were the same for
+every entry of a scheduling (8 CPUs busy; 11–23 MiB at 512 connections, 164–187 MiB at 16384).
+
 ### gRPC without `date`, HPACK literal memo (ADR-243, same-run A/B, 2026-12-04)
 
 HttpArena on gpu51 (`lesismal` fork, server CPUs 0-3,8-11, load generators in Docker on the other

@@ -10,6 +10,19 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: a shorter WebSocket echo path (akio-ws)
+
+ADR-244, the WebSocket gap to aegon that ADR-243 profiled. A short masked text or binary frame is
+decoded from its first two bytes without the general header parse; `send_text` and `send_binary`
+append a short message to the read's batch inline, with its two-byte header written directly;
+the batch guard borrows the session's sender instead of cloning it each read. Same frames, same
+order, no API change. Same-run A/B on gpu51, 3 rounds: `echo-ws-pipeline` 1.019–1.029× on
+io_uring event loops (21.60M msg/s at 512 connections, level with aegon's 21.58M), 1.024–1.034× on
+epoll event loops, 1.014–1.033× with work stealing; `echo-ws` within ±1%; `baseline` level. One
+clock read per batch of data callbacks instead of one per callback was measured too and not
+landed: level (0.992–1.010×), not worth turning `akio_loop_callback_seconds_total` and the
+slow-callback report into per-batch figures.
+
 ### Changed: gRPC responses carry no `date`; repeated HPACK literals are not decoded again (akio-grpc, akio-http, akio-h3)
 
 ADR-243, from HttpArena's gRPC and WebSocket gaps to aegon. akio-grpc's responses no longer get
