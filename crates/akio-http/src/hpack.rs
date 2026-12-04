@@ -552,6 +552,58 @@ fn read_string<'a>(
     Ok(scratch)
 }
 
+/// The shortest and longest Huffman-coded value [`Memo`] keeps.
+const MEMO_MIN: usize = 8;
+const MEMO_MAX: usize = 256;
+
+/// The last Huffman-coded value of a field sent without indexing, decoded (ADR-243). nghttp2
+/// (h2load, curl) and others never index `:path`, so every request of a client that repeats
+/// one sends the same coded bytes: they are compared instead of decoded again. Never-indexed
+/// (sensitive) fields are not kept.
+#[derive(Debug, Default)]
+struct Memo {
+    raw: Vec<u8>,
+    value: Vec<u8>,
+    class: u8,
+}
+
+/// A literal value of a field sent without indexing, with its [`class`]: from the memo when its
+/// coded bytes are the memo's, else as [`read_string`] reads it (then kept in the memo when
+/// Huffman-coded and of a size worth keeping).
+fn read_value_memo<'a>(
+    b: &'a [u8],
+    pos: &mut usize,
+    memo: &'a mut Memo,
+    scratch: &'a mut Vec<u8>,
+) -> Result<(&'a [u8], u8), DecoderError> {
+    let huffman = *b.get(*pos).ok_or(DecoderError::Truncated)? & 0x80 != 0;
+    let len = read_int(b, pos, 7)?;
+    let end = pos.checked_add(len).ok_or(DecoderError::Truncated)?;
+    let raw = b.get(*pos..end).ok_or(DecoderError::Truncated)?;
+    *pos = end;
+    if !huffman {
+        return Ok((raw, class::value(raw)));
+    }
+    if !(MEMO_MIN..=MEMO_MAX).contains(&raw.len()) {
+        scratch.clear();
+        decode_huffman(raw, scratch).map_err(|_| DecoderError::InvalidHuffman)?;
+        let cl = class::value(scratch);
+        return Ok((scratch, cl));
+    }
+    if memo.raw == raw {
+        return Ok((&memo.value, memo.class));
+    }
+    memo.raw.clear();
+    memo.value.clear();
+    if decode_huffman(raw, &mut memo.value).is_err() {
+        memo.value.clear();
+        return Err(DecoderError::InvalidHuffman);
+    }
+    memo.raw.extend_from_slice(raw);
+    memo.class = class::value(&memo.value);
+    Ok((&memo.value, memo.class))
+}
+
 /// An HPACK decoder: one per connection direction, fed every header block in order.
 #[derive(Debug)]
 pub struct Decoder {
@@ -559,6 +611,7 @@ pub struct Decoder {
     max_allowed: usize,
     name_buf: Vec<u8>,
     value_buf: Vec<u8>,
+    memo: Memo,
 }
 
 impl Default for Decoder {
@@ -575,6 +628,7 @@ impl Decoder {
             max_allowed: DEFAULT_TABLE_SIZE,
             name_buf: Vec::new(),
             value_buf: Vec::new(),
+            memo: Memo::default(),
         }
     }
 
@@ -606,9 +660,11 @@ impl Decoder {
     ) -> Result<(), DecoderError> {
         let mut name_buf = std::mem::take(&mut self.name_buf);
         let mut value_buf = std::mem::take(&mut self.value_buf);
-        let r = self.run(block, &mut f, &mut name_buf, &mut value_buf);
+        let mut memo = std::mem::take(&mut self.memo);
+        let r = self.run(block, &mut f, &mut name_buf, &mut value_buf, &mut memo);
         self.name_buf = name_buf;
         self.value_buf = value_buf;
+        self.memo = memo;
         r
     }
 
@@ -618,6 +674,7 @@ impl Decoder {
         f: &mut impl FnMut(&[u8], &[u8], bool, u8),
         name_buf: &mut Vec<u8>,
         value_buf: &mut Vec<u8>,
+        memo: &mut Memo,
     ) -> Result<(), DecoderError> {
         let mut pos = 0;
         let mut fields = false;
@@ -659,20 +716,20 @@ impl Decoder {
                 fields = true;
                 let never = c & 0x10 != 0;
                 let i = read_int(b, &mut pos, 4)?;
-                if i == 0 {
-                    let name = read_string(b, &mut pos, name_buf)?;
-                    let value = read_string(b, &mut pos, value_buf)?;
-                    f(name, value, never, class::name(name) | class::value(value));
+                let (name, name_class): (&[u8], u8) = if i == 0 {
+                    let n = read_string(b, &mut pos, name_buf)?;
+                    (n, class::name(n))
                 } else {
-                    let (name, _, cl) = self.table.field(i)?;
-                    let value = read_string(b, &mut pos, value_buf)?;
-                    f(
-                        name,
-                        value,
-                        never,
-                        class::name_part(cl) | class::value(value),
-                    );
-                }
+                    let (n, _, cl) = self.table.field(i)?;
+                    (n, class::name_part(cl))
+                };
+                let (value, value_class) = if never {
+                    let v = read_string(b, &mut pos, value_buf)?;
+                    (v, class::value(v))
+                } else {
+                    read_value_memo(b, &mut pos, memo, value_buf)?
+                };
+                f(name, value, never, name_class | value_class);
             }
         }
         Ok(())
@@ -1259,6 +1316,65 @@ mod tests {
     /// Every representation hands the decoder's callback the class of what it decoded: the
     /// literal forms scan their strings, an indexed field (static or dynamic) brings the class
     /// worked out when its entry was made, a literal with an indexed name takes that name's.
+    #[test]
+    fn repeated_literals_without_indexing_decode_the_same() {
+        // `:path` (static 4) and an unknown name, sent without indexing, Huffman-coded, as
+        // nghttp2 sends `:path`; a never-indexed one alongside. Each value is decoded from the
+        // memo when its coded bytes repeat (ADR-243), and must match a fresh decode, class
+        // included, whatever came between.
+        let lit = |out: &mut Vec<u8>, flags: u8, name: Option<usize>, v: &[u8]| {
+            match name {
+                Some(i) => put_int(out, flags, 4, i),
+                None => {
+                    put_int(out, flags, 4, 0);
+                    put_int(out, 0x80, 7, huffman_len(b"x-v"));
+                    encode_huffman(b"x-v", out);
+                }
+            }
+            put_int(out, 0x80, 7, huffman_len(v));
+            encode_huffman(v, out);
+        };
+        let values: [&[u8]; 6] = [
+            b"/benchmark.BenchmarkService/GetSum",
+            b"/benchmark.BenchmarkService/GetSum",
+            b"/other/path/of/same/len/ok",
+            b"/benchmark.BenchmarkService/GetSum",
+            b"/bad\nvalue/with/a/line/break",
+            b"/bad\nvalue/with/a/line/break",
+        ];
+        let mut d = Decoder::new();
+        for (k, v) in values.iter().enumerate() {
+            let mut blk = Vec::new();
+            lit(&mut blk, 0x00, Some(4), v);
+            lit(&mut blk, 0x10, None, b"secret-token-value");
+            lit(&mut blk, 0x00, None, v);
+            let mut got = Vec::new();
+            d.decode_classified(&blk, |n, v, never, c| {
+                got.push((n.to_vec(), v.to_vec(), never, c));
+            })
+            .unwrap();
+            let want: Vec<(Vec<u8>, Vec<u8>, bool, u8)> = [
+                (&b":path"[..], *v, false),
+                (b"x-v", b"secret-token-value", true),
+                (b"x-v", *v, false),
+            ]
+            .iter()
+            .map(|&(n, v, never)| (n.to_vec(), v.to_vec(), never, reference(n, v)))
+            .collect();
+            assert_eq!(got, want, "block {k}");
+        }
+        // A coded value that does not decode is an error even right after a good one.
+        let mut blk = Vec::new();
+        lit(&mut blk, 0x00, Some(4), values[0]);
+        d.decode_classified(&blk, |_, _, _, _| {}).unwrap();
+        let mut bad = vec![0x04, 0x80 | 8];
+        bad.extend_from_slice(&[0xff; 8]); // EOS inside
+        assert_eq!(
+            d.decode_classified(&bad, |_, _, _, _| {}),
+            Err(DecoderError::InvalidHuffman)
+        );
+    }
+
     #[test]
     fn decoded_fields_carry_their_class() {
         let fields: &[(&[u8], &[u8])] = &[

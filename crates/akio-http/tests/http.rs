@@ -148,6 +148,11 @@ fn at_eof(s: &mut TcpStream) -> bool {
 fn app() -> Router {
     let r = Router::new()
         .get("/", |ctx: &mut Context| ctx.text(200, "root"))
+        .get("/nodate", |ctx: &mut Context| {
+            let mut r = Response::text(200, "no date");
+            r.set_date_header(false);
+            ctx.respond(r);
+        })
         .get("/users/me", |ctx: &mut Context| ctx.text(200, "me"))
         .get("/users/:id", |ctx: &mut Context| {
             let id = ctx.param("id").unwrap().to_owned();
@@ -190,6 +195,12 @@ fn basic_routing_head_404_405() {
     assert_eq!((r.status, r.text().as_str()), (200, "root"));
     assert_eq!(r.h("content-type"), Some("text/plain; charset=utf-8"));
     assert!(r.h("date").is_some());
+    // ADR-243: a response may leave it out.
+    let r = request(a, "GET /nodate HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(
+        (r.status, r.text().as_str(), r.h("date")),
+        (200, "no date", None)
+    );
     assert_eq!(
         request(a, "GET /users/me HTTP/1.1\r\nHost: x\r\n\r\n").text(),
         "me"

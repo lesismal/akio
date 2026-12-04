@@ -10,6 +10,19 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：gRPC 响应不带 `date`；重复的 HPACK 字面值不再重新解码（akio-grpc、akio-http、akio-h3）
+
+ADR-243，来自 HttpArena 上 gRPC 和 WebSocket 与 aegon 的差距。akio-grpc 的响应不再自动加 `date`
+（`GrpcServer::date_header(true)` 可恢复）：gRPC 的线上格式中没有它，grpc-go、grpc-java 和 gRPC C-core
+都不发。这是用户不在时做出的决定，待复核：ADR-238 为 HTTP/3 保留了默认的 `date`。akio-http 新增
+`Response::set_date_header` / `date_header`（HTTP/1、HTTP/2、HTTP/3 都遵守）和
+`Context::stream_head` / `Detached::stream_head`（以 `Response` 作为响应头的流式响应）；其他响应仍带
+`date`。HTTP/2 解码器保留最近一个"不索引"字段的 Huffman 编码值，下一个相同的值只比较、不解码：nghttp2
+（h2load、curl）从不索引 `:path`。gpu51 上同轮 A/B（事件循环 + io_uring）：`unary-grpc` 在 256 / 1024
+连接下 1.025× / 1.030×，与 aegon 持平；`unary-grpc-tls` 1.027–1.028×，领先 aegon；`baseline-h2` 和
+`baseline-h2c` 请求数持平，每请求服务端 CPU 少 10–20%；`json-h2c` 持平。WebSocket 的差距（io_uring 上为
+aegon 的 0.95–0.97）在 ADR 中做了剖析，未改动：剩下的是 UTF-8 校验、去掩码和逐条发送。
+
 ### 变更：HTTP/1 请求就地解析，简单响应按各部分直接编码（akio-http）
 
 来自 HttpArena：akio 的 HTTP/1.1 落后于 viltrum 和 aegon。差距全部在用户态，在 gpu51 的 Zen 4

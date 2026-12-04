@@ -59,6 +59,11 @@ const FNV0: u64 = 0xcbf2_9ce4_8422_2325;
 fn app() -> Router {
     Router::new()
         .get("/", |ctx: &mut Context| ctx.text(200, "hello h3"))
+        .get("/nodate", |ctx: &mut Context| {
+            let mut r = akio_http::Response::text(200, "no date");
+            r.set_date_header(false);
+            ctx.respond(r);
+        })
         .get("/ws", |ctx: &mut Context| {
             let mut o = WsOptions::default();
             o.protocols = vec!["chat".into()];
@@ -417,6 +422,9 @@ fn date_header_option() {
     let c = client(&e, addr, &H3Config::default());
     let r = c.get("/", T).unwrap();
     assert_eq!((r.status, dates(&r)), (200, 1));
+    // A response that leaves it out (ADR-243).
+    let r = c.get("/nodate", T).unwrap();
+    assert_eq!((r.status, dates(&r)), (200, 0));
     e.shutdown();
     // Off: none added.
     let mut cfg = H3Config::default();

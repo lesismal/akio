@@ -205,3 +205,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-240: An HTTP/2 connection carrying a tunnel is relayed, its tunnels paced on writes](240-h2-tunnel-relayed.md) (accepted 2026-12-04; akit decisions-pending row 67)
 - [ADR-241: The FEC protection of the first frame after a pause](241-fec-after-a-pause.md) (accepted 2026-12-04; akit decisions-pending row 68)
 - [ADR-242: HTTP/1 requests parsed in place, plain responses encoded from their parts](242-h1-request-in-place.md) (accepted 2026-12-04; HttpArena `pipelined` and `baseline` against viltrum)
+- [ADR-243: gRPC responses without `date`; repeated HPACK literals compared, not decoded](243-grpc-no-date-hpack-memo.md) (accepted 2026-12-04; HttpArena gRPC and WebSocket against aegon)

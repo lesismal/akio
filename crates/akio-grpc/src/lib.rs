@@ -377,6 +377,8 @@ struct SinkState {
 struct SinkInner {
     state: Mutex<SinkState>,
     gzip: bool,
+    /// Responses carry a `date` ([`GrpcServer::date_header`]).
+    date: bool,
     finished: AtomicBool,
     /// The call's deadline, removed when the call ends first.
     deadline: Option<Timer>,
@@ -400,8 +402,9 @@ impl std::fmt::Debug for Sink {
 }
 
 /// Ends a response that sent no message: a trailers-only response (one HEADERS frame).
-fn respond_trailers_only(d: akio_http::Detached, headers: Headers, trailers: &Headers) {
+fn respond_trailers_only(d: akio_http::Detached, headers: Headers, trailers: &Headers, date: bool) {
     let mut r = Response::new(200);
+    r.set_date_header(date);
     r.headers = headers;
     r.headers.set("content-type", "application/grpc");
     for (k, v) in trailers.iter() {
@@ -432,7 +435,10 @@ impl Sink {
             if self.0.gzip {
                 h.set("grpc-encoding", "gzip");
             }
-            if let Some(s) = d.stream_response(200, h) {
+            let mut head = Response::new(200);
+            head.headers = h;
+            head.set_date_header(self.0.date);
+            if let Some(s) = d.stream_head(head) {
                 st.out = Out::Streaming(s);
             }
         }
@@ -473,7 +479,10 @@ impl Sink {
         status.put(&mut trailers);
         match std::mem::replace(&mut g.out, Out::Done) {
             Out::Streaming(s) => s.finish_with_trailers(trailers),
-            Out::Pending(d) => respond_trailers_only(d, std::mem::take(&mut g.headers), &trailers),
+            Out::Pending(d) => {
+                let h = std::mem::take(&mut g.headers);
+                respond_trailers_only(d, h, &trailers, self.0.date);
+            }
             Out::Done => {}
         }
     }
@@ -497,7 +506,7 @@ impl Drop for SinkInner {
         let st = self.state.get_mut().unwrap_or_else(|p| p.into_inner());
         match std::mem::replace(&mut st.out, Out::Done) {
             Out::Streaming(s) => s.finish_with_trailers(t),
-            Out::Pending(d) => respond_trailers_only(d, Headers::new(), &t),
+            Out::Pending(d) => respond_trailers_only(d, Headers::new(), &t, self.date),
             Out::Done => {}
         }
     }
@@ -523,6 +532,7 @@ pub struct GrpcServer {
     max_deadline: Duration,
     compress: bool,
     handlers_on_logical_pool: bool,
+    date: bool,
 }
 
 impl Default for GrpcServer {
@@ -535,6 +545,7 @@ impl Default for GrpcServer {
             max_deadline: DEFAULT_MAX_DEADLINE,
             compress: false,
             handlers_on_logical_pool: false,
+            date: false,
         }
     }
 }
@@ -704,8 +715,20 @@ impl GrpcServer {
         self
     }
 
-    fn trailers_only(ctx: &mut Context, status: Status) {
+    /// Whether responses carry a `date` field (default `false`, ADR-243). The gRPC wire format
+    /// has none (its response headers are `:status`, `content-type`, the encodings and custom
+    /// metadata), and grpc-go, grpc-java and gRPC C-core send none; a `date` set with
+    /// [`Sink::set_header`] is still sent. `true` adds one to every response, as an HTTP/2
+    /// response of akio-http gets by default.
+    #[must_use]
+    pub fn date_header(mut self, on: bool) -> GrpcServer {
+        self.date = on;
+        self
+    }
+
+    fn trailers_only(&self, ctx: &mut Context, status: Status) {
         let mut r = Response::new(200);
+        r.set_date_header(self.date);
         r.headers.set("content-type", "application/grpc");
         status.put(&mut r.headers);
         ctx.respond(r);
@@ -732,11 +755,11 @@ impl Service for GrpcServer {
         });
         for i in &self.interceptors {
             if let Err(s) = i(&md) {
-                return GrpcServer::trailers_only(ctx, s);
+                return self.trailers_only(ctx, s);
             }
         }
         let Some(open) = self.methods.get(md.method.as_str()) else {
-            return GrpcServer::trailers_only(
+            return self.trailers_only(
                 ctx,
                 Status::new(Code::Unimplemented, format!("unknown method {}", md.method)),
             );
@@ -745,7 +768,7 @@ impl Service for GrpcServer {
             None | Some("identity") => false,
             Some("gzip") => true,
             Some(_) => {
-                return GrpcServer::trailers_only(
+                return self.trailers_only(
                     ctx,
                     Status::new(Code::Unimplemented, "unsupported grpc-encoding"),
                 );
@@ -780,6 +803,7 @@ impl Service for GrpcServer {
                     scratch: Vec::new(),
                 }),
                 gzip: resp_gzip,
+                date: self.date,
                 finished: AtomicBool::new(false),
                 deadline,
             }

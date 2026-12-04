@@ -647,6 +647,8 @@ pub struct Response {
     pub(crate) tap: Option<crate::tap::TapSlot>,
     /// Trailer fields sent after the body (HTTP/2; ignored on HTTP/1).
     pub trailers: Option<Headers>,
+    /// No `Date` is added ([`set_date_header`](Response::set_date_header), ADR-243).
+    pub(crate) no_date: bool,
 }
 
 /// A value [`Response::keep_until_sent`] keeps alive. It is never looked at, only dropped, so
@@ -695,7 +697,21 @@ impl Response {
             kept: None,
             tap: None,
             trailers: None,
+            no_date: false,
         }
+    }
+
+    /// Whether a `Date` field is added when the response has none (default `true`, as RFC 9110
+    /// section 6.6.1 asks of an origin server with a clock). `false` sends it without one,
+    /// on HTTP/1, HTTP/2 and HTTP/3; a `Date` in [`headers`](Response::headers) is still sent
+    /// (ADR-243). akio-grpc's responses use it: the gRPC wire format has no `date`.
+    pub fn set_date_header(&mut self, on: bool) {
+        self.no_date = !on;
+    }
+
+    /// What [`set_date_header`](Response::set_date_header) set.
+    pub fn date_header(&self) -> bool {
+        !self.no_date
     }
 
     /// Whether this is the head of a streamed response ([`Context::stream_response`],
@@ -827,7 +843,7 @@ impl Response {
         if !has_len && !bodyless && !self.streaming {
             push_content_length(out, self.body_len());
         }
-        push_head_end(out, version, keep_alive, has_date, has_conn);
+        push_head_end(out, version, keep_alive, has_date || self.no_date, has_conn);
         if !head_only && !bodyless {
             out.extend_from_slice(&self.body);
         }

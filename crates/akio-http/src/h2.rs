@@ -877,7 +877,7 @@ impl Core {
             sid,
             Some(resp.status),
             &resp.headers,
-            true,
+            !resp.no_date,
             content_length,
             end_with_head,
         );
@@ -2065,7 +2065,8 @@ impl H2Responder {
             }
             let end = self.head_only;
             let mut tunnel = false;
-            c.write_headers(self.sid, Some(resp.status), &resp.headers, true, None, end);
+            let date = !resp.no_date;
+            c.write_headers(self.sid, Some(resp.status), &resp.headers, date, None, end);
             if let Some(st) = c.streams.get_mut(&self.sid) {
                 st.head_sent = true;
                 // A `2xx` streamed to a CONNECT or an extended CONNECT opens the tunnel (RFC 9113
@@ -2112,7 +2113,7 @@ impl H2Responder {
             self.sid,
             Some(resp.status),
             &resp.headers,
-            true,
+            !resp.no_date,
             None,
             false,
         );

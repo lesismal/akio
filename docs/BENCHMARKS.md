@@ -4462,6 +4462,38 @@ The batch-end replies held both the client's next requests and the server's repl
 of their batches, so the pipeline ran in lock step. An earlier run with the change on both sides
 measured 706k → 531k. Only ADR-235 is taken.
 
+### gRPC without `date`, HPACK literal memo (ADR-243, same-run A/B, 2026-12-04)
+
+HttpArena on gpu51 (`lesismal` fork, server CPUs 0-3,8-11, load generators in Docker on the other
+eight), images built like the akio-tuned entry (event loops on io_uring). 3 rounds in turned order
+under `quiet.sh`, each profile best of 3 × 5 s; median req/s, median server CPU (% of one CPU) in
+brackets. `ab1` isolates the field: one image built from `main` with an experiment switch that
+removes `date` from every HTTP/2 response. `ab3` is `main` (that image, switch off) against
+ADR-243 itself.
+
+| `ab1` | with `date` | without | ratio (per round) | aegon |
+|---|---:|---:|---:|---:|
+| `unary-grpc` 256c | 3,170,000 (633%) | 3,256,000 (628%) | 1.027 (1.023–1.029) | 3,278,000 (626%) |
+| `unary-grpc` 1024c | 3,051,000 (647%) | 3,137,000 (634%) | 1.028 (1.024–1.029) | 3,139,000 (700%) |
+| `unary-grpc-tls` 256c | 3,086,000 (618%) | 3,169,000 (599%) | 1.027 (1.023–1.029) | 3,122,000 (643%) |
+| `unary-grpc-tls` 1024c | 2,903,000 (649%) | 2,983,000 (620%) | 1.028 (1.026–1.028) | 2,910,000 (693%) |
+
+| `ab3` | `main` | ADR-243 | ratio (per round) | CPU per request |
+|---|---:|---:|---:|---:|
+| `unary-grpc` 256c | 3,174,000 (628%) | 3,251,000 (564%) | 1.025 (1.022–1.027) | −12% |
+| `unary-grpc` 1024c | 3,051,000 (649%) | 3,141,000 (571%) | 1.030 (1.025–1.032) | −15% |
+| `baseline-h2` 256c | 6,616,000 (647%) | 6,601,000 (561%) | 0.997 (0.996–0.998) | −13% |
+| `baseline-h2` 1024c | 6,373,000 (629%) | 6,380,000 (570%) | 1.001 (1.001–1.001) | −10% |
+| `baseline-h2c` 256c | 6,964,000 (723%) | 6,965,000 (578%) | 1.001 (0.998–1.004) | −20% |
+| `baseline-h2c` 1024c | 6,798,000 (671%) | 6,814,000 (572%) | 1.002 (1.002–1.004) | −15% |
+| `baseline-h2c` 4096c | 6,193,000 (616%) | 6,198,000 (528%) | 0.999 (0.990–1.005) | −14% |
+| `json-h2c` 1024c | 1,986,000 (809%) | 1,987,000 (807%) | 1.000 (0.999–1.002) | 0% |
+| `json-h2c` 4096c | 1,923,000 (818%) | 1,926,000 (776%) | 1.002 (0.997–1.003) | −5% |
+
+h2load is the limit on these profiles (the servers use 5.3–7.3 of their 8 CPUs, json-h2c aside),
+so a header field fewer per gRPC response shows as requests, and the memo as server CPU.
+`json-h2c` rotates over many paths and misses the memo every time.
+
 ### HTTP/3 date option (ADR-238, same-run A/B, 2026-12-04)
 
 Same harness as "HTTP/3 against fib" below the ADR-235 run: one HttpArena H/3 image built from

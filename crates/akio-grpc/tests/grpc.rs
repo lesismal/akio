@@ -222,3 +222,52 @@ fn deadlines_interceptors_compression_and_limits() {
     e.shutdown();
     e.wait();
 }
+
+/// Responses carry no `date` unless `GrpcServer::date_header(true)` (ADR-243): a call's head and
+/// trailers, and a trailers-only answer.
+#[test]
+fn responses_carry_a_date_only_when_asked() {
+    use akio_http::client::ClientRequest;
+    for on in [false, true] {
+        let e = Engine::builder()
+            .listen(
+                Listener::tcp("127.0.0.1:0".parse().unwrap())
+                    .threads(1)
+                    .serve(akio_http::serve(server().date_header(on))),
+            )
+            .client_threads(1)
+            .build()
+            .unwrap();
+        e.start().unwrap();
+        let addr = e.local_addrs()[0];
+        let h2 = H2Client::dial_blocking(&e, addr, None, H2Options::default()).unwrap();
+        let call = |path: &str| {
+            let mut req = ClientRequest::post(
+                &format!("http://{addr}{path}"),
+                vec![0, 0, 0, 0, 2, b'h', b'i'],
+            );
+            req.headers.set("content-type", "application/grpc");
+            req.headers.set("te", "trailers");
+            h2.send(req).wait().unwrap()
+        };
+        let r = call("/test.Echo/Unary");
+        assert_eq!(r.status, 200);
+        assert_eq!(r.body, [0, 0, 0, 0, 2, b'h', b'i']);
+        assert_eq!(r.trailers.get("grpc-status"), Some("0"));
+        assert_eq!(
+            r.headers.get("date").is_some(),
+            on,
+            "call, date_header({on})"
+        );
+        // Unknown method: a trailers-only response.
+        let r = call("/test.Echo/Nope");
+        assert_eq!(r.headers.get("grpc-status"), Some("12"));
+        assert_eq!(
+            r.headers.get("date").is_some(),
+            on,
+            "trailers-only, date_header({on})"
+        );
+        e.shutdown();
+        e.wait();
+    }
+}

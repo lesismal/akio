@@ -40,6 +40,18 @@ fn app() -> Router {
             let n: usize = ctx.param("n").unwrap().parse().unwrap();
             ctx.bytes(200, "application/octet-stream", pattern(n));
         })
+        .get("/nodate", |ctx: &mut Context| {
+            let mut r = akio_http::Response::text(200, "no date");
+            r.set_date_header(false);
+            ctx.respond(r);
+        })
+        .get("/nodate-stream", |ctx: &mut Context| {
+            let mut head = akio_http::Response::new(200);
+            head.set_date_header(false);
+            let s = ctx.stream_head(head).unwrap();
+            s.write(b"streamed").unwrap();
+            s.finish();
+        })
         .get("/sse", |ctx: &mut Context| {
             let s = ctx.stream_response(200, Headers::new()).unwrap();
             thread::spawn(move || {
@@ -282,6 +294,27 @@ fn heads_reuse_header_storage_and_stay_exact() {
             assert_eq!(r.headers.get_all("content-type").count(), 1, "{p}");
         }
     }
+    stop(&e);
+}
+
+/// `Response::set_date_header(false)` sends a response without `date`, whole or streamed
+/// (ADR-243); others keep it.
+#[test]
+fn date_header_can_be_left_out() {
+    let e = start(serve(app()));
+    let (c, base) = connect(&e, H2Options::default());
+    let get = |p: &str| {
+        c.send(ClientRequest::get(&format!("{base}{p}")))
+            .wait()
+            .unwrap()
+    };
+    let r = get("/nodate");
+    assert_eq!((r.status, r.body.as_slice()), (200, &b"no date"[..]));
+    assert_eq!(r.headers.get("date"), None);
+    let r = get("/nodate-stream");
+    assert_eq!((r.status, r.body.as_slice()), (200, &b"streamed"[..]));
+    assert_eq!(r.headers.get("date"), None);
+    assert!(get("/hello").headers.get("date").is_some());
     stop(&e);
 }
 

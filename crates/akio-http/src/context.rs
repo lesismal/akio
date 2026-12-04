@@ -1827,13 +1827,23 @@ impl Context {
     /// held with [`body_reads`](Self::body_reads)), the stream's halves close separately, and a
     /// peer that never ends its half after [`BodyStream::finish`] is reset after a few seconds.
     pub fn stream_response(&mut self, status: u16, headers: Headers) -> Option<BodyStream> {
+        let mut head = Response::new(status);
+        head.headers = headers;
+        self.stream_head(head)
+    }
+
+    /// [`stream_response`](Self::stream_response) with the head as a [`Response`]: its status,
+    /// headers and [`date_header`](Response::date_header) (ADR-243). Its body, file and
+    /// trailers are not used.
+    pub fn stream_head(&mut self, head: Response) -> Option<BodyStream> {
         let out = self.responder.take()?;
-        self.stream_closes = matches!(out, Out::H1(_)) && headers.has_token("connection", "close");
+        self.stream_closes =
+            matches!(out, Out::H1(_)) && head.headers.has_token("connection", "close");
         self.detached = true;
-        self.status = Some(status);
+        self.status = Some(head.status);
         let end = self.end_guard();
         let mut req = ReqSrc::Cell(&mut self.req);
-        start_stream(out, &mut self.fin, &mut req, status, headers, end)
+        start_stream(out, &mut self.fin, &mut req, head, end)
     }
 
     /// Server push (HTTP/2): promises `GET path` to the client and serves it with the same
@@ -2637,11 +2647,19 @@ impl Detached {
     }
 
     /// Starts a streamed response, as [`Context::stream_response`] does, from any thread.
-    pub fn stream_response(mut self, status: u16, headers: Headers) -> Option<BodyStream> {
+    pub fn stream_response(self, status: u16, headers: Headers) -> Option<BodyStream> {
+        let mut head = Response::new(status);
+        head.headers = headers;
+        self.stream_head(head)
+    }
+
+    /// [`stream_response`](Self::stream_response) with the head as a [`Response`]:
+    /// [`Context::stream_head`] from any thread.
+    pub fn stream_head(mut self, head: Response) -> Option<BodyStream> {
         let end = std::mem::take(&mut self.end);
         let mut req = ReqSrc::Arc(&self.req);
         let mut fin = self.fin.take().map_or_else(Finish::new, |f| *f);
-        start_stream(self.responder, &mut fin, &mut req, status, headers, end)
+        start_stream(self.responder, &mut fin, &mut req, head, end)
     }
 }
 
@@ -2649,12 +2667,12 @@ fn start_stream(
     out: Out,
     fin: &mut Finish,
     req: &mut ReqSrc<'_>,
-    status: u16,
-    headers: Headers,
+    head: Response,
     end: EndGuard,
 ) -> Option<BodyStream> {
-    let mut resp = Response::new(status);
-    resp.headers = headers;
+    let mut resp = Response::new(head.status);
+    resp.headers = head.headers;
+    resp.no_date = head.no_date;
     resp.streaming = true;
     // The filters run first, on the head as it would go: the compress middleware's picks the
     // body's coding (and drops a length it changes). An HTTP/1 body of a length given goes

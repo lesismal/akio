@@ -2187,7 +2187,7 @@ impl<'a> Sink<'a> {
             Some(resp.status),
             &[],
             &resp.headers,
-            self.o.date,
+            self.o.date && resp.date_header(),
             len,
             enc,
         );

@@ -205,3 +205,4 @@
 - [ADR-240：承载隧道的 HTTP/2 连接按 relay 处理，隧道按实际写出限速](240-h2-tunnel-relayed.zh-CN.md)（2026-12-04 采纳；akit decisions-pending 第 67 行）
 - [ADR-241：暂停后第一帧的 FEC 保护](241-fec-after-a-pause.zh-CN.md)（2026-12-04 采纳；akit decisions-pending 第 68 行）
 - [ADR-242：HTTP/1 请求就地解析，简单响应按各部分直接编码](242-h1-request-in-place.zh-CN.md)（2026-12-04 采纳；HttpArena `pipelined` 与 `baseline` 对比 viltrum）
+- [ADR-243：gRPC 响应不带 `date`；重复的 HPACK 字面值比较而不再解码](243-grpc-no-date-hpack-memo.zh-CN.md)（2026-12-04 采纳；HttpArena 上 gRPC 和 WebSocket 对比 aegon）

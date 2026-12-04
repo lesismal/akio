@@ -802,11 +802,13 @@ pub akio_http::message::Response::status: u16
 pub akio_http::message::Response::trailers: core::option::Option<akio_http::message::Headers>
 impl akio_http::message::Response
 pub fn akio_http::message::Response::body_len(&self) -> u64
+pub fn akio_http::message::Response::date_header(&self) -> bool
 pub fn akio_http::message::Response::from_file(u16, &str, akio_http::message::FileBody) -> akio_http::message::Response
 pub fn akio_http::message::Response::header(self, &str, impl core::convert::AsRef<str>) -> akio_http::message::Response
 pub fn akio_http::message::Response::is_streaming(&self) -> bool
 pub fn akio_http::message::Response::keep_until_sent(&mut self, impl core::any::Any + core::marker::Send + core::marker::Sync)
 pub fn akio_http::message::Response::new(u16) -> akio_http::message::Response
+pub fn akio_http::message::Response::set_date_header(&mut self, bool)
 pub fn akio_http::message::Response::set_stream_coding(&mut self, core::option::Option<akio_http::Coding>)
 pub fn akio_http::message::Response::stream_coding(&self) -> core::option::Option<akio_http::Coding>
 pub fn akio_http::message::Response::tap_body(&mut self, impl akio_http::BodyTap)
@@ -1263,6 +1265,7 @@ pub fn akio_http::Context::set_observed(&mut self, [u64; 2]) -> bool
 pub fn akio_http::Context::set_response_time_header(&mut self, &str)
 pub fn akio_http::Context::span_context(&self) -> core::option::Option<akio_log::span::SpanContext>
 pub fn akio_http::Context::status(&self) -> core::option::Option<u16>
+pub fn akio_http::Context::stream_head(&mut self, akio_http::message::Response) -> core::option::Option<akio_http::BodyStream>
 pub fn akio_http::Context::stream_response(&mut self, u16, akio_http::message::Headers) -> core::option::Option<akio_http::BodyStream>
 pub fn akio_http::Context::suspend(&mut self) -> core::option::Option<akio_http::Suspended>
 pub fn akio_http::Context::suspend_to_pool(&mut self, impl core::ops::function::FnOnce(akio_http::Suspended) + core::marker::Send + 'static) -> bool
@@ -1301,6 +1304,7 @@ pub fn akio_http::Detached::param(&self, &str) -> core::option::Option<&str>
 pub fn akio_http::Detached::param_raw(&self, &str) -> core::option::Option<&str>
 pub fn akio_http::Detached::req(&self) -> &akio_http::message::Request
 pub fn akio_http::Detached::respond(self, akio_http::message::Response)
+pub fn akio_http::Detached::stream_head(self, akio_http::message::Response) -> core::option::Option<akio_http::BodyStream>
 pub fn akio_http::Detached::stream_response(self, u16, akio_http::message::Headers) -> core::option::Option<akio_http::BodyStream>
 impl core::fmt::Debug for akio_http::Detached
 pub fn akio_http::Detached::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -1491,11 +1495,13 @@ pub akio_http::Response::status: u16
 pub akio_http::Response::trailers: core::option::Option<akio_http::message::Headers>
 impl akio_http::message::Response
 pub fn akio_http::message::Response::body_len(&self) -> u64
+pub fn akio_http::message::Response::date_header(&self) -> bool
 pub fn akio_http::message::Response::from_file(u16, &str, akio_http::message::FileBody) -> akio_http::message::Response
 pub fn akio_http::message::Response::header(self, &str, impl core::convert::AsRef<str>) -> akio_http::message::Response
 pub fn akio_http::message::Response::is_streaming(&self) -> bool
 pub fn akio_http::message::Response::keep_until_sent(&mut self, impl core::any::Any + core::marker::Send + core::marker::Sync)
 pub fn akio_http::message::Response::new(u16) -> akio_http::message::Response
+pub fn akio_http::message::Response::set_date_header(&mut self, bool)
 pub fn akio_http::message::Response::set_stream_coding(&mut self, core::option::Option<akio_http::Coding>)
 pub fn akio_http::message::Response::stream_coding(&self) -> core::option::Option<akio_http::Coding>
 pub fn akio_http::message::Response::tap_body(&mut self, impl akio_http::BodyTap)

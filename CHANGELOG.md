@@ -10,6 +10,22 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: gRPC responses carry no `date`; repeated HPACK literals are not decoded again (akio-grpc, akio-http, akio-h3)
+
+ADR-243, from HttpArena's gRPC and WebSocket gaps to aegon. akio-grpc's responses no longer get
+the automatic `date` (`GrpcServer::date_header(true)` brings it back): gRPC's wire format has none
+and grpc-go, grpc-java and gRPC C-core send none. A decision taken while the user was away, for
+review: ADR-238 kept `date` on by default for HTTP/3. akio-http gains
+`Response::set_date_header` / `date_header` (honoured on HTTP/1, HTTP/2 and HTTP/3) and
+`Context::stream_head` / `Detached::stream_head` (a streamed response whose head is a
+`Response`); every other response keeps its `date`. The HTTP/2 decoder keeps the last
+Huffman-coded value of a field sent without indexing and compares the next one instead of decoding
+it: nghttp2 (h2load, curl) never indexes `:path`. Same-run A/B on gpu51 (event loops on io_uring):
+`unary-grpc` 1.025× / 1.030× at 256 / 1024 connections, level with aegon, `unary-grpc-tls`
+1.027–1.028×, ahead of it; `baseline-h2` and `baseline-h2c` level in requests with 10–20% less
+server CPU per request; `json-h2c` level. The WebSocket gaps (0.95–0.97 of aegon on io_uring) are
+profiled in the ADR and left: the rest is the UTF-8 check, unmasking and the per-message send.
+
 ### Changed: HTTP/1 requests parsed in place, plain responses encoded from their parts (akio-http)
 
 From HttpArena, where akio trailed viltrum and aegon on HTTP/1.1. The gap was all user space, and
