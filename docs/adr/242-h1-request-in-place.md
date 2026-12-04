@@ -61,7 +61,7 @@ HTTP/2, HTTP/3, detached and upgraded requests keep `ReqCell::Own` / `Shared` as
 
 ### Decisions
 
-Made without the user, as the task asked:
+Made without the user, as the task asked; the user confirmed all four (2026-12-04):
 
 - On by default, without an option: the wire bytes are identical, and the request a handler sees
   is the same (`h1_request_reuse` checks that nothing of one request shows in the next, in one
