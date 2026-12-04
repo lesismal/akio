@@ -286,7 +286,11 @@ pub(crate) fn fec_protection(
     policy: &akio_rtp::fec::ProtectionPolicy,
     now: Instant,
 ) -> FecProtection {
-    let mut p = policy.protection(now);
+    bounded(cfg, policy.protection(now))
+}
+
+/// `p` with both factors within the configured bounds, and the configured mask.
+fn bounded(cfg: &ConfigInner, mut p: FecProtection) -> FecProtection {
     p.delta_rate = p.delta_rate.clamp(cfg.fec_min, cfg.fec_max);
     p.key_rate = p.key_rate.clamp(cfg.fec_min, cfg.fec_max);
     p.mask = cfg.fec_mask;
@@ -2593,12 +2597,24 @@ impl Rtc {
             if let Some(r) = rtt {
                 pol.set_rtt(r);
             }
-            if fec
-                .evaluated
-                .is_none_or(|t| now.saturating_duration_since(t) >= FEC_EVALUATION)
+            // The first frame after a pause of more than a second is measured again, on the
+            // stream as it ran before the pause: measured at `now`, a paused stream (or a report
+            // during the pause) has no frames to protect, and the frames that follow would go
+            // out unprotected until the next evaluation (ADR-241).
+            let resumed = pol
+                .last_frame()
+                .is_some_and(|t| now.saturating_duration_since(t) > FEC_EVALUATION);
+            if resumed
+                || fec
+                    .evaluated
+                    .is_none_or(|t| now.saturating_duration_since(t) >= FEC_EVALUATION)
             {
                 fec.evaluated = Some(now);
-                let prot = fec_protection(&self.cfg, pol, now);
+                let prot = if resumed {
+                    bounded(&self.cfg, pol.resumed_protection(now))
+                } else {
+                    fec_protection(&self.cfg, pol, now)
+                };
                 if let Some(e) = fec.enc.as_mut() {
                     e.set_protection(prot);
                 }

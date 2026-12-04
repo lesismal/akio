@@ -272,13 +272,36 @@ impl ProtectionPolicy {
         }
     }
 
-    /// The protection at `now`.
+    /// The protection at `now`: none for a stream that sent no frame in the last second (no
+    /// bits per frame to protect).
     #[must_use]
     pub fn protection(&self, now: Instant) -> FecProtection {
+        self.measure(now, now)
+    }
+
+    /// When the last frame was sent, while a frame is kept.
+    #[must_use]
+    pub fn last_frame(&self) -> Option<Instant> {
+        self.frames.back().map(|f| f.0)
+    }
+
+    /// The protection for a stream sending again at `now` after a pause: its frames measured
+    /// over the second before its last one (the stream as it ran), the loss as of `now`.
+    /// [`protection`](Self::protection) at `now` finds no frame in the last second and gives
+    /// none, which would leave the frames after a pause unprotected until the stream is
+    /// measured again (ADR-241). The same as `protection(now)` while the stream runs.
+    #[must_use]
+    pub fn resumed_protection(&self, now: Instant) -> FecProtection {
+        self.measure(self.last_frame().unwrap_or(now).min(now), now)
+    }
+
+    /// The protection for the frames of the second up to `frames_at`, and the loss as of
+    /// `now`.
+    fn measure(&self, frames_at: Instant, now: Instant) -> FecProtection {
         let recent: Vec<_> = self
             .frames
             .iter()
-            .filter(|f| now.saturating_duration_since(f.0) <= FRAME_WINDOW)
+            .filter(|f| frames_at.saturating_duration_since(f.0) <= FRAME_WINDOW)
             .collect();
         let n = recent.len();
         let span = match (recent.first(), recent.last()) {

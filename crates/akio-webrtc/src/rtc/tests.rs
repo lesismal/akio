@@ -842,6 +842,54 @@ fn fec_rate_follows_reported_loss() {
 }
 
 #[test]
+fn fec_protects_the_first_frame_after_a_pause() {
+    // FEC with NACK (the hybrid, about 60 ms of round trip) over 15 % loss, then 2 s without a
+    // frame. Measured as it stands, the paused stream has no bytes per frame, under the
+    // hybrid's 700 that turn FEC off: the next frame went out unprotected until the next
+    // evaluation, a second on. It is protected as the stream was before the pause (ADR-241).
+    let cfg = ConfigInner {
+        fec: Some(FecMechanism::FlexFec),
+        ..ConfigInner::default()
+    };
+    let (mut a, mut b, video, now) = pair_with(cfg.clone(), cfg, Direction::SendRecv, same);
+    let mut net = Net {
+        rng: 3,
+        loss: 0,
+        jitter_ms: 40,
+        queue: Vec::new(),
+    };
+    let now = connect(&mut a, &mut b, &mut net, now);
+    net.loss = 15;
+    let mut now = send_frames(&mut a, &mut b, &mut net, video, 150, now);
+    let before = a.rtc.media[0].fec.enc.as_ref().unwrap().protection();
+    assert!(before.delta_rate > 0, "{before:?}");
+    for _ in 0..400 {
+        now += Duration::from_millis(5);
+        step(&mut a, &mut b, now, &mut net);
+    }
+    let sent = a.rtc.stats.fec_sent;
+    let vp8 = a.rtc.payload_type(video, Codec::Vp8).unwrap();
+    let mut f = video_frame();
+    f[0] = 0x11;
+    for i in 0..before.max_frames {
+        f[1] = i;
+        let t = MediaTime::new((400 + u64::from(i)) * 3600, Frequency::NINETY_KHZ);
+        a.rtc.write_media(now, video, None, vp8, t, &f).unwrap();
+        if i == 0 {
+            let p = a.rtc.media[0].fec.enc.as_ref().unwrap().protection();
+            assert!(
+                p.delta_rate > 0,
+                "after the pause: {p:?}, before it: {before:?}"
+            );
+        }
+        now += Duration::from_millis(40);
+        step(&mut a, &mut b, now, &mut net);
+    }
+    // The group of the first frames after the pause is protected.
+    assert!(a.rtc.stats.fec_sent > sent);
+}
+
+#[test]
 fn bwe_probes_ramp_up() {
     // 600 kbps of video: without probes the estimate stays within 1.5 x what is acknowledged;
     // probe clusters (RTX copies of recent packets) show the path carries much more.

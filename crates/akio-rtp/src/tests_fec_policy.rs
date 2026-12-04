@@ -266,6 +266,36 @@ fn policy_measures_the_stream() {
 }
 
 #[test]
+fn a_stream_resuming_after_a_pause_is_measured_as_it_ran() {
+    let t0 = Instant::now();
+    let mut pol = ProtectionPolicy::new(false);
+    // 2 s of 30 fps, 3 kB frames, with 10 % loss reported, then a 3 s pause.
+    for i in 0..60u64 {
+        pol.on_frame(t0 + Duration::from_millis(i * 33), 3, 3000, i % 30 == 0);
+    }
+    let last = pol.last_frame().unwrap();
+    pol.on_loss(last, 0.1);
+    let ran = pol.protection(last);
+    assert!(ran.delta_rate > 0, "{ran:?}");
+    let back = last + Duration::from_secs(3);
+    // Measured at `back` the stream is idle, and gets none (`policy_measures_the_stream`);
+    // resuming, it gets what it had while it ran.
+    assert_eq!(pol.protection(back).delta_rate, 0);
+    assert_eq!(pol.resumed_protection(back), ran);
+    // The loss is as of `back`: past its 10 s, none.
+    assert_eq!(
+        pol.resumed_protection(last + Duration::from_secs(12))
+            .delta_rate,
+        0
+    );
+    // While the stream runs, the same as `protection`.
+    assert_eq!(pol.resumed_protection(last), ran);
+    // No frame yet: as `protection`.
+    let empty = ProtectionPolicy::new(false);
+    assert_eq!(empty.resumed_protection(back), empty.protection(back));
+}
+
+#[test]
 fn partially_rebuilt_packets() {
     let ssrc = 9;
     // Three 300-byte packets protected by three FEC packets with a 40-byte level 0 and a
