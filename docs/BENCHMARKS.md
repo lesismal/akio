@@ -4485,6 +4485,27 @@ The same run measured one clock read per batch of data callbacks instead of one 
 switched off entirely (io_uring, `main`) 1.000–1.012. Server CPU and memory were the same for
 every entry of a scheduling (8 CPUs busy; 11–23 MiB at 512 connections, 164–187 MiB at 16384).
 
+### WebSocket against aegon in the same run (ADR-244 addendum, 2026-12-05)
+
+HttpArena on gpu51 (`lesismal` fork, server CPUs 0-3,8-11), `quiet.sh`, 3 rounds in rotated order,
+best of 3 × 5 s per cell. akio `main` `02d6eedc` as akio-tuned (event loops, io_uring),
+akio-evloop (event loops, epoll) and akio (work stealing, epoll). aegon's msg/s, then akio's ratio
+to it (median of the per-round ratios, min–max).
+
+| Profile, connections | aegon | akio-tuned | akio-evloop | akio |
+|---|---:|---:|---:|---:|
+| `echo-ws` 512 | 1,509,000 | 0.973 (0.966–0.983) | 0.870 (0.866–0.871) | 0.834 (0.826–0.836) |
+| `echo-ws` 4096 | 1,467,000 | 0.976 (0.975–0.976) | 0.878 (0.876–0.882) | 0.834 (0.833–0.836) |
+| `echo-ws` 16384 | 1,119,000 | 1.018 (1.015–1.019) | 0.956 (0.955–0.959) | 0.926 (0.921–0.931) |
+| `echo-ws-pipeline` 512 | 21,691,000 | 0.998 (0.991–1.021) | 0.900 (0.898–0.926) | 0.866 (0.861–0.887) |
+| `echo-ws-pipeline` 4096 | 20,599,000 | 1.001 (0.980–1.016) | 0.917 (0.912–0.933) | 0.872 (0.868–0.894) |
+| `echo-ws-pipeline` 16384 | 16,266,000 | 1.034 (1.014–1.078) | 0.973 (0.971–0.998) | 0.943 (0.942–0.968) |
+
+`perf` at 512 connections: on `echo-ws` kernel cycles per message are equal (28,818 against
+28,855) and akio takes 1,512 user cycles against 962, in its io_uring loop and connection write
+path, not in WebSocket decoding; on `echo-ws-pipeline` akio is level (kernel +0.7% per send, user
+−4%). Details in ADR-244's addendum.
+
 ### gRPC without `date`, HPACK literal memo (ADR-243, same-run A/B, 2026-12-04)
 
 HttpArena on gpu51 (`lesismal` fork, server CPUs 0-3,8-11, load generators in Docker on the other

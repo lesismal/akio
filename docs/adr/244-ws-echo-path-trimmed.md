@@ -110,4 +110,55 @@ Both changes together gave `echo-ws-pipeline` 1.035 / 1.035 / 1.026 on io_uring 
 - What is left against aegon on `echo-ws-pipeline` is the UTF-8 check, which RFC 6455 requires
   and which `&str` needs without `unsafe`, unmasking, and the kernel's cycles per message (about
   2% more than aegon's). The epoll entries' further gap is one `recvfrom` and one `sendto` per read
-  (ADR-217).
+  (ADR-217). Corrected by the addendum below: in a run with aegon alongside, neither holds.
+
+## Addendum (2026-12-05): against aegon in the same run
+
+The comparison above set this change's medians beside aegon's from the 2026-12-03 rerun. A run
+with aegon alongside (gpu51, `quiet.sh`, 3 rounds in rotated order, akio `main` `02d6eedc`; ratio
+to aegon, median of the per-round ratios, min–max):
+
+| Profile, connections | aegon | akio-tuned (io_uring) | akio-evloop (epoll) | akio (work stealing) |
+|---|---:|---:|---:|---:|
+| `echo-ws` 512 | 1,509,000 | 0.973 (0.966–0.983) | 0.870 (0.866–0.871) | 0.834 (0.826–0.836) |
+| `echo-ws` 4096 | 1,467,000 | 0.976 (0.975–0.976) | 0.878 (0.876–0.882) | 0.834 (0.833–0.836) |
+| `echo-ws` 16384 | 1,119,000 | 1.018 (1.015–1.019) | 0.956 (0.955–0.959) | 0.926 (0.921–0.931) |
+| `echo-ws-pipeline` 512 | 21,691,000 | 0.998 (0.991–1.021) | 0.900 (0.898–0.926) | 0.866 (0.861–0.887) |
+| `echo-ws-pipeline` 4096 | 20,599,000 | 1.001 (0.980–1.016) | 0.917 (0.912–0.933) | 0.872 (0.868–0.894) |
+| `echo-ws-pipeline` 16384 | 16,266,000 | 1.034 (1.014–1.078) | 0.973 (0.971–0.998) | 0.943 (0.942–0.968) |
+
+`perf stat` and `perf record` on the server's 8 CPUs (6 s and 5 s of 12 s runs at 512
+connections, akio-tuned and aegon one after the other; the rates are lower under `perf`):
+
+| Per message (`echo-ws`) / per send (`echo-ws-pipeline`, 16 messages) | aegon | akio-tuned |
+|---|---:|---:|
+| `echo-ws`: kernel cycles | 28,855 | 28,818 |
+| `echo-ws`: user cycles | 962 | 1,512 |
+| `echo-ws-pipeline`: kernel cycles | 28,822 | 29,026 |
+| `echo-ws-pipeline`: user cycles | 3,466 | 3,334 |
+
+Both send one ring send, one `tcp_sendmsg` and one packet per read, and enter the kernel once per
+about 38 reads.
+
+- On io_uring `echo-ws-pipeline` is level with aegon: the kernel's 0.7% more per send is made up
+  in user space. The "2% more kernel cycles" above does not hold.
+- The `echo-ws` gap (2.5% at 512 and 4096 connections) is in user space, and not in the
+  WebSocket code: akio's WebSocket decode, UTF-8 check, unmasking and echo handler take 1.27% of
+  the cycles, about what aegon's WebSocket session and UTF-8 validator take (about 1.4%). The rest
+  of akio's user time is the I/O layers: the io_uring loop (`on_cqe`, `on_recv`, `refresh`,
+  `feed`, `submit_sends`) 1.94%, the connection's write path (`send_bounded`, the queue, ring
+  describe, `ring_sent`, `WriteState::consume`) 1.88%, the clock read per callback 0.72%,
+  `akio_buf` 0.33%; aegon's engine and `write_raw` take about 1.5%. A message takes seven mutex
+  lock/unlock pairs (five on the connection's write state, two on the WebSocket sender's late
+  queue) and four atomic counter updates; nothing stands out in annotated profiles.
+- Looked at and not done:
+  - Reusing the last callback's end instant as the start of the next completion batch: the loop
+    reads the clock once per kernel entry (about once per 38 messages), so there is nothing to
+    save, and the instant before the wait would count the wait into the first callback (false
+    slow-callback reports). The per-callback read is the one ADR-244 kept (the user's decision).
+  - A write-path fast path that drops the lock of `send_room` (the batch's reservation) and of
+    `ring_redescribe` (at submission) when nothing was queued since: about 80 of 30,300 cycles
+    per message (0.26%), below what an A/B resolves (0.5–1%), for a lock-free mirror of the
+    queue's length in the hot path every protocol shares.
+  - The remaining 2.5% is spread over about ten items of 0.1–0.3% each.
+- The epoll entries' larger gap is the backend (ADR-217); aegon runs on io_uring only.
