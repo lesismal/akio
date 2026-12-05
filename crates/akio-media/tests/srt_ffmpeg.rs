@@ -148,12 +148,27 @@ fn ffmpeg_publish_ffprobe_play_encrypted() {
     run(Some("0123456789secret"));
 }
 
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// Starts ffmpeg listening on a UDP port picked here (`start` spawns it for a port), the port
+/// held until right before ffmpeg starts, and gives it `settle` to bind. Another socket can
+/// still take the port first, and ffmpeg then exits at once: it starts again on a fresh port
+/// (at most five tries).
+fn ffmpeg_listening(
+    settle: Duration,
+    start: impl Fn(u16) -> std::process::Child,
+) -> (u16, std::process::Child) {
+    for tries in 1.. {
+        let pick = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = pick.local_addr().unwrap().port();
+        drop(pick);
+        let mut ff = start(port);
+        std::thread::sleep(settle);
+        if tries < 5 && ff.try_wait().unwrap().is_some() {
+            eprintln!("ffmpeg exited before listening: a fresh port");
+            continue;
+        }
+        return (port, ff);
+    }
+    unreachable!()
 }
 
 fn client_engine() -> Arc<Engine> {
@@ -169,18 +184,18 @@ fn akio_push_to_ffmpeg_listener() {
         eprintln!("skipped: ffmpeg/ffprobe with SRT not found");
         return;
     }
-    let port = free_udp_port();
-    let dir = std::env::temp_dir().join(format!("akio-srt-{port}"));
+    let dir = std::env::temp_dir().join(format!("akio-srt-push-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("out.ts");
-    let mut ff = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
-        .arg(format!("srt://127.0.0.1:{port}?mode=listener"))
-        .args(["-c", "copy", "-f", "mpegts"])
-        .arg(&out)
-        .spawn()
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    let (port, mut ff) = ffmpeg_listening(Duration::from_millis(500), |port| {
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(format!("srt://127.0.0.1:{port}?mode=listener"))
+            .args(["-c", "copy", "-f", "mpegts"])
+            .arg(&out)
+            .spawn()
+            .unwrap()
+    });
     let hub = Hub::default();
     // Publish the sample file into the hub, looping it with paced writes.
     let ts = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/h264_aac.ts")).unwrap();
@@ -233,9 +248,9 @@ fn akio_pull_from_ffmpeg_listener() {
         eprintln!("skipped: ffmpeg/ffprobe with SRT not found");
         return;
     }
-    let port = free_udp_port();
-    let mut ff = publish(&format!("srt://127.0.0.1:{port}?mode=listener"), 8);
-    std::thread::sleep(Duration::from_millis(800));
+    let (port, mut ff) = ffmpeg_listening(Duration::from_millis(800), |port| {
+        publish(&format!("srt://127.0.0.1:{port}?mode=listener"), 8)
+    });
     let hub = Hub::default();
     let e = client_engine();
     let _s = srt::pull(

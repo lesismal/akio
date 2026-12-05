@@ -221,10 +221,11 @@ fn relayed_connection_keeps_reading_past_the_watermark() {
         .unwrap();
     e.start().unwrap();
     let data: Vec<u8> = (0..16 << 20).map(|i: usize| (i * 7 % 253) as u8).collect();
-    // Small socket buffers: while the client does not read, the echo must queue in the
-    // engine, not in a kernel buffer the host's TCP autotuning grew to megabytes.
+    // A small send buffer and receive window: while the client does not read, the echo must
+    // queue in the engine, not in a kernel buffer the host's TCP autotuning grew to megabytes.
+    // Not a locked receive buffer: this client writes while its reader waits.
     let mut w = connect(e.local_addrs()[0]);
-    common::small_buffers(&w);
+    common::small_send_buffer_and_window(&w);
     w.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
     let mut r = w.try_clone().unwrap();
     let send = data.clone();
@@ -580,10 +581,7 @@ fn dial_connects_and_runs_handler() {
     assert_eq!(&*got.lock().unwrap(), b"hello over dial");
 
     // A refused connection reports through on_error.
-    let dead = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap()
-    };
+    let dead = refusing_addr();
     let (tx, rx) = std::sync::mpsc::channel();
     e.dial(dead, fn_acceptor(|_c: &Conn<Echo>| Echo), move |err| {
         tx.send(err.kind()).unwrap();
@@ -1352,4 +1350,19 @@ fn dial_with_connects() {
     far.read_exact(&mut b).unwrap();
     assert_eq!(&b, b"ping");
     stop(&e);
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

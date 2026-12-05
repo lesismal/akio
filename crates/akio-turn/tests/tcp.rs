@@ -353,10 +353,7 @@ fn connect_and_bind_errors() {
     let mut ctl = Control::new(Box::new(tcp(srv.tcp)), srv.tcp, ("alice", "wonderland"));
     ctl.allocate();
     // Nobody listening: 447.
-    let dead = {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap()
-    };
+    let dead = refusing_addr();
     assert!(ctl.c.connect(Instant::now(), dead));
     match ctl.event() {
         ClientEvent::ConnectFailed(p, ClientError::Rejected(447, _)) => assert_eq!(p, dead),
@@ -599,4 +596,19 @@ fn a_close_delivers_what_was_relayed_first() {
         assert!(got == big, "peer_sends {peer_sends}: the bytes, in order");
         wait_stats(&srv.turn, 0);
     }
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

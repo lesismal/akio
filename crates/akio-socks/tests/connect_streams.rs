@@ -90,10 +90,19 @@ fn hello_server() -> SocketAddr {
     a
 }
 
-/// A port nothing listens on.
-fn closed_port() -> SocketAddr {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap()
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }
 
 fn pattern(n: usize, seed: usize) -> Vec<u8> {
@@ -669,7 +678,8 @@ fn h2_refusals_are_answered() {
     // Nothing listening: 502.
     let e = h2_proxy(loopback_ok());
     let mut h = H2::open(&e);
-    h.connect(1, &closed_port().to_string());
+    let closed = refusing_addr();
+    h.connect(1, &closed.to_string());
     assert_eq!(h.refused(1), 502);
     stop(&e);
 }
@@ -942,7 +952,8 @@ fn h3_tunnels_and_refusals() {
     let (_, rest, fin) = h3_read(&rx, id, usize::MAX);
     assert!(rest.is_empty() && fin, "our half ended after the client's");
 
-    let id = connect(&closed_port().to_string());
+    let closed = refusing_addr();
+    let id = connect(&closed.to_string());
     let (status, _, _) = h3_read(&rx, id, 0);
     assert_eq!(status, 403);
     e.shutdown();

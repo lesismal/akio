@@ -123,10 +123,7 @@ fn datagrams_leave_from_the_listener_port() {
 #[test]
 fn utp_connect_to_nobody_times_out() {
     let (a, _ea, _) = port();
-    let dead: SocketAddr = {
-        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        s.local_addr().unwrap()
-    };
+    let (dead, _held) = closed_udp("127.0.0.1:0");
     let (tx, rx) = mpsc::channel();
     let _s = a.connect(
         dead,
@@ -237,4 +234,15 @@ fn utp_streams_end_at_the_engine_shutdown() {
     assert_eq!(brx.recv_timeout(Duration::from_secs(3)).unwrap(), "all");
     assert_eq!(brx.recv_timeout(Duration::from_secs(3)).unwrap(), "error");
     assert_eq!(b.utp_connections(), 0);
+}
+
+/// A UDP address on `at`'s host whose datagrams draw ICMP port unreachable while the returned
+/// socket lives: bound and connected to itself, so that no other socket can take the port and
+/// a datagram from anyone else finds no socket. (A socket bound and dropped frees its port,
+/// which under load another test's socket can take.)
+fn closed_udp(at: impl std::net::ToSocketAddrs) -> (SocketAddr, std::net::UdpSocket) {
+    let s = std::net::UdpSocket::bind(at).unwrap();
+    let a = s.local_addr().unwrap();
+    s.connect(a).unwrap();
+    (a, s)
 }

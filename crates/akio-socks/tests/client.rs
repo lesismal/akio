@@ -328,10 +328,7 @@ fn engine_connect_every_version_and_refusal() {
     let (got, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(got.is_empty());
     // Nothing listens at the proxy address: on_error.
-    let dead = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let dead = refusing_addr();
     let (tx, rx) = mpsc::channel();
     let (a, _rx) = echo_acceptor(b"");
     SocksClient::new(Version::Socks5, dead).dial(&ce, echo.into(), a, move |e| {
@@ -866,4 +863,19 @@ fn tls_to_the_proxy() {
     );
     stop(&ce);
     stop(&e);
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

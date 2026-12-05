@@ -6,7 +6,7 @@
 mod common;
 
 use std::{
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -121,13 +121,8 @@ fn falls_back_from_an_ipv6_black_hole() {
 
 #[test]
 fn a_refused_address_moves_on_at_once() {
-    // A port nobody listens on (bound, then closed).
-    let closed = {
-        let l = TcpListener::bind("[::1]:0")
-            .or_else(|_| TcpListener::bind("127.0.0.1:0"))
-            .unwrap();
-        l.local_addr().unwrap()
-    };
+    // A port nobody listens on (held: the local end of a connection, on ::1 where there is one).
+    let closed = refusing_addr_on(Ipv6Addr::LOCALHOST.into()).unwrap_or_else(refusing_addr);
     let good = TcpListener::bind("127.0.0.1:0").unwrap();
     let good_addr = good.local_addr().unwrap();
     let e = engine();
@@ -178,10 +173,7 @@ fn many_races_at_once() {
             at
         })
         .collect();
-    let closed = {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap()
-    };
+    let closed = refusing_addr();
     let e = engine();
     // More than the racer takes at once: the rest are dialed in turn by the engine.
     let n = akio::dns::MAX_RACES + 64;
@@ -266,4 +258,20 @@ fn a_lone_address_gets_the_connect_timeout() {
     );
     e.shutdown();
     e.wait();
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    refusing_addr_on(Ipv4Addr::LOCALHOST.into()).expect("127.0.0.1:1 refuses connections")
+}
+
+/// [`refusing_addr`] on `ip`, if the host has that address.
+fn refusing_addr_on(ip: IpAddr) -> Option<SocketAddr> {
+    let a = SocketAddr::new(ip, 1);
+    let r = TcpStream::connect(a).map(drop);
+    matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused).then_some(a)
 }

@@ -233,11 +233,8 @@ fn icmp_reaches_the_client() {
     }
     let mut icmp = 0;
     for ((peer, prx), any) in peers {
-        // A port nobody listens on (bound, then closed).
-        let closed = std::net::UdpSocket::bind(any)
-            .unwrap()
-            .local_addr()
-            .unwrap();
+        // A port nobody listens on (held, so that no other socket takes it meanwhile).
+        let (closed, _held) = closed_udp(any);
         for i in 0..3 {
             // The permission comes with the first; ICMP is rate-limited: a few tries.
             assert!(s.client.send_to(Instant::now(), closed, b"anyone?"));
@@ -276,4 +273,15 @@ fn icmp_reaches_the_client() {
     assert!(icmp >= 1, "no ICMP error relayed");
     assert_eq!(turn.stats().icmp, icmp);
     engine.shutdown();
+}
+
+/// A UDP address on `at`'s host whose datagrams draw ICMP port unreachable while the returned
+/// socket lives: bound and connected to itself, so that no other socket can take the port and
+/// a datagram from anyone else finds no socket. (A socket bound and dropped frees its port,
+/// which under load another test's socket can take.)
+fn closed_udp(at: impl std::net::ToSocketAddrs) -> (SocketAddr, std::net::UdpSocket) {
+    let s = std::net::UdpSocket::bind(at).unwrap();
+    let a = s.local_addr().unwrap();
+    s.connect(a).unwrap();
+    (a, s)
 }

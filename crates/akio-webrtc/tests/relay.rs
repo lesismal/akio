@@ -255,10 +255,7 @@ fn icmp_through_the_relay_fails_the_check() {
             .unwrap();
         let (_pb, answer) = b.accept_offer(&relay_only(&offer), Echo).unwrap();
         // B's answer, its candidates replaced by one on a closed port.
-        let closed = std::net::UdpSocket::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
+        let (closed, _held) = closed_udp("127.0.0.1:0");
         let mut answer: String = answer
             .lines()
             .filter(|l| !l.starts_with("a=candidate") && !l.starts_with("a=end-of-candidates"))
@@ -281,4 +278,15 @@ fn icmp_through_the_relay_fails_the_check() {
         e.shutdown();
         te.shutdown();
     }
+}
+
+/// A UDP address on `at`'s host whose datagrams draw ICMP port unreachable while the returned
+/// socket lives: bound and connected to itself, so that no other socket can take the port and
+/// a datagram from anyone else finds no socket. (A socket bound and dropped frees its port,
+/// which under load another test's socket can take.)
+fn closed_udp(at: impl std::net::ToSocketAddrs) -> (SocketAddr, std::net::UdpSocket) {
+    let s = std::net::UdpSocket::bind(at).unwrap();
+    let a = s.local_addr().unwrap();
+    s.connect(a).unwrap();
+    (a, s)
 }

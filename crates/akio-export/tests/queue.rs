@@ -2,22 +2,16 @@
 //! age limit and then dropped and counted; bad configurations fail at start.
 #![allow(missing_docs)]
 
-use std::{
-    net::TcpListener,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use akio::log::{LevelFilter, info, info_span, span};
 use akio_export::Exporter;
 
 #[test]
 fn bounded_queues_retry_then_drop() {
-    // A port with nothing listening.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // A port with nothing listening (held, so that no other socket takes it meanwhile).
+    let dead = refusing_addr();
+    let port = dead.port();
     let ex = Exporter::builder()
         .otlp_http(&format!("http://127.0.0.1:{port}"))
         .otlp_traces_only()
@@ -131,4 +125,19 @@ fn bounded_queues_retry_then_drop() {
         .start()
         .unwrap();
     tls.shutdown();
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> std::net::SocketAddr {
+    let a = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = std::net::TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

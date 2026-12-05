@@ -186,12 +186,24 @@ fn errors_format_and_dial_failures() {
     assert_eq!(CallError::Remote("boom".into()).to_string(), "boom");
     assert_eq!(CallError::Closed.to_string(), "connection closed");
     assert_eq!(CallError::Timeout.to_string(), "timeout");
-    // Nothing listens on a port we just released.
-    let port = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap()
-    };
+    // Nothing listens there.
+    let port = refusing_addr();
     let e = engine(None);
     assert!(dial_blocking(&e, port, Arc::new(Routes::new())).is_err());
     stop(&e);
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> std::net::SocketAddr {
+    let a = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = std::net::TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

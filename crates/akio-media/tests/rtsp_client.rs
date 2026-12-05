@@ -500,31 +500,42 @@ fn ffmpeg_listen_receives_push() {
             hub.stream_info("src").is_some_and(|i| i.publishing)
         });
         for (t, name) in transports("AKIO_FFMPEG_TRANSPORTS") {
-            let port = std::net::TcpListener::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port();
-            let url = format!("rtsp://127.0.0.1:{port}/s");
             let out = dir.join(format!("{file}.{name}.crc"));
-            let mut ff = std::process::Command::new("ffmpeg")
-                .args(["-hide_banner", "-loglevel", "error", "-y"])
-                .args(["-rtsp_flags", "listen", "-listen_timeout", "20", "-i", &url])
-                .args(["-t", "3", "-c", "copy", "-f", "framecrc"])
-                .arg(&out)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let push = loop {
-                match client::push(&engine, &url, &hub, "src", cfg(t)) {
-                    Ok(p) => break p,
-                    Err(ClientError::Connect(_)) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(200));
+            // ffmpeg listens on a port picked here, held until right before ffmpeg starts.
+            // Another socket can still take it before ffmpeg binds it, and ffmpeg then exits
+            // at once: start it again on a fresh port (at most five tries).
+            let mut tries = 0;
+            let (mut ff, push) = loop {
+                tries += 1;
+                let pick = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let url = format!("rtsp://{}/s", pick.local_addr().unwrap());
+                drop(pick);
+                let mut ff = std::process::Command::new("ffmpeg")
+                    .args(["-hide_banner", "-loglevel", "error", "-y"])
+                    .args(["-rtsp_flags", "listen", "-listen_timeout", "20", "-i", &url])
+                    .args(["-t", "3", "-c", "copy", "-f", "framecrc"])
+                    .arg(&out)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let push = loop {
+                    match client::push(&engine, &url, &hub, "src", cfg(t)) {
+                        Ok(p) => break Some(p),
+                        Err(ClientError::Connect(_)) if tries < 5 && exited(&mut ff) => {
+                            break None;
+                        }
+                        Err(ClientError::Connect(_)) if Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(200));
+                        }
+                        Err(e) => panic!("push to ffmpeg over {name}: {e}"),
                     }
-                    Err(e) => panic!("push to ffmpeg over {name}: {e}"),
+                };
+                if let Some(p) = push {
+                    break (ff, p);
                 }
+                eprintln!("ffmpeg over {name} exited before listening: a fresh port");
             };
             let deadline = Instant::now() + Duration::from_secs(20);
             let status = loop {
@@ -957,4 +968,9 @@ fn server_redirect_to_mediamtx() {
     stop.store(true, Ordering::Relaxed);
     engine.shutdown();
     e_srv.shutdown();
+}
+
+/// Whether `child` has exited (ffmpeg whose listening port another socket took first).
+fn exited(child: &mut std::process::Child) -> bool {
+    child.try_wait().unwrap().is_some()
 }

@@ -272,9 +272,8 @@ fn client_responses_carry_the_servers_chain_and_refused_certificates() {
         other => panic!("want a refused pin, got {other:?}"),
     }
     // A connection refused is not a certificate refused.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let gone = closed.local_addr().unwrap().port();
-    drop(closed);
+    let closed = refusing_addr();
+    let gone = closed.port();
     let r = c
         .send(ClientRequest::get(&format!("https://localhost:{gone}/who")))
         .wait();
@@ -305,4 +304,19 @@ fn client_responses_carry_the_servers_chain_and_refused_certificates() {
     assert_eq!(refused.chain[0], leaf);
     e.shutdown();
     e.wait();
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

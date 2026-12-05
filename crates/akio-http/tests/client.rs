@@ -230,10 +230,7 @@ fn errors_timeouts_and_await() {
         Err(ClientError::InvalidUrl(_))
     ));
     // Nothing listens on this port.
-    let dead = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap()
-    };
+    let dead = refusing_addr();
     assert!(matches!(
         c.send(ClientRequest::get(&format!("http://{dead}/")))
             .wait(),
@@ -434,4 +431,19 @@ fn close_idle_closes_idle_connections_now() {
         .recv_timeout(Duration::from_secs(5))
         .expect("the connection in flight went back idle");
     stop(&e);
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> std::net::SocketAddr {
+    let a = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = std::net::TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

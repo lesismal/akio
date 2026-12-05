@@ -223,9 +223,7 @@ fn stream_allocation_errors() {
         r => panic!("{r:?}"),
     }
     // Nothing listens.
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed = l.local_addr().unwrap();
-    drop(l);
+    let closed = refusing_addr();
     match a.gather_relay_via(&e, &RelayServer::tcp(closed, "alice", "wonderland"), T) {
         Err(Error::Turn(s)) => assert!(s.contains("connect"), "{s}"),
         r => panic!("{r:?}"),
@@ -415,4 +413,19 @@ fn lost_stream_allocation_is_made_again() {
     c.close();
     e.shutdown();
     srv.engine.shutdown();
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

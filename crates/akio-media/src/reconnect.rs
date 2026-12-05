@@ -158,17 +158,22 @@ pub(crate) mod names {
     }
 }
 
-/// A loopback address that refuses connections for as long as the returned guard lives: the
-/// local end of a connection, a port bound but not listening, which no other socket can bind
-/// while it is held. (A listener's port bound and dropped at once is free again: under load
-/// another test's listener took it, and the "refused" dial was answered; 7 runs in 20 failed so
-/// on gpu51 beside a process holding 12 000 listeners.)
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port bound and dropped at once is free again: under
+/// load another test's listener took it, and the "refused" dial was answered; 7 runs in 20
+/// failed so on gpu51 beside a process holding 12 000 listeners. The local end of a held
+/// connection is no better: a dial to it can take that very port as its own and connect to
+/// itself.)
 #[cfg(test)]
-pub(crate) fn refusing_addr() -> (SocketAddr, impl Sized) {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
-    let (a, _) = l.accept().unwrap();
-    (c.local_addr().unwrap(), (c, a))
+pub(crate) fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = std::net::TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }
 
 #[cfg(test)]

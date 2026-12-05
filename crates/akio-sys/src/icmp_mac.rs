@@ -121,11 +121,11 @@ mod tests {
             let Ok(u) = UdpSocket::bind(SocketAddr::new(ip.parse().expect("ip"), 0)) else {
                 continue;
             };
-            // A closed port: bind one, note it, close it.
-            let closed = UdpSocket::bind(SocketAddr::new(ip.parse().expect("ip"), 0))
-                .expect("bind")
-                .local_addr()
-                .expect("addr");
+            // A closed port, held so that no other socket takes it meanwhile: bound and
+            // connected to itself, a datagram from anyone else finds no socket.
+            let held = UdpSocket::bind(SocketAddr::new(ip.parse().expect("ip"), 0)).expect("bind");
+            let closed = held.local_addr().expect("addr");
+            held.connect(closed).expect("connect");
             u.send_to(b"ping", closed).expect("send");
             let local = u.local_addr().expect("addr");
             let end = Instant::now() + Duration::from_secs(3);

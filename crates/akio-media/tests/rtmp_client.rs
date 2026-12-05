@@ -619,6 +619,40 @@ fn until_connected(mut start: impl FnMut() -> RtmpClient) -> RtmpClient {
     }
 }
 
+/// Starts ffmpeg listening (the command `ffmpeg` makes for a URL) on a port picked here, held
+/// until right before ffmpeg starts, then a client of it (`client`) once it listens. Another
+/// socket can still take the port before ffmpeg binds it, and ffmpeg then exits at once: both
+/// start again on a fresh port (at most five tries).
+fn with_ffmpeg_listening(
+    ffmpeg: impl Fn(&str) -> Command,
+    mut client: impl FnMut(&str) -> RtmpClient,
+) -> (Kill, RtmpClient) {
+    for tries in 1.. {
+        let pick = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("rtmp://{}/live/s", pick.local_addr().unwrap());
+        drop(pick);
+        let mut ff = Kill(ffmpeg(&url).stdin(Stdio::null()).spawn().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let c = client(&url);
+            while matches!(c.state(), ClientState::Connecting) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if !matches!(c.error(), Some(ClientError::Connect(_))) {
+                return (ff, c);
+            }
+            drop(c);
+            if tries < 5 && ff.0.try_wait().unwrap().is_some() {
+                eprintln!("ffmpeg exited before listening: a fresh port");
+                break;
+            }
+            assert!(Instant::now() < deadline, "server never listened");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    unreachable!()
+}
+
 /// `(codec_name, packets)` of each stream of `path`.
 fn ffprobe_packets(path: &str) -> Vec<(String, usize)> {
     let out = Command::new("ffprobe")
@@ -657,22 +691,18 @@ fn ffmpeg_receives_a_push() {
     }
     let e = client_engine();
     for (flv, name, codec) in [(H264, "h264", "h264"), (H265, "h265", "hevc")] {
-        let port = free_port();
-        let url = format!("rtmp://127.0.0.1:{port}/live/s");
         let out = out_file(&format!("{name}.flv"));
-        let mut ff = Kill(
-            Command::new("ffmpeg")
-                .args(["-v", "error", "-listen", "1", "-timeout", "20", "-i", &url])
-                .args(["-c", "copy", "-f", "flv", "-y"])
-                .arg(&out)
-                .stdin(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
         let hub = Hub::default();
-        let pusher = until_connected(|| {
-            client::push(&e, &url, &hub, "src", RtmpClientConfig::default()).unwrap()
-        });
+        let (mut ff, pusher) = with_ffmpeg_listening(
+            |url| {
+                let mut c = Command::new("ffmpeg");
+                c.args(["-v", "error", "-listen", "1", "-timeout", "20", "-i", url])
+                    .args(["-c", "copy", "-f", "flv", "-y"])
+                    .arg(&out);
+                c
+            },
+            |url| client::push(&e, url, &hub, "src", RtmpClientConfig::default()).unwrap(),
+        );
         wait_for("push subscribed", 10, || {
             streaming(&pusher) && hub.stream_info("src").is_some_and(|s| s.subscribers == 1)
         });
@@ -708,23 +738,18 @@ fn ffmpeg_serves_a_pull() {
         (H264, "h264_aac.flv", Codec::H264),
         (H265, "h265_aac.flv", Codec::H265),
     ] {
-        let port = free_port();
-        let url = format!("rtmp://127.0.0.1:{port}/live/s");
-        let mut ff = Kill(
-            Command::new("ffmpeg")
-                .args(["-v", "error", "-re", "-i", &testdata(file)])
-                .args([
-                    "-c", "copy", "-f", "flv", "-listen", "1", "-timeout", "20", &url,
-                ])
-                .stdin(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
         let hub = Hub::default();
         let (got, _sub) = count(&hub, "pulled");
-        let puller = until_connected(|| {
-            client::pull(&e, &url, &hub, "pulled", RtmpClientConfig::default()).unwrap()
-        });
+        let (mut ff, puller) = with_ffmpeg_listening(
+            |url| {
+                let mut c = Command::new("ffmpeg");
+                c.args(["-v", "error", "-re", "-i", &testdata(file)]).args([
+                    "-c", "copy", "-f", "flv", "-listen", "1", "-timeout", "20", url,
+                ]);
+                c
+            },
+            |url| client::pull(&e, url, &hub, "pulled", RtmpClientConfig::default()).unwrap(),
+        );
         // ffmpeg sends the file in real time and closes at its end.
         wait_for("pull end", 20, || puller.is_closed());
         assert!(

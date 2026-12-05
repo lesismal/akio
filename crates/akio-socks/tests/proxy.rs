@@ -254,10 +254,7 @@ fn socks5_ipv4_domain_and_backpressure() {
         assert_eq!(r[1], 5);
     }
     // Refused target and unsupported command.
-    let dead = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let dead = refusing_addr();
     let (_s, r) = socks5_connect(proxy, &ipv4(dead), None);
     assert_eq!(r[1], 5, "connection refused");
     let mut s = connect(proxy);
@@ -390,10 +387,7 @@ fn http_connect_tunnel() {
     assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 200"));
     roundtrip(s, 4 << 20);
     // A target nobody listens on: 502.
-    let dead = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let dead = refusing_addr();
     let mut s = connect(proxy);
     s.write_all(format!("CONNECT {dead} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
         .unwrap();
@@ -1394,4 +1388,19 @@ fn without_half_close_an_end_of_stream_closes_the_tunnel() {
         e.shutdown();
         e.wait();
     }
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

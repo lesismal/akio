@@ -307,10 +307,7 @@ fn failures_on_an_engine() {
     let (alloc, events) = open(&engine, srv.tcp, "wonderland", ServerTransport::Tcp);
     allocated(&events);
     // Nobody listens there: 447.
-    let dead = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let dead = refusing_addr();
     let (acc, _seen) = data_acceptor(b"");
     let (etx, erx) = mpsc::channel();
     assert!(alloc.connect(dead, acc, move |e| {
@@ -337,10 +334,7 @@ fn failures_on_an_engine() {
         "reported twice"
     );
     // A server that is gone: the dial fails.
-    let gone = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let gone = refusing_addr();
     let (_lost, events) = open(&engine, gone, "wonderland", ServerTransport::Tcp);
     match events.recv_timeout(WAIT).expect("no event") {
         AllocationEvent::Failed(ClientError::Io(..)) => {}
@@ -440,4 +434,19 @@ fn an_allocation_ends_at_its_engines_shutdown() {
         assert_eq!(alloc.state(), ClientState::Closed);
         wait_for("no allocation", || srv.turn.stats().allocations == 0);
     }
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

@@ -424,10 +424,8 @@ fn dialed_udp_connections_talk_to_a_only_server_from_their_own_ports() {
 
 #[test]
 fn dialing_a_closed_port_ends_with_connection_refused() {
-    let dead = {
-        let s = UdpSocket::bind("127.0.0.1:0").unwrap();
-        s.local_addr().unwrap()
-    }; // socket dropped: nobody listens, the kernel answers with ICMP port unreachable
+    // Nobody hears it there: the kernel answers with ICMP port unreachable.
+    let (dead, _held) = closed_udp("127.0.0.1:0");
     let client = client_engine(1);
     let log = Arc::new(Log::default());
     client.dial_udp(dead, CliAcceptor(log.clone(), b"anyone?"[..].into()), |e| {
@@ -971,7 +969,7 @@ fn bound_socket_hears_icmp_errors() {
             move |err: &akio::IcmpError| i.lock().unwrap().push(*err),
         )
         .unwrap();
-    let closed = UdpSocket::bind(localhost()).unwrap().local_addr().unwrap();
+    let (closed, _held) = closed_udp(localhost());
     let live = client(b.local_addr());
     for round in 0..3 {
         // A few, since hosts rate-limit ICMP; every send succeeds (the error that ICMP leaves
@@ -1048,4 +1046,15 @@ fn a_held_peers_datagrams_are_dropped_until_it_is_released() {
     a.send(b"a-released").unwrap();
     assert_eq!(rx.recv_timeout(t).unwrap(), b"a-released");
     stop(&e);
+}
+
+/// A UDP address on `at`'s host whose datagrams draw ICMP port unreachable while the returned
+/// socket lives: bound and connected to itself, so that no other socket can take the port and
+/// a datagram from anyone else finds no socket. (A socket bound and dropped frees its port,
+/// which under load another test's socket can take.)
+fn closed_udp(at: impl std::net::ToSocketAddrs) -> (SocketAddr, UdpSocket) {
+    let s = UdpSocket::bind(at).unwrap();
+    let a = s.local_addr().unwrap();
+    s.connect(a).unwrap();
+    (a, s)
 }

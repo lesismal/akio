@@ -64,10 +64,7 @@ fn dial_from_one_local_port_to_two_listeners() {
         s.write_all(b"ok").unwrap();
     }
     // A refused connect reports through on_error.
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let closed = refusing_addr();
     let (tx, rx) = channel();
     e.dial_from(
         "127.0.0.1:0".parse().unwrap(),
@@ -487,4 +484,19 @@ fn ipv4_group_reports_the_interface_each_datagram_arrived_on() {
     );
     b.close();
     e.shutdown();
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = std::net::TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

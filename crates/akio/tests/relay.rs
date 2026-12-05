@@ -333,9 +333,7 @@ fn pending_sends_early_data_first_in_order() {
 /// A failed dial: `on_error` queues a reply, then the client closes once it is written.
 #[test]
 fn pending_failure_closes_the_client_after_its_reply() {
-    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-    let gone_addr = gone.local_addr().unwrap();
-    drop(gone);
+    let gone_addr = refusing_addr();
     let (e, opened) = engine(RelayConfig::default(), Arc::default());
     let mut client = connect(&e);
     client.write_all(b"HEAD").unwrap();
@@ -729,4 +727,19 @@ fn without_half_close_an_end_of_stream_closes_both() {
     // `shutdown(Both)` fails after the peer's FIN).
     drop((c, pending));
     assert_eq!(read_all(&mut client), b"", "closed, no reply");
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

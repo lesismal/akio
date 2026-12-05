@@ -67,6 +67,33 @@ pub(crate) fn small_buffers(fd: &impl std::os::fd::AsRawFd) {
     }
 }
 
+/// A fixed [`SMALL_BUFFER`] send buffer and, on Linux, a receive window clamped to it
+/// (`TCP_WINDOW_CLAMP`; macOS keeps loopback's window small enough): for a socket that both
+/// writes and stops reading for a while. Not [`small_buffers`]: a small fixed `SO_RCVBUF`
+/// locks the receive buffer, and on a socket whose reader has stopped Linux then drops
+/// in-window segments it has no memory for; the sender, ahead from then on, sends only
+/// segments past the window, which Linux 7.0 drops whole with the acknowledgements they
+/// carry, and this socket's own writes wait for those (ADR-240's addendum).
+pub(crate) fn small_send_buffer_and_window(fd: &impl std::os::fd::AsRawFd) {
+    let set = |level: libc::c_int, opt: libc::c_int| {
+        let v = SMALL_BUFFER as libc::c_int;
+        // SAFETY: a valid socket and an `int` of the size given.
+        let r = unsafe {
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                level,
+                opt,
+                (&raw const v).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(r, 0, "setsockopt: {}", std::io::Error::last_os_error());
+    };
+    set(libc::SOL_SOCKET, libc::SO_SNDBUF);
+    #[cfg(target_os = "linux")]
+    set(libc::IPPROTO_TCP, libc::TCP_WINDOW_CLAMP);
+}
+
 /// A loopback listener whose accepted connections have [`small_buffers`]: serve it with
 /// [`akio::Listener::tcp_from_std`].
 pub(crate) fn small_buffer_listener() -> std::net::TcpListener {

@@ -229,9 +229,7 @@ impl LocalAddr for akio_arpc::Peer {
 #[test]
 fn a_failed_dial_fails_the_pool() {
     // Nothing listens there.
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap();
-    drop(l);
+    let addr = refusing_addr();
     let e = engine(None);
     let r = Pool::builder()
         .size(3)
@@ -239,4 +237,19 @@ fn a_failed_dial_fails_the_pool() {
         .dial(&e, addr, Arc::new(Routes::new()));
     assert!(r.is_err());
     stop(&e);
+}
+
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
+fn refusing_addr() -> SocketAddr {
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = std::net::TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a
 }

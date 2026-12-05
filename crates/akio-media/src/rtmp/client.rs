@@ -2389,8 +2389,11 @@ mod tests {
         wait_for("streaming", || client.state() == ClientState::Streaming);
         wait_for("idle timeout", || client.is_closed());
         assert_eq!(client.error(), Some(ClientError::TimedOut("data")));
-        // Nothing listening: refused.
+        // Nothing listening: refused (an address held, not the listener's port, which another
+        // socket could take once dropped).
         drop(l);
+        let dead = crate::reconnect::refusing_addr();
+        let url = format!("rtmp://{dead}/live/s?k=v");
         let client = pull(&e, &url, &hub, "q", short(2000)).unwrap();
         wait_for("refused", || client.is_closed());
         assert!(matches!(
@@ -2655,8 +2658,11 @@ mod tests {
         wait_for("closed", || client.is_closed());
         assert!(matches!(client.error(), Some(ClientError::Rejected { .. })));
         drop(hub.reserve("p", PeerInfo::default()).expect("free"));
-        // Nothing listens: three failed dials, then the end.
+        // Nothing listens: three failed dials, then the end (to an address held, not the
+        // listener's port, which another socket could take once dropped).
         drop((srv, l));
+        let dead = crate::reconnect::refusing_addr();
+        let url = format!("rtmp://{dead}/live/s?k=v");
         let client = pull(&e, &url, &hub, "q", reconnecting(&e, Some(3))).unwrap();
         wait_for("given up", || client.is_closed());
         assert!(
@@ -2727,7 +2733,7 @@ mod tests {
     #[test]
     fn reconnects_look_the_name_up_again_and_walk_its_addresses() {
         use crate::reconnect::names;
-        let (dead, _held) = crate::reconnect::refusing_addr();
+        let dead = crate::reconnect::refusing_addr();
         let a = TcpListener::bind("127.0.0.1:0").unwrap();
         let b = TcpListener::bind("127.0.0.1:0").unwrap();
         let (aa, ba) = (a.local_addr().unwrap(), b.local_addr().unwrap());

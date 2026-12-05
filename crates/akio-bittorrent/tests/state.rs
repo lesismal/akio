@@ -54,10 +54,19 @@ fn tracker() -> (TrackerServer, Arc<Engine>, SocketAddr) {
     (t, engine, addr)
 }
 
-/// A port nothing listens on.
+/// A loopback address that refuses connections: port 1, which nothing on these hosts listens
+/// on, which binding port 0 never hands out (it is below every ephemeral range) and which no
+/// dial takes as its own. (A listener's port, bound and dropped, is free again, and under load
+/// another test's socket took one; the local end of a held connection is no better: a dial to
+/// it can take that very port as its own and connect to itself.)
 fn dead_port() -> u16 {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().port()
+    let a = SocketAddr::from(([127, 0, 0, 1], 1));
+    let r = std::net::TcpStream::connect(a).map(drop);
+    assert!(
+        matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{a} does not refuse connections: {r:?}"
+    );
+    a.port()
 }
 
 fn until(what: &str, f: impl Fn() -> bool) {
@@ -71,13 +80,15 @@ fn until(what: &str, f: impl Fn() -> bool) {
 #[test]
 fn trackers_peer_sources_and_web_seeds() {
     let (_tr, _te, taddr) = tracker();
-    let dead = format!("http://127.0.0.1:{}/announce", dead_port());
+    let dead = dead_port();
+    let dead = format!("http://127.0.0.1:{dead}/announce");
+    let dead_seed = dead_port();
     let payload = data(256 * 1024, 31);
     let mi = Builder::new("state.bin")
         .piece_length(32 * 1024)
         .tracker(format!("http://{taddr}/announce"))
         .tracker(&dead)
-        .web_seed(format!("http://127.0.0.1:{}/", dead_port()))
+        .web_seed(format!("http://127.0.0.1:{dead_seed}/"))
         .build_bytes(&payload)
         .unwrap();
     let mi = MetaInfo::parse(&mi.to_bytes()).unwrap();
@@ -123,7 +134,8 @@ fn trackers_peer_sources_and_web_seeds() {
 #[test]
 fn a_dead_web_seed_backs_off() {
     let payload = data(64 * 1024, 32);
-    let url = format!("http://127.0.0.1:{}/", dead_port());
+    let dead = dead_port();
+    let url = format!("http://127.0.0.1:{dead}/");
     let mi = Builder::new("ws.bin")
         .piece_length(32 * 1024)
         .web_seed(&url)

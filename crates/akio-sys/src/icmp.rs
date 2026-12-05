@@ -186,10 +186,15 @@ mod tests {
     use super::*;
     use std::{net::UdpSocket, os::fd::AsRawFd, time::Duration};
 
-    /// A port nobody listens on, answered on loopback with ICMP port unreachable.
-    fn closed_port(ip: IpAddr) -> SocketAddr {
+    /// A port nobody listens on, answered on loopback with ICMP port unreachable while the
+    /// returned socket lives: bound and connected to itself, so that no other socket can take
+    /// the port and a datagram from anyone else finds no socket. (A socket bound and dropped
+    /// frees its port, which under load another test's socket can take.)
+    fn closed_port(ip: IpAddr) -> (SocketAddr, UdpSocket) {
         let s = UdpSocket::bind(SocketAddr::new(ip, 0)).expect("bind");
-        s.local_addr().expect("addr")
+        let a = s.local_addr().expect("addr");
+        s.connect(a).expect("connect");
+        (a, s)
     }
 
     fn wait_icmp(fd: RawFd) -> IcmpReport {
@@ -214,7 +219,7 @@ mod tests {
             s.set_nonblocking(true).expect("nonblocking");
             assert!(enable_recverr(s.as_raw_fd()));
             assert_eq!(recv_icmp(s.as_raw_fd()).expect("empty"), None);
-            let dest = closed_port(ip);
+            let (dest, _held) = closed_port(ip);
             s.send_to(b"x", dest).expect("send");
             let r = wait_icmp(s.as_raw_fd());
             assert_eq!(r.dest, dest);
