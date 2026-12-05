@@ -55,8 +55,10 @@ batches, a slow report could no longer always name the connection, and reports w
 the batch's replies were sent, not before. The clock read per callback stays (the loops already
 chain it: a callback's end is the next one's start, so it is one read per callback, not two).
 
-### Decisions taken while the user was away (for review)
+### Decisions
 
+- **Confirmed by the user (2026-12-05): the per-batch clock read stays not landed.** The
+  reasoning first written while the user was away:
 - **The per-batch clock read is not landed.** The user asked for it, and said a change of the
   metric's meaning was theirs to decide. It was measured instead of decided: with no measurable
   gain, the metric keeps its meaning (time per callback, every slow callback named). The patch
