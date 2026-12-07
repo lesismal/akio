@@ -396,6 +396,7 @@ impl Connection {
         fin: bool,
     ) -> Result<(), TransportError> {
         let early = self.rx_early;
+        let fragments = max_fragments(self.cfg.transport.stream_receive_window);
         let Some(s) = self.stream_for(raw, Need::Recv)? else {
             return Ok(());
         };
@@ -415,6 +416,12 @@ impl Connection {
         }
         let before = r.buf.max_seen;
         r.buf.insert(offset, data, fin)?;
+        if r.buf.fragments() > fragments {
+            return Err(TransportError::new(
+                code::FLOW_CONTROL_ERROR,
+                "stream data in too many out-of-order pieces",
+            ));
+        }
         let grown = r.buf.max_seen - before;
         self.rx_data += grown;
         if self.rx_data > self.rx_max_data {
@@ -686,5 +693,85 @@ impl Connection {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::sim::Sim;
+    use super::*;
+    use crate::types::TransportConfig;
+
+    /// A connected server side, and the bound on runs of out-of-order data per stream.
+    fn server() -> (Sim, usize) {
+        let (mut sim, tls) = Sim::default_pair(7);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let window = sim.sconn().cfg.transport.stream_receive_window;
+        (sim, max_fragments(window))
+    }
+
+    #[test]
+    fn out_of_order_pieces_are_bounded() {
+        // One-byte pieces with gaps between: each is a run of its own. Up to the bound they
+        // are held; one more closes the connection.
+        let (mut sim, max) = server();
+        let c = sim.sconn();
+        for i in 0..max as u64 {
+            c.on_stream_frame(0, 1 + 2 * i, Bytes::from_static(b"x"), false)
+                .unwrap();
+        }
+        let r = &c.streams.get(&0).unwrap().recv.as_ref().unwrap().buf;
+        assert_eq!((r.fragments(), r.buffered()), (max, max as u64));
+        let e = c
+            .on_stream_frame(0, 1 + 2 * max as u64, Bytes::from_static(b"x"), false)
+            .unwrap_err();
+        assert_eq!(e.code, code::FLOW_CONTROL_ERROR);
+    }
+
+    #[test]
+    fn overlapping_pieces_hold_each_byte_once() {
+        // The same out-of-order range sent again and again, at shifted offsets: the bytes
+        // held stay the bytes covered, in one run, and arrive whole once the gap is filled.
+        let (mut sim, _) = server();
+        let c = sim.sconn();
+        let data: Vec<u8> = (0..4000u32).map(|i| (i % 251) as u8).collect();
+        for _ in 0..3 {
+            for at in (1000..3000).step_by(7) {
+                let piece = Bytes::copy_from_slice(&data[at..at + 1000]);
+                c.on_stream_frame(0, at as u64, piece, false).unwrap();
+            }
+        }
+        // Covered: from 1000 to the end of the last piece.
+        let end = (1000..3000).step_by(7).next_back().unwrap() as u64 + 1000;
+        let r = &c.streams.get(&0).unwrap().recv.as_ref().unwrap().buf;
+        assert_eq!((r.fragments(), r.buffered()), (1, end - 1000));
+        c.on_stream_frame(0, 0, Bytes::copy_from_slice(&data[..1000]), false)
+            .unwrap();
+        let r = &mut c.streams.get_mut(&0).unwrap().recv.as_mut().unwrap().buf;
+        let mut got = Vec::new();
+        while let Some(b) = r.pop() {
+            got.extend_from_slice(&b);
+        }
+        // Delivered already, or popped here.
+        assert!(got.is_empty() || data.ends_with(&got));
+        assert_eq!(r.read_offset(), end);
+        assert_eq!((r.fragments(), r.buffered()), (0, 0));
+    }
+
+    #[test]
+    fn lost_packets_in_a_full_window_stay_under_the_bound() {
+        // Packet-sized frames over a whole stream window with every other one lost: far
+        // fewer runs than the bound.
+        let (mut sim, max) = server();
+        let c = sim.sconn();
+        let window = c.cfg.transport.stream_receive_window;
+        let mut at = 1200;
+        while at + 1200 <= window {
+            c.on_stream_frame(0, at, Bytes::from(vec![1u8; 1200]), false)
+                .unwrap();
+            at += 2400;
+        }
+        let r = &c.streams.get(&0).unwrap().recv.as_ref().unwrap().buf;
+        assert!(r.fragments() < max, "{} >= {max}", r.fragments());
     }
 }

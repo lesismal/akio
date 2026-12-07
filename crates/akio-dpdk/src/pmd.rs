@@ -155,6 +155,8 @@ mod imp {
         staged: *mut c_void,
         staged_data: *mut u8,
         staged_len: usize,
+        /// This queue's claim on (`port`, `queue`): held while the queue lives.
+        _claim: super::QueueClaim,
     }
 
     // SAFETY: the mbuf pointers a `Queue` holds are owned by it alone (taken from rx bursts or
@@ -163,8 +165,11 @@ mod imp {
     unsafe impl Send for Queue {}
 
     impl Queue {
-        pub(crate) fn new(port: u16, queue: u16) -> Queue {
-            Queue {
+        /// The queue `queue` of `port`; refused (`AddrInUse`) while another `Queue` polls it:
+        /// DPDK queues are not thread-safe.
+        pub(crate) fn new(port: u16, queue: u16) -> io::Result<Queue> {
+            let claim = super::QueueClaim::take(port, queue)?;
+            Ok(Queue {
                 port,
                 queue,
                 rx: [std::ptr::null_mut(); BURST],
@@ -174,7 +179,8 @@ mod imp {
                 staged: std::ptr::null_mut(),
                 staged_data: std::ptr::null_mut(),
                 staged_len: 0,
-            }
+                _claim: claim,
+            })
         }
 
         /// The next received frame (an mbuf, read in place), refilling with one rx burst when
@@ -366,8 +372,8 @@ mod imp {
 
     #[allow(clippy::needless_pass_by_ref_mut)] // same signatures as the real queue
     impl Queue {
-        pub(crate) fn new(_port: u16, _queue: u16) -> Queue {
-            unreachable!("no DPDK queue without libdpdk")
+        pub(crate) fn new(_port: u16, _queue: u16) -> io::Result<Queue> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
         }
         pub(crate) fn recv(&mut self) -> Option<Mbuf> {
             match self.0 {}
@@ -388,3 +394,64 @@ mod imp {
 }
 
 pub(crate) use imp::{Mbuf, Queue, open, register_thread};
+
+/// The (port, queue) pairs a live [`Queue`] polls. One port can be named two ways (its number
+/// and its device name) and a closed stack's threads may still be polling while a new stack
+/// opens: the claim, not the stack registry, keeps two threads off one queue.
+static CLAIMED: std::sync::Mutex<Vec<(u16, u16)>> = std::sync::Mutex::new(Vec::new());
+
+/// A claim on one queue of a port, given back when dropped.
+#[derive(Debug)]
+#[cfg_attr(not(any(akio_dpdk_linked, test)), allow(dead_code))]
+pub(crate) struct QueueClaim {
+    port: u16,
+    queue: u16,
+}
+
+#[cfg_attr(not(any(akio_dpdk_linked, test)), allow(dead_code))]
+impl QueueClaim {
+    /// Claims `queue` of `port`; `AddrInUse` if a live claim holds it.
+    pub(crate) fn take(port: u16, queue: u16) -> std::io::Result<QueueClaim> {
+        let mut c = CLAIMED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if c.contains(&(port, queue)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                format!("DPDK port {port} queue {queue} is already polled by another stack"),
+            ));
+        }
+        c.push((port, queue));
+        Ok(QueueClaim { port, queue })
+    }
+}
+
+impl Drop for QueueClaim {
+    fn drop(&mut self) {
+        let mut c = CLAIMED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        c.retain(|&k| k != (self.port, self.queue));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QueueClaim;
+
+    #[test]
+    fn a_queue_is_claimed_once_at_a_time() {
+        // Ports no other test uses.
+        let a = QueueClaim::take(9000, 0).unwrap();
+        let b = QueueClaim::take(9000, 1).unwrap();
+        let e = QueueClaim::take(9000, 0).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse);
+        // Another port's queue 0 is free.
+        drop(QueueClaim::take(9001, 0).unwrap());
+        drop(a);
+        let a = QueueClaim::take(9000, 0).unwrap();
+        assert!(QueueClaim::take(9000, 1).is_err());
+        drop((a, b));
+        drop(QueueClaim::take(9000, 1).unwrap());
+    }
+}

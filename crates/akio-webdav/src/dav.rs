@@ -178,7 +178,18 @@ impl std::fmt::Debug for WebDav {
     }
 }
 
+/// The bound of a `PUT` body gathered in memory when `max_put_bytes` sets none.
+pub(crate) const MEMORY_PUT_BYTES: u64 = 64 << 20;
+
 impl Inner {
+    /// The most a `PUT` body gathered in memory may hold: `max_put_bytes`, or
+    /// [`MEMORY_PUT_BYTES`]. Such a body is held whole before the file is written (a file
+    /// system without a writer, a working resource, a server without a pool), and the first
+    /// two before the request is checked.
+    pub(crate) fn memory_put_limit(&self) -> u64 {
+        self.max_put.unwrap_or(MEMORY_PUT_BYTES)
+    }
+
     fn new(fs: Arc<dyn FileSystem>) -> Inner {
         Inner {
             fs,
@@ -368,8 +379,10 @@ impl WebDav {
         self.with(|i| i.auto_version = on)
     }
 
-    /// The largest `PUT` body accepted (default: no bound beyond the file system's space);
-    /// one larger is answered 413 and leaves the file as it was.
+    /// The largest `PUT` body accepted (default: no bound beyond the file system's space for
+    /// a body streamed to a [`FileWriter`](crate::FileWriter); 64 MiB for one gathered in
+    /// memory: a file system without a writer, a working resource, a server
+    /// without a pool); one larger is answered 413 and leaves the file as it was.
     #[must_use]
     pub fn max_put_bytes(self, n: u64) -> WebDav {
         self.with(|i| i.max_put = Some(n))
@@ -703,6 +716,7 @@ pub(crate) fn io_status(e: &io::Error) -> u16 {
         io::ErrorKind::NotFound => 404,
         io::ErrorKind::PermissionDenied => 403,
         io::ErrorKind::StorageFull => 507,
+        io::ErrorKind::FileTooLarge => 413,
         io::ErrorKind::AlreadyExists => 412,
         io::ErrorKind::DirectoryNotEmpty
         | io::ErrorKind::IsADirectory

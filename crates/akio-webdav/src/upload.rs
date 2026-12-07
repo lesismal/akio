@@ -72,7 +72,10 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) 
                 .is_ok_and(|p| crate::res::is_meta(&p)));
     if meta {
         // A working resource (or a version, refused): its body gathered, then answered on
-        // the pool.
+        // the pool. Gathered before the request is checked, so bounded first.
+        if !ctx.limit_body(inner.memory_put_limit()) {
+            return;
+        }
         let mut req = ctx.req().clone();
         let mut buf = Vec::new();
         ctx.on_body(move |ctx, ev| match ev {
@@ -92,7 +95,11 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) 
     };
     let Some(run) = run else {
         // No pool to write from (a request served in process without one): gather the body
-        // and answer when it has ended.
+        // and answer when it has ended. Gathered before the request is checked, so bounded
+        // first.
+        if !ctx.limit_body(inner.memory_put_limit()) {
+            return;
+        }
         let mut req = ctx.req().clone();
         let mut buf = Vec::new();
         ctx.on_body(move |ctx, ev| match ev {
@@ -328,8 +335,15 @@ impl Upload {
                 let res = match &mut sink {
                     Sink::Writer(w) => w.write(&chunk),
                     Sink::Memory(m) => {
-                        m.extend_from_slice(&chunk);
-                        Ok(())
+                        if (m.len() + chunk.len()) as u64 > self.inner.memory_put_limit() {
+                            Err(io::Error::new(
+                                io::ErrorKind::FileTooLarge,
+                                "the body passed the bound of a PUT gathered in memory",
+                            ))
+                        } else {
+                            m.extend_from_slice(&chunk);
+                            Ok(())
+                        }
                     }
                     Sink::Pending | Sink::Busy => Ok(()),
                 };

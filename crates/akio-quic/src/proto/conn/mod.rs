@@ -50,6 +50,18 @@ const MTU_PROBE_MAX: u16 = 1452;
 const MAX_BUFFERED_PACKETS: usize = 16;
 /// Out-of-order CRYPTO bytes accepted per level.
 const MAX_CRYPTO_BUFFER: u64 = 64 * 1024;
+/// Out-of-order data held by a stream (or a CRYPTO level) is in at most one run per this many
+/// bytes of its window (and at least [`MIN_FRAGMENTS`]): a peer splitting its data into tiny
+/// pieces with gaps between pays for the bookkeeping in window, while loss and reordering of
+/// packet-sized frames stay far below it.
+const FRAGMENT_BYTES: u64 = 1024;
+/// The fewest runs of out-of-order data a stream or CRYPTO level may hold.
+const MIN_FRAGMENTS: u64 = 64;
+
+/// The runs of out-of-order data a receive buffer with `window` may hold.
+fn max_fragments(window: u64) -> usize {
+    usize::try_from((window / FRAGMENT_BYTES).max(MIN_FRAGMENTS)).unwrap_or(usize::MAX)
+}
 /// ACK ranges in one ACK frame.
 const MAX_ACK_RANGES: usize = 32;
 /// Packets sent with one key phase before this side starts a key update (well below the AEAD

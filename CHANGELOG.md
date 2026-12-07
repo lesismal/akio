@@ -10,6 +10,28 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Security: bounded WebDAV `PUT` bodies held in memory, QUIC out-of-order data, DPDK queues
+
+Task M13-T21, from a security review of the workspace.
+
+- **akio-webdav**: a `PUT` body gathered in memory (a working resource's, one on a server
+  without a pool, and one for a file system without a `FileWriter`) had no bound when
+  `max_put_bytes` was unset, and the first two were gathered before the request was checked: an
+  anonymous request could exhaust memory. Such bodies are now bounded by `max_put_bytes` or, when
+  it is unset, 64 MiB (413 past it, before any of a body declared larger is read). Bodies streamed
+  to a `FileWriter` keep their previous default (no bound beyond the file system's space).
+- **akio-quic**: out-of-order STREAM and CRYPTO data was held as slices of the received packets,
+  each overlapping piece at its own offset, so a peer staying within flow control could pin
+  gigabytes of receive buffers per connection. Out-of-order data is now copied into disjoint
+  runs (overlaps dropped, continuations appended); a stream holds at most one run per KiB of its
+  receive window (at least 64), past which the connection is closed with `FLOW_CONTROL_ERROR`,
+  and a CRYPTO level at most 64 (`CRYPTO_BUFFER_EXCEEDED`). In-order data is taken without a copy
+  as before, now also while runs are held ahead of it. Not benchmarked yet (DEV-PLAN section 4).
+- **akio-dpdk**: two stacks could poll the same port's queues at once (the port named by number
+  and by device name, or a new stack opened while a closed one's threads still ran), corrupting
+  the driver's rings. Each queue is now claimed while it is polled; a second claim fails with
+  `AddrInUse`, and opening a device waits for a closed stack's threads on it to leave first.
+
 ### Changed: MSRV 1.86; BMI2 copies of the brotli and zstd decoding loops
 
 ADR-246, task M13-T01. The minimum supported Rust version is now **1.86** (was 1.85): it makes

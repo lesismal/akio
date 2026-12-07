@@ -258,11 +258,18 @@ impl SendBuf {
 }
 
 /// The receive side: reassembles data into order.
+///
+/// Data that arrives out of order is copied out of its packet, so a held fragment never keeps
+/// a receive buffer alive, and stored as disjoint runs: what overlaps data already held is
+/// dropped, and what continues a run is appended to it. What is held is then at most the flow
+/// control window, in [`fragments`](Self::fragments) runs; the caller bounds those.
 #[derive(Debug, Default)]
 pub struct RecvBuf {
     /// Next offset to deliver.
     read: u64,
-    pending: BTreeMap<u64, Bytes>,
+    /// Disjoint runs of out-of-order data by offset (one may start below `read` once in-order
+    /// data overtook it; [`pop`](Self::pop) skips what was delivered).
+    pending: BTreeMap<u64, Vec<u8>>,
     /// An in-order chunk taken without reassembly, not popped yet (already counted in `read`).
     ready: Option<Bytes>,
     buffered: u64,
@@ -279,6 +286,11 @@ impl RecvBuf {
     /// Bytes held out of order.
     pub fn buffered(&self) -> u64 {
         self.buffered
+    }
+
+    /// Runs of out-of-order data held: the gaps a peer opened.
+    pub fn fragments(&self) -> usize {
+        self.pending.len()
     }
 
     /// Adds data at `offset`; checks the final size rules (RFC 9000 section 4.5).
@@ -318,24 +330,55 @@ impl RecvBuf {
         if data.is_empty() {
             return Ok(());
         }
-        if offset == self.read && self.pending.is_empty() && self.ready.is_none() {
-            // In order with nothing buffered (the common case): no reassembly needed.
+        if offset == self.read && self.ready.is_none() {
+            // In order (the common case): taken as it is, no reassembly or copy; runs held
+            // that it overtakes are trimmed when popped.
             self.read += data.len() as u64;
             self.ready = Some(data);
             return Ok(());
         }
-        match self.pending.get(&offset) {
-            Some(old) if old.len() >= data.len() => {}
-            Some(old) => {
-                self.buffered += (data.len() - old.len()) as u64;
-                self.pending.insert(offset, data);
-            }
-            None => {
-                self.buffered += data.len() as u64;
-                self.pending.insert(offset, data);
-            }
-        }
+        self.store(offset, &data);
         Ok(())
+    }
+
+    /// Holds `data` at `offset` (at or past `read`) out of order: the bytes no run holds yet
+    /// are copied, appended to the run they continue or held as a run of their own.
+    fn store(&mut self, offset: u64, data: &[u8]) {
+        let end = offset + data.len() as u64;
+        let mut at = offset;
+        while at < end {
+            // The run at or before `at`: if it reaches past `at`, skip what it holds.
+            let before = self
+                .pending
+                .range(..=at)
+                .next_back()
+                .map(|(&o, r)| (o, o + r.len() as u64));
+            if let Some((_, run_end)) = before {
+                if run_end > at {
+                    at = run_end.min(end);
+                    continue;
+                }
+            }
+            // The bytes up to the next run (or the end) are new.
+            let upto = self
+                .pending
+                .range(at + 1..)
+                .next()
+                .map_or(end, |(&o, _)| o.min(end));
+            let piece = &data[(at - offset) as usize..(upto - offset) as usize];
+            self.buffered += piece.len() as u64;
+            match before {
+                Some((o, run_end)) if run_end == at => {
+                    if let Some(r) = self.pending.get_mut(&o) {
+                        r.extend_from_slice(piece);
+                    }
+                }
+                _ => {
+                    self.pending.insert(at, piece.to_vec());
+                }
+            }
+            at = upto;
+        }
     }
 
     /// The next in-order chunk.
@@ -354,9 +397,9 @@ impl RecvBuf {
             if skip >= d.len() as u64 {
                 continue;
             }
-            d.advance(skip as usize);
+            d.drain(..skip as usize);
             self.read += d.len() as u64;
-            return Some(d);
+            return Some(Bytes::from(d));
         }
     }
 

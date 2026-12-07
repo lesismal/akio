@@ -563,7 +563,9 @@ impl Connection {
             Frame::Crypto { offset, data } => {
                 let sp = &mut self.spaces[sid as usize];
                 sp.crypto_recv.insert(offset, payload.slice(data), false)?;
-                if sp.crypto_recv.buffered() > MAX_CRYPTO_BUFFER {
+                if sp.crypto_recv.buffered() > MAX_CRYPTO_BUFFER
+                    || sp.crypto_recv.fragments() > max_fragments(MAX_CRYPTO_BUFFER)
+                {
                     return Err(TransportError::new(
                         code::CRYPTO_BUFFER_EXCEEDED,
                         "too much out-of-order CRYPTO data",

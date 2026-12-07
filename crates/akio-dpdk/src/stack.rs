@@ -297,6 +297,18 @@ impl Stack {
         check: impl FnOnce(&StackCtl) -> io::Result<()>,
     ) -> io::Result<(Arc<Stack>, u16)> {
         let key = device_key(&cfg.device);
+        // A closed stack on the device may still have threads polling it: wait for them to
+        // leave before a new stack takes the device (its queues stay claimed until then).
+        let closed = REGISTRY
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(k, _)| *k == key)
+            .filter_map(|(_, w)| w.upgrade())
+            .find(|s| s.ctl.closed());
+        if let Some(old) = closed {
+            old.join_if_closed();
+        }
         let mut reg = REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
         reg.retain(|(_, w)| w.strong_count() > 0);
         let existing = reg
@@ -342,8 +354,8 @@ impl Stack {
             Device::Dpdk(eal) => {
                 let info = crate::pmd::open(eal, cfg.mtu)?;
                 let links = (0..info.queues)
-                    .map(|q| Link::Dpdk(Box::new(crate::pmd::Queue::new(info.port, q))))
-                    .collect();
+                    .map(|q| Ok(Link::Dpdk(Box::new(crate::pmd::Queue::new(info.port, q)?))))
+                    .collect::<io::Result<Vec<_>>>()?;
                 (links, cfg.mac.unwrap_or(info.mac))
             }
             #[cfg(target_os = "linux")]

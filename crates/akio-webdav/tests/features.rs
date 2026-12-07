@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use akio::{Config, Engine, Listener};
 use akio_http::serve;
-use akio_webdav::{Ace, LocalFs, MemFs, Principal, Privilege, WebDav};
+use akio_webdav::{
+    Ace, Content, DavPath, FileSystem, LocalFs, MemFs, Metadata, Principal, Privilege, WebDav,
+};
 
 struct Server {
     engine: Engine,
@@ -214,6 +216,100 @@ fn bounded_and_failing_puts_leave_the_file() {
     assert_eq!(s.req("PUT", "/f", &[], &pattern(3 << 20)).status, 507);
     assert_eq!(s.req("GET", "/f", &[], b"").body, b"original");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// [`MemFs`] without a [`FileWriter`](akio_webdav::FileWriter): `PUT` bodies are gathered in
+/// memory.
+struct NoWriter(MemFs);
+
+impl FileSystem for NoWriter {
+    fn metadata(&self, p: &DavPath) -> std::io::Result<Metadata> {
+        self.0.metadata(p)
+    }
+    fn read_dir(&self, p: &DavPath) -> std::io::Result<Vec<String>> {
+        self.0.read_dir(p)
+    }
+    fn read(&self, p: &DavPath) -> std::io::Result<Content> {
+        self.0.read(p)
+    }
+    fn write(&self, p: &DavPath, data: &[u8]) -> std::io::Result<()> {
+        self.0.write(p, data)
+    }
+    fn create_dir(&self, p: &DavPath) -> std::io::Result<()> {
+        self.0.create_dir(p)
+    }
+    fn remove_file(&self, p: &DavPath) -> std::io::Result<()> {
+        self.0.remove_file(p)
+    }
+    fn remove_dir(&self, p: &DavPath) -> std::io::Result<()> {
+        self.0.remove_dir(p)
+    }
+    fn rename(&self, from: &DavPath, to: &DavPath) -> std::io::Result<()> {
+        self.0.rename(from, to)
+    }
+}
+
+/// Reads one response off `s` and returns its status line.
+fn status_line(s: &mut TcpStream) -> String {
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !got.windows(2).any(|w| w == b"\r\n") {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+        }
+    }
+    let end = got
+        .windows(2)
+        .position(|w| w == b"\r\n")
+        .unwrap_or(got.len());
+    String::from_utf8_lossy(&got[..end]).into_owned()
+}
+
+#[test]
+fn puts_gathered_in_memory_are_bounded_without_max_put() {
+    // 64 MiB: the bound of a body held whole when `max_put_bytes` sets none.
+    const BOUND: usize = 64 << 20;
+    // A working resource's body is gathered before the request is checked: one declared
+    // past the bound is refused before any of it is read, from anyone.
+    let s = Server::start(WebDav::new(MemFs::new()));
+    let mut c = TcpStream::connect(s.addr()).unwrap();
+    c.write_all(head("PUT", "/f?version=1", s.addr(), &[], BOUND + 1).as_bytes())
+        .unwrap();
+    let line = status_line(&mut c);
+    assert!(line.starts_with("HTTP/1.1 413"), "{line}");
+    // At the bound it is read (and then refused for what it is: a version).
+    assert_ne!(s.req("PUT", "/f?version=1", &[], &[0u8; 16]).status, 413);
+
+    // A file system without a writer gathers the body after the check: under the bound it
+    // is stored, past it (streamed, no length) the upload is refused and nothing is stored.
+    drop(s);
+    let s = Server::start(WebDav::new(NoWriter(MemFs::new())));
+    assert_eq!(s.req("PUT", "/g", &[], &pattern(1 << 20)).status, 201);
+    let mut c = TcpStream::connect(s.addr()).unwrap();
+    c.write_all(b"PUT /h HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .unwrap();
+    let mut w = c.try_clone().unwrap();
+    let writer = std::thread::spawn(move || {
+        let chunk = vec![b'h'; 1 << 20];
+        for _ in 0..(BOUND >> 20) + 2 {
+            if w.write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                .and_then(|()| w.write_all(&chunk))
+                .and_then(|()| w.write_all(b"\r\n"))
+                .is_err()
+            {
+                return;
+            }
+        }
+        let _ = w.write_all(b"0\r\n\r\n");
+    });
+    let line = status_line(&mut c);
+    assert!(line.starts_with("HTTP/1.1 413"), "{line}");
+    drop(c);
+    writer.join().unwrap();
+    assert_eq!(s.req("GET", "/h", &[], b"").status, 404);
+    assert_eq!(s.req("GET", "/g", &[], b"").body, pattern(1 << 20));
 }
 
 #[test]
