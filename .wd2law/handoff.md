@@ -1,10 +1,9 @@
 ---
-created_at: "2026-12-08T03:47:55+08:00"
+created_at: "2026-12-08T03:49:05+08:00"
 created_by: lesismal
 actor: agent:claude-code
 branch: main
-commit: c195682b
-note: 'Profiled the io_uring loop (echo, HTTP/1 plaintext and pipelined) on the benchmark host: the loop is 7.5-8.9% of a request (4.4% pipelined), no per-request syscall beyond the shared enter; registered ring fd A/B''d again, 0.995-1.003, not adopted. Report bench/results/uring-loop-2026-12-08, DEV-PLAN row yes/yes (c195682b).'
+commit: e837c2f8
 sessions:
     - S20261208-031329
 ---
