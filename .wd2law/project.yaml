@@ -1,0 +1,28 @@
+schema_version: 1
+name: akio
+type: library
+language: en
+timezone: Asia/Hong_Kong
+stack:
+    - rust
+agents:
+    - dsh
+    - claude
+    - codex
+    - gemini
+conventions:
+    branch: main
+    build: cargo build
+    docs: 'bilingual: X.md + X.zh-CN.md, changed together'
+    test: cargo test
+    verify: "true"
+members:
+    - id: lesismal
+      name: lesismal
+      kind: human
+      key: 46db5434851d
+    - id: agent:claude-code
+      name: claude-code
+      kind: agent
+created_at: "2026-12-06T22:25:02+08:00"
+created_by: lesismal
