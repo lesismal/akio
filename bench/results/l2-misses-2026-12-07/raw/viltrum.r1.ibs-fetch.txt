@@ -1,0 +1,32 @@
+user fetches 80886, L1i miss 26060 (32.22%), L2 miss 15
+L1i miss      % L2 miss  fetches  function
+    5144  19.74       2    24381  viltrum__http1__parse_head
+    2729  10.47       1     6515  viltrum__engine__Loop_drain
+    1950   7.48       0     5807  viltrum__http1__Ctx_write_response_fast.constprop.0.isra.0
+    1262   4.84       0     6983  viltrum__http1__Ctx_query_int.constprop.0
+    1147   4.40       0     2481  viltrum__http1__framing_fields.constprop.0.isra.0
+    1129   4.33       0     1898  viltrum__engine__Loop_on_readable
+    1126   4.32       0     3346  viltrum__router__Router_find_method.isra.0
+    1075   4.13       2     1769  viltrum__engine__Loop_run
+     961   3.69       0     4641  [unknown]
+     769   2.95       0     3823  viltrum__http1__parse_i64.isra.0
+     755   2.90       0     1022  viltrum__http1__append_int
+     742   2.85       0     2083  viltrum__engine__Loop_flush
+     734   2.82       0     1266  viltrum__engine__Worker_settle
+     709   2.72       1     1363  viltrum__engine__Worker_run_chain
+     505   1.94       3      941  viltrum__http1__scan_chunked
+     454   1.74       1     1937  viltrum__http1__Ctx_decoded
+     430   1.65       0      692  builtin__map_get.constprop.0
+     427   1.64       0     1220  main__baseline
+     423   1.62       0      607  viltrum__engine__Worker_finish
+     394   1.51       0      637  __send
+     374   1.44       0      734  recv
+     308   1.18       0      536  viltrum__engine__Worker_lend
+     285   1.09       0      416  viltrum__http1__reason
+     275   1.06       0      708  builtin__map_hash_string
+     203   0.78       0      271  __vdso_time
+     190   0.73       0      604  viltrum__http1__chunk_line_end.isra.0
+     190   0.73       0      254  sendmsg
+     186   0.71       1      208  viltrum__http1__parse_content_length.isra.0
+     170   0.65       0      209  sendto
+     167   0.64       1      229  builtin__array_push_many.part.0

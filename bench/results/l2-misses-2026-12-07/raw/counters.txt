@@ -1,0 +1,30 @@
+== akio-t15
+  r1: 1,058,096 req/s still-loaded
+  r2: 1,063,220 req/s still-loaded
+  r3: 1,059,134 req/s still-loaded
+  user cycles     5013.42  4997.75  5052.65   median  5013.42
+  user instr      6301.48  6275.38  6285.36   median  6285.36
+  kernel cycles  31413.23 31263.16 31340.19   median 31340.19
+  L2 miss u         21.97    20.39    20.84   median    20.84
+    ic fill u        1.48     1.60     1.68   median     1.60
+    dc read u       20.47    18.98    19.15   median    19.15
+  L2 miss k        151.81   144.53   146.53   median   146.53
+    ic fill k        8.07     8.10     8.21   median     8.10
+    dc read k      145.76   139.29   139.82   median   139.82
+  L1i miss u       432.38   420.13   427.71   median   427.71
+  L2 hw pf u        32.52    31.45    30.72   median    31.45
+== viltrum
+  r1: 1,091,686 req/s still-loaded
+  r2: 1,096,446 req/s still-loaded
+  r3: 981,777 req/s still-loaded
+  user cycles     3897.16  3868.91  4416.47   median  3897.16
+  user instr      5791.53  5767.69  6509.02   median  5791.53
+  kernel cycles  31424.10 31277.56 34816.08   median 31424.10
+  L2 miss u         12.02    12.07    18.95   median    12.07
+    ic fill u        0.75     1.19     4.20   median     1.19
+    dc read u       11.38    11.15    14.50   median    11.38
+  L2 miss k        146.77   148.02   166.73   median   148.02
+    ic fill k        6.62     9.79    13.60   median     9.79
+    dc read k      142.63   141.62   153.99   median   142.63
+  L1i miss u       286.75   285.75   330.97   median   286.75
+  L2 hw pf u        15.91    14.85    18.56   median    15.91

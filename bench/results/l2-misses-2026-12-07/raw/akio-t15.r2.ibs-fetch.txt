@@ -1,0 +1,32 @@
+user fetches 86439, L1i miss 41008 (47.44%), L2 miss 40
+L1i miss      % L2 miss  fetches  function
+    4010   9.78       2     7181  <akio_http::session::Session<akio_http::router::Router>>::process
+    2011   4.90       1     2987  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>
+    1813   4.42       0     3515  akio_ws::http1::parse_request_text
+    1810   4.41       0     9450  httparena_akio::query_i64
+    1576   3.84       0     5956  akio_ws::http1::fields
+    1537   3.75       0     2060  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data
+    1515   3.69       1     2226  <akio_http::session::Session<akio_http::router::Router>>::dispatch
+    1472   3.59       0     2796  <akio_http::router::Router as akio_http::context::Service>::call
+    1447   3.53       0     2114  <akio_http::context::Responder>::send_plain
+    1377   3.36       0     2709  akio_http::parse::head
+    1322   3.22       0     1886  <akio_core::conn::ConnInner>::write_queue
+    1231   3.00       1     1919  <httparena_akio::baseline as akio_http::context::Service>::call
+    1187   2.89       0     5033  [unknown]
+    1175   2.87       0     1616  <akio_http::context::Context>::recycle_request
+    1122   2.74       1     1591  core::ptr::drop_glue::<akio_http::context::Context>
+    1051   2.56       0     4230  <akio_http::router::Router>::find
+     983   2.40       0     1638  <akio_http::router::Router as akio_http::context::Service>::body_mode
+     962   2.35       2     1229  <akio_epoll::reactor::Loop>::refresh
+     888   2.17       1     1160  core::ptr::drop_glue::<akio_http::context::Finish>
+     752   1.83       0     1200  akio_http::message::push_head_end
+     572   1.39       0     1261  <akio_core::conn::WriteState>::consume
+     530   1.29       0      613  core::str::converts::from_utf8
+     517   1.26       0      983  <akio_http::context::Context>::respond_plain
+     494   1.20       0      939  <akio_http::message::Headers>::get
+     479   1.17       0     1001  akio_http::message::encode_plain
+     467   1.14       0      614  <akio_core::conn::ConnInner>::uncork_flush_with
+     433   1.06       0      548  akio_buf::put
+     431   1.05       0     2691  akio_http::message::push_field
+     401   0.98       0      556  akio_http::message::push_status_line
+     397   0.97       0      509  akio_buf::get

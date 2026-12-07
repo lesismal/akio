@@ -1,0 +1,42 @@
+user loads 47534: L1 hit 35713, L2 hit 11250, L3 hit 571
+-- loads that missed L2, by function (571)
+   379  66.37%  viltrum__engine__Loop_on_readable
+   165  28.90%  viltrum__engine__Loop_run
+    20   3.50%  viltrum__engine__Loop_drain
+     2   0.35%  syscall
+     1   0.18%  gettimeofday@plt
+     1   0.18%  [unknown]
+     1   0.18%  viltrum__router__Router_find_method.isra.0
+     1   0.18%  viltrum__engine__Loop_flush
+     1   0.18%  builtin__map_hash_string
+-- by instruction
+    94  viltrum__engine__Loop_on_readable+0x60
+    41  viltrum__engine__Loop_on_readable+0x7c
+    40  viltrum__engine__Loop_on_readable+0x2e
+    38  viltrum__engine__Loop_on_readable+0x78
+    38  viltrum__engine__Loop_run+0x1014
+    36  viltrum__engine__Loop_run+0x1052
+    35  viltrum__engine__Loop_on_readable+0x3b
+    30  viltrum__engine__Loop_on_readable+0xc0
+    30  viltrum__engine__Loop_on_readable+0xf0
+    29  viltrum__engine__Loop_run+0x1021
+    28  viltrum__engine__Loop_on_readable+0xca
+    27  viltrum__engine__Loop_on_readable+0x14
+    26  viltrum__engine__Loop_run+0xff6
+    26  viltrum__engine__Loop_run+0x1002
+    15  viltrum__engine__Loop_drain+0x430
+     6  viltrum__engine__Loop_run+0xfc9
+     5  viltrum__engine__Loop_on_readable+0x128
+     4  viltrum__engine__Loop_run+0x1d5
+     3  viltrum__engine__Loop_on_readable+0xd82
+     3  viltrum__engine__Loop_drain+0x9ba
+     2  syscall+0x21
+     2  viltrum__engine__Loop_on_readable+0xd1b
+     2  viltrum__engine__Loop_drain+0x440
+     2  viltrum__engine__Loop_on_readable+0xd1e
+     1  gettimeofday@plt+0x0
+     1  [unknown]
+     1  viltrum__engine__Loop_on_readable+0xd6a
+     1  viltrum__engine__Loop_on_readable+0xd7c
+     1  viltrum__router__Router_find_method.isra.0+0x1c3
+     1  viltrum__engine__Loop_on_readable+0xd21

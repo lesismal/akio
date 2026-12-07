@@ -1,0 +1,43 @@
+user loads 47354: L1 hit 35309, L2 hit 11450, L3 hit 593, RAM hit 2
+-- loads that missed L2, by function (595)
+   401  67.39%  viltrum__engine__Loop_on_readable
+   164  27.56%  viltrum__engine__Loop_run
+    19   3.19%  viltrum__engine__Loop_drain
+     3   0.50%  gettimeofday@plt
+     2   0.34%  viltrum__engine__Loop_flush
+     2   0.34%  syscall@plt
+     1   0.17%  avahi_s_entry_group_is_empty
+     1   0.17%  [unknown]
+     1   0.17%  viltrum__engine__Loop_sweep
+     1   0.17%  syscall
+-- by instruction
+   111  viltrum__engine__Loop_on_readable+0x60
+    49  viltrum__engine__Loop_on_readable+0x3b
+    46  viltrum__engine__Loop_on_readable+0x2e
+    37  viltrum__engine__Loop_run+0x1021
+    37  viltrum__engine__Loop_on_readable+0x14
+    36  viltrum__engine__Loop_on_readable+0xca
+    31  viltrum__engine__Loop_run+0x1014
+    31  viltrum__engine__Loop_run+0x1002
+    29  viltrum__engine__Loop_on_readable+0xf0
+    29  viltrum__engine__Loop_run+0x1052
+    29  viltrum__engine__Loop_on_readable+0x78
+    28  viltrum__engine__Loop_on_readable+0xc0
+    24  viltrum__engine__Loop_run+0xff6
+    19  viltrum__engine__Loop_on_readable+0x7c
+    11  viltrum__engine__Loop_drain+0x430
+     6  viltrum__engine__Loop_drain+0x440
+     5  viltrum__engine__Loop_on_readable+0xd1b
+     5  viltrum__engine__Loop_run+0xfc9
+     4  viltrum__engine__Loop_run+0x1d5
+     3  gettimeofday@plt+0x0
+     3  viltrum__engine__Loop_on_readable+0x128
+     2  viltrum__engine__Loop_on_readable+0xd21
+     2  viltrum__engine__Loop_on_readable+0xd82
+     2  viltrum__engine__Loop_run+0x61
+     2  syscall@plt+0x0
+     2  viltrum__engine__Loop_on_readable+0xd09
+     1  viltrum__engine__Loop_on_readable+0xd1e
+     1  viltrum__engine__Loop_drain+0x467
+     1  viltrum__engine__Loop_on_readable+0xd3e
+     1  avahi_s_entry_group_is_empty+0x21

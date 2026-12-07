@@ -1,0 +1,3 @@
+  31753454 requests in 30.01s, 31751430 responses
+  Throughput: 1.06M req/s
+=== Best: 1058028 req/s (CPU: 801.0%, Mem: 45MiB) ===

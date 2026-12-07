@@ -1,0 +1,48 @@
+user loads 54581: L1 hit 45066, L2 hit 8275, L3 hit 1239, RAM hit 1
+-- loads that missed L2, by function (1240)
+   357  28.79%  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data
+   343  27.66%  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>
+   271  21.85%  <akio_http::session::Session<akio_http::router::Router>>::process
+   109   8.79%  <akio_http::context::Responder>::send_plain
+   106   8.55%  <akio_core::handler::HandlerBox<akio_http::session::Session<akio_http::router::Router>> as akio_core::handler::DynHandle
+    23   1.85%  <akio_core::conn::ConnInner>::check_sendable
+    20   1.61%  _mi_page_malloc_zero
+     3   0.24%  <akio_http::parse::ChunkDecoder>::feed
+     2   0.16%  httparena_akio::query_i64
+     1   0.08%  <akio_sys::poller::Poller>::wait
+     1   0.08%  [unknown]
+     1   0.08%  <akio_http::message::DatePin>::new
+     1   0.08%  <akio_epoll::reactor::Loop>::drain_cmds
+     1   0.08%  <[u8]>::eq_ignore_ascii_case_chunks::<16>
+     1   0.08%  mi_theap_malloc_aligned
+-- by instruction
+   206  <akio_http::session::Session<akio_http::router::Router>>::process+0x2076
+   106  <akio_core::handler::HandlerBox<akio_http::session::Session<akio_http::router::Router>> as akio_core::handler::DynHandler>::on_data+0x0
+    87  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data+0x726
+    73  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data+0x84b
+    63  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data+0x73f
+    59  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data+0xd12
+    56  <akio_http::context::Responder>::send_plain+0x481
+    44  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0xc83
+    37  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0xdbd
+    35  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data+0x755
+    34  <akio_http::context::Responder>::send_plain+0x4df
+    31  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x8a4
+    25  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x92d
+    24  <akio_http::session::Session<akio_http::router::Router>>::process+0x1feb
+    21  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x56f
+    19  <akio_http::context::Responder>::send_plain+0x1ad
+    19  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0xda5
+    18  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x8b8
+    18  _mi_page_malloc_zero+0x9
+    17  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data+0xd27
+    17  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x8b0
+    16  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x62a
+    15  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x89a
+    14  <akio_http::session::Session<akio_http::router::Router>>::process+0x58
+    13  std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>+0x894
+    13  <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data+0xd20
+    13  <akio_http::session::Session<akio_http::router::Router>>::process+0x208b
+    12  <akio_http::session::Session<akio_http::router::Router>>::process+0x14
+    12  <akio_core::conn::ConnInner>::check_sendable+0x10
+    11  <akio_core::conn::ConnInner>::check_sendable+0x1f

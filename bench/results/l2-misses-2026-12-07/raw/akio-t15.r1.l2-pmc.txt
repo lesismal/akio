@@ -1,0 +1,60 @@
+# Total Lost Samples: 0
+# Samples: 2K of event 'l2_cache_req_stat.ic_fill_miss:u'
+    17.74%  httparena-akio          [.] std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>
+     9.58%  httparena-akio          [.] <akio_http::session::Session<akio_http::router::Router>>::process
+     4.45%  httparena-akio          [.] <akio_core::conn::ConnInner>::write_queue
+     4.38%  httparena-akio          [.] <akio_http::session::Session<akio_http::router::Router>>::dispatch
+     4.34%  httparena-akio          [.] akio_ws::http1::fields
+     4.24%  httparena-akio          [.] <akio_http::context::Responder>::send_plain
+     4.10%  httparena-akio          [.] httparena_akio::query_i64
+     3.42%  httparena-akio          [.] <akio_http::parse::ChunkDecoder>::feed
+     3.38%  httparena-akio          [.] <akio_http::router::Router>::find
+     2.49%  httparena-akio          [.] <akio_http::router::Router as akio_http::context::Service>::body_mode
+     2.39%  httparena-akio          [.] <akio_epoll::reactor::Loop>::refresh
+     2.14%  httparena-akio          [.] _mi_page_malloc_zero
+     2.07%  httparena-akio          [.] <akio_epoll::reactor::Loop>::drain_cmds
+     1.89%  httparena-akio          [.] _mi_malloc_generic
+     1.57%  [vdso]                  [.] 0x000000000000099a
+     1.50%  httparena-akio          [.] <akio_sys::poller::Poller>::wait
+     1.46%  libc.so.6               [.] epoll_wait
+     1.46%  [unknown]               [k] 0xffffffff84e00080
+     1.42%  httparena-akio          [.] _mi_page_retire
+     1.21%  httparena-akio          [.] <akio_http::parse::ChunkDecoder>::trailers
+     1.21%  httparena-akio          [.] mi_free
+     1.21%  httparena-akio          [.] mi_theap_malloc_aligned
+     1.14%  httparena-akio          [.] <akio_core::conn::WriteState>::consume
+     1.14%  httparena-akio          [.] <akio_http::message::Spans>::push
+     1.14%  httparena-akio          [.] <akio_http::session::Session<akio_http::router::Router> as akio_core::handler::Handler>::on_data
+     1.14%  httparena-akio          [.] core::ptr::drop_glue::<akio_http::context::Finish>
+     1.10%  [unknown]               [k] 0xffffffff84e00083
+     0.89%  httparena-akio          [.] <akio_http::message::Headers>::get
+     0.89%  httparena-akio          [.] _mi_bin_size
+     0.78%  libc.so.6               [.] 0x000000000016d800
+     0.68%  httparena-akio          [.] <std::sys::pal::unix::time::Timespec>::sub_timespec
+     0.61%  libc.so.6               [.] 0x000000000016d868
+     0.57%  httparena-akio          [.] core::ptr::drop_glue::<akio_http::context::Context>
+     0.57%  httparena-akio          [.] core::ptr::drop_glue::<akio_http::session::State>
+     0.57%  [unknown]               [k] 0xffffffff84e00112
+     0.53%  httparena-akio          [.] akio_http::parse::head
+     0.53%  httparena-akio          [.] akio_ws::http1::parse_request_text
+# Samples: 43K of event 'l2_cache_req_stat.ls_rd_blk_c:u'
+    30.28%  httparena-akio            [.] <akio_http::session::Session<akio_http::router::Router>>::process
+    11.85%  httparena-akio            [.] std::sys::backtrace::__rust_begin_short_backtrace::<<akio_epoll::group::EpollGroup>::spawn::{closure#0}, ()>
+     9.98%  httparena-akio            [.] <akio_http::router::Router>::find
+     7.78%  [unknown]                 [k] 0xffffffff84e00080
+     7.41%  libc.so.6                 [.] 0x0000000000085845
+     4.87%  httparena-akio            [.] <akio_http::session::Session<akio_http::router::Router>>::dispatch
+     3.93%  httparena-akio            [.] akio_http::message::push_field
+     3.44%  libc.so.6                 [.] recv
+     3.02%  httparena-akio            [.] <akio_core::conn::WriteState>::consume
+     2.69%  httparena-akio            [.] akio_http::message::push_status_line
+     1.11%  httparena-akio            [.] akio_ws::http1::parse_request_text
+     0.92%  httparena-akio            [.] <akio_core::conn::ConnInner>::uncork_flush_with
+     0.90%  httparena-akio            [.] akio_http::message::encode_plain
+     0.85%  httparena-akio            [.] <akio_core::conn::ConnInner>::write_queue
+     0.85%  httparena-akio            [.] <akio_http::context::Responder>::send_plain
+     0.81%  libc.so.6                 [.] 0x000000000016d800
+     0.79%  httparena-akio            [.] <std::sys::pal::unix::time::Timespec>::sub_timespec
+     0.61%  httparena-akio            [.] <akio_http::router::Router as akio_http::context::Service>::body_mode
+     0.59%  httparena-akio            [.] <akio_http::router::Router as akio_http::context::Service>::call
+     0.52%  libc.so.6                 [.] 0x000000000016d803
