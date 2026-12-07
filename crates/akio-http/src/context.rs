@@ -644,6 +644,14 @@ impl Finish {
         {
             return;
         }
+        self.apply_all(resp, req);
+    }
+
+    /// [`apply`](Self::apply) for a response something applies to: kept out of line, so the
+    /// request path without filters, extra fields, timing, span or observer stays short.
+    #[cold]
+    #[inline(never)]
+    fn apply_all(&mut self, resp: &mut Response, req: &Request) {
         if !self.span.is_none() {
             crate::trace::responded(std::mem::take(&mut self.span), resp);
         }
@@ -685,11 +693,19 @@ impl Responder {
         }
     }
 
+    #[inline]
     fn forget_gone(&mut self) {
-        if std::mem::take(&mut self.gone) {
-            if let Some(c) = self.slot.conn() {
-                c.forget_peer_gone(self.slot.seq());
-            }
+        if self.gone {
+            self.forget_gone_now();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn forget_gone_now(&mut self) {
+        self.gone = false;
+        if let Some(c) = self.slot.conn() {
+            c.forget_peer_gone(self.slot.seq());
         }
     }
 
@@ -2090,6 +2106,13 @@ impl Context {
                 false
             }
         }
+    }
+
+    /// Whether the handler took the connection over ([`upgrade_raw`](Self::upgrade_raw),
+    /// [`upgrade_websocket`](Self::upgrade_websocket)), for the session to take it from here.
+    #[inline]
+    pub(crate) fn takes_over(&self) -> bool {
+        self.raw.is_some() || self.upgrade.is_some()
     }
 
     pub(crate) fn take_raw(&mut self) -> Option<Box<dyn crate::raw::RawHandler>> {

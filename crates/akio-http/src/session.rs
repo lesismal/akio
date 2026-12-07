@@ -1,6 +1,10 @@
 //! The HTTP/1.1 connection state machine and its `akio` `Acceptor`.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    ops::ControlFlow::{self, Break, Continue},
+    sync::Arc,
+    time::Duration,
+};
 
 use akio_core::{Acceptor, Conn, Error, Handler};
 use akio_ws::{WsSession, http1::Resume};
@@ -502,78 +506,15 @@ impl<S: Service> Session<S> {
     }
 
     fn read(&mut self, c: &Conn<Self>, data: &[u8]) {
+        // Cold paths out of line (M13-T16): the request path's code stays in fewer cache lines.
         if self.early_probe {
-            // TLS early data comes first and ends with the handshake; plain TCP has none.
-            match akio::tls::tls_info(c) {
-                Some(i) => {
-                    self.early_len = i.early_data_len;
-                    self.early_probe = i.handshaking;
-                }
-                None => self.early_probe = false,
-            }
+            self.probe_early(c);
         }
-        if let Some(h2) = &self.h2 {
-            return h2.on_data(data);
+        if self.h2.is_some() || self.ws.is_some() || self.raw.is_some() {
+            return self.read_taken_over(data);
         }
-        if let Some(ws) = &mut self.ws {
-            return ws.on_data(data);
-        }
-        if let Some((rc, h)) = &mut self.raw {
-            return h.on_data(rc, data);
-        }
-        if !self.started {
-            if !self.cfg.http1 && self.cfg.h2.is_none() {
-                // Neither protocol is served.
-                c.close();
-                self.state = State::Closed;
-                self.started = true;
-                return;
-            }
-            // HTTP/2 with prior knowledge starts with a fixed 24-byte preface.
-            if let Some(cfg) = self.cfg.h2.clone() {
-                let mut seen = std::mem::take(&mut self.buf);
-                seen.extend_from_slice(data);
-                let n = seen.len().min(PREFACE.len());
-                if PREFACE[..n] == seen[..n] {
-                    if seen.len() >= PREFACE.len() {
-                        self.started = true;
-                        self.span.record("network.protocol.version", "2");
-                        self.h2 = Some(Box::new(H2Session::new(
-                            c.inner().clone(),
-                            cfg,
-                            self.service.clone(),
-                            akio_mux::proxy::client_addr(c),
-                            &seen,
-                            None,
-                            self.early_len > 0,
-                            self.observer.clone(),
-                        )));
-                        self.h2_drain();
-                    } else {
-                        self.buf = seen; // wait for the rest of the preface
-                    }
-                    return;
-                }
-                // Neither the HTTP/2 preface nor the start of an HTTP/1 request line after a whole
-                // preface's worth of bytes: a client that meant HTTP/2 and got it wrong. Say so in
-                // HTTP/2 terms (GOAWAY PROTOCOL_ERROR) and hang up. So is any client of a server
-                // of HTTP/2 alone (`http1: false`) as soon as its bytes leave the preface.
-                if !self.cfg.http1
-                    || (seen.len() >= PREFACE.len() && !starts_with_http1_method(&seen))
-                {
-                    let goaway = [
-                        0, 0, 8, 7, 0, 0, 0, 0, 0, // GOAWAY on stream 0, 8 bytes
-                        0, 0, 0, 0, 0, 0, 0, 1, // last stream 0, PROTOCOL_ERROR
-                    ];
-                    let _ = c.send(&goaway);
-                    c.close_after_send();
-                    self.state = State::Closed;
-                    self.started = true;
-                    return;
-                }
-                self.buf = seen[..seen.len() - data.len()].to_vec();
-            }
-            self.started = true;
+        if !self.started && self.start(c, data) {
+            return;
         }
         if matches!(self.state, State::Closed) {
             return;
@@ -598,6 +539,94 @@ impl<S: Service> Session<S> {
                 self.buf = owned;
             }
         }
+    }
+
+    /// Whether this connection's bytes arrive as TLS early data, read from its TLS state until
+    /// the handshake ends (once on plain TCP).
+    #[cold]
+    #[inline(never)]
+    fn probe_early(&mut self, c: &Conn<Self>) {
+        // TLS early data comes first and ends with the handshake; plain TCP has none.
+        match akio::tls::tls_info(c) {
+            Some(i) => {
+                self.early_len = i.early_data_len;
+                self.early_probe = i.handshaking;
+            }
+            None => self.early_probe = false,
+        }
+    }
+
+    /// A read on a connection HTTP/2, a WebSocket or a raw handler took over.
+    #[inline(never)]
+    fn read_taken_over(&mut self, data: &[u8]) {
+        if let Some(h2) = &self.h2 {
+            return h2.on_data(data);
+        }
+        if let Some(ws) = &mut self.ws {
+            return ws.on_data(data);
+        }
+        if let Some((rc, h)) = &mut self.raw {
+            h.on_data(rc, data);
+        }
+    }
+
+    /// The connection's first bytes: HTTP/2 with prior knowledge, HTTP/1, or neither. Returns
+    /// whether the read is done with (HTTP/2 took over, or the connection closes).
+    #[cold]
+    #[inline(never)]
+    fn start(&mut self, c: &Conn<Self>, data: &[u8]) -> bool {
+        if !self.cfg.http1 && self.cfg.h2.is_none() {
+            // Neither protocol is served.
+            c.close();
+            self.state = State::Closed;
+            self.started = true;
+            return true;
+        }
+        // HTTP/2 with prior knowledge starts with a fixed 24-byte preface.
+        if let Some(cfg) = self.cfg.h2.clone() {
+            let mut seen = std::mem::take(&mut self.buf);
+            seen.extend_from_slice(data);
+            let n = seen.len().min(PREFACE.len());
+            if PREFACE[..n] == seen[..n] {
+                if seen.len() >= PREFACE.len() {
+                    self.started = true;
+                    self.span.record("network.protocol.version", "2");
+                    self.h2 = Some(Box::new(H2Session::new(
+                        c.inner().clone(),
+                        cfg,
+                        self.service.clone(),
+                        akio_mux::proxy::client_addr(c),
+                        &seen,
+                        None,
+                        self.early_len > 0,
+                        self.observer.clone(),
+                    )));
+                    self.h2_drain();
+                } else {
+                    self.buf = seen; // wait for the rest of the preface
+                }
+                return true;
+            }
+            // Neither the HTTP/2 preface nor the start of an HTTP/1 request line after a whole
+            // preface's worth of bytes: a client that meant HTTP/2 and got it wrong. Say so in
+            // HTTP/2 terms (GOAWAY PROTOCOL_ERROR) and hang up. So is any client of a server
+            // of HTTP/2 alone (`http1: false`) as soon as its bytes leave the preface.
+            if !self.cfg.http1 || (seen.len() >= PREFACE.len() && !starts_with_http1_method(&seen))
+            {
+                let goaway = [
+                    0, 0, 8, 7, 0, 0, 0, 0, 0, // GOAWAY on stream 0, 8 bytes
+                    0, 0, 0, 0, 0, 0, 0, 1, // last stream 0, PROTOCOL_ERROR
+                ];
+                let _ = c.send(&goaway);
+                c.close_after_send();
+                self.state = State::Closed;
+                self.started = true;
+                return true;
+            }
+            self.buf = seen[..seen.len() - data.len()].to_vec();
+        }
+        self.started = true;
+        false
     }
 
     /// Counts consumed bytes while they may be early data.
@@ -677,17 +706,10 @@ impl<S: Service> Session<S> {
         let mut pos = 0;
         loop {
             // After an upgrade whatever follows the handshake request is WebSocket data.
-            if let Some(ws) = &mut self.ws {
-                ws.on_data(&src[pos..]);
-                return src.len();
+            if self.ws.is_some() || self.raw.is_some() {
+                return self.process_taken_over(src, pos);
             }
-            if let Some((rc, h)) = &mut self.raw {
-                if pos < src.len() {
-                    h.on_data(rc, &src[pos..]);
-                }
-                return src.len();
-            }
-            match &mut self.state {
+            let step = match &mut self.state {
                 State::Closed => return src.len(),
                 State::Head => {
                     if pos == src.len() {
@@ -711,138 +733,180 @@ impl<S: Service> Session<S> {
                             // The next head and the next idle period are timed afresh.
                             self.armed = Phase::Off;
                             self.on_head(c, head, early);
+                            continue;
                         }
                         Err(e) => {
-                            self.fail(
-                                c,
-                                match e {
-                                    ParseError::Bad => 400,
-                                    ParseError::TooManyHeaders => 431,
-                                    ParseError::Version => 505,
-                                },
-                            );
+                            self.fail(c, parse_status(e));
                             return src.len();
                         }
                     }
                 }
-                State::Body { kind, body, .. } => {
-                    let rest = &src[pos..];
-                    let done = match kind {
-                        Kind::Length(left) => {
-                            let n = rest.len().min(*left);
-                            body.extend_from_slice(&rest[..n]);
-                            *left -= n;
-                            pos += n;
-                            *left == 0
-                        }
-                        Kind::Chunked(dec) => match dec.feed(rest, body, self.cfg.max_body_bytes) {
-                            Ok(n) => {
-                                pos += n;
-                                dec.is_done()
-                            }
-                            Err(e) => {
-                                let status = if e == ChunkError::TooLarge { 413 } else { 400 };
-                                self.fail(c, status);
-                                return src.len();
-                            }
-                        },
-                    };
-                    if !done {
-                        return pos; // need more bytes
-                    }
-                    let State::Body {
-                        mut req,
-                        kind,
-                        body,
-                        keep_alive,
-                    } = std::mem::replace(&mut self.state, State::Head)
-                    else {
-                        unreachable!()
-                    };
-                    if let Kind::Chunked(dec) = kind {
-                        req.trailers = dec.trailers();
-                    }
-                    req.body = body;
-                    let upgrade = req.headers.get("upgrade").is_some();
-                    self.dispatch(c, req, keep_alive, upgrade);
+                State::Body { .. } => self.process_body(c, src, pos),
+                State::Stream { .. } => self.process_stream(c, src, pos),
+            };
+            match step {
+                Continue(p) => pos = p,
+                Break(n) => return n,
+            }
+        }
+    }
+
+    /// What follows, in the same read, a request that handed the connection over to a
+    /// WebSocket or a raw handler.
+    #[cold]
+    #[inline(never)]
+    fn process_taken_over(&mut self, src: &[u8], pos: usize) -> usize {
+        if let Some(ws) = &mut self.ws {
+            ws.on_data(&src[pos..]);
+        } else if let Some((rc, h)) = &mut self.raw {
+            if pos < src.len() {
+                h.on_data(rc, &src[pos..]);
+            }
+        }
+        src.len()
+    }
+
+    /// A buffered request body's bytes, from `pos` in `src`: `Continue` with the position after
+    /// the body once it is in and dispatched, `Break` with the bytes used otherwise.
+    #[inline(never)]
+    fn process_body(
+        &mut self,
+        c: &Conn<Self>,
+        src: &[u8],
+        mut pos: usize,
+    ) -> ControlFlow<usize, usize> {
+        let State::Body { kind, body, .. } = &mut self.state else {
+            return Break(pos);
+        };
+        let rest = &src[pos..];
+        let done = match kind {
+            Kind::Length(left) => {
+                let n = rest.len().min(*left);
+                body.extend_from_slice(&rest[..n]);
+                *left -= n;
+                pos += n;
+                *left == 0
+            }
+            Kind::Chunked(dec) => match dec.feed(rest, body, self.cfg.max_body_bytes) {
+                Ok(n) => {
+                    pos += n;
+                    dec.is_done()
                 }
-                State::Stream {
-                    ctx, kind, scratch, ..
-                } => {
-                    let rest = &src[pos..];
-                    let done = match kind {
-                        Kind::Length(left) => {
-                            let n = rest.len().min(*left);
-                            if n > 0 {
-                                ctx.deliver(BodyEvent::Chunk(&rest[..n]));
-                            }
-                            *left -= n;
-                            pos += n;
-                            *left == 0
+                Err(e) => {
+                    let status = if e == ChunkError::TooLarge { 413 } else { 400 };
+                    self.fail(c, status);
+                    return Break(src.len());
+                }
+            },
+        };
+        if !done {
+            return Break(pos); // need more bytes
+        }
+        let State::Body {
+            mut req,
+            kind,
+            body,
+            keep_alive,
+        } = std::mem::replace(&mut self.state, State::Head)
+        else {
+            unreachable!()
+        };
+        if let Kind::Chunked(dec) = kind {
+            req.trailers = dec.trailers();
+        }
+        req.body = body;
+        let upgrade = req.headers.get("upgrade").is_some();
+        self.dispatch(c, req, keep_alive, upgrade);
+        Continue(pos)
+    }
+
+    /// A streamed request body's bytes, from `pos` in `src`, delivered to its handler; see
+    /// [`process_body`](Self::process_body) for what it returns.
+    #[cold]
+    #[inline(never)]
+    fn process_stream(
+        &mut self,
+        c: &Conn<Self>,
+        src: &[u8],
+        mut pos: usize,
+    ) -> ControlFlow<usize, usize> {
+        let State::Stream {
+            ctx, kind, scratch, ..
+        } = &mut self.state
+        else {
+            return Break(pos);
+        };
+        let rest = &src[pos..];
+        let done = match kind {
+            Kind::Length(left) => {
+                let n = rest.len().min(*left);
+                if n > 0 {
+                    ctx.deliver(BodyEvent::Chunk(&rest[..n]));
+                }
+                *left -= n;
+                pos += n;
+                *left == 0
+            }
+            Kind::Chunked(dec) => {
+                scratch.clear();
+                match dec.feed(rest, scratch, usize::MAX) {
+                    Ok(n) => {
+                        pos += n;
+                        if !scratch.is_empty() {
+                            ctx.deliver(BodyEvent::Chunk(scratch));
                         }
-                        Kind::Chunked(dec) => {
-                            scratch.clear();
-                            match dec.feed(rest, scratch, usize::MAX) {
-                                Ok(n) => {
-                                    pos += n;
-                                    if !scratch.is_empty() {
-                                        ctx.deliver(BodyEvent::Chunk(scratch));
-                                    }
-                                    dec.is_done()
-                                }
-                                Err(_) => {
-                                    // Framing error mid-stream: the request cannot be answered
-                                    // normally any more.
-                                    self.state = State::Closed;
-                                    c.close();
-                                    return src.len();
-                                }
-                            }
-                        }
-                    };
-                    if ctx.body_stopped() || ctx.closes() {
-                        // Refused (`Context::limit_body`), or answered with `Connection: close`:
-                        // the rest of the body is not read (akit A24, A49).
-                        let State::Stream { ctx, gone, .. } =
-                            std::mem::replace(&mut self.state, State::Closed)
-                        else {
-                            unreachable!()
-                        };
-                        stop_body(c, ctx, gone);
-                        return src.len();
+                        dec.is_done()
                     }
-                    if !done {
-                        return pos;
-                    }
-                    let State::Stream {
-                        mut ctx,
-                        kind,
-                        keep_alive,
-                        gone,
-                        ..
-                    } = std::mem::replace(&mut self.state, State::Head)
-                    else {
-                        unreachable!()
-                    };
-                    if gone != 0 {
-                        c.inner().forget_peer_gone(gone);
-                    }
-                    let trailers = match kind {
-                        Kind::Chunked(dec) => dec.trailers(),
-                        Kind::Length(_) => Headers::new(),
-                    };
-                    // The body is in: the next request's reads are not the handler's to hold.
-                    ctx.end_reads();
-                    ctx.deliver(BodyEvent::End(&trailers));
-                    if !ctx.responded() && !ctx.is_detached() {
-                        ctx.respond(Response::text(500, "handler did not respond"));
-                    }
-                    if !keep_alive {
+                    Err(_) => {
+                        // Framing error mid-stream: the request cannot be answered
+                        // normally any more.
                         self.state = State::Closed;
+                        c.close();
+                        return Break(src.len());
                     }
                 }
             }
+        };
+        if ctx.body_stopped() || ctx.closes() {
+            // Refused (`Context::limit_body`), or answered with `Connection: close`:
+            // the rest of the body is not read (akit A24, A49).
+            let State::Stream { ctx, gone, .. } = std::mem::replace(&mut self.state, State::Closed)
+            else {
+                unreachable!()
+            };
+            stop_body(c, ctx, gone);
+            return Break(src.len());
         }
+        if !done {
+            return Break(pos);
+        }
+        let State::Stream {
+            mut ctx,
+            kind,
+            keep_alive,
+            gone,
+            ..
+        } = std::mem::replace(&mut self.state, State::Head)
+        else {
+            unreachable!()
+        };
+        if gone != 0 {
+            c.inner().forget_peer_gone(gone);
+        }
+        let trailers = match kind {
+            Kind::Chunked(dec) => dec.trailers(),
+            Kind::Length(_) => Headers::new(),
+        };
+        // The body is in: the next request's reads are not the handler's to hold.
+        ctx.end_reads();
+        ctx.deliver(BodyEvent::End(&trailers));
+        if !ctx.responded() && !ctx.is_detached() {
+            no_response(&mut ctx);
+        }
+        if !keep_alive {
+            self.state = State::Closed;
+        }
+        Continue(pos)
     }
 
     /// Validates a head, decides how the body is framed, and either dispatches or waits for it.
@@ -916,14 +980,9 @@ impl<S: Service> Session<S> {
         };
         let expect_continue = req.version == Version::Http11
             && expect.is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
-        // A target in absolute form names the host (RFC 9112 §3.2.2): an origin server ignores
-        // the `Host` field and takes the target's authority, without user information.
-        if let Some((host, _)) = req
-            .absolute
-            .as_deref()
-            .and_then(crate::parse::absolute_form)
-        {
-            req.headers.set("host", host);
+        // A target in absolute form names the host (`absolute_host`).
+        if req.absolute.is_some() {
+            absolute_host(&mut req);
         }
         // The parser filled the request in where it stays (ADR-242); the rest is the server's.
         req.peer = akio_mux::proxy::client_addr(c);
@@ -932,6 +991,20 @@ impl<S: Service> Session<S> {
         let Some(kind) = kind else {
             return self.dispatch(c, req, keep_alive, upgrade);
         };
+        self.on_body_head(c, req, kind, declared, keep_alive, expect_continue);
+    }
+
+    /// A head with a body: waits for a buffered body, or runs a streamed body's service now.
+    #[inline(never)]
+    fn on_body_head(
+        &mut self,
+        c: &Conn<Self>,
+        mut req: Head,
+        kind: Kind,
+        declared: usize,
+        keep_alive: bool,
+        expect_continue: bool,
+    ) {
         let stream =
             self.service.streams_bodies() && self.service.body_mode(&req) == BodyMode::Stream;
         if !stream && declared > self.cfg.max_body_bytes {
@@ -964,7 +1037,20 @@ impl<S: Service> Session<S> {
             };
             return;
         }
-        // Streamed: run the service now, feed it the body as it arrives.
+        self.start_stream(c, req, kind, keep_alive, continue_slot);
+    }
+
+    /// Streamed: runs the service now, and feeds it the body as it arrives.
+    #[cold]
+    #[inline(never)]
+    fn start_stream(
+        &mut self,
+        c: &Conn<Self>,
+        req: Head,
+        kind: Kind,
+        keep_alive: bool,
+        continue_slot: Option<akio_core::ResponseSlot>,
+    ) {
         let Ok(slot) = c.reserve_response() else {
             self.state = State::Closed;
             return;
@@ -1020,27 +1106,11 @@ impl<S: Service> Session<S> {
 
     /// `upgrade`: the request has an `Upgrade` field (only such a request may switch to `h2c`;
     /// most have none, which spares them the look for one).
-    fn dispatch(&mut self, c: &Conn<Self>, req: Head, keep_alive: bool, upgrade: bool) {
+    fn dispatch(&mut self, c: &Conn<Self>, mut req: Head, keep_alive: bool, upgrade: bool) {
         if upgrade && self.cfg.h2.is_some() && req.body.is_empty() {
-            if let Some(settings) = h2c_settings(&req) {
-                // HTTP/2 takes the connection over: no HTTP/1 response slot is needed.
-                let _ = c.send(
-                    b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n",
-                );
-                let cfg = self.cfg.h2.clone().unwrap_or_default();
-                self.span.record("network.protocol.version", "2");
-                self.h2 = Some(Box::new(H2Session::new(
-                    c.inner().clone(),
-                    cfg,
-                    self.service.clone(),
-                    akio_mux::proxy::client_addr(c),
-                    &[],
-                    Some((*req, settings)),
-                    self.early_len > 0,
-                    self.observer.clone(),
-                )));
-                self.h2_drain();
-                return;
+            match self.upgrade_h2c(c, req) {
+                Ok(()) => return,
+                Err(r) => req = r,
             }
         }
         let pooled = self.cfg.handlers_on_logical_pool && !may_take_over(&req, upgrade);
@@ -1063,22 +1133,69 @@ impl<S: Service> Session<S> {
         );
         ctx.set_observer(self.observer.as_ref());
         if pooled {
-            // Its response keeps its place through the slot; reading goes on meanwhile.
-            let exec = crate::pool::Executor::conn(c.inner().clone());
-            crate::pool::call_on_pool(self.service.clone(), ctx, &exec);
-            if !keep_alive {
-                self.state = State::Closed;
-            }
-            return;
+            return self.dispatch_pooled(c, ctx, keep_alive);
         }
         let g = crate::trace::begin(&mut ctx);
         self.service.call(&mut ctx);
         drop(g);
         if !ctx.responded() && !ctx.is_detached() {
-            ctx.respond(Response::text(500, "handler did not respond"));
+            no_response(&mut ctx);
         }
         drop(inline);
         ctx.recycle_request();
+        if ctx.takes_over() {
+            return self.take_over(c, &mut ctx);
+        }
+        // A response that said `Connection: close` ends the connection's requests (akit A24):
+        // the ones pipelined behind it are not served.
+        if !keep_alive || ctx.ends_connection() {
+            self.state = State::Closed;
+        }
+    }
+
+    /// An `Upgrade: h2c` request (RFC 7540 §3.2): HTTP/2 takes the connection over, or the
+    /// request is given back to be served over HTTP/1.
+    #[cold]
+    #[inline(never)]
+    fn upgrade_h2c(&mut self, c: &Conn<Self>, req: Head) -> Result<(), Head> {
+        let Some(settings) = h2c_settings(&req) else {
+            return Err(req);
+        };
+        // HTTP/2 takes the connection over: no HTTP/1 response slot is needed.
+        let _ = c.send(
+            b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n",
+        );
+        let cfg = self.cfg.h2.clone().unwrap_or_default();
+        self.span.record("network.protocol.version", "2");
+        self.h2 = Some(Box::new(H2Session::new(
+            c.inner().clone(),
+            cfg,
+            self.service.clone(),
+            akio_mux::proxy::client_addr(c),
+            &[],
+            Some((*req, settings)),
+            self.early_len > 0,
+            self.observer.clone(),
+        )));
+        self.h2_drain();
+        Ok(())
+    }
+
+    /// `handlers_on_logical_pool`: the handler runs on the pool; its response keeps its place
+    /// through the slot, and reading goes on meanwhile.
+    #[inline(never)]
+    fn dispatch_pooled(&mut self, c: &Conn<Self>, ctx: Context, keep_alive: bool) {
+        let exec = crate::pool::Executor::conn(c.inner().clone());
+        crate::pool::call_on_pool(self.service.clone(), ctx, &exec);
+        if !keep_alive {
+            self.state = State::Closed;
+        }
+    }
+
+    /// The handler took the connection over: as raw bytes, or as a WebSocket.
+    #[cold]
+    #[inline(never)]
+    fn take_over(&mut self, c: &Conn<Self>, ctx: &mut Context) {
         if let Some(mut h) = ctx.take_raw() {
             let rc = crate::raw::RawConn(c.inner().clone());
             h.on_open(&rc);
@@ -1089,16 +1206,12 @@ impl<S: Service> Session<S> {
             let mut ws = WsSession::new(c.inner().clone(), &up.cfg, up.pmd, up.handler);
             ws.open();
             self.ws = Some(Box::new(ws));
-            return;
-        }
-        // A response that said `Connection: close` ends the connection's requests (akit A24):
-        // the ones pipelined behind it are not served.
-        if !keep_alive || ctx.ends_connection() {
-            self.state = State::Closed;
         }
     }
 
     /// Answers a protocol error and stops reading from the connection.
+    #[cold]
+    #[inline(never)]
     fn fail(&mut self, c: &Conn<Self>, status: u16) {
         self.state = State::Closed;
         if let Ok(slot) = c.reserve_response() {
@@ -1111,6 +1224,38 @@ impl<S: Service> Session<S> {
             );
             slot.fill_close(out);
         }
+    }
+}
+
+/// The answer to a head that does not parse.
+#[cold]
+#[inline(never)]
+fn parse_status(e: ParseError) -> u16 {
+    match e {
+        ParseError::Bad => 400,
+        ParseError::TooManyHeaders => 431,
+        ParseError::Version => 505,
+    }
+}
+
+/// A handler returned without responding or taking the response to answer later.
+#[cold]
+#[inline(never)]
+fn no_response(ctx: &mut Context) {
+    ctx.respond(Response::text(500, "handler did not respond"));
+}
+
+/// A target in absolute form names the host (RFC 9112 §3.2.2): an origin server ignores the
+/// `Host` field and takes the target's authority, without user information.
+#[cold]
+#[inline(never)]
+fn absolute_host(req: &mut Request) {
+    if let Some((host, _)) = req
+        .absolute
+        .as_deref()
+        .and_then(crate::parse::absolute_form)
+    {
+        req.headers.set("host", host);
     }
 }
 

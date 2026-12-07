@@ -35,7 +35,6 @@ pub(crate) fn parse_head(
     // never stop at the limit and answer 400 for a malformed line after it, where the head in
     // one piece is answered 431.
     const FEW_HEADERS: usize = 32;
-    const MAX_HEADERS: usize = 100;
     if resume.fields() < FEW_HEADERS {
         let mut few = [Header::EMPTY; FEW_HEADERS];
         match http1::parse_request_text(buf, &mut few, resume) {
@@ -45,6 +44,15 @@ pub(crate) fn parse_head(
             Err(e) => return Err(parse_error(e)),
         }
     }
+    parse_many(buf, resume)
+}
+
+/// [`parse_head`] with room for the limit of fields: out of line, so that its storage (3.2 KiB)
+/// is not in the stack frame of every head's parse (M13-T16).
+#[cold]
+#[inline(never)]
+fn parse_many(buf: &[u8], resume: &mut Resume) -> Result<Option<(Head, usize)>, ParseError> {
+    const MAX_HEADERS: usize = 100;
     let mut storage = [Header::EMPTY; MAX_HEADERS];
     match http1::parse_request_text(buf, &mut storage, resume) {
         Ok(http1::Status::Complete((r, text))) => head(buf, text, r),
@@ -53,6 +61,8 @@ pub(crate) fn parse_head(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn parse_error(e: http1::Error) -> ParseError {
     match e {
         http1::Error::TooManyHeaders => ParseError::TooManyHeaders,
@@ -114,6 +124,13 @@ fn target(method: &Method, target: &str, out: &mut String) -> Result<Option<Box<
         out.push_str(target);
         return Ok(None);
     }
+    absolute_target(target, out)
+}
+
+/// [`target`] in absolute form, or refused.
+#[cold]
+#[inline(never)]
+fn absolute_target(target: &str, out: &mut String) -> Result<Option<Box<str>>, ParseError> {
     let Some((_, rest)) = absolute_form(target) else {
         return Err(ParseError::Bad);
     };

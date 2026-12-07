@@ -2202,12 +2202,19 @@ impl ConnInner {
         self.drain_pending.store(true, Ordering::Release);
     }
 
+    #[inline]
     fn run_drained(&self) {
         // Every path that stashes a waiter calls this afterwards, so a flag still clear here
         // means there is nothing to run (the usual case: no lock taken).
-        if !self.drain_pending.load(Ordering::Acquire)
-            || !self.drain_pending.swap(false, Ordering::AcqRel)
-        {
+        if self.drain_pending.load(Ordering::Acquire) {
+            self.run_drained_now();
+        }
+    }
+
+    /// [`run_drained`](Self::run_drained) with a waiter stashed: out of line (M13-T16).
+    #[inline(never)]
+    fn run_drained_now(&self) {
+        if !self.drain_pending.swap(false, Ordering::AcqRel) {
             return;
         }
         let (f, below) = {
@@ -3205,9 +3212,7 @@ impl ConnInner {
             || w.ring_inflight > 0
         {
             drop(w);
-            let mut v = akio_buf::get(hint);
-            let close_after = encode(&mut v);
-            return (self.send_owned(v), close_after);
+            return self.send_encoded_apart(hint, encode);
         }
         if let Err(e) = self.check_sendable(&w, hint) {
             return (Err(e), false);
@@ -3257,6 +3262,20 @@ impl ConnInner {
         };
         w.add_queued(n);
         (Ok(()), close_after)
+    }
+
+    /// [`send_encoded`](Self::send_encoded) when the answer cannot go into the queue's tail: encoded
+    /// into a pooled buffer of its own and sent as it is. Out of line (M13-T16).
+    #[cold]
+    #[inline(never)]
+    fn send_encoded_apart(
+        &self,
+        hint: usize,
+        encode: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> (Result<()>, bool) {
+        let mut v = akio_buf::get(hint);
+        let close_after = encode(&mut v);
+        (self.send_owned(v), close_after)
     }
 
     /// Fills reserved position `seq`; everything now contiguous from the front is sent in order.
