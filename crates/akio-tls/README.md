@@ -41,8 +41,9 @@ let acceptor = Tls::server(cfg, akio_core::fn_acceptor(|_c: &akio_core::Conn<Ech
   exchange, no static DH), session IDs and RFC 5077 tickets, client certificates; renegotiation
   is refused with a `no_renegotiation` warning.
 - Suites `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`,
-  `ECDHE-{ECDSA,RSA}-AES{128,256}-GCM` and `ECDHE-{ECDSA,RSA}-CHACHA20-POLY1305`; groups X25519,
-  secp256r1, secp384r1, x448 (ADR-046), secp521r1 (offered last; ADR-049); signature schemes
+  `ECDHE-{ECDSA,RSA}-AES{128,256}-GCM` and `ECDHE-{ECDSA,RSA}-CHACHA20-POLY1305`; groups
+  X25519MLKEM768 (post-quantum hybrid, TLS 1.3 only, offered first; `post_quantum(false)` turns it
+  off; ADR-245), X25519, secp256r1, secp384r1, x448 (ADR-046), secp521r1 (offered last; ADR-049); signature schemes
   ECDSA P-256/P-384/P-521, Ed25519, Ed448, RSA-PSS with `rsaEncryption` keys (`rsa_pss_rsae_*`)
   and with `id-RSASSA-PSS` keys (`rsa_pss_pss_*`, within the key's parameters, TLS 1.3 and 1.2;
   ADR-049), RSA PKCS#1 v1.5 (TLS 1.2 and certificates).

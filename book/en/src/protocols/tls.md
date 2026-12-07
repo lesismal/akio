@@ -53,7 +53,7 @@ connection.
 
 | | TLS 1.3 (RFC 8446) | TLS 1.2 (RFC 5246) |
 |---|---|---|
-| key exchange | X25519, secp256r1, secp384r1, x448, secp521r1 (offered last); HelloRetryRequest | ECDHE on the same groups (no RSA key exchange, no static DH) |
+| key exchange | X25519MLKEM768 (post-quantum hybrid, offered first; `post_quantum(false)` turns it off; ADR-245), X25519, secp256r1, secp384r1, x448, secp521r1 (offered last); HelloRetryRequest | ECDHE on the same groups (no RSA key exchange, no static DH) |
 | cipher suites | AES-128-GCM-SHA256, AES-256-GCM-SHA384, CHACHA20-POLY1305-SHA256 | ECDHE-ECDSA / ECDHE-RSA with AES-128/256-GCM and CHACHA20-POLY1305 (no CBC) |
 | certificates | ECDSA P-256/P-384/P-521, Ed25519, Ed448, RSA (PSS signatures: `rsa_pss_rsae_*` with `rsaEncryption` keys, `rsa_pss_pss_*` with `id-RSASSA-PSS` keys) | the same, RSA (`rsaEncryption` keys) also with PKCS#1 v1.5 |
 | resumption | tickets + PSK (`psk_dhe_ke`): stateless with `.session_tickets(true)`, single-use cached tickets with the session cache | session IDs (cache) and RFC 5077 tickets |

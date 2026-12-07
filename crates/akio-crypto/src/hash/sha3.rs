@@ -1,5 +1,6 @@
-//! SHAKE128 and SHAKE256 (FIPS 202): the Keccak-f[1600] sponge as an extendable-output
-//! function. Ed448 (RFC 8032) hashes with SHAKE256.
+//! SHA3-256, SHA3-512, SHAKE128 and SHAKE256 (FIPS 202): the Keccak-f[1600] sponge as a
+//! fixed-length hash and as an extendable-output function. Ed448 (RFC 8032) hashes with
+//! SHAKE256; ML-KEM (FIPS 203) uses all four.
 
 /// The Keccak-f[1600] round constants.
 const RC: [u64; 24] = [
@@ -79,16 +80,17 @@ pub(crate) fn keccak_f(a: &mut [u64; 25]) {
     }
 }
 
-/// A Keccak sponge with a rate of `RATE` bytes and the SHAKE domain padding (`0x1f`).
+/// A Keccak sponge with a rate of `RATE` bytes and the domain padding byte `DS` (`0x1f` for
+/// SHAKE, `0x06` for SHA-3).
 #[derive(Clone)]
-struct Sponge<const RATE: usize> {
+struct Sponge<const RATE: usize, const DS: u8> {
     state: [u64; 25],
     /// Bytes absorbed into the current block (absorbing) or squeezed from it (squeezing).
     pos: usize,
     squeezing: bool,
 }
 
-impl<const RATE: usize> Sponge<RATE> {
+impl<const RATE: usize, const DS: u8> Sponge<RATE, DS> {
     const fn new() -> Self {
         Sponge {
             state: [0; 25],
@@ -102,7 +104,21 @@ impl<const RATE: usize> Sponge<RATE> {
     }
 
     fn absorb(&mut self, data: &[u8]) {
-        assert!(!self.squeezing, "SHAKE: update after the output was read");
+        assert!(!self.squeezing, "Keccak: update after the output was read");
+        let mut data = data;
+        // Whole lanes at a time once the position is lane-aligned.
+        while self.pos % 8 == 0 && data.len() >= 8 {
+            let (lane, rest) = data.split_at(8);
+            let mut w = [0u8; 8];
+            w.copy_from_slice(lane);
+            self.state[self.pos / 8] ^= u64::from_le_bytes(w);
+            self.pos += 8;
+            data = rest;
+            if self.pos == RATE {
+                keccak_f(&mut self.state);
+                self.pos = 0;
+            }
+        }
         for &b in data {
             self.xor_byte(self.pos, b);
             self.pos += 1;
@@ -115,7 +131,7 @@ impl<const RATE: usize> Sponge<RATE> {
 
     fn squeeze(&mut self, out: &mut [u8]) {
         if !self.squeezing {
-            self.xor_byte(self.pos, 0x1f);
+            self.xor_byte(self.pos, DS);
             self.xor_byte(RATE - 1, 0x80);
             keccak_f(&mut self.state);
             self.squeezing = true;
@@ -138,7 +154,7 @@ macro_rules! shake {
         /// amount of output with [`squeeze`](Self::squeeze) (repeated calls continue the
         /// output stream; no `update` after the first `squeeze`).
         #[derive(Clone)]
-        pub struct $t(Sponge<$rate>);
+        pub struct $t(Sponge<$rate, 0x1f>);
 
         impl $t {
             /// An empty state.
@@ -189,6 +205,62 @@ macro_rules! shake {
 shake!(Shake128, 168, "SHAKE128");
 shake!(Shake256, 136, "SHAKE256");
 
+macro_rules! sha3 {
+    ($t:ident, $rate:expr, $len:expr, $name:literal) => {
+        #[doc = concat!($name, " (FIPS 202): absorb with [`update`](Self::update), then")]
+        /// [`finalize`](Self::finalize), or hash at once with [`digest`](Self::digest).
+        #[derive(Clone)]
+        pub struct $t(Sponge<$rate, 0x06>);
+
+        impl $t {
+            /// The digest length in bytes.
+            pub const OUTPUT_LEN: usize = $len;
+
+            /// An empty state.
+            #[must_use]
+            pub const fn new() -> Self {
+                $t(Sponge::new())
+            }
+
+            /// Absorbs `data`.
+            pub fn update(&mut self, data: &[u8]) {
+                self.0.absorb(data);
+            }
+
+            /// The digest of everything absorbed.
+            #[must_use]
+            pub fn finalize(mut self) -> [u8; $len] {
+                let mut out = [0u8; $len];
+                self.0.squeeze(&mut out);
+                out
+            }
+
+            /// The digest of `data`.
+            #[must_use]
+            pub fn digest(data: &[u8]) -> [u8; $len] {
+                let mut h = Self::new();
+                h.update(data);
+                h.finalize()
+            }
+        }
+
+        impl Default for $t {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl std::fmt::Debug for $t {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($t)).finish_non_exhaustive()
+            }
+        }
+    };
+}
+
+sha3!(Sha3_256, 136, 32, "SHA3-256");
+sha3!(Sha3_512, 72, 64, "SHA3-512");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +277,36 @@ mod tests {
             "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f\
              d75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be"
         );
+    }
+
+    #[test]
+    fn sha3() {
+        // FIPS 202 examples (NIST CSRC "SHA3-256" / "SHA3-512" example values).
+        assert_eq!(
+            hex(&Sha3_256::digest(b"")),
+            "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+        );
+        assert_eq!(
+            hex(&Sha3_256::digest(b"abc")),
+            "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+        );
+        assert_eq!(
+            hex(&Sha3_512::digest(b"abc")),
+            "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e\
+             10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0"
+        );
+        let msg = [0xa3u8; 200];
+        let mut h = Sha3_256::new();
+        for c in msg.chunks(13) {
+            h.update(c);
+        }
+        assert_eq!(h.finalize(), Sha3_256::digest(&msg));
+        assert_eq!(
+            hex(&Sha3_256::digest(&msg)),
+            "79f38adec5c20307a98ef76e8324afbfd46cfd81b22e3973c65fa1bd9de31787"
+        );
+        assert_eq!(Sha3_256::OUTPUT_LEN, 32);
+        assert_eq!(Sha3_512::OUTPUT_LEN, 64);
     }
 
     #[test]

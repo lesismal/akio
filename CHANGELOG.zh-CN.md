@@ -10,6 +10,19 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：后量子混合密钥交换 X25519MLKEM768（akio-crypto、akio-tls、akio-quic）
+
+ADR-245。TLS 1.3（TCP 与 QUIC 上）默认协商 X25519MLKEM768（ML-KEM-768 与 X25519，
+draft-ietf-tls-ecdhe-mlkem，`0x11ec`），与当前的浏览器、Go、rustls 和 OpenSSL 一致。客户端发送
+X25519MLKEM768 和 X25519 两个密钥份额（ClientHello 增加约 1.2 KB），不支持混合组的服务端直接用
+X25519 回应，无需 HelloRetryRequest；客户端发了混合组份额时服务端选它。
+`ServerConfigBuilder::post_quantum(false)` 与 `ClientConfigBuilder::post_quantum(false)` 可关闭。
+TLS 1.2 从不使用它。akio-crypto 新增 `mlkem768`（FIPS 203：密钥生成、封装、带隐式拒绝的解封装，
+无依赖秘密的分支、下标或除法）和 `hash::Sha3_256` / `Sha3_512`；它通过 NIST ACVP 与 Wycheproof 的 ML-KEM-768 向量，
+并与 RustCrypto 的 `ml-kem` 逐字节一致，akio 与使用 X25519MLKEM768 组的 rustls 双向互通。akio-quic：
+`QuicServer::refused_connections` 每次被拒的连接尝试只计一次，不再按每个 Initial 数据报计
+（混合组的 ClientHello 占两个）。尚未做基准：完整握手现在还要做一次 ML-KEM 密钥生成或封装。
+
 ### 变更：更短的 WebSocket 回显路径（akio-ws）
 
 ADR-244，针对 ADR-243 剖析过的 WebSocket 与 aegon 的差距。短的带掩码文本或二进制帧只凭前两个字节

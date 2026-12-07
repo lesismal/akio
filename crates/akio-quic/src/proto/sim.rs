@@ -119,6 +119,10 @@ pub(crate) struct Sim {
     /// Record the client's 0-RTT packets: the first datagram carrying one, their versions.
     pub record_0rtt: bool,
     pub first_client_datagram: Option<Vec<u8>>,
+    /// With `record_0rtt`: every client datagram up to and including the first one carrying
+    /// 0-RTT (the whole first flight, as an attacker would replay it: a ClientHello larger than
+    /// one datagram, such as one with an X25519MLKEM768 share, starts in an earlier one).
+    pub first_client_flight: Vec<Vec<u8>>,
     pub zero_rtt_seen: Vec<u32>,
     /// Record the long-header packets sent: (to the server, type, version).
     pub record_long: bool,
@@ -132,6 +136,15 @@ pub(crate) fn certs() -> (akio_tls::ServerConfig, akio_tls::ClientConfig) {
 pub(crate) fn certs_with(
     suites: Option<&[u16]>,
 ) -> (akio_tls::ServerConfig, akio_tls::ClientConfig) {
+    certs_kx(suites, true)
+}
+
+/// [`certs`] with the client's X25519MLKEM768 share on or off (`post_quantum`; off, the
+/// ClientHello fits one Initial datagram).
+pub(crate) fn certs_kx(
+    suites: Option<&[u16]>,
+    post_quantum: bool,
+) -> (akio_tls::ServerConfig, akio_tls::ClientConfig) {
     let (cert, key) = akio_x509::generate_simple_self_signed(["localhost"]).expect("cert");
     let chain = vec![akio_tls::Certificate::from_der(cert.as_der().to_vec())];
     let mut roots = akio_tls::RootCerts::empty();
@@ -144,7 +157,8 @@ pub(crate) fn certs_with(
     let mut cb = akio_tls::ClientConfig::builder()
         .roots(roots)
         .alpn(["sim"])
-        .tls13_only(true);
+        .tls13_only(true)
+        .post_quantum(post_quantum);
     if let Some(s) = suites {
         sb = sb.__suites(s);
         cb = cb.__suites(s);
@@ -180,6 +194,7 @@ impl Sim {
             drop_zero_rtt: false,
             record_0rtt: false,
             first_client_datagram: None,
+            first_client_flight: Vec::new(),
             zero_rtt_seen: Vec::new(),
             record_long: false,
             long_seen: Vec::new(),
@@ -285,6 +300,9 @@ impl Sim {
                     break;
                 }
             }
+        }
+        if to_server && self.record_0rtt && self.first_client_datagram.is_none() {
+            self.first_client_flight.push(data.clone());
         }
         let data = if to_server && (self.drop_zero_rtt || self.record_0rtt) {
             match self.zero_rtt_filter(data) {
@@ -464,8 +482,8 @@ impl Sim {
     }
 
     /// Advances to the next event (a delivery or a timer).
-    pub fn step(&mut self) -> bool {
-        self.flush();
+    /// When the next datagram arrives or the next timer fires.
+    fn next_event(&self) -> Option<Instant> {
         let mut next = self.queue.keys().next().map(|k| k.0);
         for node in [&self.client, &self.server] {
             for c in node.conns.values() {
@@ -474,7 +492,12 @@ impl Sim {
                 }
             }
         }
-        let Some(next) = next else {
+        next
+    }
+
+    pub fn step(&mut self) -> bool {
+        self.flush();
+        let Some(next) = self.next_event() else {
             return false;
         };
         if next > self.now {
@@ -498,7 +521,8 @@ impl Sim {
         true
     }
 
-    /// Runs until `done` holds or `limit` of virtual time passes; returns whether it held.
+    /// Runs until `done` holds or `limit` of virtual time passes; returns whether it held. The
+    /// last step may go past the limit, to the next event (a quiet connection's idle timeout).
     pub fn run_until(&mut self, limit: Duration, mut done: impl FnMut(&mut Sim) -> bool) -> bool {
         let end = self.now + limit;
         loop {
@@ -508,6 +532,22 @@ impl Sim {
             }
             if self.now > end || !self.step() {
                 return done(self);
+            }
+        }
+    }
+
+    /// Runs for `limit` of virtual time and stops there: unlike [`run_until`](Self::run_until),
+    /// nothing due after the limit happens (an idle timer, say, does not fire).
+    pub fn run_for(&mut self, limit: Duration) {
+        let end = self.now + limit;
+        loop {
+            self.flush();
+            if self.next_event().is_none_or(|t| t > end) {
+                self.now = self.now.max(end);
+                return;
+            }
+            if !self.step() {
+                return;
             }
         }
     }
@@ -1457,10 +1497,12 @@ fn late_initial_does_not_start_a_second_connection() {
         s.connected(false, h) && s.server_handle().is_some_and(|sh| s.connected(true, sh))
     });
     assert!(ok);
-    // The handshake is confirmed; the client's first Initial arrives again, late.
-    sim.run_until(Duration::from_millis(200), |_| false);
+    // The handshake is confirmed; the client's first Initial arrives again, late (within the
+    // connection's life: `run_for` lets no idle timeout fire).
+    sim.run_for(Duration::from_millis(200));
+    assert_eq!(sim.server.conns.len(), 1);
     sim.deliver(true, from, server, 0, first);
-    sim.run_until(Duration::from_millis(200), |_| false);
+    sim.run_for(Duration::from_millis(200));
     assert_eq!(sim.server.conns.len(), 1);
 }
 
@@ -1522,13 +1564,18 @@ fn ecn_bleached_or_black_holed_falls_back() {
 
 /// Sends `n` bytes one way (client to server) with congestion controller `cc` over `link`;
 /// returns the virtual time it took after the handshake and the sender's statistics.
+///
+/// The handshake is the classic one (X25519, a one-datagram ClientHello): these scenarios
+/// calibrate the congestion controllers' loss and time bounds, and the state the handshake leaves
+/// (its RTT samples, the bytes it acknowledged) shifts BBR's startup. With the X25519MLKEM768
+/// handshake, BBR on the shallow buffer loses 6.8% instead of 4.1% for the same completion time.
 fn upload(
     seed: u8,
     cc: crate::Congestion,
     link: Link,
     n: usize,
 ) -> (Duration, crate::ConnectionStats) {
-    let (s, tls) = certs();
+    let (s, tls) = certs_kx(None, false);
     let t = TransportConfig {
         congestion: cc,
         ..TransportConfig::default()
@@ -2087,7 +2134,8 @@ fn handshakes_bounded_with_retry_past_half() {
     let (_c5, d5) = first_initial(&mut cep, &ctls, now, saddr);
     assert!(ep.handle(now, from(5), &d5).is_none());
     assert!(ep.handle(now, from(5), &d5).is_none());
-    assert_eq!(ep.refused(), 2);
+    // The same Initial twice: one attempt, counted once.
+    assert_eq!(ep.refused(), 1);
     // One handshake done: under the limit again (a Retry, still at half); another connection
     // gone and one more handshake done: under half (straight in).
     ep.handle_event(handles[0], &EndpointEvent::HandshakeDone);
@@ -2101,7 +2149,7 @@ fn handshakes_bounded_with_retry_past_half() {
         ep.handle(now, from(5), &d5),
         Some(DatagramEvent::New(..))
     ));
-    assert_eq!(ep.refused(), 2);
+    assert_eq!(ep.refused(), 1);
 }
 
 /// A server drops a connection whose handshake is not done within `handshake_timeout`

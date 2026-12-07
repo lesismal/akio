@@ -645,6 +645,42 @@ impl core::marker::Sync for akio_crypto::hash::Sha384
 impl core::marker::Unpin for akio_crypto::hash::Sha384
 impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::hash::Sha384
 impl core::panic::unwind_safe::UnwindSafe for akio_crypto::hash::Sha384
+pub struct akio_crypto::hash::Sha3_256(_)
+impl akio_crypto::hash::Sha3_256
+pub const akio_crypto::hash::Sha3_256::OUTPUT_LEN: usize
+pub fn akio_crypto::hash::Sha3_256::digest(&[u8]) -> [u8; 32]
+pub fn akio_crypto::hash::Sha3_256::finalize(self) -> [u8; 32]
+pub const fn akio_crypto::hash::Sha3_256::new() -> Self
+pub fn akio_crypto::hash::Sha3_256::update(&mut self, &[u8])
+impl core::clone::Clone for akio_crypto::hash::Sha3_256
+pub fn akio_crypto::hash::Sha3_256::clone(&self) -> Self
+impl core::default::Default for akio_crypto::hash::Sha3_256
+pub fn akio_crypto::hash::Sha3_256::default() -> Self
+impl core::fmt::Debug for akio_crypto::hash::Sha3_256
+pub fn akio_crypto::hash::Sha3_256::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_crypto::hash::Sha3_256
+impl core::marker::Sync for akio_crypto::hash::Sha3_256
+impl core::marker::Unpin for akio_crypto::hash::Sha3_256
+impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::hash::Sha3_256
+impl core::panic::unwind_safe::UnwindSafe for akio_crypto::hash::Sha3_256
+pub struct akio_crypto::hash::Sha3_512(_)
+impl akio_crypto::hash::Sha3_512
+pub const akio_crypto::hash::Sha3_512::OUTPUT_LEN: usize
+pub fn akio_crypto::hash::Sha3_512::digest(&[u8]) -> [u8; 64]
+pub fn akio_crypto::hash::Sha3_512::finalize(self) -> [u8; 64]
+pub const fn akio_crypto::hash::Sha3_512::new() -> Self
+pub fn akio_crypto::hash::Sha3_512::update(&mut self, &[u8])
+impl core::clone::Clone for akio_crypto::hash::Sha3_512
+pub fn akio_crypto::hash::Sha3_512::clone(&self) -> Self
+impl core::default::Default for akio_crypto::hash::Sha3_512
+pub fn akio_crypto::hash::Sha3_512::default() -> Self
+impl core::fmt::Debug for akio_crypto::hash::Sha3_512
+pub fn akio_crypto::hash::Sha3_512::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_crypto::hash::Sha3_512
+impl core::marker::Sync for akio_crypto::hash::Sha3_512
+impl core::marker::Unpin for akio_crypto::hash::Sha3_512
+impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::hash::Sha3_512
+impl core::panic::unwind_safe::UnwindSafe for akio_crypto::hash::Sha3_512
 pub struct akio_crypto::hash::Sha512(_)
 impl akio_crypto::hash::Sha512
 pub fn akio_crypto::hash::Sha512::digest(&[u8]) -> [u8; 64]
@@ -791,6 +827,47 @@ impl<H> core::marker::Sync for akio_crypto::mac::Hmac<H> where H: core::marker::
 impl<H> core::marker::Unpin for akio_crypto::mac::Hmac<H> where H: core::marker::Unpin + core::marker::Unpin
 impl<H> core::panic::unwind_safe::RefUnwindSafe for akio_crypto::mac::Hmac<H> where H: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
 impl<H> core::panic::unwind_safe::UnwindSafe for akio_crypto::mac::Hmac<H> where H: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
+pub mod akio_crypto::mlkem768
+pub struct akio_crypto::mlkem768::DecapsulationKey
+impl akio_crypto::mlkem768::DecapsulationKey
+pub fn akio_crypto::mlkem768::DecapsulationKey::decapsulate(&self, &[u8]) -> core::result::Result<[u8; 32], akio_crypto::Error>
+pub fn akio_crypto::mlkem768::DecapsulationKey::encapsulation_key(&self) -> &akio_crypto::mlkem768::EncapsulationKey
+pub fn akio_crypto::mlkem768::DecapsulationKey::from_bytes(&[u8]) -> core::result::Result<akio_crypto::mlkem768::DecapsulationKey, akio_crypto::Error>
+pub fn akio_crypto::mlkem768::DecapsulationKey::from_seed(&[u8; 64]) -> akio_crypto::mlkem768::DecapsulationKey
+pub fn akio_crypto::mlkem768::DecapsulationKey::generate() -> core::result::Result<akio_crypto::mlkem768::DecapsulationKey, akio_crypto::Error>
+pub fn akio_crypto::mlkem768::DecapsulationKey::to_bytes(&self) -> alloc::vec::Vec<u8>
+impl core::clone::Clone for akio_crypto::mlkem768::DecapsulationKey
+pub fn akio_crypto::mlkem768::DecapsulationKey::clone(&self) -> Self
+impl core::fmt::Debug for akio_crypto::mlkem768::DecapsulationKey
+pub fn akio_crypto::mlkem768::DecapsulationKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_crypto::mlkem768::DecapsulationKey
+impl core::marker::Sync for akio_crypto::mlkem768::DecapsulationKey
+impl core::marker::Unpin for akio_crypto::mlkem768::DecapsulationKey
+impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::mlkem768::DecapsulationKey
+impl core::panic::unwind_safe::UnwindSafe for akio_crypto::mlkem768::DecapsulationKey
+pub struct akio_crypto::mlkem768::EncapsulationKey
+impl akio_crypto::mlkem768::EncapsulationKey
+pub fn akio_crypto::mlkem768::EncapsulationKey::as_bytes(&self) -> &[u8; 1184]
+pub fn akio_crypto::mlkem768::EncapsulationKey::encapsulate(&self) -> core::result::Result<([u8; 1088], [u8; 32]), akio_crypto::Error>
+pub fn akio_crypto::mlkem768::EncapsulationKey::encapsulate_with(&self, &[u8; 32]) -> ([u8; 1088], [u8; 32])
+pub fn akio_crypto::mlkem768::EncapsulationKey::from_bytes(&[u8]) -> core::result::Result<akio_crypto::mlkem768::EncapsulationKey, akio_crypto::Error>
+impl core::clone::Clone for akio_crypto::mlkem768::EncapsulationKey
+pub fn akio_crypto::mlkem768::EncapsulationKey::clone(&self) -> Self
+impl core::cmp::Eq for akio_crypto::mlkem768::EncapsulationKey
+impl core::cmp::PartialEq for akio_crypto::mlkem768::EncapsulationKey
+pub fn akio_crypto::mlkem768::EncapsulationKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for akio_crypto::mlkem768::EncapsulationKey
+pub fn akio_crypto::mlkem768::EncapsulationKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Send for akio_crypto::mlkem768::EncapsulationKey
+impl core::marker::Sync for akio_crypto::mlkem768::EncapsulationKey
+impl core::marker::Unpin for akio_crypto::mlkem768::EncapsulationKey
+impl core::panic::unwind_safe::RefUnwindSafe for akio_crypto::mlkem768::EncapsulationKey
+impl core::panic::unwind_safe::UnwindSafe for akio_crypto::mlkem768::EncapsulationKey
+pub const akio_crypto::mlkem768::CIPHERTEXT_LEN: usize
+pub const akio_crypto::mlkem768::DECAPSULATION_KEY_LEN: usize
+pub const akio_crypto::mlkem768::ENCAPSULATION_KEY_LEN: usize
+pub const akio_crypto::mlkem768::SEED_LEN: usize
+pub const akio_crypto::mlkem768::SHARED_SECRET_LEN: usize
 pub mod akio_crypto::p256
 pub struct akio_crypto::p256::PublicKey
 impl akio_crypto::p256::PublicKey

@@ -47,6 +47,9 @@ base64 = "0.22"
 chacha20poly1305 = "0.10"
 # Reference for the public-key differential target `crypto_sig_verify`.
 ring = "0.17"
+# References for the ML-KEM-768 and SHA-3 differential target `crypto_mlkem`.
+ml-kem = { version = "0.2", features = ["deterministic"] }
+sha3 = "0.10"
 akio-x509 = { path = "../crates/akio-x509", features = ["fuzzing"] }
 akio-dtls = { path = "../crates/akio-dtls", features = ["fuzzing"] }
 akio-ice = { path = "../crates/akio-ice", features = ["fuzzing"] }
@@ -637,6 +640,13 @@ bench = false
 [[bin]]
 name = "crypto_sig_verify"
 path = "fuzz_targets/crypto_sig_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_mlkem"
+path = "fuzz_targets/crypto_mlkem.rs"
 test = false
 doc = false
 bench = false

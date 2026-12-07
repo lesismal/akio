@@ -47,7 +47,7 @@
 
 | | TLS 1.3（RFC 8446） | TLS 1.2（RFC 5246） |
 |---|---|---|
-| 密钥交换 | X25519、secp256r1、secp384r1、x448、secp521r1（排在最后）；HelloRetryRequest | 同样这些组上的 ECDHE（无 RSA 密钥交换、无静态 DH） |
+| 密钥交换 | X25519MLKEM768（后量子混合，排在首位；`post_quantum(false)` 可关闭；ADR-245）、X25519、secp256r1、secp384r1、x448、secp521r1（排在最后）；HelloRetryRequest | 同样这些组上的 ECDHE（无 RSA 密钥交换、无静态 DH） |
 | 密码套件 | AES-128-GCM-SHA256、AES-256-GCM-SHA384、CHACHA20-POLY1305-SHA256 | ECDHE-ECDSA / ECDHE-RSA 搭配 AES-128/256-GCM 与 CHACHA20-POLY1305（无 CBC） |
 | 证书 | ECDSA P-256/P-384/P-521、Ed25519、Ed448、RSA（PSS 签名：`rsaEncryption` 密钥用 `rsa_pss_rsae_*`，`id-RSASSA-PSS` 密钥用 `rsa_pss_pss_*`） | 同上，RSA（`rsaEncryption` 密钥）也可用 PKCS#1 v1.5 |
 | 会话恢复 | 票据 + PSK（`psk_dhe_ke`）：`.session_tickets(true)` 为无状态票据，会话缓存为一次性缓存票据 | 会话 ID（缓存）与 RFC 5077 票据 |

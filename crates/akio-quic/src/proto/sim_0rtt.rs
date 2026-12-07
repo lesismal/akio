@@ -227,7 +227,8 @@ fn replayed_zero_rtt_flight_is_rejected() {
     sim.record_0rtt = true;
     let o = request(&mut sim, &tls, zcfg(), b"POST /pay");
     assert!(o.data_before_connected);
-    let first_flight = sim.first_client_datagram.clone().expect("recorded");
+    let first_flight = sim.first_client_flight.clone();
+    assert!(sim.first_client_datagram.is_some(), "0-RTT recorded");
     // Once the connection is gone, an attacker sends the client's first datagram again.
     let n = sim.now;
     sim.cconn(o.h).close(n, 0, b"");
@@ -236,7 +237,9 @@ fn replayed_zero_rtt_flight_is_rejected() {
     });
     let attacker: SocketAddr = "10.0.0.9:6000".parse().expect("addr");
     let to = sim.server.addr;
-    sim.inject(attacker, to, first_flight);
+    for d in first_flight {
+        sim.inject(attacker, to, d);
+    }
     sim.run_until(Duration::from_millis(100), |_| false);
     let replayed: Vec<&Connection> = sim
         .server
@@ -303,14 +306,16 @@ fn shared_tls(
     (servers, c)
 }
 
-/// What a server made of `flight`, a client's first datagram replayed by an attacker.
-fn replay_first_flight(seed: u8, tls: akio_tls::ServerConfig, flight: Vec<u8>) -> EarlyData {
+/// What a server made of `flight`, a client's first flight replayed by an attacker.
+fn replay_first_flight(seed: u8, tls: akio_tls::ServerConfig, flight: Vec<Vec<u8>>) -> EarlyData {
     let mut cfg = ConnConfig::new(TransportConfig::default(), true);
     cfg.zero_rtt = true;
     let mut sim = Sim::new(seed, cfg, tls, false);
     let attacker: SocketAddr = "10.0.0.9:6000".parse().expect("addr");
     let to = sim.server.addr;
-    sim.inject(attacker, to, flight);
+    for d in flight {
+        sim.inject(attacker, to, d);
+    }
     sim.run_until(Duration::from_millis(100), |_| false);
     let c = sim
         .server
@@ -333,7 +338,8 @@ fn replay_to_another_server_sharing_the_anti_replay_store() {
     sim.record_0rtt = true;
     let o = request(&mut sim, &tls, zcfg(), b"POST /pay");
     assert!(o.data_before_connected);
-    let flight = sim.first_client_datagram.clone().expect("recorded");
+    let flight = sim.first_client_flight.clone();
+    assert!(sim.first_client_datagram.is_some(), "0-RTT recorded");
     // Replayed to server B, which accepts the ticket and shares A's store: rejected.
     assert_eq!(
         replay_first_flight(54, servers[1].clone(), flight.clone()),

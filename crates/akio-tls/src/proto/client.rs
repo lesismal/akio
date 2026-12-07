@@ -52,7 +52,9 @@ pub(crate) struct Client {
     t: Transcript,
     random: [u8; 32],
     session_id: Vec<u8>,
-    share: Option<KeyShare>,
+    /// The key shares sent: one for the first group, and an X25519 one beside a hybrid first
+    /// group (so a server without the hybrid needs no HelloRetryRequest); one after a retry.
+    shares: Vec<KeyShare>,
     offered_suites: Vec<u16>,
     sent_exts: Vec<u16>,
     psk13: Option<Ticket13>,
@@ -148,11 +150,13 @@ impl Client {
             .groups
             .first()
             .ok_or_else(|| Fatal::new(Alert::InternalError, "no groups"))?;
-        let share = if cfg.tls13 {
-            Some(group.generate()?)
-        } else {
-            None
-        };
+        let mut shares = Vec::with_capacity(2);
+        if cfg.tls13 {
+            shares.push(group.generate()?);
+            if group.is_hybrid() && cfg.groups.contains(&Group::X25519) {
+                shares.push(Group::X25519.generate()?);
+            }
+        }
         // Early data goes with the first PSK (ours is the only one), under its suite, and only
         // for the ALPN protocol and (QUIC) transport parameters it was issued with
         // (RFC 8446 section 4.2.10, RFC 9001 section 4.6.1).
@@ -175,7 +179,7 @@ impl Client {
             t: Transcript::default(),
             random: random()?,
             session_id,
-            share,
+            shares,
             offered_suites: Vec::new(),
             sent_exts: Vec::new(),
             psk13,
@@ -358,7 +362,8 @@ impl Client {
                 }
                 e(EXT_SUPPORTED_GROUPS, o, &|o| {
                     put_vec(o, 2, |o| {
-                        for g in &cfg.groups {
+                        // Hybrid groups only where TLS 1.3 is offered.
+                        for g in cfg.groups.iter().filter(|g| cfg.tls13 || !g.is_hybrid()) {
                             put_u16(o, g.id());
                         }
                     });
@@ -395,11 +400,13 @@ impl Client {
                             }
                         });
                     });
-                    if let Some(share) = &self.share {
+                    if !self.shares.is_empty() {
                         e(EXT_KEY_SHARE, o, &|o| {
                             put_vec(o, 2, |o| {
-                                put_u16(o, share.group().id());
-                                put_vec16(o, &share.public());
+                                for share in &self.shares {
+                                    put_u16(o, share.group().id());
+                                    put_vec16(o, &share.public());
+                                }
                             });
                         });
                     }
@@ -609,9 +616,8 @@ impl Client {
         let Some((g, public)) = sh.key_share else {
             return fatal(Alert::MissingExtension, "no key_share");
         };
-        let share = match &self.share {
-            Some(s) if s.group().id() == g => s,
-            _ => return fatal(Alert::IllegalParameter, "key share for a group not offered"),
+        let Some(share) = self.shares.iter().find(|s| s.group().id() == g) else {
+            return fatal(Alert::IllegalParameter, "key share for a group not offered");
         };
         let shared = share.agree(public)?;
         let psk = match (sh.psk_index, &self.psk13) {
@@ -694,13 +700,13 @@ impl Client {
             let group = Group::from_id(g)
                 .filter(|gr| self.cfg.groups.contains(gr))
                 .ok_or_else(|| Fatal::new(Alert::IllegalParameter, "HRR group not offered"))?;
-            if self.share.as_ref().is_some_and(|s| s.group() == group) {
+            if self.shares.iter().any(|s| s.group() == group) {
                 return fatal(
                     Alert::IllegalParameter,
                     "HRR asks for the group already sent",
                 );
             }
-            self.share = Some(group.generate()?);
+            self.shares = vec![group.generate()?];
         }
         self.cookie = sh.cookie.map(<[u8]>::to_vec);
         // No early data after a HelloRetryRequest (RFC 8446 section 4.2.10).
@@ -1170,7 +1176,7 @@ impl Client {
         let (scheme, signature) = parse_signature(&mut r)?;
         r.finish()?;
         let group = Group::from_id(g)
-            .filter(|gr| self.cfg.groups.contains(gr))
+            .filter(|gr| !gr.is_hybrid() && self.cfg.groups.contains(gr))
             .ok_or_else(|| Fatal::new(Alert::IllegalParameter, "group not offered"))?;
         let key = self
             .peer_key

@@ -10,6 +10,21 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: post-quantum hybrid key exchange X25519MLKEM768 (akio-crypto, akio-tls, akio-quic)
+
+ADR-245. TLS 1.3 (over TCP and QUIC) negotiates X25519MLKEM768 (ML-KEM-768 and X25519,
+draft-ietf-tls-ecdhe-mlkem, `0x11ec`) by default, as current browsers, Go, rustls and OpenSSL do.
+A client sends an X25519MLKEM768 share and an X25519 share (the ClientHello grows by about
+1.2 KB), so servers without the hybrid answer with X25519 and no HelloRetryRequest; a server
+takes the hybrid when the client sent a share for it. `ServerConfigBuilder::post_quantum(false)`
+and `ClientConfigBuilder::post_quantum(false)` turn it off. TLS 1.2 never uses it. akio-crypto
+gains `mlkem768` (FIPS 203: key generation, encapsulation, decapsulation with implicit rejection,
+no secret-dependent branches, indices or divisions) and `hash::Sha3_256` / `Sha3_512`; it passes
+the NIST ACVP and Wycheproof ML-KEM-768 vectors and matches RustCrypto's `ml-kem` byte for byte, and akio interoperates with rustls using an X25519MLKEM768
+group in both directions. akio-quic: `QuicServer::refused_connections` counts a refused
+connection attempt once, not once per Initial datagram (a hybrid ClientHello takes two). Not
+benchmarked yet: a full handshake now also does an ML-KEM key generation or encapsulation.
+
 ### Changed: a shorter WebSocket echo path (akio-ws)
 
 ADR-244, the WebSocket gap to aegon that ADR-243 profiled. A short masked text or binary frame is

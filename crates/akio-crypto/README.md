@@ -24,7 +24,7 @@ known-answer vector with and without it. Under Miri nothing is detected.
 
 | Module | What |
 |---|---|
-| `hash` | SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, MD4, MD5, BLAKE2b-512 (streaming and one-shot, `Hash` trait); BLAKE2b with any digest length up to 64 bytes, keyed or not (RFC 7693); SHAKE128, SHAKE256 (FIPS 202, `squeeze` any length) |
+| `hash` | SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, MD4, MD5, BLAKE2b-512 (streaming and one-shot, `Hash` trait); BLAKE2b with any digest length up to 64 bytes, keyed or not (RFC 7693); SHA3-256, SHA3-512, SHAKE128, SHAKE256 (FIPS 202, `squeeze` any length) |
 | `mac` | HMAC over any `Hash` (constant-time `verify`) |
 | `kdf` | HKDF (RFC 5869), PBKDF2-HMAC (RFC 8018), Argon2id (RFC 9106, as Go's `argon2.IDKey`; memory allocated fallibly, lanes on scoped threads; ADR-179) |
 | `crc` | CRC-32 (IEEE, as `crc32fast`), CRC-32C (Castagnoli): CPU instructions, else slicing-by-8 |
@@ -36,6 +36,7 @@ known-answer vector with and without it. Under Miri nothing is detected.
 | `rand` | `fill_random` (getrandom / getentropy / `/dev/urandom`), `ChaChaRng` |
 | `ct_eq` | constant-time comparison |
 | `x25519` | X25519 key agreement (RFC 7748), rejecting the all-zero shared secret |
+| `mlkem768` | ML-KEM-768 key encapsulation (FIPS 203; ADR-245), for TLS 1.3's X25519MLKEM768: key generation from 64 random bytes or a seed, encapsulation with FIPS 203's modulus check, decapsulation with implicit rejection, FIPS 203's expanded key form; portable constant-time Rust (Barrett reduction with masked corrections, no division on secrets), NIST ACVP and Wycheproof vectors (`tests/mlkem_kat.rs`), checked byte for byte against RustCrypto's `ml-kem` (`tests/mlkem_compat.rs`) |
 | `ed25519` | Ed25519 (RFC 8032): deterministic signing, strict verification (canonical `S`, `R` compared as encoded) |
 | `x448`, `ed448` | X448 (RFC 7748) and Ed448 (RFC 8032, pure, empty context; strict verification like Ed25519), ADR-046: portable constant-time code on the generic seven-limb Montgomery field (fixed windows with masked table scans, the ladder's masked swaps), no assembly |
 | `dsa` | DSA verification only (FIPS 186-4; 1024/160, 2048/224, 2048/256, 3072/256; keys checked once), for legacy certificates and CRLs |

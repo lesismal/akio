@@ -56,6 +56,8 @@ workspace = true
 # Interop: a rustls client drives tests/tls.rs and tests/chaos_tls.rs against the own TLS stack
 # (a dev-dependency only: no library of the workspace uses rustls since DEV-PLAN wave D).
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+# tests/tls_pq.rs: rustls's side of X25519MLKEM768, with an ML-KEM independent of akio-crypto's.
+ml-kem = { version = "0.2", features = ["deterministic"] }
 libc = "0.2"
 akio-core = { workspace = true }
 akio-buf = { workspace = true }

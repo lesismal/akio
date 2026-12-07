@@ -36,7 +36,7 @@ pub use blake2b::{Blake2b, Blake2b512};
 pub use md4::Md4;
 pub use md5::Md5;
 pub use sha1::Sha1;
-pub use sha3::{Shake128, Shake256};
+pub use sha3::{Sha3_256, Sha3_512, Shake128, Shake256};
 pub use sha256::{Sha224, Sha256};
 pub use sha512::{Sha384, Sha512};
 

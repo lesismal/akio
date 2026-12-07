@@ -23,7 +23,7 @@
 
 | 模块 | 内容 |
 |---|---|
-| `hash` | SHA-1、SHA-224、SHA-256、SHA-384、SHA-512、MD5、BLAKE2b-512（流式与一次性，`Hash` trait）；摘要长度最长 64 字节任选、可带密钥的 BLAKE2b（RFC 7693）；SHAKE128、SHAKE256（FIPS 202，`squeeze` 任意长度） |
+| `hash` | SHA-1、SHA-224、SHA-256、SHA-384、SHA-512、MD5、BLAKE2b-512（流式与一次性，`Hash` trait）；摘要长度最长 64 字节任选、可带密钥的 BLAKE2b（RFC 7693）；SHA3-256、SHA3-512、SHAKE128、SHAKE256（FIPS 202，`squeeze` 任意长度） |
 | `mac` | 基于任意 `Hash` 的 HMAC（常数时间 `verify`） |
 | `kdf` | HKDF（RFC 5869）、PBKDF2-HMAC（RFC 8018）、Argon2id（RFC 9106，与 Go 的 `argon2.IDKey` 相同；内存可失败地分配，lane 在作用域线程上运行；ADR-179） |
 | `crc` | CRC-32（IEEE，与 `crc32fast` 一致）、CRC-32C（Castagnoli）：CPU 指令，否则 slicing-by-8 |
@@ -35,6 +35,7 @@
 | `rand` | `fill_random`（getrandom / getentropy / `/dev/urandom`）、`ChaChaRng` |
 | `ct_eq` | 常数时间比较 |
 | `x25519` | X25519 密钥协商（RFC 7748），拒绝全零共享密钥 |
+| `mlkem768` | ML-KEM-768 密钥封装（FIPS 203；ADR-245），用于 TLS 1.3 的 X25519MLKEM768：由 64 字节随机数或种子生成密钥，封装时做 FIPS 203 的模数检查，解封装带隐式拒绝，FIPS 203 的展开密钥形式；纯 Rust 常数时间实现（Barrett 约简加掩码修正，秘密数据上不做除法），通过 NIST ACVP 与 Wycheproof 向量（`tests/mlkem_kat.rs`），并与 RustCrypto 的 `ml-kem` 逐字节对照（`tests/mlkem_compat.rs`） |
 | `ed25519` | Ed25519（RFC 8032）：确定性签名，严格验证（`S` 必须规范，按编码比较 `R`） |
 | `x448`、`ed448` | X448（RFC 7748）与 Ed448（RFC 8032，纯 Ed448、空上下文；与 Ed25519 一样严格验证），ADR-046：基于通用 7 limb Montgomery 域的可移植常数时间代码（固定窗口加掩码查表、梯子的掩码交换），无汇编 |
 | `dsa` | 仅 DSA 验签（FIPS 186-4；1024/160、2048/224、2048/256、3072/256；密钥只检查一次），用于遗留证书与 CRL |

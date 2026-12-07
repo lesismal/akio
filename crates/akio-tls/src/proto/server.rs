@@ -707,8 +707,7 @@ impl Server {
         self.client_random = ch.random;
         self.t.set_hash(suite.hash);
         self.t.add(msg);
-        let share = group.generate()?;
-        let shared = share.agree(client_share)?;
+        let (server_share, shared) = group.respond(client_share)?;
         self.server_random = random()?;
         let sh = message(SERVER_HELLO, |o| {
             put_u16(o, TLS12);
@@ -720,7 +719,7 @@ impl Server {
                 ext(o, EXT_SUPPORTED_VERSIONS, |o| put_u16(o, TLS13));
                 ext(o, EXT_KEY_SHARE, |o| {
                     put_u16(o, group.id());
-                    put_vec16(o, &share.public());
+                    put_vec16(o, &server_share);
                 });
                 if let Some((i, _)) = &psk {
                     ext(o, EXT_PRE_SHARED_KEY, |o| put_u16(o, *i as u16));
@@ -1207,7 +1206,8 @@ impl Server {
             .groups
             .iter()
             .copied()
-            .find(|g| client_groups.contains(&g.id()))
+            // TLS 1.2's ECDHE has no hybrid groups.
+            .find(|g| !g.is_hybrid() && client_groups.contains(&g.id()))
             .ok_or_else(|| Fatal::new(Alert::HandshakeFailure, "no common group"))?;
         let scheme = sig::choose(&cert.key, algs, false)
             .ok_or_else(|| Fatal::new(Alert::HandshakeFailure, "no common signature scheme"))?;

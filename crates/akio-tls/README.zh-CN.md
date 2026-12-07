@@ -35,7 +35,8 @@ let acceptor = Tls::server(cfg, akio_core::fn_acceptor(|_c: &akio_core::Conn<Ech
   Ed448 或 RSA 证书与 AEAD 套件（无 CBC、无 RSA 密钥交换、无静态 DH），会话 ID 与 RFC 5077 票据，客户端
   证书；以 `no_renegotiation` 警告拒绝重协商。
 - 套件 `TLS_AES_128_GCM_SHA256`、`TLS_AES_256_GCM_SHA384`、`TLS_CHACHA20_POLY1305_SHA256`、
-  `ECDHE-{ECDSA,RSA}-AES{128,256}-GCM` 与 `ECDHE-{ECDSA,RSA}-CHACHA20-POLY1305`；组 X25519、
+  `ECDHE-{ECDSA,RSA}-AES{128,256}-GCM` 与 `ECDHE-{ECDSA,RSA}-CHACHA20-POLY1305`；组
+  X25519MLKEM768（后量子混合，仅 TLS 1.3，排在首位；`post_quantum(false)` 可关闭；ADR-245）、X25519、
   secp256r1、secp384r1、x448（ADR-046）、secp521r1（排在最后；ADR-049）；签名方案 ECDSA
   P-256/P-384/P-521、Ed25519、Ed448、使用 `rsaEncryption` 密钥的 RSA-PSS（`rsa_pss_rsae_*`）与使用
   `id-RSASSA-PSS` 密钥的 RSA-PSS（`rsa_pss_pss_*`，受密钥参数约束，TLS 1.3 与 1.2；ADR-049）、

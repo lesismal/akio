@@ -1320,3 +1320,159 @@ fn tls13_secp521r1() {
         exchange(&mut c, &mut s);
     }
 }
+
+/// The key shares of a client's first flight and the group of the server's answer
+/// (ServerHello or HelloRetryRequest), with the length of its share.
+fn first_round_groups(scfg: &ServerConfig, ccfg: &ClientConfig) -> (Vec<(u16, usize)>, u16, usize) {
+    let mut c = crate::__proto::client(ccfg, "localhost").unwrap();
+    let mut s = crate::__proto::server(scfg);
+    let mut ch = Vec::new();
+    c.recv(&[], &mut Vec::new(), &mut ch).unwrap();
+    let hello = ClientHello::parse(&ch[9..]).unwrap();
+    let shares = hello
+        .key_shares
+        .unwrap_or_default()
+        .iter()
+        .map(|(g, k)| (*g, k.len()))
+        .collect();
+    let mut out = Vec::new();
+    s.recv(&ch, &mut Vec::new(), &mut out).unwrap();
+    // The first record holds the ServerHello alone.
+    let rec_len = usize::from(u16::from_be_bytes([out[3], out[4]]));
+    let sh = ServerHello::parse(&out[9..5 + rec_len]).unwrap();
+    let (g, k) = sh.key_share.unwrap();
+    (shares, g, k.len())
+}
+
+/// X25519MLKEM768 (ADR-245): the default on both sides; a client offers it with an X25519
+/// share beside it, so servers without it need no retry; TLS 1.2 never uses it.
+#[test]
+fn x25519mlkem768() {
+    let p = pki(Kind::P256, &["localhost"]);
+    let both = (server(&p).build().unwrap(), client(&p).build().unwrap());
+    let (shares, g, n) = first_round_groups(&both.0, &both.1);
+    assert_eq!(shares, [(0x11ec, 1216), (0x001d, 32)]);
+    assert_eq!((g, n), (0x11ec, 1120));
+    for suite in [0x1301u16, 0x1302, 0x1303] {
+        let s = server(&p).__suites(&[suite]).build().unwrap();
+        let (mut c, mut s) = connect(&s, &both.1, "localhost").unwrap();
+        assert_eq!(c.version_name(), Some("TLSv1_3"));
+        exchange(&mut c, &mut s);
+    }
+
+    // A server without it takes the X25519 share: no HelloRetryRequest.
+    let classic = server(&p).post_quantum(false).build().unwrap();
+    let (_, g, n) = first_round_groups(&classic, &both.1);
+    assert_eq!((g, n), (0x001d, 32));
+    let (mut c, mut s) = connect(&classic, &both.1, "localhost").unwrap();
+    exchange(&mut c, &mut s);
+
+    // A client without it: one X25519 share, served as before.
+    let old = client(&p).post_quantum(false).build().unwrap();
+    let (shares, g, _) = first_round_groups(&both.0, &old);
+    assert_eq!(shares, [(0x001d, 32)]);
+    assert_eq!(g, 0x001d);
+    let (mut c, mut s) = connect(&both.0, &old, "localhost").unwrap();
+    exchange(&mut c, &mut s);
+
+    // A server that only takes the hybrid asks for it with a HelloRetryRequest when the client
+    // led with another group.
+    let pq_only = server(&p).__groups(&[0x11ec]).build().unwrap();
+    let later = client(&p).__groups(&[0x001d, 0x11ec]).build().unwrap();
+    let (shares, g, n) = first_round_groups(&pq_only, &later);
+    assert_eq!(shares, [(0x001d, 32)]);
+    assert_eq!((g, n), (0x11ec, 0));
+    let (mut c, mut s) = connect(&pq_only, &later, "localhost").unwrap();
+    exchange(&mut c, &mut s);
+    // A forced retry with the hybrid: the second ClientHello carries one 1216-byte share.
+    let forced = server(&p).__force_hello_retry(true).build().unwrap();
+    let pq_alone = client(&p).__groups(&[0x11ec, 0x0017]).build().unwrap();
+    let (mut c, mut s) = connect(&forced, &pq_alone, "localhost").unwrap();
+    exchange(&mut c, &mut s);
+    // No common group.
+    let e = connect(&pq_only, &old, "localhost").unwrap_err();
+    assert_eq!(e.alert(), Alert::HandshakeFailure);
+    assert!(
+        server(&p)
+            .__groups(&[0x11ec])
+            .post_quantum(false)
+            .build()
+            .is_err()
+    );
+
+    // TLS 1.2 falls back to the classic groups, on either side.
+    let s12 = server(&p).tls12_only(true).build().unwrap();
+    let (mut c, mut s) = connect(&s12, &both.1, "localhost").unwrap();
+    assert_eq!(c.version_name(), Some("TLSv1_2"));
+    exchange(&mut c, &mut s);
+    let c12 = client(&p).tls12_only(true).build().unwrap();
+    let mut c = crate::__proto::client(&c12, "localhost").unwrap();
+    let mut ch = Vec::new();
+    c.recv(&[], &mut Vec::new(), &mut ch).unwrap();
+    let hello = ClientHello::parse(&ch[9..]).unwrap();
+    assert!(!hello.groups.unwrap().contains(&0x11ec));
+    let (mut c, mut s) = connect(&both.0, &c12, "localhost").unwrap();
+    assert_eq!(c.version_name(), Some("TLSv1_2"));
+    exchange(&mut c, &mut s);
+    // Only the hybrid in common and TLS 1.2: no group.
+    let e = connect(
+        &server(&p)
+            .__groups(&[0x11ec, 0x001d])
+            .tls12_only(true)
+            .build()
+            .unwrap(),
+        &client(&p).__groups(&[0x11ec]).build().unwrap(),
+        "localhost",
+    )
+    .unwrap_err();
+    assert_eq!(e.alert(), Alert::HandshakeFailure);
+}
+
+/// Malformed X25519MLKEM768 shares are an `illegal_parameter` on both sides, never a panic.
+#[test]
+fn x25519mlkem768_malformed_shares() {
+    let p = pki(Kind::P256, &["localhost"]);
+    let scfg = server(&p).__groups(&[0x11ec]).build().unwrap();
+    let ccfg = client(&p).__groups(&[0x11ec]).build().unwrap();
+    let mut c = crate::__proto::client(&ccfg, "localhost").unwrap();
+    let mut ch = Vec::new();
+    c.recv(&[], &mut Vec::new(), &mut ch).unwrap();
+    let mut s = crate::__proto::server(&scfg);
+    // An encapsulation key with a coefficient ≥ q (12 bits of ones at the start of the share).
+    let at = find_share(&ch, 0x11ec, 1216);
+    let mut bad = ch.clone();
+    bad[at] = 0xff;
+    bad[at + 1] |= 0x0f;
+    let e = s.recv(&bad, &mut Vec::new(), &mut Vec::new()).unwrap_err();
+    assert_eq!(e.alert, Alert::IllegalParameter);
+    // An all-zero X25519 half.
+    let mut bad = ch.clone();
+    bad[at + 1184..at + 1216].fill(0);
+    let mut s = crate::__proto::server(&scfg);
+    let e = s.recv(&bad, &mut Vec::new(), &mut Vec::new()).unwrap_err();
+    assert_eq!(e.alert, Alert::IllegalParameter);
+
+    // The server's ciphertext with a flipped bit: implicit rejection, so the keys differ and
+    // the client fails on the server's first encrypted message.
+    let mut s = crate::__proto::server(&scfg);
+    let mut out = Vec::new();
+    s.recv(&ch, &mut Vec::new(), &mut out).unwrap();
+    let at = find_server_share(&out, 1120);
+    out[at + 10] ^= 1;
+    let e = c.recv(&out, &mut Vec::new(), &mut Vec::new()).unwrap_err();
+    assert_eq!(e.alert, Alert::BadRecordMac);
+}
+
+/// The offset of the `len`-byte key share for `group` in a ClientHello record.
+fn find_share(rec: &[u8], group: u16, len: usize) -> usize {
+    let mut pat = group.to_be_bytes().to_vec();
+    pat.extend_from_slice(&(len as u16).to_be_bytes());
+    rec.windows(4).position(|w| w == pat).unwrap() + 4
+}
+
+/// The offset of the server's `len`-byte key share in its first flight.
+fn find_server_share(rec: &[u8], len: usize) -> usize {
+    let mut pat = 0x11ecu16.to_be_bytes().to_vec();
+    pat.extend_from_slice(&(len as u16).to_be_bytes());
+    rec.windows(4).position(|w| w == pat).unwrap() + 4
+}

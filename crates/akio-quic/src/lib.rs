@@ -1259,7 +1259,9 @@ impl QuicServer {
     /// New connections refused since the server started: answered `CONNECTION_REFUSED`
     /// because it held [`max_connections`](ServerConfig::max_connections), or dropped
     /// unanswered because it had [`max_handshakes`](ServerConfig::max_handshakes) in progress
-    /// (a client counts again each time it sends its Initial again).
+    /// (a connection attempt counts once, whether its ClientHello takes one Initial datagram or
+    /// several, and however often it sends them again; recent attempts are told apart by their
+    /// destination connection ID).
     pub fn refused_connections(&self) -> u64 {
         lock(&self.0.endpoint).refused()
     }

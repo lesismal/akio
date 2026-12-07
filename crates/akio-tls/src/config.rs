@@ -641,6 +641,7 @@ impl ServerConfigBuilder {
             tickets: false,
             tls13_only: false,
             tls12_only: false,
+            post_quantum: true,
             suites: None,
             groups: None,
             force_hrr: false,
@@ -680,6 +681,7 @@ pub struct ServerConfigBuilder {
     tickets: bool,
     tls13_only: bool,
     tls12_only: bool,
+    post_quantum: bool,
     suites: Option<Vec<u16>>,
     groups: Option<Vec<u16>>,
     force_hrr: bool,
@@ -1088,6 +1090,15 @@ impl ServerConfigBuilder {
         self
     }
 
+    /// Offers the post-quantum hybrid key exchange X25519MLKEM768 (ML-KEM-768 and X25519,
+    /// draft-ietf-tls-ecdhe-mlkem; default on, ADR-245). The server takes it when the client sent
+    /// a share for it, and otherwise the next group the client sent a share for, so clients
+    /// without it are served as before. TLS 1.3 only (TCP and QUIC); TLS 1.2 never uses it.
+    pub fn post_quantum(mut self, yes: bool) -> Self {
+        self.post_quantum = yes;
+        self
+    }
+
     /// The former name of [`tls12_only`](Self::tls12_only), kept for tests and interop tools.
     #[doc(hidden)]
     pub fn __tls12_only(self, yes: bool) -> Self {
@@ -1181,10 +1192,13 @@ impl ServerConfigBuilder {
         if suites.is_empty() {
             return Err(Error::new("no cipher suites left"));
         }
-        let groups = match &self.groups {
+        let mut groups = match &self.groups {
             Some(ids) => groups_from_ids(ids)?,
             None => DEFAULT_GROUPS.to_vec(),
         };
+        if !self.post_quantum {
+            groups.retain(|g| !g.is_hybrid());
+        }
         if groups.is_empty() {
             return Err(Error::new("no groups"));
         }
@@ -1320,6 +1334,7 @@ impl ClientConfig {
             resumption: true,
             tls13_only: false,
             tls12_only: false,
+            post_quantum: true,
             suites: None,
             groups: None,
             early_data: false,
@@ -1358,6 +1373,7 @@ pub struct ClientConfigBuilder {
     resumption: bool,
     tls13_only: bool,
     tls12_only: bool,
+    post_quantum: bool,
     suites: Option<Vec<u16>>,
     groups: Option<Vec<u16>>,
     early_data: bool,
@@ -1597,6 +1613,15 @@ impl ClientConfigBuilder {
         self
     }
 
+    /// Offers the post-quantum hybrid key exchange X25519MLKEM768 (ML-KEM-768 and X25519,
+    /// draft-ietf-tls-ecdhe-mlkem; default on, ADR-245). The ClientHello then carries two key
+    /// shares, X25519MLKEM768 (1216 bytes) and X25519, so a server without the hybrid answers
+    /// without a HelloRetryRequest. TLS 1.3 only (TCP and QUIC); TLS 1.2 never uses it.
+    pub fn post_quantum(mut self, yes: bool) -> Self {
+        self.post_quantum = yes;
+        self
+    }
+
     /// The former name of [`tls12_only`](Self::tls12_only), kept for tests and interop tools.
     #[doc(hidden)]
     pub fn __tls12_only(self, yes: bool) -> Self {
@@ -1660,10 +1685,13 @@ impl ClientConfigBuilder {
         if suites.is_empty() {
             return Err(Error::new("no cipher suites left"));
         }
-        let groups = match &self.groups {
+        let mut groups = match &self.groups {
             Some(ids) => groups_from_ids(ids)?,
             None => DEFAULT_GROUPS.to_vec(),
         };
+        if !self.post_quantum {
+            groups.retain(|g| !g.is_hybrid());
+        }
         if groups.is_empty() {
             return Err(Error::new("no groups"));
         }

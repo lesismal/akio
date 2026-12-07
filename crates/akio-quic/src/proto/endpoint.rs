@@ -62,7 +62,16 @@ pub(crate) struct Endpoint {
     /// Connections refused (over `max_connections`, or dropped over `max_handshakes`) since
     /// the endpoint started.
     refused: u64,
+    /// Destination IDs of the latest refused Initials, so that one attempt counts once in
+    /// `refused`: a ClientHello spread over several datagrams (one with an X25519MLKEM768 key
+    /// share takes two) or an Initial sent again carries the same ID. A fixed ring, overwritten
+    /// oldest first.
+    refused_ids: [ConnectionId; REFUSED_IDS],
+    refused_next: usize,
 }
+
+/// Entries of [`Endpoint::refused_ids`].
+const REFUSED_IDS: usize = 32;
 
 impl Endpoint {
     pub fn new(server: Option<ServerSetup>) -> Endpoint {
@@ -101,7 +110,19 @@ impl Endpoint {
             next: 1,
             resets: (Instant::now(), 0),
             refused: 0,
+            refused_ids: [ConnectionId::default(); REFUSED_IDS],
+            refused_next: 0,
         }
+    }
+
+    /// Counts a refused Initial for `dcid`, once per connection attempt.
+    fn count_refused(&mut self, dcid: &ConnectionId) {
+        if self.refused_ids.contains(dcid) {
+            return;
+        }
+        self.refused_ids[self.refused_next] = *dcid;
+        self.refused_next = (self.refused_next + 1) % REFUSED_IDS;
+        self.refused += 1;
     }
 
     /// New connections refused since the endpoint started (over `max_connections`, or dropped
@@ -255,7 +276,7 @@ impl Endpoint {
             .as_ref()
             .is_some_and(|s| self.ids.len() >= s.max_connections)
         {
-            self.refused += 1;
+            self.count_refused(&h.dcid);
             return self.refuse(now, version, from, &h.dcid, &h.scid);
         }
         let max_handshakes = self
@@ -265,7 +286,7 @@ impl Endpoint {
         if self.handshaking.len() >= max_handshakes {
             // Dropped unanswered, keeping nothing: the client sends its Initial again and gets
             // in once a handshake is over (as fit's QUIC listener does).
-            self.refused += 1;
+            self.count_refused(&h.dcid);
             return None;
         }
         let (orig, retry_scid, validated) = match self.check_token(from, h.token, &h.dcid, version)

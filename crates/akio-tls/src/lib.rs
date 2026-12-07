@@ -24,8 +24,9 @@
 //! [`ServerConfigBuilder::early_data`], [`ClientConfigBuilder::early_data`],
 //! [`TlsInfo::early_data`]) and TLS 1.2 (RFC 5246 with ECDHE and AEAD
 //! suites only, extended master secret, renegotiation indication with renegotiation refused,
-//! session IDs and tickets); AES-128/256-GCM and ChaCha20-Poly1305; X25519, P-256, P-384, X448,
-//! P-521; ECDSA (P-256, P-384, P-521), Ed25519, Ed448 and RSA (PSS with `rsaEncryption` or
+//! session IDs and tickets); AES-128/256-GCM and ChaCha20-Poly1305; the post-quantum hybrid
+//! X25519MLKEM768 (TLS 1.3 only, offered first: [`ServerConfigBuilder::post_quantum`],
+//! [`ClientConfigBuilder::post_quantum`]), X25519, P-256, P-384, X448, P-521; ECDSA (P-256, P-384, P-521), Ed25519, Ed448 and RSA (PSS with `rsaEncryption` or
 //! `id-RSASSA-PSS` keys; PKCS#1 v1.5 in TLS 1.2) certificates verified with `akio-x509`; SNI and
 //! ALPN; revocation checking, off by default ([`RevocationPolicy`]: the stapled OCSP response
 //! with [`ClientConfigBuilder::ocsp_policy`], a TLS 1.3 client's with

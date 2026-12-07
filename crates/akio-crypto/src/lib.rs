@@ -46,6 +46,8 @@
 //!
 //! - [`x25519`]: X25519 key agreement (RFC 7748).
 //! - [`ed25519`]: Ed25519 signatures (RFC 8032) with strict verification.
+//! - [`mlkem768`]: ML-KEM-768 key encapsulation (FIPS 203), for TLS 1.3's hybrid
+//!   `X25519MLKEM768` group.
 //! - [`x448`], [`ed448`]: X448 (RFC 7748) and Ed448 (RFC 8032), portable constant-time code.
 //! - [`dsa`]: DSA signature verification (FIPS 186-4), for legacy certificates.
 //! - [`p256`], [`p384`], [`p521`]: ECDH and ECDSA on the NIST curves (RFC 6979 nonces; DER and
@@ -104,6 +106,7 @@ pub mod gcm;
 pub mod hash;
 pub mod kdf;
 pub mod mac;
+pub mod mlkem768;
 pub mod p256;
 pub mod p384;
 pub mod p521;
