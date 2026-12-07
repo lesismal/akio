@@ -1,0 +1,4 @@
+b 8101 finished in 30.16s, 330729.47 req/s, 37.22MB/s
+n 8102 finished in 30.18s, 316984.17 req/s, 35.67MB/s
+b 8103 finished in 30.18s, 331330.40 req/s, 37.29MB/s
+n 8104 finished in 30.17s, 330467.83 req/s, 37.19MB/s

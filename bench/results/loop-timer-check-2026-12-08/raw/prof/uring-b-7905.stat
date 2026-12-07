@@ -1,0 +1,7 @@
+# started on Tue Dec  8 04:13:39 2026
+
+77019484022,,cycles,15703286451,100.00,,
+54973881889,,instructions,15703275491,100.00,,
+0,,syscalls:sys_enter_epoll_wait,15703258351,100.00,,
+69822,,syscalls:sys_enter_io_uring_enter,15703251961,100.00,,
+1463241,,raw_syscalls:sys_enter,15703246231,100.00,,

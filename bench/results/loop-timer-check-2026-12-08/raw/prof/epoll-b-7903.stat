@@ -1,0 +1,7 @@
+# started on Tue Dec  8 04:13:02 2026
+
+78653815966,,cycles,16004386614,100.00,,
+54339755731,,instructions,16004365774,100.00,,
+1283,,syscalls:sys_enter_epoll_wait,16004343464,100.00,,
+0,,syscalls:sys_enter_io_uring_enter,16004340774,100.00,,
+2629128,,raw_syscalls:sys_enter,16004338234,100.00,,

@@ -1,0 +1,8 @@
+epoll-b-7901.h2load finished in 15.15s, 335099.53 req/s, 37.71MB/s
+epoll-b-7903.h2load finished in 15.13s, 335169.67 req/s, 37.72MB/s
+epoll-n-7902.h2load finished in 15.15s, 318524.67 req/s, 35.84MB/s
+epoll-n-7904.h2load finished in 15.17s, 318718.93 req/s, 35.87MB/s
+uring-b-7905.h2load finished in 15.14s, 357569.13 req/s, 40.24MB/s
+uring-b-7907.h2load finished in 15.16s, 359905.87 req/s, 40.50MB/s
+uring-n-7906.h2load finished in 15.15s, 357173.00 req/s, 40.19MB/s
+uring-n-7908.h2load finished in 15.16s, 350055.93 req/s, 39.39MB/s
