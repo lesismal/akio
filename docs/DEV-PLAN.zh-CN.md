@@ -387,7 +387,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 功能 | crate / 计划条目 | 已测 | 已优化 | 证据或剩余工作 |
 |---|---|---|---|---|
 | 事件循环，epoll | akio-core、akio-epoll、akio-buf、akio-timer（M1） | 是（BENCHMARKS 测评 `10070cff`，TCP echo，每连接内存） | 是（2026-11-14 一轮：每次回调读一次时钟、内联队列头；`3d3aca96`） | 与 tokio 同一档次；keep-alive HTTP/1 受内核限制。时间轮和缓冲池没有单独的微基准。 |
-| 事件循环，io_uring | akio-uring（M2） | 是（测评；“io_uring 特性评估”） | 部分 | 评估过注册文件、SEND_ZC、MSG_RING，均未采用；环上发送已采用（ADR-106：echo-ws、HTTP/1.1 baseline 与 pipelined 比使用 `writev` 的 io_uring 快 9–13%）。 |
+| 事件循环，io_uring | akio-uring（M2） | 是（测评；“io_uring 特性评估”；2026-12-08 剖析与 A/B，`bench/results/uring-loop-2026-12-08`） | 是（M15-T01，2026-12-08：已到底） | 环上发送已采用（ADR-106：echo-ws、HTTP/1.1 baseline 与 pipelined 比使用 `writev` 的 io_uring 快 9–13%）；评估过注册文件、SEND_ZC、MSG_RING，均未采用。M15-T01 剖析（`ffe106d9`）：每个请求一个 recv 完成、一次环上发送及其完成，没有其他系统调用，每次 `io_uring_enter` 处理 7–638 个请求；整个循环（内核 io_uring 路径、循环的用户态代码、读时钟）占 TCP echo 请求的 8.9%、HTTP/1.1 plaintext 的 7.5%、pipelined 的 4.4%；回环 TCP 占 65–69%，主机的 netfilter 规则占 14–15%。再次 A/B 注册 ring fd（交替 6 轮）：0.995–1.003，未采用。循环里已没有高于噪声的可省之处；pipelined 的开销在 HTTP/1 用户态代码。 |
 | 事件循环，kqueue | akio-epoll（macOS，M1） | 否 | 否 | 开发/调试用后端；规则 17 不采用 macOS 数字。需要决定它是否要基准测试（一台空闲的 macOS 主机，或者不测）。 |
 | TCP echo 与每连接内存 | akio-core | 是（测评，`tools/bench/echo.sh`、`mem.sh`） | 是（内联队列头、装箱的会话状态、装箱的 deflate 状态） | 受客户端限制，平台期在 0.65–0.8 M req/s；没有延迟分位数。 |
 | UDP：按对端、无连接、GRO/GSO、自有缓冲区 | akio-core、akio-sys（ADR-024、ADR-065、ADR-093） | 是（“无连接 UDP”“绑定 UDP 套接字接收”，测评 UDP echo） | 是（默认 GRO、`recvmmsg` 槽位来自池化 slab、`sendmmsg` + GSO，数据报监听器 1.08x） | – |
