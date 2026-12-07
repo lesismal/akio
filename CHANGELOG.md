@@ -10,6 +10,13 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: queue-threshold waiters run before the drain waiter
+
+- **akio-core**: when one write (or a close) met both some `Conn::on_queued_below` thresholds and
+  the queue's end, the `on_drain` waiter ran first, so code that waited for the drain could find
+  waiters it had passed not run yet (an intermittent failure of
+  `on_queued_below_runs_every_waiter_and_leaves_on_drain`). The threshold waiters now run first.
+
 ### Changed: same-origin WebSockets, signed CSRF tokens and a bounded rate limiter by default
 
 ADR-247, task M13-T22.

@@ -1990,8 +1990,8 @@ impl ConnInner {
     /// [`queued_bytes`](Self::queued_bytes) counts them) fall to `low` or the connection closes,
     /// and returns `true`. When they are at most `low` already (or the connection is closing),
     /// returns `false` and drops `f` without calling it: the caller goes on itself. Any number of
-    /// waiters may be registered; they are independent of [`on_drain`](Self::on_drain). `f` runs
-    /// outside the write lock, on whichever thread wrote the queue down (the I/O thread, or a
+    /// waiters may be registered; they are independent of [`on_drain`](Self::on_drain), and those
+    /// due in the same write (or at close) run before its waiter. `f` runs outside the write lock, on whichever thread wrote the queue down (the I/O thread, or a
     /// sender), and may send. For flow control between connections that resumes before the
     /// outgoing queue is empty (ADR-191).
     pub fn on_queued_below(&self, low: usize, f: Box<dyn FnOnce() + Send>) -> bool {
@@ -2077,10 +2077,11 @@ impl ConnInner {
             w.clear();
             (w.drain.take(), w.below.take())
         };
-        if let Some(f) = waiter {
+        // As in `run_drained`: the thresholds, then the drain.
+        for (_, f) in below.map(|b| b.waiting).unwrap_or_default() {
             f();
         }
-        for (_, f) in below.map(|b| b.waiting).unwrap_or_default() {
+        if let Some(f) = waiter {
             f();
         }
         self.peer_went();
@@ -2213,10 +2214,12 @@ impl ConnInner {
             let mut d = self.drained.lock().unwrap_or_else(|p| p.into_inner());
             (d.drain.take(), d.below.take())
         };
-        if let Some(f) = f {
+        // The thresholds before the drain: a queue falls to them on its way to empty, so
+        // whoever hears the drain finds every waiter it passed run already.
+        for f in below.map(|b| *b).unwrap_or_default() {
             f();
         }
-        for f in below.map(|b| *b).unwrap_or_default() {
+        if let Some(f) = f {
             f();
         }
     }
@@ -4838,6 +4841,36 @@ mod coalesce_tests {
         // Not corked: a send goes straight to the socket, as before.
         c.send_owned(b"direct".to_vec()).unwrap();
         assert!(c.lock().queue.is_empty());
+    }
+
+    /// A write that takes the queue past several thresholds to empty runs their waiters before
+    /// the drain waiter, and so does a close: whoever hears the drain finds them run.
+    #[test]
+    fn queue_waiters_run_before_the_drain() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let push = |tag: &'static str| {
+            let o = order.clone();
+            move || o.lock().unwrap().push(tag)
+        };
+        let (c, _peer) = conn();
+        c.set_corked(true);
+        c.send(&[b'q'; 4096]).unwrap();
+        assert!(c.on_queued_below(0, Box::new(push("0"))));
+        assert!(c.on_queued_below(1024, Box::new(push("1k"))));
+        c.on_drain(Box::new(push("drain")));
+        // One flush: the queue goes from 4 KiB to empty.
+        assert_eq!(c.uncork_flush().unwrap(), 0);
+        let got = std::mem::take(&mut *order.lock().unwrap());
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[2], "drain", "{got:?}");
+
+        let (c, _peer) = conn();
+        c.set_corked(true);
+        c.send(&[b'q'; 4096]).unwrap();
+        assert!(c.on_queued_below(0, Box::new(push("0"))));
+        c.on_drain(Box::new(push("drain")));
+        c.mark_closed();
+        assert_eq!(*order.lock().unwrap(), ["0", "drain"]);
     }
 
     /// With ring sends, a flush describes a small queue for the ring (the bytes stay queued),

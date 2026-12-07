@@ -10,6 +10,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：队列阈值等待者先于排空等待者运行
+
+- **akio-core**：一次写入（或关闭）同时满足若干 `Conn::on_queued_below` 阈值和队列清空时，
+  `on_drain` 的等待者先运行，等待排空的代码可能发现已越过的阈值等待者尚未运行（
+  `on_queued_below_runs_every_waiter_and_leaves_on_drain` 的间歇性失败）。现在阈值等待者先运行。
+
 ### 变更：默认同源 WebSocket、签名 CSRF 令牌与有界限流器
 
 ADR-247，任务 M13-T22。
