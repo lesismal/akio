@@ -3,7 +3,7 @@
 
 > 生成于 / Generated 2026-12-08T00:37 · 生成人 / by lesismal
 
-**完成率 / complete 79.0%** (237/300) · 进行中 / doing 2 · 未开始 / todo 60 · 阻塞 / blocked 1 · 已延期 / overdue 0 · 本期完成 / done in period 237
+**完成率 / complete 79.3%** (238/300) · 进行中 / doing 1 · 未开始 / todo 60 · 阻塞 / blocked 1 · 已延期 / overdue 0 · 本期完成 / done in period 238
 
 ## 里程碑流程 / Milestone flow
 
@@ -34,7 +34,7 @@ flowchart LR
   M10 --> M11
   M12["M12 Work for akit outside the dev plan<br/>100%"]:::done
   M11 --> M12
-  M13["M13 Open, not scheduled<br/>73%"]:::active
+  M13["M13 Open, not scheduled<br/>77%"]:::active
   M12 --> M13
   M14["M14 1.0.0 release<br/>0%"]:::planned
   M13 --> M14
@@ -62,7 +62,7 @@ flowchart LR
 | M10 | Performance pass 1 (after wave D) | 已完成 / done | ██████████ 100% (8/8) | lesismal |  |  |
 | M11 | Performance pass 2 and feature follow-ups | 已完成 / done | ██████████ 100% (79/79) | lesismal |  |  |
 | M12 | Work for akit outside the dev plan | 已完成 / done | ██████████ 100% (37/37) | lesismal |  |  |
-| M13 | Open, not scheduled | 进行中 / active | ███████░░░ 73% (16/22) | lesismal |  |  |
+| M13 | Open, not scheduled | 进行中 / active | ████████░░ 77% (17/22) | lesismal |  |  |
 | M14 | 1.0.0 release | 计划中 / planned | ░░░░░░░░░░ 0% (0/2) | lesismal |  |  |
 | M15 | Benchmark and optimization backlog | 计划中 / planned | ░░░░░░░░░░ 0% (0/55) | lesismal |  |  |
 
@@ -322,6 +322,7 @@ gantt
   M13-T14 akio-bittorrent endgame asks … :done, m13t14, 2026-12-01, 2026-12-01
   M13-T15 Measure where the L2 misses a… :done, m13t15, 2026-12-07, 2026-12-07
   M13-T20 TLS 1.3 / QUIC post-quantum h… :done, m13t20, 2026-12-07, 2026-12-07
+  M13-T21 Security fixes  WebDAV PUT bo… :done, m13t21, 2026-12-07, 2026-12-08
   M13-T22 Security fixes  medium findin… :done, m13t22, 2026-12-07, 2026-12-08
 ```
 
@@ -570,7 +571,7 @@ gantt
 | M13-T18 | Cut the cache lines touched per HTTP/1 request | 进行中 / doing | lesismal | 2026-12-07 |  |  |  |
 | M13-T19 | Measure PGO and BOLT on the HttpArena entry | 未开始 / todo | lesismal |  |  |  |  |
 | M13-T20 | TLS 1.3 / QUIC post-quantum hybrid key exchange X25519MLKEM768 | 已完成 / done | lesismal | 2026-12-07 |  | 2026-12-07 |  |
-| M13-T21 | Security fixes: WebDAV PUT body limit, QUIC reassembly memory, DPDK shared queue | 进行中 / doing | lesismal | 2026-12-07 |  |  |  |
+| M13-T21 | Security fixes: WebDAV PUT body limit, QUIC reassembly memory, DPDK shared queue | 已完成 / done | lesismal | 2026-12-07 |  | 2026-12-08 |  |
 | M13-T22 | Security fixes: medium findings (TLS, X.509, HTTP framing, epoll, QUIC/H3, regex, WebDAV, BitTorrent, io_uring, WS Origin, CSRF, rate limiter) | 已完成 / done | lesismal | 2026-12-07 |  | 2026-12-08 |  |
 | M14-T01 | Get an external security review of akio-crypto, akio-tls, the HTTP/1 and HTTP/2 parsers | 未开始 / todo | lesismal |  |  |  |  |
 | M14-T02 | Publish 1.0.0 to crates.io | 未开始 / todo | lesismal |  |  |  |  |
@@ -634,30 +635,30 @@ gantt
 
 | 负责人 / Owner | | 完成任务 / tasks done | 小时 / hours |
 |---|---|---|---|
-| lesismal | 人员 / People | 4 | 11.1 |
-| claude-code | Agent / Agents | 4 | 11.1 |
+| lesismal | 人员 / People | 5 | 11.1 |
+| claude-code | Agent / Agents | 5 | 11.1 |
 
 ## Token 用量 / Token usage
 
-**234M** · 输入 / input 2.7K · 输出 / output 774K · 缓存 / cache 229M/3.4M · 1308 次模型调用 / model calls
+**234M** · 输入 / input 2.7K · 输出 / output 775K · 缓存 / cache 230M/3.4M · 1309 次模型调用 / model calls
 
 | 按人 / By person | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| lesismal | 234M | 100% | 2.7K | 774K | 233M |
+| lesismal | 234M | 100% | 2.7K | 775K | 233M |
 
 | 按 agent / By agent | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| claude-code | 234M | 100% | 2.7K | 774K | 233M |
+| claude-code | 234M | 100% | 2.7K | 775K | 233M |
 
 | 按模型 / By model | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| claude-opus-5-5 | 234M | 100% | 2.7K | 774K | 233M |
+| claude-opus-5-5 | 234M | 100% | 2.7K | 775K | 233M |
 
 | 按功能模块 / By module | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| (未归属 / unattributed) | 161M | 69% | 2K | 466K | 160M |
+| (未归属 / unattributed) | 161M | 69% | 2K | 467K | 161M |
 | crates/akio-brotli | 13.8M | 6% | 188 | 60.4K | 13.7M |
-| docs | 12.9M | 6% | 85 | 55.4K | 12.8M |
+| docs | 12.9M | 5% | 85 | 55.4K | 12.8M |
 | crates/akio-quic | 12.6M | 5% | 118 | 50.3K | 12.5M |
 | crates/akio-crypto | 10.1M | 4% | 135 | 39.3K | 10.1M |
 | bench | 7.1M | 3% | 84 | 28.5K | 7.1M |
@@ -668,7 +669,7 @@ gantt
 
 | 按里程碑 / By milestone | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| M13 | 223M | 96% | 2.5K | 726K | 222M |
+| M13 | 223M | 96% | 2.5K | 726K | 223M |
 | (未归属 / unattributed) | 10.5M | 4% | 202 | 48.7K | 10.4M |
 
 ## 风险与阻塞 / Risks & blockers

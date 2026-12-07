@@ -1,10 +1,10 @@
 ---
-created_at: "2026-12-08T00:37:18+08:00"
+created_at: "2026-12-08T00:37:22+08:00"
 created_by: lesismal
 actor: agent:claude-code
 branch: main
-commit: 3e4a49ea
-note: Medium findings fixed with regression tests; ADR-247 (WS same-origin, signed __Host- CSRF, bounded /64 limiter); relay intermittent fixed in 57514e97
+commit: b7c033e8
+note: WebDAV PUT bodies bounded in memory, QUIC out-of-order data copied into bounded runs, DPDK queues claimed; regression tests
 sessions:
     - S20261207-212343
 ---
