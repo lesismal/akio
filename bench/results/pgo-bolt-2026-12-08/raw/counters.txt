@@ -1,0 +1,75 @@
+== akio-t19-pgo-bolt
+  r1: 1,111,722 req/s still-loaded
+  r2: 1,112,574 req/s still-loaded
+  r3: 1,109,470 req/s still-loaded
+  user cycles     3810.92  3806.04  3812.22   median  3810.92
+  user instr      5200.67  5193.45  5200.35   median  5200.35
+  kernel cycles  30850.85 30828.14 30938.29   median 30850.85
+  L2 miss u         19.51    20.20    21.32   median    20.20
+    ic fill u        0.71     0.82     0.76   median     0.76
+    dc read u       18.88    19.15    20.69   median    19.15
+  L2 miss k        153.45   144.22   153.16   median   153.16
+    ic fill k        6.83     6.81     7.24   median     6.83
+    dc read k      147.68   138.47   148.50   median   147.68
+  L1i miss u       290.83   292.76   291.88   median   291.88
+  L2 hw pf u        29.81    29.80    31.94   median    29.81
+== akio-t19-pgo
+  r1: 1,111,261 req/s still-loaded
+  r2: 1,113,304 req/s still-loaded
+  r3: 1,110,786 req/s still-loaded
+  user cycles     3808.44  3802.51  3807.15   median  3807.15
+  user instr      5207.24  5195.22  5204.77   median  5204.77
+  kernel cycles  30880.48 30810.38 30894.14   median 30880.48
+  L2 miss u         20.52    19.98    20.01   median    20.01
+    ic fill u        0.64     0.70     0.86   median     0.70
+    dc read u       19.87    19.34    19.02   median    19.34
+  L2 miss k        148.00   154.22   154.75   median   154.22
+    ic fill k        6.91     6.93     7.07   median     6.93
+    dc read k      142.66   147.27   148.89   median   147.27
+  L1i miss u       291.31   290.23   290.05   median   290.23
+  L2 hw pf u        31.44    30.67    29.98   median    30.67
+== akio-t19-plain-bolt
+  r1: 1,080,102 req/s still-loaded
+  r2: 1,074,263 req/s still-loaded
+  r3: 1,071,625 req/s still-loaded
+  user cycles     4590.23  4666.95  4728.28   median  4666.95
+  user instr      6440.87  6449.17  6450.16   median  6449.17
+  kernel cycles  31093.58 31210.25 31240.84   median 31210.25
+  L2 miss u         19.96    20.90    21.28   median    20.90
+    ic fill u        0.83     1.32     0.87   median     0.87
+    dc read u       19.25    19.66    20.52   median    19.66
+  L2 miss k        152.20   153.74   147.33   median   152.20
+    ic fill k        7.13     7.67     7.02   median     7.13
+    dc read k      148.07   146.76   141.78   median   146.76
+  L1i miss u       340.19   346.54   350.77   median   346.54
+  L2 hw pf u        29.75    32.02    31.45   median    31.45
+== akio-t19-plain
+  r1: 1,063,150 req/s still-loaded
+  r2: 1,061,722 req/s still-loaded
+  r3: 1,058,896 req/s still-loaded
+  user cycles     5097.85  5123.30  5147.13   median  5123.30
+  user instr      6510.51  6514.57  6537.11   median  6514.57
+  kernel cycles  31147.57 31169.31 31244.63   median 31169.31
+  L2 miss u         21.54    20.87    20.24   median    20.87
+    ic fill u        1.55     1.44     1.43   median     1.44
+    dc read u       20.10    19.65    18.91   median    19.65
+  L2 miss k        156.66   156.07   154.28   median   156.07
+    ic fill k        8.04     7.37     7.78   median     7.78
+    dc read k      149.50   150.15   148.84   median   149.50
+  L1i miss u       435.50   439.40   437.94   median   437.94
+  L2 hw pf u        33.05    31.69    29.95   median    31.69
+== viltrum
+  r1: 1,107,438 req/s still-loaded
+  r2: 1,105,619 req/s still-loaded
+  r3: 1,101,150 req/s still-loaded
+  user cycles     3796.40  3874.87  3880.71   median  3874.87
+  user instr      5757.40  5743.91  5750.35   median  5750.35
+  kernel cycles  30998.99 30984.28 31118.99   median 30998.99
+  L2 miss u         11.83    12.99    11.27   median    11.83
+    ic fill u        0.62     0.61     0.70   median     0.62
+    dc read u       11.20    12.42    10.58   median    11.20
+  L2 miss k        152.45   154.70   154.02   median   154.02
+    ic fill k        6.32     6.70     6.69   median     6.69
+    dc read k      147.65   150.04   148.65   median   148.65
+  L1i miss u       277.60   276.07   288.16   median   277.60
+  L2 hw pf u        14.89    15.44    14.46   median    14.89

@@ -1,0 +1,64 @@
+BOLT-INFO: shared object or position-independent executable detected
+BOLT-INFO: Target architecture: x86_64
+BOLT-INFO: BOLT version: <unknown>
+BOLT-INFO: first alloc address is 0x0
+BOLT-INFO: enabling relocation mode
+BOLT-INFO: enabling lite mode
+BOLT-WARNING: split function detected on input : mi_heap_aggregate_visitor.cold/1. The support is limited in relocation mode
+BOLT-WARNING: disabling lite mode (-lite) when split functions are present
+BOLT-INFO: pre-processing profile using branch profile reader
+BOLT-INFO: forcing -jump-tables=move as PIC jump table was detected in function _RINvNtCskADBYZwJmSU_4core3ptr9drop_glueINtCs5hMebaX0m4T_7akio_h310ServerConnNtNtCs6mx8ygkH280_9akio_http6router6RouterEECs6d9YWBE32ok_14httparena_akio/1(*2)
+BOLT-INFO: 399 out of 3798 functions in the binary (10.5%) have non-empty execution profile
+BOLT-INFO: 9 functions with profile could not be optimized
+BOLT-INFO: profile for 1 objects was ignored
+BOLT-INFO: the input contains 959 (dynamic count : 999) opportunities for macro-fusion optimization. Will fix instances on a hot path.
+BOLT-INFO: 56206 instructions were shortened
+BOLT-INFO: removed 5230 empty blocks
+BOLT-INFO: ICF folded 265 out of 3822 functions in 6 passes. 0 functions had jump tables.
+BOLT-INFO: Removing all identical functions will save 37.02 KB of code space. Folded functions were called 234 times based on profile.
+BOLT-INFO: basic block reordering modified layout of 267 functions (66.92% of profiled, 7.51% of total)
+BOLT-INFO: UCE removed 1 blocks and 7 bytes of code.
+BOLT-INFO: splitting separates 113556 hot bytes from 186504 cold bytes (37.84% of split functions is hot).
+BOLT-INFO: 0 Functions were reordered by LoopInversionPass
+BOLT-INFO: hfsort+ reduced the number of chains from 388 to 57
+BOLT-INFO: program-wide dynostats after all optimizations before SCTC and FOP:
+               85737 : executed forward branches
+               19496 : taken forward branches
+               27150 : executed backward branches
+               19706 : taken backward branches
+               10739 : executed unconditional branches
+               17526 : all function calls
+                2235 : indirect calls
+                 107 : PLT calls
+              725665 : executed instructions
+              128766 : executed load instructions
+               94484 : executed store instructions
+                 431 : taken jump table branches
+                   0 : taken unknown indirect branches
+              123626 : total branches
+               49941 : taken branches
+               73685 : non-taken conditional branches
+               39202 : taken conditional branches
+              112887 : all conditional branches
+               87902 : executed forward branches (+2.5%)
+                5737 : taken forward branches (-70.6%)
+               24985 : executed backward branches (-8.0%)
+               17791 : taken backward branches (-9.7%)
+                3809 : executed unconditional branches (-64.5%)
+               17526 : all function calls (=)
+                2235 : indirect calls (=)
+                 107 : PLT calls (=)
+              719348 : executed instructions (-0.9%)
+              128766 : executed load instructions (=)
+               94484 : executed store instructions (=)
+                 431 : taken jump table branches (=)
+                   0 : taken unknown indirect branches (=)
+              116696 : total branches (-5.6%)
+               27337 : taken branches (-45.3%)
+               89359 : non-taken conditional branches (+21.3%)
+               23528 : taken conditional branches (-40.0%)
+              112887 : all conditional branches (=)
+BOLT-INFO: SCTC: patched 45 tail calls (45 forward) tail calls (0 backward) from a total of 45 while removing 2 double jumps and removing 44 basic blocks totalling 217 bytes of code. CTCs total execution count is 258 and the number of times CTCs are taken is 75.
+BOLT-INFO: setting __hot_start to 0x600000
+BOLT-INFO: setting __hot_end to 0x627268
+BOLT-INFO: patched build-id (flipped last bit)

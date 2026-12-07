@@ -1,0 +1,8 @@
+total 99612
+drwxr-xr-x  2 root root     4096 Dec  8 00:51 .
+drwxr-xr-x 11 root root     4096 Dec  8 01:02 ..
+-rwxr-xr-x  1 root root 22186304 Dec  8 00:47 gen
+-rwxr-xr-x  1 root root  6749040 Dec  8 00:49 pgo
+-rwxrwxrwx  1 root root 11314304 Dec  8 00:51 pgo.bolt
+-rwxr-xr-x  1 root root  7852264 Dec  8 00:44 plain
+-rwxrwxrwx  1 root root 12100352 Dec  8 00:50 plain.bolt

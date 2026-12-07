@@ -1,0 +1,7 @@
+ 00:54:59 up 1 day,  7:01,  5 users,  load average: 8.01, 5.64, 3.21
+%CPU PSR COMMAND
+ 784   1 /usr/local/bin/httparena-akio
+ 649  13 gcannon http://localhost:8080 --raw /root/arena/lesismal/requests/get.raw,/root/arena/lesismal/requests/post_cl.raw,/root/arena/lesismal/requests/post_chunked.raw -c 4096 -t 8 -d 20s -p 1
+ 4.5  12 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+ 1.2   9 /usr/bin/containerd
+ 0.2  15 /sbin/init splash

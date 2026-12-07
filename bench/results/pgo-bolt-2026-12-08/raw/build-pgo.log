@@ -1,0 +1,4 @@
+warning: httparena_akio.485bb32ec3734636-cgu.0: function control flow change detected (hash mismatch) _RNvCs6d9YWBE32ok_14httparena_akio4main Hash = 152089800468050369 up to 1832 count discarded
+warning: httparena_akio.485bb32ec3734636-cgu.0: function control flow change detected (hash mismatch) _RNvXs6_Cs5hMebaX0m4T_7akio_h3INtB5_10ServerConnNtNtCs6mx8ygkH280_9akio_http6router6RouterENtCs1LTnr27foEV_9akio_quic11QuicHandler8on_closeCs6d9YWBE32ok_14httparena_akio Hash = 397221008644278613 up to 0 count discarded
+warning: `httparena-akio` (bin "httparena-akio") generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 27.85s

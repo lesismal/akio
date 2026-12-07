@@ -1,0 +1,21 @@
+00:43:17 builder
+00:43:29 build plain
+00:44:05 build gen
+00:44:56 train gen
+00:45:40 FAIL merge
+00:46:21 FAIL merge
+00:47:03 build gen (exits after T19_EXIT_AFTER)
+00:47:54 train gen
+00:48:35 bolt instrument plain
+00:48:37 FAIL bolt instrument plain
+00:48:51 build pgo
+00:49:19 bolt instrument plain
+00:49:21 FAIL bolt instrument plain
+00:49:41 bolt instrument plain
+00:49:44 train plain.inst
+00:50:26 bolt optimize plain
+00:50:27 bolt instrument pgo
+00:50:29 train pgo.inst
+00:51:04 bolt optimize pgo
+00:51:10 ab
+01:01:44 done

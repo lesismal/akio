@@ -1,0 +1,64 @@
+BOLT-INFO: shared object or position-independent executable detected
+BOLT-INFO: Target architecture: x86_64
+BOLT-INFO: BOLT version: <unknown>
+BOLT-INFO: first alloc address is 0x0
+BOLT-INFO: enabling relocation mode
+BOLT-INFO: enabling lite mode
+BOLT-WARNING: split function detected on input : mi_heap_aggregate_visitor.cold/1. The support is limited in relocation mode
+BOLT-WARNING: disabling lite mode (-lite) when split functions are present
+BOLT-INFO: pre-processing profile using branch profile reader
+BOLT-INFO: forcing -jump-tables=move as PIC jump table was detected in function _RNvCs2Y2TQnjdM5b_8akio_buf3put/1(*2)
+BOLT-INFO: 307 out of 4642 functions in the binary (6.6%) have non-empty execution profile
+BOLT-INFO: 3 functions with profile could not be optimized
+BOLT-INFO: profile for 1 objects was ignored
+BOLT-INFO: the input contains 715 (dynamic count : 223) opportunities for macro-fusion optimization. Will fix instances on a hot path.
+BOLT-INFO: 45804 instructions were shortened
+BOLT-INFO: removed 979 empty blocks
+BOLT-INFO: ICF folded 232 out of 4666 functions in 5 passes. 0 functions had jump tables.
+BOLT-INFO: Removing all identical functions will save 25.48 KB of code space. Folded functions were called 54 times based on profile.
+BOLT-INFO: basic block reordering modified layout of 170 functions (55.37% of profiled, 3.83% of total)
+BOLT-INFO: UCE removed 1 blocks and 7 bytes of code.
+BOLT-INFO: splitting separates 42004 hot bytes from 58434 cold bytes (41.82% of split functions is hot).
+BOLT-INFO: 0 Functions were reordered by LoopInversionPass
+BOLT-INFO: hfsort+ reduced the number of chains from 304 to 114
+BOLT-INFO: program-wide dynostats after all optimizations before SCTC and FOP:
+               36386 : executed forward branches
+                9020 : taken forward branches
+               14566 : executed backward branches
+               11697 : taken backward branches
+                2860 : executed unconditional branches
+               11657 : all function calls
+                 744 : indirect calls
+                 106 : PLT calls
+              372630 : executed instructions
+               61862 : executed load instructions
+               48749 : executed store instructions
+                 400 : taken jump table branches
+                   0 : taken unknown indirect branches
+               53812 : total branches
+               23577 : taken branches
+               30235 : non-taken conditional branches
+               20717 : taken conditional branches
+               50952 : all conditional branches
+               37752 : executed forward branches (+3.8%)
+                1898 : taken forward branches (-79.0%)
+               13200 : executed backward branches (-9.4%)
+               10383 : taken backward branches (-11.2%)
+                1479 : executed unconditional branches (-48.3%)
+               11657 : all function calls (=)
+                 744 : indirect calls (=)
+                 106 : PLT calls (=)
+              372713 : executed instructions (+0.0%)
+               61862 : executed load instructions (=)
+               48749 : executed store instructions (=)
+                 400 : taken jump table branches (=)
+                   0 : taken unknown indirect branches (=)
+               52431 : total branches (-2.6%)
+               13760 : taken branches (-41.6%)
+               38671 : non-taken conditional branches (+27.9%)
+               12281 : taken conditional branches (-40.7%)
+               50952 : all conditional branches (=)
+BOLT-INFO: SCTC: patched 126 tail calls (126 forward) tail calls (0 backward) from a total of 126 while removing 16 double jumps and removing 138 basic blocks totalling 648 bytes of code. CTCs total execution count is 211 and the number of times CTCs are taken is 59.
+BOLT-INFO: setting __hot_start to 0x600000
+BOLT-INFO: setting __hot_end to 0x637c63
+BOLT-INFO: patched build-id (flipped last bit)
