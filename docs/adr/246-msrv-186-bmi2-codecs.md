@@ -59,9 +59,10 @@ function taking an `unsafe fn` pointer and a feature name could be passed any fu
 - The existing suites of both crates (round trips, the replayed fuzz corpora, the reference
   vectors) pass on aarch64 (portable copy only); clippy passes for aarch64 and x86_64; the
   workspace checks with Rust 1.86.
-- The BMI2 copies run only on x86_64 with BMI2, and macOS's Rosetta reports no BMI2: running the
-  two crates' tests on the Linux x86_64 host is pending (CI, which would run them, is not running
-  jobs at the moment).
+- The BMI2 copies run only on x86_64 with BMI2, and macOS's Rosetta reports no BMI2, so the two
+  crates' tests were run on the Linux x86_64 host (Zen 4, BMI2), release build, at commit
+  44c41e3a: all pass, both `bmi2_and_portable_agree` tests included (CI was not running jobs at
+  the time).
 
 ## Consequences
 

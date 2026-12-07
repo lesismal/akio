@@ -48,8 +48,9 @@ Rust 1.86 起稳定，而 workspace 之前是 1.85。在此之前该属性只能
   副本都会运行。
 - 两个 crate 的现有测试（往返、重放的模糊语料、参考向量）在 aarch64 上通过（只有可移植副本）；clippy 在
   aarch64 与 x86_64 上通过；整个 workspace 在 Rust 1.86 上检查通过。
-- BMI2 副本只在支持 BMI2 的 x86_64 上运行，而 macOS 的 Rosetta 不报告 BMI2：在 Linux x86_64 主机上运行这两个
-  crate 的测试尚待进行（本应运行它们的 CI 目前不执行任务）。
+- BMI2 副本只在支持 BMI2 的 x86_64 上运行，而 macOS 的 Rosetta 不报告 BMI2，因此这两个 crate 的测试在
+  Linux x86_64 主机（Zen 4，支持 BMI2）上以 release 构建、在提交 44c41e3a 上运行：全部通过，包括两个
+  `bmi2_and_portable_agree` 测试（当时 CI 不执行任务）。
 
 ## 影响
 
