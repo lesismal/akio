@@ -640,23 +640,23 @@ gantt
 
 ## Token 用量 / Token usage
 
-**234M** · 输入 / input 2.7K · 输出 / output 775K · 缓存 / cache 230M/3.4M · 1309 次模型调用 / model calls
+**235M** · 输入 / input 2.7K · 输出 / output 775K · 缓存 / cache 231M/3.4M · 1312 次模型调用 / model calls
 
 | 按人 / By person | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| lesismal | 234M | 100% | 2.7K | 775K | 233M |
+| lesismal | 235M | 100% | 2.7K | 775K | 234M |
 
 | 按 agent / By agent | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| claude-code | 234M | 100% | 2.7K | 775K | 233M |
+| claude-code | 235M | 100% | 2.7K | 775K | 234M |
 
 | 按模型 / By model | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| claude-opus-5-5 | 234M | 100% | 2.7K | 775K | 233M |
+| claude-opus-5-5 | 235M | 100% | 2.7K | 775K | 234M |
 
 | 按功能模块 / By module | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| (未归属 / unattributed) | 161M | 69% | 2K | 467K | 161M |
+| (未归属 / unattributed) | 162M | 69% | 2K | 467K | 162M |
 | crates/akio-brotli | 13.8M | 6% | 188 | 60.4K | 13.7M |
 | docs | 12.9M | 5% | 85 | 55.4K | 12.8M |
 | crates/akio-quic | 12.6M | 5% | 118 | 50.3K | 12.5M |
@@ -669,8 +669,8 @@ gantt
 
 | 按里程碑 / By milestone | Token / Tokens | % | 输入 / input | 输出 / output | 缓存 / cache |
 |---|---|---|---|---|---|
-| M13 | 223M | 96% | 2.5K | 726K | 223M |
-| (未归属 / unattributed) | 10.5M | 4% | 202 | 48.7K | 10.4M |
+| M13 | 224M | 95% | 2.5K | 726K | 223M |
+| (未归属 / unattributed) | 10.8M | 5% | 204 | 48.8K | 10.7M |
 
 ## 风险与阻塞 / Risks & blockers
 
