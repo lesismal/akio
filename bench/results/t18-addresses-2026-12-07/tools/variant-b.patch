@@ -1,0 +1,6 @@
+--- a/crates/akio-http/src/session.rs
++++ b/crates/akio-http/src/session.rs
+@@ (variant b, measurement only) @@
+-        req.peer = akio_mux::proxy::client_addr(c);
+-        req.local = c.local_addr();
++        // T18 measurement only: the addresses are not read.

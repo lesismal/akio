@@ -1,0 +1,27 @@
+
+ Performance counter stats for 'CPU(s) 0-3,8-11':
+
+     2,773,319,120      ex_ret_brn_misp                  #      0.3 %  bad_speculation_mispredicts
+                                                         #      0.0 %  bad_speculation_pipeline_restarts  (19.99%)
+   213,898,256,813      de_src_op_disp.all               #      0.3 %  bad_speculation          (19.99%)
+         3,364,228      resyncs_or_nc_redirects                                                 (19.99%)
+   231,570,255,848      ls_not_halted_cyc                                                       (19.99%)
+   210,241,133,104      ex_ret_ops                       #     15.1 %  retiring                 (19.99%)
+   101,606,281,763      ex_no_retire.load_not_complete   #      1.1 %  backend_bound_cpu      
+                                                         #      7.6 %  backend_bound_memory     (20.01%)
+   121,041,033,548      de_no_dispatch_per_slot.backend_stalls #      8.7 %  backend_bound            (20.01%)
+   116,187,590,373      ex_no_retire.not_complete                                               (20.01%)
+   231,533,978,542      ls_not_halted_cyc                                                       (20.01%)
+    37,743,976,047      ex_ret_ucode_ops                 #     12.4 %  retiring_fastpath      
+                                                         #      2.7 %  retiring_microcode       (20.00%)
+   231,650,565,701      ls_not_halted_cyc                                                       (20.00%)
+   210,329,474,362      ex_ret_ops                                                              (20.00%)
+   886,915,232,038      de_no_dispatch_per_slot.no_ops_from_frontend #     63.9 %  frontend_bound         
+                                                         #     11.5 %  frontend_bound_bandwidth  (19.99%)
+   121,200,247,859      cpu/de_no_dispatch_per_slot.no_ops_from_frontend,cmask=0x6/ #     52.4 %  frontend_bound_latency   (19.99%)
+   231,492,306,581      ls_not_halted_cyc                                                       (19.99%)
+   169,263,392,997      de_no_dispatch_per_slot.smt_contention #     12.2 %  smt_contention           (39.99%)
+   231,570,400,670      ls_not_halted_cyc                                                       (39.99%)
+
+       6.001816959 seconds time elapsed
+

@@ -1,0 +1,48 @@
+== akio-t18a
+  r1: 1,058,221 req/s still-loaded
+  r2: 1,038,848 req/s still-loaded
+  r3: 1,053,594 req/s still-loaded
+  r4: 1,056,963 req/s still-loaded
+  user cycles     5153.95  5340.47  5136.88  5177.46   median  5165.70
+  user instr      6548.73  6812.35  6597.37  6644.73   median  6621.05
+  kernel cycles  31303.25 31674.97 31354.01 31198.64   median 31328.63
+  L2 miss u         21.64    23.12    21.57    22.69   median    22.16
+    ic fill u        1.71     1.73     1.65     2.60   median     1.72
+    dc read u       19.68    21.17    19.34    20.60   median    20.14
+  L2 miss k        156.28   155.94   156.02   147.76   median   155.98
+    ic fill k        8.87     9.16     8.62     9.77   median     9.02
+    dc read k      150.23   149.94   148.79   143.14   median   149.36
+  L1i miss u       426.56   445.21   437.83   434.48   median   436.15
+  L2 hw pf u        31.92    33.96    31.14    32.54   median    32.23
+== akio-t18b
+  r1: 1,054,147 req/s still-loaded
+  r2: 1,038,482 req/s still-loaded
+  r3: 1,054,002 req/s still-loaded
+  r4: 982,038 req/s still-loaded
+  user cycles     5224.23  5479.85  5152.85  7361.61   median  5352.04
+  user instr      6704.14  6740.20  6640.56 10625.11   median  6722.17
+  kernel cycles  31292.20 31598.70 31338.62 31699.99   median 31468.66
+  L2 miss u         18.68    19.12    18.92    18.83   median    18.88
+    ic fill u        1.76     2.00     1.74     2.74   median     1.88
+    dc read u       16.52    16.92    17.39    16.83   median    16.88
+  L2 miss k        156.36   154.67   150.99   143.86   median   152.83
+    ic fill k        8.91     9.17     8.60    11.45   median     9.04
+    dc read k      149.91   148.34   146.14   137.39   median   147.24
+  L1i miss u       436.53   447.06   445.14   551.44   median   446.10
+  L2 hw pf u        29.89    31.55    30.39    38.42   median    30.97
+== akio-t18c
+  r1: 1,050,016 req/s still-loaded
+  r2: 1,038,484 req/s still-loaded
+  r3: 1,005,919 req/s still-loaded
+  r4: 1,059,542 req/s still-loaded
+  user cycles     5160.50  5389.97  9487.05  5211.64   median  5300.80
+  user instr      6694.37  6807.44 16132.64  6529.52   median  6750.90
+  kernel cycles  31423.41 31723.91 28856.27 31258.97   median 31341.19
+  L2 miss u         20.90    19.41    17.55    19.98   median    19.70
+    ic fill u        1.63     2.01     1.82     2.40   median     1.91
+    dc read u       19.41    16.74    17.61    17.83   median    17.72
+  L2 miss k        155.91   155.64   142.44   160.19   median   155.78
+    ic fill k        8.43     8.76     9.24     9.23   median     9.00
+    dc read k      149.99   149.70   152.37   152.08   median   151.03
+  L1i miss u       440.08   451.56   457.49   432.75   median   445.82
+  L2 hw pf u        35.29    32.86    33.14    33.64   median    33.39

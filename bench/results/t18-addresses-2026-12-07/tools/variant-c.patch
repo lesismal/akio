@@ -1,0 +1,55 @@
+diff --git a/crates/akio-http/src/session.rs b/crates/akio-http/src/session.rs
+index d205dff8..e173837e 100644
+--- a/crates/akio-http/src/session.rs
++++ b/crates/akio-http/src/session.rs
+@@ -175,6 +175,8 @@ impl<S: Service> Acceptor for HttpAcceptor<S> {
+             w.arm(self.cfg.head_timeout);
+             w
+         });
++        // A PROXY header, if any, was read before the handler opened (ADR-095).
++        let peer = akio_mux::proxy::client_addr(c);
+         Session {
+             service: self.service.clone(),
+             cfg: self.cfg.clone(),
+@@ -190,7 +192,9 @@ impl<S: Service> Acceptor for HttpAcceptor<S> {
+             early_probe: true,
+             early_len: 0,
+             consumed: 0,
+-            span: crate::trace::connection_span(akio_mux::proxy::client_addr(c), "1.1"),
++            span: crate::trace::connection_span(peer, "1.1"),
++            peer,
++            local: c.local_addr(),
+             peer_chain: None,
+             peer_known: false,
+             draining: false,
+@@ -279,6 +283,11 @@ pub struct Session<S> {
+     consumed: u64,
+     /// The connection span (`crate::trace`), ended on close.
+     span: akio_log::span::Span,
++    /// The client's address ([`akio_mux::proxy::client_addr`]) and the local one, for its
++    /// requests: kept here at open, so a request does not read them from the end of the
++    /// connection's shared state (M13-T15: two cold cache lines per request).
++    peer: std::net::SocketAddr,
++    local: std::net::SocketAddr,
+     /// The client's verified certificate chain, for its requests (see [`PeerCerts`]; kept as
+     /// two fields here so the flag packs with the session's other flags, `size_tests`).
+     peer_chain: Option<Arc<[Vec<u8>]>>,
+@@ -926,8 +935,8 @@ impl<S: Service> Session<S> {
+             req.headers.set("host", host);
+         }
+         // The parser filled the request in where it stays (ADR-242); the rest is the server's.
+-        req.peer = akio_mux::proxy::client_addr(c);
+-        req.local = c.local_addr();
++        req.peer = self.peer;
++        req.local = self.local;
+         req.peer_certificates = peer_chain(&mut self.peer_known, &mut self.peer_chain, c.inner());
+         let Some(kind) = kind else {
+             return self.dispatch(c, req, keep_alive, upgrade);
+@@ -1170,6 +1179,6 @@ mod size_tests {
+     #[test]
+     fn idle_session_stays_small() {
+         let n = size_of::<super::Session<crate::Router>>();
+-        assert!(n <= 256, "Session is {n} bytes");
++        assert!(n <= 320, "Session is {n} bytes");
+     }
+ }
