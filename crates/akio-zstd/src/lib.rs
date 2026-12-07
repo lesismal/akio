@@ -1,6 +1,7 @@
-#![forbid(unsafe_code)]
-//! Zstandard (RFC 8878) in pure, safe Rust, without dependencies: the `zstd` algorithm of TLS
-//! certificate compression (RFC 8879) in `akio-tls` and the `zstd` content coding of `akio-http`.
+#![deny(unsafe_code)]
+//! Zstandard (RFC 8878) in Rust without dependencies, safe except for the BMI2 dispatch of the
+//! decoding loops (ADR-246): the `zstd` algorithm of TLS certificate compression (RFC 8879) in
+//! `akio-tls` and the `zstd` content coding of `akio-http`.
 //!
 //! - [`decompress`]: one-shot decompression of one or more concatenated frames (skippable frames
 //!   included) under an output limit, the decompression-bomb defence. Raw, RLE and compressed
@@ -43,6 +44,7 @@
 #![warn(clippy::unwrap_used)]
 
 mod bits;
+mod cpu;
 mod cstream;
 mod decode;
 mod dict;

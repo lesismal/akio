@@ -40,8 +40,8 @@ pub const SEED_LEN: usize = 64;
 const N: usize = 256;
 const Q: u32 = 3329;
 const K: usize = 3;
-const ETA1: usize = 2;
-const ETA2: usize = 2;
+/// η₁ and η₂, both 2 for ML-KEM-768: one noise sampler serves both.
+const ETA: usize = 2;
 const DU: u32 = 10;
 const DV: u32 = 4;
 /// Bytes of one 12-bit encoded polynomial.
@@ -248,13 +248,14 @@ fn expand_a(rho: &[u8; 32]) -> [Vector; K] {
     a
 }
 
-/// `SamplePolyCBD_2(PRF_2(s, b))` (FIPS 203 Algorithms 8 and 2); `ETA1 = ETA2 = 2`.
+/// `SamplePolyCBD_2(PRF_2(s, b))` (FIPS 203 Algorithms 8 and 2); `η₁ = η₂ = 2`.
 fn sample_cbd2(s: &[u8; 32], b: u8) -> Poly {
-    const _: () = assert!(ETA1 == 2 && ETA2 == 2);
     let mut prf = Shake256::new();
     prf.update(s);
     prf.update(&[b]);
-    let mut buf = [0u8; 64 * 2];
+    // PRF_η gives 64·η bytes.
+    const _: () = assert!(ETA == 2, "the sampler below is for η = 2");
+    let mut buf = [0u8; 64 * ETA];
     prf.squeeze(&mut buf);
     let mut f = [0u16; N];
     for (i, w) in buf.chunks_exact(4).enumerate() {

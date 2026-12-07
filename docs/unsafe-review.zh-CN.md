@@ -18,6 +18,7 @@ akio 是网络库：它的内存安全缺陷就是其使用者的远程代码执
 | `akio-crypto` | `#![deny(unsafe_code)]`，仅十二个 CPU 指令模块 `aes::hw`（含 `aes::vaes`）、`gcm::hw`（含 `gcm::hw::vaes`）、`hash::hw`、`crc::hw`、`chacha::hw`（含 `chacha::hw::avx512` 与 `chacha::hw::ifma`）、`cpu::hw`、`ec::hw`、`ec::hw_aarch64`、`curve25519::hw`、`curve25519::hw_aarch64`、`bignum::hw`、`bignum::ifma`，以及 `fill`（基于向量未初始化空闲容量的 AEAD 输出缓冲区）允许 | AES-NI / ARMv8 AES、PCLMULQDQ / PMULL、SHA-NI / ARMv8 SHA、SSE4.2 / ARMv8 CRC32 与 AVX2 intrinsic（`#[target_feature]` 函数），基于 VAES / VPCLMULQDQ 搭配 AVX-512 或 AVX2 的 `asm!` AES-GCM 内核，基于 VAES + AVX-512 的 `asm!` AES-CTR 内核，以及基于 VAES / VPCLMULQDQ + AVX-512 的 CRC 折叠（这些 intrinsic 比 MSRV 新），P-256 与 Curve25519 域运算以及 RSA 的 Montgomery 乘法与平方中使用 BMI2 `mulx` 与 ADX `adcx`/`adox` 的 `asm!` 块，RSA 模幂与 Poly1305 中使用 AVX-512 IFMA 的 `asm!` 块以及 AVX-512 上的 ChaCha20 `asm!` 块（同样在 MSRV 上不稳定），aarch64 上 P-256 与 Curve25519 域运算中使用 `MUL`/`UMULH` 与 `ADDS`/`ADCS` 进位链的 `asm!` 块，以及检测 VAES、AVX-512、IFMA、BMI2 与 ADX 所用的 CPUID / XGETBV；每次调用前都经过 `cpu.rs` 的运行时检测；`fill` 让 TLS 记录层（`#![forbid(unsafe_code)]`）直接在 `Vec` 的空闲容量中加密和解密，不必先清零（16 KiB AES-GCM 记录约 10%），其 `unsafe` 只用于在每个字节都写入后把缓冲区视为字节切片以及 `Vec::set_len`；可移植回退实现与其余公钥代码（可移植的大数运算、点运算公式、RSA 协议代码、DER）均为安全 Rust |
 | `tools/ct-dudect` | `#![deny(unsafe_code)]`，仅 `timer` 模块允许 | 统计计时测试（docs/constant-time.zh-CN.md）：两处读取周期计数器的 `asm!`（x86_64 为 `lfence; rdtsc; lfence`，aarch64 为 `isb; mrs cntvct_el0`），只用寄存器、不访问内存；不发布 |
 | `tools/codec-bench` | 不发布，独立 workspace | 基准测试中对 Google C 库 libbrotli（`brotlic-sys`）的三处一次性调用，用于与 akio-brotli 对比（docs/BENCHMARKS.zh-CN.md）；libzstd 通过安全的 `zstd` crate 调用 |
+| `akio-brotli`、`akio-zstd` | `#![deny(unsafe_code)]`，仅解码循环的 CPU 分派处允许（akio-brotli 一处，akio-zstd 两处） | 有 BMI2 的 x86_64 CPU 运行以 `#[target_feature(enable = "bmi2")]` 编译的热循环副本；从未启用该特性的代码进入它是一次 `unsafe` 调用，紧跟在 `is_x86_feature_detected!("bmi2")` 之后（ADR-246）。两个 crate 的其余部分都是安全 Rust |
 | 其它所有 crate（`akio`、`akio-core`、`akio-x509`、`akio-timer`、`akio-pool`、`akio-epoll`、`akio-tls`、`akio-http`、`akio-ws`、`akio-mux`、`akio-socks`、`akio-arpc`、`akio-grpc`、`akio-protobuf`、`akio-protobuf-build`、`akio-kcp`、`akio-quic`、`akio-h3`、`akio-turn`、`akio-dtls`、`akio-srtp`、`akio-rtp`、`akio-sctp`、`akio-ice`、`akio-webrtc`、`akio-media`、`akio-tun`、`tools/echo-bench`、`tools/protobuf-test`） | `#![forbid(unsafe_code)]` | 构建在上述 crate 之上的纯 Rust 代码 |
 
 测试、示例和基准是独立的 crate，可以为仅测试用的 libc 调用（`setrlimit`、`SO_LINGER`、CPU 亲和性、计数分配器）使用 `unsafe`，同样必须写注释。
@@ -48,7 +49,7 @@ Clippy 只检查为当前主机编译的代码，因此 CI 在 Linux 和 macOS �
 
 ## 3. 新增 `unsafe` 的流程
 
-1. 先寻找安全的替代方案（`std`、已有的 `akio-sys` 封装、类型化封装）。新的 `unsafe` 放进 `akio-sys`，除非它必须紧挨后端状态（io_uring）或 BPF 加载器；已经 `forbid(unsafe_code)` 的 crate 保持不变。
+1. 先寻找安全的替代方案（`std`、已有的 `akio-sys` 封装、类型化封装）。新的 `unsafe` 放进 `akio-sys`，除非它必须紧挨后端状态（io_uring）或 BPF 加载器；尽量少用 `unsafe`（[规则 22](rules.zh-CN.md)）。其它 crate 有真实需要时（运行时检测后使用的 CPU 指令、经测量的热路径收益），从 `forbid(unsafe_code)` 放宽为 `deny(unsafe_code)`，只在需要的调用处允许 `unsafe`，并写 ADR（编解码器的 BMI2 分派见 ADR-246）。
 2. 按上面的检查清单写 `SAFETY:` 注释；`unsafe fn` 要写 `# Safety` 段，说明调用者的义务。
 3. 添加验证该不变式的测试（边界、错误路径、回绕）；若代码只是纯内存操作，让测试能在 Miri 下运行（测试中不做系统调用）。
 4. 本地运行：在 Linux 和 macOS 上运行 `cargo clippy --workspace --all-targets -- -D warnings`、`python3 tools/unsafe-inventory.py --check`，对适用的 crate 运行 Miri；后端改动还要跑 io_uring 测试（`AKIO_TEST_BACKEND=uring`）。
@@ -77,19 +78,23 @@ Miri 同样不解释 SIMD intrinsic，也无法执行 `asm!`：在 Miri 下 `aki
 
 | Crate | 块 | `unsafe fn` | `unsafe impl` | 测试/示例/基准 |
 |---|---:|---:|---:|---:|
-| `akio` | 0 | 0 | 0 | 14 |
-| akio-brotli | 0 | 0 | 0 | 16 |
+| `akio` | 0 | 0 | 0 | 17 |
+| akio-brotli | 1 | 0 | 0 | 16 |
 | akio-buf | 15 | 1 | 2 | 0 |
 | akio-core | 0 | 0 | 0 | 1 |
 | akio-crypto | 167 | 83 | 0 | 0 |
 | akio-dpdk | 32 | 0 | 1 | 1 |
-| akio-ebpf | 50 | 4 | 3 | 2 |
-| akio-http | 0 | 0 | 0 | 15 |
-| akio-sys | 189 | 5 | 3 | 0 |
-| akio-uring | 44 | 5 | 2 | 0 |
+| akio-ebpf | 50 | 4 | 3 | 6 |
+| akio-http | 0 | 0 | 0 | 22 |
+| akio-socks | 0 | 0 | 0 | 1 |
+| akio-sys | 200 | 5 | 3 | 0 |
+| akio-tun | 0 | 0 | 0 | 5 |
+| akio-turn | 0 | 0 | 0 | 2 |
+| akio-uring | 49 | 5 | 2 | 0 |
+| akio-zstd | 2 | 0 | 0 | 0 |
 | codec-bench | 3 | 0 | 0 | 0 |
 | ct-dudect | 2 | 0 | 0 | 0 |
-| **total** | **486** | **88** | **11** | **49** |
+| **total** | **521** | **98** | **11** | **71** |
 
 按用途：
 
@@ -138,6 +143,7 @@ Miri 同样不解释 SIMD intrinsic，也无法执行 `asm!`：在 Miri 下 `aki
 | `akio-dpdk/src/sys.rs` | 15 | TAP（`open`、`TUNSETIFF`）、AF_PACKET（`socket`、`bind`、`setsockopt`，含加入 all-multicast 的 `PACKET_ADD_MEMBERSHIP`）、`read` / `recvfrom` / `write`、`ppoll` | fd 立即归 `OwnedFd` 所有；`#[repr(C)]` 的 `ifreq` 与 `packet_mreq` 与 UAPI 大小一致（编译期断言）；缓冲区与地址结构在每次调用期间有效，传入的长度就是它们的大小 |
 | `akio-ebpf/src/sys.rs` | 25，4 个 `unsafe fn` | `bpf(2)`（`MAP_CREATE`、`MAP_LOOKUP/UPDATE/DELETE_ELEM`、`PROG_LOAD`、`PROG_ATTACH`、`LINK_CREATE`、`OBJ_PIN`、`OBJ_GET`、`OBJ_GET_INFO_BY_FD`）、`SO_ATTACH_REUSEPORT_[CE]BPF`、`SO_COOKIE`、`SO_RCVLOWAT`、`TCP_INFO`、`SIOCOUTQ`、`SIOCINQ`、`NETLINK_ROUTE` socket（`socket`/`write`/`read`）、`if_nametoindex` | `#[repr(C)]` 的 attr 前缀与 UAPI 一致；指针字段（包括以 NUL 结尾的 pin 路径和 info 缓冲区）在调用期间存活；键/值大小由 `Map<K, V>` 固定，从 bpffs 打开的 map（`Map::open_pinned`）先经 `OBJ_GET_INFO_BY_FD` 核对正是这两个大小，之后才能使用其类型化方法；按 CPU 的查询写入每个可能 CPU 8 字节的缓冲区（仅 `Map<K, u64>`），普通查询写入 `4 * N` 字节（仅 `Map<K, [u32; N]>`）；getsockopt/ioctl 的输出大小由传入长度限定 |
 | `akio-ebpf/src/xsk.rs` | 23，`Ring<E>` 与 `UmemMem` 的 `impl Send` | AF_XDP（ADR-063）：`socket(AF_XDP)`、`setsockopt`/`getsockopt`（`XDP_UMEM_REG`、环大小、`XDP_MMAP_OFFSETS`、`XDP_OPTIONS`、`XDP_STATISTICS`）、`bind(sockaddr_xdp)`、四个环与 UMEM（匿名映射）的 `mmap`/`munmap`、经裸指针读写环条目与生产者/消费者字、UMEM 块上的切片、`sendmsg`/`recvfrom` 唤醒、`ppoll` | UMEM 是独立的匿名映射，只在 socket 关闭之后才解除映射（字段顺序），内核钉住的页不会被分给别的分配；环指针来自映射内的 `XDP_MMAP_OFFSETS`，生产者/消费者字以 `AtomicU32` 的 acquire/release 访问（与内核的协议一致），条目只在 `index & mask < size` 处访问；一个块只在其 RX 描述符到它回到填充环之间被读取（按 UMEM 边界检查），只在它位于用户态 TX 池时被写入，且经由可变借用 socket 的切片；`#[repr(C)]` 的 UAPI 结构体有编译期大小断言；一个 socket 同一时刻只被一个线程使用（一次性移交给其 I/O 线程） |
+| `akio-brotli/src/decode.rs`、`akio-zstd/src/decode.rs`、`akio-zstd/src/huffman.rs` | 1 + 2 | 调用命令、序列与 Huffman 循环的 BMI2 副本（ADR-246） | 每次调用都在同一函数内紧跟 `is_x86_feature_detected!("bmi2")`，被调函数只启用 BMI2；副本与可移植版本是同一段安全 Rust（一个 `#[inline(always)]` 函数体），单元测试用两者解码相同的流 |
 
 ### 自有系统调用层（`akio_sys::ffi`、`akio-uring` 的 `ring`）
 

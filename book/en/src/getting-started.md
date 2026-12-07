@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Rust stable, 1.85 or newer (edition 2024).
+- Rust stable, 1.86 or newer (edition 2024).
 - Linux for production (kernel 5.19+ for io_uring; any kernel with epoll otherwise). macOS works
   with the kqueue backend for development. Windows is not supported.
 

@@ -1457,7 +1457,7 @@ pub(crate) fn lookup_jac(table: &[Jac<P256X, 4>; 16], d: u64) -> Jac<P256X, 4> {
 ///
 /// The CPU must support AVX2.
 #[target_feature(enable = "avx2")]
-// The intrinsics are `unsafe fn`s at the MSRV (1.85) and safe inside `avx2` code on newer
+// The intrinsics are `unsafe fn`s at the MSRV (1.86) and safe inside `avx2` code on newer
 // compilers.
 #[allow(unused_unsafe)]
 unsafe fn lookup_jac_avx2(table: &[Jac<P256X, 4>; 16], d: u64) -> JacLimbs {

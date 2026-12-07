@@ -2,10 +2,11 @@
 
 [中文](README.zh-CN.md)
 
-Brotli (RFC 7932) for [`akio`](https://github.com/lesismal/akio), in pure safe Rust
-(`#![forbid(unsafe_code)]`) without dependencies. It is the `br` content coding of the
-compression middleware in `akio-http` and the brotli algorithm of TLS certificate compression
-(RFC 8879) in `akio-tls`. An internal crate (docs/api-stability.md): use it through those crates.
+Brotli (RFC 7932) for [`akio`](https://github.com/lesismal/akio), in Rust without dependencies; safe
+Rust except for one CPU-dispatch call per hot decoding loop into its BMI2 copy
+(`#![deny(unsafe_code)]`, ADR-246). It is the `br` content coding of the compression middleware in
+`akio-http` and the brotli algorithm of TLS certificate compression (RFC 8879) in `akio-tls`. An
+internal crate (docs/api-stability.md): use it through those crates.
 
 - `decompress(data, limit)`: one-shot decompression of one complete brotli stream into at most
   `limit` bytes. The whole format is implemented: window sizes 2^10..2^24 (large-window streams

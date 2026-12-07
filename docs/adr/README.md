@@ -208,3 +208,4 @@ Status of all records: **accepted** (ADR-001 to 006 on 2026-11-13, ADR-007 to 00
 - [ADR-243: gRPC responses without `date`; repeated HPACK literals compared, not decoded](243-grpc-no-date-hpack-memo.md) (accepted 2026-12-04; HttpArena gRPC and WebSocket against aegon)
 - [ADR-244: WebSocket echo path trimmed; data callbacks still timed one by one](244-ws-echo-path-trimmed.md) (accepted 2026-12-05; HttpArena WebSocket against aegon)
 - [ADR-245: Post-quantum hybrid key exchange X25519MLKEM768, on by default](245-x25519mlkem768.md) (accepted 2026-12-07; task M13-T20)
+- [ADR-246: MSRV 1.86; BMI2 copies of the brotli and zstd decoding loops; a rule for `unsafe`](246-msrv-186-bmi2-codecs.md) (accepted 2026-12-07; task M13-T01)

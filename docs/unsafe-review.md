@@ -26,6 +26,7 @@ the procedure for adding new ones, the inventory, and the findings of the 1.0 re
 | `akio-crypto` | `#![deny(unsafe_code)]`, allowed in the twelve CPU-instruction modules `aes::hw` (with `aes::vaes`), `gcm::hw` (with `gcm::hw::vaes`), `hash::hw`, `crc::hw`, `chacha::hw` (with `chacha::hw::avx512` and `chacha::hw::ifma`), `cpu::hw`, `ec::hw`, `ec::hw_aarch64`, `curve25519::hw`, `curve25519::hw_aarch64`, `bignum::hw`, `bignum::ifma`, and in `fill` (the AEAD output buffer over a vector's uninitialised spare capacity) only | AES-NI / ARMv8 AES, PCLMULQDQ / PMULL, SHA-NI / ARMv8 SHA, SSE4.2 / ARMv8 CRC32 and AVX2 intrinsics (`#[target_feature]` functions), `asm!` for the AES-GCM kernels on VAES / VPCLMULQDQ with AVX-512 or AVX2, for AES-CTR on VAES + AVX-512 and the CRC fold on VAES / VPCLMULQDQ + AVX-512 (those intrinsics are newer than the MSRV), `asm!` with BMI2 `mulx` and ADX `adcx`/`adox` for the P-256 and Curve25519 field arithmetic and the RSA Montgomery multiplication and squaring, `asm!` with `MUL`/`UMULH` and `ADDS`/`ADCS` chains for the P-256 and Curve25519 field arithmetic on aarch64, `asm!` with AVX-512 IFMA for the RSA exponentiation and Poly1305 and `asm!` for ChaCha20 on AVX-512 (not stable at the MSRV either), CPUID / XGETBV for detecting VAES, AVX-512, IFMA, BMI2 and ADX; each call behind the run-time detection of `cpu.rs`; `fill` so that the TLS record layer (`#![forbid(unsafe_code)]`) can seal and open into a `Vec`'s spare capacity without zero-filling it first (about 10% of a 16 KiB AES-GCM record), with the `unsafe` kept to viewing the buffer as bytes once every byte is written and `Vec::set_len`; the portable fallbacks and the rest of the public-key code (portable bignum arithmetic, point formulas, the RSA protocol code, DER) are safe Rust |
 | `tools/ct-dudect` | `#![deny(unsafe_code)]`, allowed in `timer` only | the statistical timing test (docs/constant-time.md): two `asm!` reads of the cycle counter (`lfence; rdtsc; lfence` on x86_64, `isb; mrs cntvct_el0` on aarch64), registers only, no memory; not published |
 | `tools/codec-bench` | not published, its own workspace | the benchmark's three one-shot calls into Google's C libbrotli (`brotlic-sys`) to compare akio-brotli against it (docs/BENCHMARKS.md); libzstd is called through the safe `zstd` crate |
+| `akio-brotli`, `akio-zstd` | `#![deny(unsafe_code)]`, allowed at the CPU dispatch of the decoding loops only (one call in akio-brotli, two in akio-zstd) | x86_64 CPUs with BMI2 run a copy of the hot loop compiled with `#[target_feature(enable = "bmi2")]`; entering it from code without the feature is an `unsafe` call, made right after `is_x86_feature_detected!("bmi2")` (ADR-246). Everything else in both crates is safe Rust |
 | every other crate (`akio`, `akio-core`, `akio-x509`, `akio-timer`, `akio-pool`, `akio-epoll`, `akio-tls`, `akio-http`, `akio-ws`, `akio-mux`, `akio-socks`, `akio-arpc`, `akio-grpc`, `akio-protobuf`, `akio-protobuf-build`, `akio-kcp`, `akio-quic`, `akio-h3`, `akio-turn`, `akio-dtls`, `akio-srtp`, `akio-rtp`, `akio-sctp`, `akio-ice`, `akio-webrtc`, `akio-media`, `akio-tun`, `tools/echo-bench`, `tools/protobuf-test`) | `#![forbid(unsafe_code)]` | pure Rust on top of the above |
 
 Tests, examples and benches are separate crates; they may use `unsafe` for test-only libc calls
@@ -83,9 +84,12 @@ An `unsafe` block is accepted only if its `SAFETY:` comment (or the `# Safety` s
 
 ## 3. Procedure for new `unsafe`
 
-1. First look for a safe alternative (`std`, an existing `akio-sys` wrapper, a typed wrapper).
-   New `unsafe` goes into `akio-sys` unless it must live next to backend state (io_uring) or
-   the BPF loader; a crate that is `forbid(unsafe_code)` stays so.
+1. First look for a safe alternative (`std`, an existing `akio-sys` wrapper, a typed wrapper):
+   as little `unsafe` as possible ([rule 22](rules.md)). Syscalls go into `akio-sys` unless
+   they must live next to backend state (io_uring) or the BPF loader. Where another crate has a
+   real need (CPU instructions behind runtime detection, a measured hot-path gain), it relaxes
+   from `forbid(unsafe_code)` to `deny(unsafe_code)` and allows `unsafe` only at the sites that
+   need it, with an ADR (ADR-246 for the codecs' BMI2 dispatch).
 2. Write the `SAFETY:` comment against the checklist above; for an `unsafe fn` write a
    `# Safety` section with the caller's obligations.
 3. Add a test that exercises the invariant (bounds, error paths, wrap-around); if the code is
@@ -152,19 +156,23 @@ contain no `unsafe`.
 
 | Crate | blocks | `unsafe fn` | `unsafe impl` | tests/examples/benches |
 |---|---:|---:|---:|---:|
-| `akio` | 0 | 0 | 0 | 14 |
-| akio-brotli | 0 | 0 | 0 | 16 |
+| `akio` | 0 | 0 | 0 | 17 |
+| akio-brotli | 1 | 0 | 0 | 16 |
 | akio-buf | 15 | 1 | 2 | 0 |
 | akio-core | 0 | 0 | 0 | 1 |
 | akio-crypto | 167 | 83 | 0 | 0 |
 | akio-dpdk | 32 | 0 | 1 | 1 |
-| akio-ebpf | 50 | 4 | 3 | 2 |
-| akio-http | 0 | 0 | 0 | 15 |
-| akio-sys | 189 | 5 | 3 | 0 |
-| akio-uring | 44 | 5 | 2 | 0 |
+| akio-ebpf | 50 | 4 | 3 | 6 |
+| akio-http | 0 | 0 | 0 | 22 |
+| akio-socks | 0 | 0 | 0 | 1 |
+| akio-sys | 200 | 5 | 3 | 0 |
+| akio-tun | 0 | 0 | 0 | 5 |
+| akio-turn | 0 | 0 | 0 | 2 |
+| akio-uring | 49 | 5 | 2 | 0 |
+| akio-zstd | 2 | 0 | 0 | 0 |
 | codec-bench | 3 | 0 | 0 | 0 |
 | ct-dudect | 2 | 0 | 0 | 0 |
-| **total** | **486** | **88** | **11** | **49** |
+| **total** | **521** | **98** | **11** | **71** |
 
 By purpose:
 
@@ -213,6 +221,7 @@ By purpose:
 | `akio-dpdk/src/sys.rs` | 15 | TAP (`open`, `TUNSETIFF`), AF_PACKET (`socket`, `bind`, `setsockopt`, including the all-multicast `PACKET_ADD_MEMBERSHIP`), `read` / `recvfrom` / `write`, `ppoll` | fds owned immediately (`OwnedFd`); `#[repr(C)]` `ifreq` and `packet_mreq` with the UAPI sizes (compile-time asserted); buffers and address structs live across each call, lengths passed are their sizes |
 | `akio-ebpf/src/sys.rs` | 25, 4 `unsafe fn` | `bpf(2)` (`MAP_CREATE`, `MAP_LOOKUP/UPDATE/DELETE_ELEM`, `PROG_LOAD`, `PROG_ATTACH`, `LINK_CREATE`, `OBJ_PIN`, `OBJ_GET`, `OBJ_GET_INFO_BY_FD`), `SO_ATTACH_REUSEPORT_[CE]BPF`, `SO_COOKIE`, `SO_RCVLOWAT`, `TCP_INFO`, `SIOCOUTQ`, `SIOCINQ`, a `NETLINK_ROUTE` socket (`socket`/`write`/`read`), `if_nametoindex` | `#[repr(C)]` attr prefixes identical to UAPI; pointer fields (including the NUL-terminated pin path and the info buffer) live for the call; key/value sizes fixed by `Map<K, V>`, and a map opened from bpffs (`Map::open_pinned`) is checked to have exactly those sizes (`OBJ_GET_INFO_BY_FD`) before its typed methods can be used; per-CPU lookups write into a buffer of 8 bytes per possible CPU (`Map<K, u64>` only), plain lookups into `4 * N` bytes (`Map<K, [u32; N]>` only); getsockopt/ioctl outputs sized by the length passed |
 | `akio-ebpf/src/xsk.rs` | 23, `impl Send` for `Ring<E>` and `UmemMem` | AF_XDP (ADR-063): `socket(AF_XDP)`, `setsockopt`/`getsockopt` (`XDP_UMEM_REG`, ring sizes, `XDP_MMAP_OFFSETS`, `XDP_OPTIONS`, `XDP_STATISTICS`), `bind(sockaddr_xdp)`, `mmap`/`munmap` of the four rings and of the UMEM (anonymous), ring entries and producer/consumer words read and written through raw pointers, slices over UMEM chunks, `sendmsg`/`recvfrom` wake-ups, `ppoll` | the UMEM is its own anonymous mapping, unmapped only after the socket closed (field order), so the kernel's pinned pages are never handed to another allocation; ring pointers come from `XDP_MMAP_OFFSETS` inside the mapping and the producer/consumer words are accessed as `AtomicU32` with acquire/release (the kernel's protocol), entries only at `index & mask < size`; a chunk is read only between its RX descriptor and its return to the fill ring (bounds checked against the UMEM), and written only while it is in the userspace TX pool, through a slice that borrows the socket mutably; `#[repr(C)]` UAPI structs with compile-time size asserts; one socket is used by one thread at a time (moved once to its I/O thread) |
+| `akio-brotli/src/decode.rs`, `akio-zstd/src/decode.rs`, `akio-zstd/src/huffman.rs` | 1 + 2 | calls into the BMI2 copies of the command, sequence and Huffman loops (ADR-246) | each call follows `is_x86_feature_detected!("bmi2")` in the same function and the callee enables BMI2 and nothing else; the copies are the same safe Rust as the portable ones (one `#[inline(always)]` body), and a unit test decodes the same streams through both |
 
 ### The own syscall layer (`akio_sys::ffi`, `akio-uring` `ring`)
 

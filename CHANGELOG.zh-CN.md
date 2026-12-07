@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：MSRV 1.86；brotli 与 zstd 解码循环的 BMI2 副本
+
+ADR-246，任务 M13-T01。最低支持的 Rust 版本现为 **1.86**（原为 1.85），这使 `#[target_feature]` 可以用在
+安全函数上。在支持 BMI2 的 x86_64 CPU 上，akio-brotli 的命令循环和 akio-zstd 的序列与 Huffman 循环运行为 BMI2
+编译的副本（位读取器的可变移位变成 SHRX，掩码用 BZHI），由 `is_x86_feature_detected!` 在运行时选择；其他 CPU
+运行可移植副本，与之前相同。两个 crate 从 `#![forbid(unsafe_code)]` 改为 `#![deny(unsafe_code)]`，只允许这三处
+分派调用，依据新的规则 22（docs/rules.zh-CN.md）：尽量少用 `unsafe`，用到的地方要有充分的测试。尚未做基准测试。
+
 ### 新增：后量子混合密钥交换 X25519MLKEM768（akio-crypto、akio-tls、akio-quic）
 
 ADR-245。TLS 1.3（TCP 与 QUIC 上）默认协商 X25519MLKEM768（ML-KEM-768 与 X25519，

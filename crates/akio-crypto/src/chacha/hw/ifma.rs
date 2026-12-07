@@ -7,7 +7,7 @@
 //! for the 42-bit top limb, folded back through `2¹³⁰ ≡ 5`). The design follows OpenSSL's
 //! `poly1305_blocks_vpmadd52` (Andy Polyakov); the code here is new.
 //!
-//! AVX-512 IFMA is not stable at the MSRV (1.85), so the kernel is one `asm!` block with fixed
+//! AVX-512 IFMA is not stable at the MSRV (1.86), so the kernel is one `asm!` block with fixed
 //! registers, entered only after `cpu::cpu_has(Feature::Ifma)` (CPUID, with the OS saving the ZMM
 //! state in XCR0). Multiplications, additions, shifts and masks only: constant time.
 

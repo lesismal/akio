@@ -469,7 +469,50 @@ fn double_pays(size: usize, coded: usize) -> bool {
 
 /// Decodes the literals of one stream (`four == false`) or of four streams behind a jump table.
 /// `coded` is the size of the literals section's Huffman data, tree description included.
+///
+/// On x86_64 CPUs with BMI2 it runs as a copy compiled for BMI2 (ADR-246): the bit readers'
+/// variable shifts and masks become SHRX / BZHI.
 pub(crate) fn decode(
+    t: &mut DTable,
+    src: &[u8],
+    out: &mut [u8],
+    four: bool,
+    coded: usize,
+) -> Result<(), Error> {
+    #[cfg(target_arch = "x86_64")]
+    if crate::cpu::bmi2() {
+        // SAFETY: `decode_bmi2` needs only BMI2, which the CPU was just found to have.
+        #[allow(unsafe_code)]
+        return unsafe { decode_bmi2(t, src, out, four, coded) };
+    }
+    decode_portable(t, src, out, four, coded)
+}
+
+#[inline(never)]
+fn decode_portable(
+    t: &mut DTable,
+    src: &[u8],
+    out: &mut [u8],
+    four: bool,
+    coded: usize,
+) -> Result<(), Error> {
+    decode_body(t, src, out, four, coded)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi2")]
+fn decode_bmi2(
+    t: &mut DTable,
+    src: &[u8],
+    out: &mut [u8],
+    four: bool,
+    coded: usize,
+) -> Result<(), Error> {
+    decode_body(t, src, out, four, coded)
+}
+
+#[inline(always)]
+fn decode_body(
     t: &mut DTable,
     src: &[u8],
     out: &mut [u8],

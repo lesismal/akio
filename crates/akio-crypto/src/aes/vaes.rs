@@ -5,7 +5,7 @@
 //! `vpshufb` turns each lane back into a counter block. Whole 256-byte groups only; the caller
 //! runs the rest on 128-bit AES-NI.
 //!
-//! The VAES and AVX-512 target features and intrinsics are not stable at the MSRV (1.85), so
+//! The VAES and AVX-512 target features and intrinsics are not stable at the MSRV (1.86), so
 //! the kernel is one `asm!` block with fixed registers (`clobber_abi("C")` declares every
 //! vector and mask register clobbered), entered only after `cpu::cpu_has(Feature::Vaes)` and
 //! `cpu::cpu_has(Feature::Avx512)` (CPUID, with the OS saving the YMM, ZMM and opmask state in

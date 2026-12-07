@@ -1,6 +1,6 @@
 [package]
 name = "akio-zstd"
-description = "akio internals: Zstandard (RFC 8878) compression and decompression in pure safe Rust"
+description = "akio internals: Zstandard (RFC 8878) compression and decompression in Rust, without dependencies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

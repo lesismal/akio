@@ -7,7 +7,7 @@
 //! One of the crate's hardware modules (docs/unsafe-review.md): `unsafe` only for the
 //! `#[target_feature]` functions and their intrinsics, called after the feature was detected.
 #![allow(unsafe_code)]
-// The intrinsics are `unsafe fn` at the MSRV (1.85) and safe inside `#[target_feature]` functions
+// The intrinsics are `unsafe fn` at the MSRV (1.86) and safe inside `#[target_feature]` functions
 // on newer compilers.
 #![allow(unused_unsafe)]
 

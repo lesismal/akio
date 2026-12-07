@@ -7,7 +7,7 @@
 //! `vshufi32x4`, turns the registers back into blocks. A last partial group is read and written
 //! under byte masks (`xor_masked`, AVX-512 BW `vmovdqu8`), with no buffer.
 //!
-//! The AVX-512 target features and intrinsics are not stable at the MSRV (1.85), so each kernel is
+//! The AVX-512 target features and intrinsics are not stable at the MSRV (1.86), so each kernel is
 //! one `asm!` block with fixed registers (`clobber_abi("C")` declares the vector registers
 //! clobbered), entered only after `cpu::cpu_has(Feature::Avx512)` (CPUID, with the OS saving the
 //! ZMM state in XCR0). Additions, XORs and rotations only: constant time.

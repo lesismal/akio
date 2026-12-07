@@ -679,7 +679,7 @@ fn resolve(
                 if d.pointer >= pos {
                     return bad();
                 }
-                if !at(chunks, d.pointer).is_some_and(|c| c.codec.is_some()) {
+                if at(chunks, d.pointer).is_none_or(|c| c.codec.is_none()) {
                     return bad();
                 }
                 contents

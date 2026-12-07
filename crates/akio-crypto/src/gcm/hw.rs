@@ -21,7 +21,7 @@
 //! called after the features were detected, and for recording what those kernels wrote out of
 //! place into a possibly uninitialised `Fill` (`Fill::assume_written`).
 #![allow(unsafe_code)]
-// The intrinsics are `unsafe fn` at the MSRV (1.85) and safe inside `#[target_feature]` functions
+// The intrinsics are `unsafe fn` at the MSRV (1.86) and safe inside `#[target_feature]` functions
 // on newer compilers.
 #![allow(unused_unsafe)]
 

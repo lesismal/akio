@@ -2,7 +2,7 @@
 
 ## 环境要求
 
-- Rust stable，1.85 或更新（edition 2024）。
+- Rust stable，1.86 或更新（edition 2024）。
 - 生产环境用 Linux（io_uring 需要 5.19+ 内核，否则任何支持 epoll 的内核都可以）。macOS 上
   用 kqueue 后端做开发。不支持 Windows。
 

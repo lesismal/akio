@@ -166,7 +166,7 @@ These are checked by lints or review, so new API follows them too:
 
 ## 5. Minimum supported Rust version
 
-- The MSRV is the `rust-version` in the workspace `Cargo.toml`, currently **1.85** (edition 2024).
+- The MSRV is the `rust-version` in the workspace `Cargo.toml`, currently **1.86** (edition 2024).
   CI builds and tests with exactly that toolchain (`msrv` job).
 - Raising it is not a breaking change, but it happens only in a **minor** release, never in a patch
   release, is listed in the changelog, and the new MSRV has been a stable release for at least six

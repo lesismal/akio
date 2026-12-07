@@ -89,7 +89,7 @@ pub(crate) fn lookup(out: &mut [u64], table: &[u64], k: usize, idx: u64) {
 ///
 /// The CPU must support AVX2.
 #[target_feature(enable = "avx2")]
-// The intrinsics are `unsafe fn`s at the MSRV (1.85) and safe inside `avx2` code on newer
+// The intrinsics are `unsafe fn`s at the MSRV (1.86) and safe inside `avx2` code on newer
 // compilers.
 #[allow(unused_unsafe)]
 unsafe fn lookup_avx2<const V: usize>(out: &mut [u64], table: &[u64], idx: u64) {

@@ -1131,7 +1131,51 @@ impl<'a, 'd> Decoder<'a, 'd> {
     /// up to `max_backward`. A streaming decoder (`STREAM`) stops at a command boundary when
     /// the input runs out ([`Run::Suspended`], with the reader and the output back at that
     /// boundary) or once the output reaches `pause_at` ([`Run::Paused`]).
+    ///
+    /// On x86_64 CPUs with BMI2 the loop runs as a copy compiled for BMI2 (ADR-246): the bit
+    /// reader's variable shifts and masks become SHRX / BZHI, which leave the flags alone and
+    /// need no `cl` register.
     pub(crate) fn commands<const STREAM: bool>(
+        &mut self,
+        m: &mut Meta,
+        end: usize,
+        max_backward: usize,
+        pause_at: usize,
+    ) -> Result<Run, Error> {
+        #[cfg(target_arch = "x86_64")]
+        if crate::cpu::bmi2() {
+            // SAFETY: `commands_bmi2` needs only BMI2, which the CPU was just found to have.
+            #[allow(unsafe_code)]
+            return unsafe { self.commands_bmi2::<STREAM>(m, end, max_backward, pause_at) };
+        }
+        self.commands_portable::<STREAM>(m, end, max_backward, pause_at)
+    }
+
+    #[inline(never)]
+    fn commands_portable<const STREAM: bool>(
+        &mut self,
+        m: &mut Meta,
+        end: usize,
+        max_backward: usize,
+        pause_at: usize,
+    ) -> Result<Run, Error> {
+        self.commands_body::<STREAM>(m, end, max_backward, pause_at)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "bmi2")]
+    fn commands_bmi2<const STREAM: bool>(
+        &mut self,
+        m: &mut Meta,
+        end: usize,
+        max_backward: usize,
+        pause_at: usize,
+    ) -> Result<Run, Error> {
+        self.commands_body::<STREAM>(m, end, max_backward, pause_at)
+    }
+
+    #[inline(always)]
+    fn commands_body<const STREAM: bool>(
         &mut self,
         m: &mut Meta,
         end: usize,

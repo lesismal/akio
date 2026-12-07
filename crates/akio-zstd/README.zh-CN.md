@@ -2,8 +2,8 @@
 
 [English](README.md)
 
-[`akio`](https://github.com/lesismal/akio) 的 Zstandard（RFC 8878）实现：纯安全 Rust
-（`#![forbid(unsafe_code)]`），没有任何依赖。它是 `akio-tls` 中 TLS 证书压缩（RFC 8879）的 `zstd`
+[`akio`](https://github.com/lesismal/akio) 的 Zstandard（RFC 8878）实现：
+没有任何依赖；除每个热解码循环进入其 BMI2 副本的一处 CPU 分派调用外都是安全 Rust（`#![deny(unsafe_code)]`，ADR-246）。它是 `akio-tls` 中 TLS 证书压缩（RFC 8879）的 `zstd`
 算法，也是 `akio-http` 的 `zstd` 内容编码。这是内部 crate（见 docs/api-stability.zh-CN.md）：请通过
 上述 crate 使用。
 

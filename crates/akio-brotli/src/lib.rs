@@ -1,7 +1,7 @@
-#![forbid(unsafe_code)]
-//! Brotli (RFC 7932) in pure, safe Rust, without dependencies: the `br` content coding of the
-//! HTTP compression middleware in `akio-http` and certificate compression (RFC 8879) in
-//! `akio-tls`.
+#![deny(unsafe_code)]
+//! Brotli (RFC 7932) in Rust without dependencies, safe except for the BMI2 dispatch of the
+//! decoding loops (ADR-246): the `br` content coding of the HTTP compression middleware in
+//! `akio-http` and certificate compression (RFC 8879) in `akio-tls`.
 //!
 //! - [`decompress`]: one-shot decompression of a complete brotli stream under a size limit (the
 //!   decompression-bomb defence). The whole format is implemented: window sizes 2¹⁰..2²⁴,
@@ -46,6 +46,7 @@
 #![warn(clippy::unwrap_used)]
 
 mod bits;
+mod cpu;
 mod cstream;
 mod decode;
 mod dictionary;

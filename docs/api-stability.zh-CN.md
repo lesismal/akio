@@ -147,7 +147,7 @@ feature 不在承诺之内。
 
 ## 5. 最低支持的 Rust 版本
 
-- MSRV 即 workspace `Cargo.toml` 中的 `rust-version`，目前为 **1.85**（edition 2024）。CI 用恰好
+- MSRV 即 workspace `Cargo.toml` 中的 `rust-version`，目前为 **1.86**（edition 2024）。CI 用恰好
   这个工具链构建并测试（`msrv` job）。
 - 提高 MSRV 不算破坏性变更，但只在**次版本**中进行，绝不在补丁版本中进行，会写入变更日志，且新的
   MSRV 作为稳定版发布已满六个月，除非安全修复需要更新的版本。

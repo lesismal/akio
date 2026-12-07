@@ -2,10 +2,11 @@
 
 [中文](README.zh-CN.md)
 
-Zstandard (RFC 8878) for [`akio`](https://github.com/lesismal/akio), in pure safe Rust
-(`#![forbid(unsafe_code)]`) without dependencies. It is the `zstd` algorithm of TLS certificate
-compression (RFC 8879) in `akio-tls` and the `zstd` content coding of `akio-http`. An internal
-crate (docs/api-stability.md): use it through those crates.
+Zstandard (RFC 8878) for [`akio`](https://github.com/lesismal/akio), in Rust without dependencies;
+safe Rust except for one CPU-dispatch call per hot decoding loop into its BMI2 copy
+(`#![deny(unsafe_code)]`, ADR-246). It is the `zstd` algorithm of TLS certificate compression (RFC
+8879) in `akio-tls` and the `zstd` content coding of `akio-http`. An internal crate
+(docs/api-stability.md): use it through those crates.
 
 - `decompress(data, limit)`: one-shot decompression of one or more concatenated frames,
   skippable frames included, into at most `limit` bytes (`Error::TooLarge` beyond: the

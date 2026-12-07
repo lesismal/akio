@@ -2,8 +2,8 @@
 
 [English](README.md)
 
-[`akio`](https://github.com/lesismal/akio) 的 Brotli（RFC 7932）实现，纯安全 Rust
-（`#![forbid(unsafe_code)]`），无依赖。它是 `akio-http` 压缩中间件的 `br` 内容编码，也是
+[`akio`](https://github.com/lesismal/akio) 的 Brotli（RFC 7932）实现，
+无依赖；除每个热解码循环进入其 BMI2 副本的一处 CPU 分派调用外都是安全 Rust（`#![deny(unsafe_code)]`，ADR-246）。它是 `akio-http` 压缩中间件的 `br` 内容编码，也是
 `akio-tls` 中 TLS 证书压缩（RFC 8879）的 brotli 算法。这是内部 crate（docs/api-stability.md）：
 请通过上述 crate 使用。
 

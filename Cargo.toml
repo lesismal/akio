@@ -59,7 +59,7 @@ version = "1.0.0-rc.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/lesismal/akio"
-rust-version = "1.85"
+rust-version = "1.86"
 readme = "README.md"
 homepage = "https://lesismal.github.io/akio/"
 

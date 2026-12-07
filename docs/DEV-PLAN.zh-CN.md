@@ -244,7 +244,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 用户不在时按建议方案做出的决定（之后再审阅）：
 - aarch64 汇编只用测试验证；在有 ARM 基准主机之前不给出 aarch64 性能数字（用户选择）。
 - 基准测试只在安静主机 .51 上用 `quiet.sh` 运行；有外部负载时报告同一轮 A/B 的比例，而不是绝对数字。
-- 新的 SIMD/汇编代码通过 `asm!` 加 CPUID/XGETBV 检测保持 MSRV 1.85，不提高 MSRV。
+- 新的 SIMD/汇编代码通过 `asm!` 加 CPUID/XGETBV 检测保持 MSRV 1.85，不提高 MSRV。（2026-12-07 起不再适用：为编解码器的 BMI2 副本，MSRV 提到 1.86，见 ADR-246。）
 
 条目：
 - [x] P-256 域/群阶运算与 X25519 阶梯的 aarch64 `asm!`（仅测试）：P-256 模 p 只用移位的约简、模 n、加减/2ᵏ·a/3·a，`P256A` 孪生曲线配 safegcd 求逆；X25519 域为 4×64 limb、按 38 折叠；MUL/UMULH + ADDS/ADCS + CSEL，`Feature::Umulh`。差分、运算链、孪生曲线测试，RFC 7748 百万次迭代与 Wycheproof 在 macOS 与 arm64 Linux 上通过；已反汇编检查常数时间。尚当时未做性能测试（没有 ARM 基准主机）；2026-11-19 在 Apple M4 Pro 上测量，并加入汇编 divsteps（见下）。
@@ -354,7 +354,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 性能优化各轮以及 2026-11-23 各轮留下、尚无一轮接手的事项。每项都在等一个决定、硬件或一次重新设计；都不阻塞 1.0.0。
 
 - [x] `akio-prefork` 已删除（ADR-129，2026-11-25）：akio 和 akit 不使用 prefork。它从当天早些时候起暂停维护、不再测试（cb49a04b）；现在该 crate 及其示例、测试、书中章节和 API 快照都已删除，`EbpfConfig::shared` 以及 `akio_sys::process` 中只有它使用的部分（`ChildSetup`、`configure_child`、`take_inherited_fd`、`reserve_reuseport`、`SIGQUIT`、`SIGUSR1`）也一并删除。保留：`Listener::tcp_from_std`（systemd socket 激活）、`akio_ebpf::SharedSteering`（有自己的测试）、`allowed_cpus` / `pin_current_thread`、`signal_pipe`、`kill` 及其余信号编号（引擎和 akit 在用）。
-- [ ] 编解码器中的 BMI2 代码路径（akio-brotli、akio-zstd）：在安全函数上用 `#[target_feature(enable = "bmi2")]` 需要 target_feature 1.1，即 MSRV 1.86（工作区目前为 1.85），调用方还要在运行时检测之后用 `unsafe` 调用。**等待用户决定是否提高 MSRV。** 预期收益在比特读取器的移位（BZHI/SHRX）；采用前用 `tools/codec-bench` 与 libbrotli/libzstd 对比测量。
+- [x] 编解码器中的 BMI2 代码路径（akio-brotli、akio-zstd；2026-12-07，ADR-246，M13-T01）：MSRV 提到 1.86（用户的决定），brotli 的命令循环和 zstd 的序列与 Huffman 循环各有一份同一安全函数体的 `#[target_feature(enable = "bmi2")]` 副本，在 `is_x86_feature_detected!("bmi2")` 之后使用；其中所有可变移位都变成 SHRX，掩码用 BZHI。两个 crate 改为 `deny(unsafe_code)`，只允许这三处分派调用（规则 22：尽量少用 `unsafe`）。测试用两个副本解码相同的流。尚未测量（见基准状态表）。
 - [x] io_uring 环上发送：已完成（ADR-106，2026-11-24）。原记录：io_uring 基于 ring 的发送（`IORING_OP_SEND`，低优先级）：在裸 ring 上 +1–4%，每请求 CPU 少 2–6%（2026-11-16 评估，见上文 M2），但写入可能来自任意线程，需要重新设计共享写路径（发送归 ring 线程所有，其他线程移交缓冲区）。只按通常规则采用（同轮 +3%，无回退）。
 - [ ] 在 TLS 卸载网卡上运行内核 TLS：等待有这类网卡的主机；见上文 M2 中的条目（ADR-067）。
 - [x] WebDAV 与 Go 的 `golang.org/x/net/webdav` 的性能对比（2026-12-02）：akio-webdav（ADR-212 至 ADR-214）已通过互操作测试（litmus 106/106、rclone、cadaver、macOS `mount_webdav`），但从未测过性能。在 gpu51 上让两个服务器服务同一个本地目录（akio 的 `LocalFs` 对比 `webdav.Dir`，锁都在内存中），同轮对比：小（4 KiB）、中（1 MiB）、大（100 MiB）文件的 `PUT` 与 `GET`，对含 1,000 个条目的集合做 `PROPFIND` `Depth: 1`，`COPY`/`MOVE`，`LOCK`/`UNLOCK`，并发客户端数 1、16、128；记录每秒请求数、MB/s、p50/p99 延迟和每请求的服务端 CPU。结果写入 docs/BENCHMARKS.zh-CN.md 与第 4 节的 WebDAV 行，并分析 akio 较慢之处（每请求到逻辑池的切换、区域锁、流式 `PUT`）。已完成（BENCHMARKS “WebDAV 对比 Go 的 `golang.org/x/net/webdav`”，`tools/bench/webdav.sh`）：akio 在 `PROPFIND`（3.8–4.1 倍）以及 128 个客户端时的 `GET` 与 `LOCK` 上领先；`LocalFs` 的路径检查不再 canonicalize（`MOVE` +10–29%，`COPY` +3–21%）；小 `PUT` 因原子替换而落后，原因见该节。
@@ -402,6 +402,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 加密：公钥（P-256、X25519、Ed25519、RSA、P-384、P-521、Ed448） | akio-crypto | 是（`pk_bench`、`tls-bench handshakes`） | 是（x86-64 汇编、IFMA RSA；P-256 为 ring 的 1.12–1.57x，RSA 最高 3.7x） | P-384 / P-521 / Ed448 没有专门优化过。 |
 | 加密：Argon2id、BLAKE2b、XChaCha20-Poly1305（fit 的存储） | akio-crypto（akit A230、A231；ADR-179） | 否 | 否 | 测量 Argon2id 在 fit 的设置（time 3、64 MiB、4 个 lane）和单 lane 下与 Go 的 `argon2.IDKey`、RustCrypto 的 `argon2` 的对比（压缩函数为可移植实现，尚无 SIMD；每个 slice 启动作用域线程的开销）；BLAKE2b-512 与 `blake2` crate 对比（64 B 到 16 KiB）；XChaCha20-Poly1305 加解密与 ChaCha20-Poly1305 在 64 B 和 16 KiB 下的对比（每条消息一次 HChaCha20 子密钥）。 |
 | 后量子密钥交换 X25519MLKEM768（ML-KEM-768、SHA-3） | akio-crypto、akio-tls（ADR-245，M13-T20） | 否 | 否 | 在安静主机上测量：ML-KEM-768 的密钥生成、封装、解封装，对比 `ml-kem` 与 aws-lc-rs（`pk_bench`）；TLS 1.3 完整握手/秒，X25519MLKEM768 对比 X25519（`tls-bench handshakes`），以及对比 rustls + aws-lc-rs；QUIC 两数据报 ClientHello 的握手/秒。纯 Rust 可移植实现：NTT 无 SIMD，Keccak 逐字节挤出。 |
+| brotli 与 zstd 解码循环的 BMI2 副本 | akio-brotli、akio-zstd（ADR-246，M13-T01） | 否 | 否 | 在安静主机上用 `tools/codec-bench brotli` 和 `zstd`（Silesia 与 HTTP 负载）测量：BMI2 副本对比 ADR-246 之前那个提交的解码器（交替运行），并对比 libbrotli / libzstd；有收益才保留。 |
 | 加密：其他原语（AES-CTR / 单块、SHA-512、MD5、base64、PBKDF2、HMAC-SHA1） | akio-crypto（KCP、SRTP、STUN、kcptun 密钥） | 是（“密码学”表） | 是 | 已完成（ADR-222 及其补充），gpu51 上与 RustCrypto 同轮对比：AES-128-CTR 1400 B 2.04x、16 KiB 2.61x（只有 AES-NI、无 VAES 时 1.30x / 1.12x），SHA-512 1.19–1.22x，base64 编码 0.98x，MD5 1.01x，HMAC-SHA1 100 B 1.04x，PBKDF2-HMAC-SHA1 4096 轮 0.54 对 0.57 ms，AES 单块链式（KCP 的 CFB）1.00–1.01x。互不相关单块的那一行（0.88–0.91x）反映的是代码摆放而非 AES 代码，见补充 2。 |
 | aarch64 上的加密 | akio-crypto（性能优化第二轮） | 部分（P-256 / X25519 在共享的 Apple M4 Pro 上测过一次） | 部分（汇编有测试，未调优） | 没有 ARM 基准主机；aarch64 上的 AES-GCM / ChaCha / RSA 未测。 |
 | HTTP/1.1 服务端 | akio-http（M3） | 是（测评，对比 hyper / fib / monoio） | 是（请求头先用 32 个槽位解析，ADR-081 每请求分配） | keep-alive 受内核限制。 |

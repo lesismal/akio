@@ -65,7 +65,7 @@ pub(crate) enum Feature {
 /// VPCLMULQDQ, AVX-512) and for BMI2 + ADX (read the same way, so every leaf-7 feature has one
 /// source): the one `unsafe` of this file.
 #[cfg(all(target_arch = "x86_64", not(miri)))]
-// `__cpuid_count` is an `unsafe fn` at the MSRV (1.85) and safe on newer compilers.
+// `__cpuid_count` is an `unsafe fn` at the MSRV (1.86) and safe on newer compilers.
 #[allow(unsafe_code, unused_unsafe)]
 mod hw {
     use std::arch::x86_64::{__cpuid_count, _xgetbv};

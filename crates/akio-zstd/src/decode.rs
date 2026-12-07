@@ -939,7 +939,56 @@ impl Decoder {
 
     /// Decodes the sequences section `s` and executes it with the first `nlits` bytes of
     /// `lits` as literals (the bytes after them may be read, never used).
+    ///
+    /// On x86_64 CPUs with BMI2 it runs as a copy compiled for BMI2 (ADR-246): the bit reader's
+    /// variable shifts and masks become SHRX / BZHI.
     fn sequences(
+        &mut self,
+        s: &[u8],
+        lits: &[u8],
+        nlits: usize,
+        out: &mut Out,
+        frame_start: usize,
+        block_max: usize,
+    ) -> Result<(), Error> {
+        #[cfg(target_arch = "x86_64")]
+        if crate::cpu::bmi2() {
+            // SAFETY: `sequences_bmi2` needs only BMI2, which the CPU was just found to have.
+            #[allow(unsafe_code)]
+            return unsafe { self.sequences_bmi2(s, lits, nlits, out, frame_start, block_max) };
+        }
+        self.sequences_portable(s, lits, nlits, out, frame_start, block_max)
+    }
+
+    #[inline(never)]
+    fn sequences_portable(
+        &mut self,
+        s: &[u8],
+        lits: &[u8],
+        nlits: usize,
+        out: &mut Out,
+        frame_start: usize,
+        block_max: usize,
+    ) -> Result<(), Error> {
+        self.sequences_body(s, lits, nlits, out, frame_start, block_max)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "bmi2")]
+    fn sequences_bmi2(
+        &mut self,
+        s: &[u8],
+        lits: &[u8],
+        nlits: usize,
+        out: &mut Out,
+        frame_start: usize,
+        block_max: usize,
+    ) -> Result<(), Error> {
+        self.sequences_body(s, lits, nlits, out, frame_start, block_max)
+    }
+
+    #[inline(always)]
+    fn sequences_body(
         &mut self,
         s: &[u8],
         lits: &[u8],

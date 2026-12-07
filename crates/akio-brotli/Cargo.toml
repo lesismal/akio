@@ -1,6 +1,6 @@
 [package]
 name = "akio-brotli"
-description = "akio internals: brotli (RFC 7932) compression and decompression in pure safe Rust"
+description = "akio internals: brotli (RFC 7932) compression and decompression in Rust, without dependencies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

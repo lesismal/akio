@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: MSRV 1.86; BMI2 copies of the brotli and zstd decoding loops
+
+ADR-246, task M13-T01. The minimum supported Rust version is now **1.86** (was 1.85): it makes
+`#[target_feature]` usable on safe functions. On x86_64 CPUs with BMI2, akio-brotli's command
+loop and akio-zstd's sequence and Huffman loops run a copy compiled for BMI2 (the bit readers'
+variable shifts become SHRX, their masks BZHI), chosen at run time with
+`is_x86_feature_detected!`; other CPUs run the portable copy, which is unchanged. The two crates
+go from `#![forbid(unsafe_code)]` to `#![deny(unsafe_code)]` with only the three dispatch calls
+allowed, under the new rule 22 (docs/rules.md): as little `unsafe` as possible, and thorough
+tests for what there is. Not benchmarked yet.
+
 ### Added: post-quantum hybrid key exchange X25519MLKEM768 (akio-crypto, akio-tls, akio-quic)
 
 ADR-245. TLS 1.3 (over TCP and QUIC) negotiates X25519MLKEM768 (ML-KEM-768 and X25519,

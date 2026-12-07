@@ -130,3 +130,14 @@ ADR：那些规定代码如何组织和验证，这里规定数据面绝不能�
       然后查看正在运行的进程（`ps`、测试二进制在 `/proc/<pid>/task/*/comm` 和 `wchan` 里的线程）。只等结束标记是不够的。
     - **测试自带截止时间。** 等待 socket、channel 或条件的测试要设置读写超时、`recv_timeout` 或有上限的等待，
       让 bug 使测试失败，而不是卡死。
+
+## 11. `unsafe`
+
+22. **尽量少用 `unsafe`，用到的地方要有充分的测试覆盖。** 默认写安全 Rust：没有 `unsafe` 的 crate 声明
+    `#![forbid(unsafe_code)]`；只有安全 Rust 满足不了真实需要时才写新的 `unsafe`：系统调用与 FFI、由内核或设备写入的内存、
+    运行时检测后使用的 CPU 指令，或基准测试证明的热路径收益。这时该 crate 放宽为 `#![deny(unsafe_code)]`，只在需要的模块或
+    调用处允许 `unsafe`；没有 ADR 说明理由，不得整个 crate 放开。每一处：
+    - 有对照 [docs/unsafe-review.zh-CN.md](unsafe-review.zh-CN.md) 检查清单写的 `SAFETY:` 注释，并有 ADR 记录为什么需要它；
+    - 有充分的测试覆盖：它和它的安全回退路径上的每条路径（运行时检测的路径和可移植路径，都要在具备该特性的 CPU 上的测试中运行），
+      它所依赖的不变式的边界（长度、对齐、回绕、错误路径），纯内存操作的代码跑 Miri，处理对端输入的代码做模糊测试或差分测试；
+    - 列在 docs/unsafe-review.zh-CN.md 的清单中（`tools/unsafe-inventory.py --check` 通过）。

@@ -52,9 +52,12 @@ and denial of service that needs more resources than the configured limits allow
 
 - `cargo deny check` (RustSec advisories, licenses, duplicate versions, sources) and
   `cargo audit` in CI; see [deny.toml](deny.toml).
-- `unsafe` is confined to `akio-sys`, `akio-uring` and `akio-ebpf`'s `sys` module; every other
-  crate is `#![forbid(unsafe_code)]`. Each `unsafe` block states its invariant in a `SAFETY:`
-  comment, enforced by Clippy. Review procedure: [docs/unsafe-review.md](docs/unsafe-review.md).
+- As little `unsafe` as possible ([rule 22](docs/rules.md)): it lives in `akio-sys` (syscalls
+  and the OS bindings), `akio-uring`, `akio-ebpf`, `akio-dpdk`, `akio-buf` and the CPU-instruction
+  modules of `akio-crypto`, plus one CPU-dispatch call per decoding loop in `akio-brotli` and
+  `akio-zstd`; those crates are `#![deny(unsafe_code)]` with `unsafe` allowed only where listed,
+  every other crate is `#![forbid(unsafe_code)]`. Each `unsafe` block states its invariant in a
+  `SAFETY:` comment, enforced by Clippy, and is covered by tests. Review procedure: [docs/unsafe-review.md](docs/unsafe-review.md).
 - Miri on the pure-Rust crates, loom on `akio-core`'s concurrency primitives, fuzzing of the
   protocol parsers, AddressSanitizer and ThreadSanitizer over the workspace tests
   ([tools/sanitizers](tools/sanitizers/README.md)).

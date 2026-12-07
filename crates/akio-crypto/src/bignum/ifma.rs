@@ -15,7 +15,7 @@
 //! propagate mask computed with one scalar addition (no branch). The scheme is the one of
 //! OpenSSL's `rsaz-2k-avx512` (Drucker and Gueron); the code here is new.
 //!
-//! The IFMA instructions are not stable intrinsics at the MSRV (1.85), so each multiplication is
+//! The IFMA instructions are not stable intrinsics at the MSRV (1.86), so each multiplication is
 //! one `asm!` block with fixed registers (`clobber_abi("C")` declares all vector and mask
 //! registers clobbered). Constant time: straight-line vector code, the only branch is the loop
 //! counter over the digits of `b`; the carry masks are applied with `{k}` merge masking.

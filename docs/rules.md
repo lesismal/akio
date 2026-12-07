@@ -177,3 +177,20 @@ Every check costs waiting; each change gets the checks its kind needs, no more.
     - **Tests have their own deadlines.** A test that waits on a socket, a channel or a condition
       sets a read/write timeout, `recv_timeout` or a bounded wait, so a bug makes it fail rather
       than hang.
+
+## 11. `unsafe`
+
+22. **As little `unsafe` as possible, and what there is, tested thoroughly.** Safe Rust is the
+    default: a crate without `unsafe` is `#![forbid(unsafe_code)]`, and new `unsafe` is written
+    only when safe Rust cannot meet a real need: syscalls and FFI, memory the kernel or a device
+    writes, CPU instructions behind runtime detection, or a gain on the hot path that a benchmark
+    shows. The crate then relaxes to `#![deny(unsafe_code)]` and allows `unsafe` only in the
+    modules or at the sites that need it, never crate-wide without an ADR saying why. Every site:
+    - has a `SAFETY:` comment against the checklist in
+      [docs/unsafe-review.md](unsafe-review.md), and an ADR records why it is needed;
+    - is covered thoroughly by tests: every path through it and through its safe fallback (a
+      runtime-detected path and the portable one both run in the tests on a CPU that has the
+      feature), the edges of the invariant it relies on (lengths, alignment, wrap-around, error
+      paths), Miri where the code is pure memory work, and fuzzing or differential tests where it
+      handles peer input;
+    - is listed in docs/unsafe-review.md's inventory (`tools/unsafe-inventory.py --check` passes).
