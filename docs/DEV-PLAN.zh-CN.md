@@ -388,7 +388,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 |---|---|---|---|---|
 | 事件循环，epoll | akio-core、akio-epoll、akio-buf、akio-timer（M1） | 是（BENCHMARKS 测评 `10070cff`，TCP echo，每连接内存） | 是（2026-11-14 一轮：每次回调读一次时钟、内联队列头；`3d3aca96`） | 与 tokio 同一档次；keep-alive HTTP/1 受内核限制。时间轮和缓冲池没有单独的微基准。 |
 | 事件循环，io_uring | akio-uring（M2） | 是（测评；“io_uring 特性评估”；2026-12-08 剖析与 A/B，`bench/results/uring-loop-2026-12-08`） | 是（M15-T01，2026-12-08：已到底） | 环上发送已采用（ADR-106：echo-ws、HTTP/1.1 baseline 与 pipelined 比使用 `writev` 的 io_uring 快 9–13%）；评估过注册文件、SEND_ZC、MSG_RING，均未采用。M15-T01 剖析（`ffe106d9`）：每个请求一个 recv 完成、一次环上发送及其完成，没有其他系统调用，每次 `io_uring_enter` 处理 7–638 个请求；整个循环（内核 io_uring 路径、循环的用户态代码、读时钟）占 TCP echo 请求的 8.9%、HTTP/1.1 plaintext 的 7.5%、pipelined 的 4.4%；回环 TCP 占 65–69%，主机的 netfilter 规则占 14–15%。再次 A/B 注册 ring fd（交替 6 轮）：0.995–1.003，未采用。循环里已没有高于噪声的可省之处；pipelined 的开销在 HTTP/1 用户态代码。 |
-| 事件循环，kqueue | akio-epoll（macOS，M1） | 否 | 否 | 开发/调试用后端；规则 17 不采用 macOS 数字。需要决定它是否要基准测试（一台空闲的 macOS 主机，或者不测）。 |
+| 事件循环，kqueue | akio-epoll（macOS，M1） | 不适用（D204，2026-12-08：不做基准测试） | 不适用 | 开发/调试用后端；规则 17 不采用 macOS 数字，也没有安静的 macOS 主机。它与 epoll 共用 reactor 逻辑，epoll 在 Linux 上测量并优化过；macOS 上的测试套件覆盖它。只有当 akio 被推荐在 macOS 或 FreeBSD 上用于生产时才重新打开。 |
 | TCP echo 与每连接内存 | akio-core | 是（测评，`tools/bench/echo.sh`、`mem.sh`） | 是（内联队列头、装箱的会话状态、装箱的 deflate 状态） | 受客户端限制，平台期在 0.65–0.8 M req/s；没有延迟分位数。 |
 | UDP：按对端、无连接、GRO/GSO、自有缓冲区 | akio-core、akio-sys（ADR-024、ADR-065、ADR-093） | 是（“无连接 UDP”“绑定 UDP 套接字接收”，测评 UDP echo） | 是（默认 GRO、`recvmmsg` 槽位来自池化 slab、`sendmmsg` + GSO，数据报监听器 1.08x） | – |
 | UDP 接入过滤器：按对端和数据报监听器、绑定的套接字、QUIC Initial | akio-core、akio-epoll、akio-uring、akio-quic（ADR-178） | 否 | 否 | 待测，在安静主机上与 main 同轮 A/B：数据报监听器 64 B echo，分别不带过滤器、带全放行过滤器和带查找过滤器（过滤器按数据报调用；每批一次原子读）；按对端 UDP 的新对端速率（大量短命的客户端端口），带与不带过滤器；被拒绝数据报的丢弃速率（来自被拒绝对端的洪泛每秒数据报数、每个数据报的服务端 CPU），对比 main 上按对端打开再关闭的做法；带全放行过滤器的 QUIC 每秒握手数（每个新连接取一次单元的锁）。 |
@@ -513,7 +513,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
 UTF-8；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；
 日志过滤正则；io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
-跨节点 NUMA、aarch64、kqueue）。
+跨节点 NUMA、aarch64）。kqueue 不做基准测试（D204）。
 
 ## 5. 工程规范
 - **数据面规则**：[docs/rules.zh-CN.md](rules.zh-CN.md)（绝不阻塞 I/O 线程、消息体和队列有界、背压联动、超时与带安全默认值的上限、热路径工作放到构建时、验证与改动相称）；默认值见 ADR-009。
