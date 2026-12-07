@@ -1,9 +1,9 @@
 ---
-created_at: "2026-12-07T16:05:08+08:00"
+created_at: "2026-12-07T21:23:33+08:00"
 created_by: lesismal
 actor: agent:claude-code
 branch: main
-commit: 5425dd9d
+commit: b4aec388
 ---
 
-Next todo: M13-T01 Decide whether to raise the MSRV to 1.86 for BMI2 codec paths
+Next todo: M13-T15 Measure where the L2 misses are in HTTP/1 baseline vs viltrum
