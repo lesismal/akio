@@ -557,7 +557,18 @@ impl Drop for Locked<'_> {
         if g.dropped.is_empty() && g.waiters.is_empty() {
             return;
         }
-        let waiters = std::mem::take(&mut g.waiters);
+        // Frames of a read's batch not handed to the connection yet: its drain waiters wait
+        // for them, so that a waiter (`written`) that checks the connection's send queue sees
+        // them there. The batch's end (`Batch`) hands them over, then runs the waiters.
+        let hold = g.batching && !g.out.is_empty();
+        if hold && g.dropped.is_empty() {
+            return;
+        }
+        let waiters = if hold {
+            Vec::new()
+        } else {
+            std::mem::take(&mut g.waiters)
+        };
         let mut dropped = SPARE_DROPPED.take();
         std::mem::swap(&mut dropped, &mut g.dropped);
         drop(g);
@@ -2258,6 +2269,9 @@ fn drain_stream(core: &Weak<CoreCell>, sid: u32, f: Box<dyn FnOnce() + Send>) {
         if let Some(mut old) = st.drain.replace(Waiter(f.take())) {
             old.0 = None; // replaced, not run
         }
+    } else if c.batching && !c.out.is_empty() {
+        // Framed in a read's batch and not handed to the connection yet: after the batch.
+        c.waiters.push(Waiter(f.take()));
     }
     drop(c);
     if let Some(f) = f {
@@ -2265,7 +2279,9 @@ fn drain_stream(core: &Weak<CoreCell>, sid: u32, f: Box<dyn FnOnce() + Send>) {
     }
 }
 
-/// Bytes written on stream `sid` and not on the wire yet: its own not framed yet, and the
+/// Bytes written on stream `sid` and not on the wire yet: its own not framed yet, the frames of a
+/// read's batch not handed to the connection yet (a write's frames wait there while the I/O
+/// thread is in a read; uncounted, a producer saw them nowhere and wrote past its bound), and the
 /// connection's send queue, which holds its frames among the other streams'. A producer paced on
 /// the first alone would see nothing queued behind a client with wide windows that reads slowly
 /// (its frames all go out at once, to wait in the connection's queue), and a relayed connection
@@ -2277,7 +2293,7 @@ fn stream_queued(core: &Weak<CoreCell>, sid: u32) -> usize {
     let (own, conn) = {
         let c = lock(&core);
         (
-            c.streams.get(&sid).map_or(0, |s| s.out_bytes),
+            c.streams.get(&sid).map_or(0, |s| s.out_bytes) + c.out.len(),
             c.conn.clone(),
         )
     };
@@ -2919,6 +2935,62 @@ fn finalize(ctx: &mut Context) {
 mod tests {
     use super::*;
     use std::{hint::black_box, time::Instant};
+
+    struct NullLink;
+
+    impl akio_core::LoopLink for NullLink {
+        fn wake_conn(&self, _id: u64) {}
+        fn close_conn(&self, _id: u64, _err: Option<std::io::Error>) {}
+        fn post_task(&self, _id: u64, _task: akio_core::Task) {}
+    }
+
+    /// The `paces_by_drains_http2` flake: while the I/O thread is in a read, a stream's frames
+    /// wait in the batch's output, not yet in the connection's send queue. They count as the
+    /// stream's queued bytes, and a drain waiter runs only once they are handed over (it then
+    /// sees them in the connection's queue), not while a producer would see nothing queued.
+    #[test]
+    fn a_read_batch_s_frames_count_as_queued_and_hold_drain_waiters() {
+        let addr: SocketAddr = "127.0.0.1:8080".parse().expect("addr");
+        let conn = ConnInner::new_virtual(
+            1,
+            false,
+            addr,
+            addr,
+            Arc::new(NullLink),
+            Arc::new(akio_core::Config::default()),
+        );
+        let s = H2Session::new(
+            conn.clone(),
+            H2Config::default(),
+            Arc::new(|_: &mut Context| {}),
+            addr,
+            &[],
+            None,
+            false,
+            None,
+        );
+        let weak = Arc::downgrade(&s.core);
+        let before = conn.queued_bytes();
+        {
+            let mut c = lock(&s.core);
+            c.batching = true;
+            c.out.extend(std::iter::repeat_n(0u8, 100_000));
+        }
+        assert!(stream_queued(&weak, 1) >= before + 100_000);
+        let ran = Arc::new(AtomicBool::new(false));
+        let r = ran.clone();
+        drain_stream(&weak, 1, Box::new(move || r.store(true, Ordering::SeqCst)));
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "a drain waiter ran while the batch's frames were not handed over"
+        );
+        drop(Batch(&s.core));
+        assert!(conn.queued_bytes() >= before + 100_000);
+        while conn.queued_bytes() > 0 {
+            conn.drain_output(&mut |d| d.len()).expect("drain");
+        }
+        assert!(ran.load(Ordering::SeqCst), "the drain waiter ran");
+    }
 
     /// The request checks as A169 merged them: a pass per name and per value beside a UTF-8
     /// check per string (the micro-benchmark's reference).

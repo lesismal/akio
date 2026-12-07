@@ -10,6 +10,16 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: an HTTP/2 stream's queued bytes include the frames of a read in progress
+
+- **akio-http**: while the I/O thread is in a read, the DATA frames it writes (a `WINDOW_UPDATE`
+  letting a stream's bytes go) wait in that read's output until it ends, in neither the stream's
+  own count nor the connection's send queue. `BodyStream::queued_bytes` on HTTP/2 left them out,
+  so a producer pacing on it could write past its bound (an intermittent failure of
+  `server_holds_a_streamed_body_and_paces_by_drains_http2`: 786,855 bytes queued against a
+  576 KiB bound); and a drain waiter (`BodyStream::on_drain`) could run before those frames
+  reached the connection's queue. They now count, and drain waiters wait for them.
+
 ### Fixed: queue-threshold waiters run before the drain waiter
 
 - **akio-core**: when one write (or a close) met both some `Conn::on_queued_below` thresholds and

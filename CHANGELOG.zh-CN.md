@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复：HTTP/2 流的排队字节包含正在进行的读取所写的帧
+
+- **akio-http**：I/O 线程处于一次读取之中时，它写出的 DATA 帧（一个 `WINDOW_UPDATE` 放行了某个流的
+  数据）会留在这次读取的输出里，直到读取结束；它们既不在流自己的计数里，也不在连接的发送队列里。
+  HTTP/2 上的 `BodyStream::queued_bytes` 没有算上它们，按它限速的生产者可能写过自己的上限（
+  `server_holds_a_streamed_body_and_paces_by_drains_http2` 的间歇性失败：排队 786,855 字节，上限
+  576 KiB）；排空等待者（`BodyStream::on_drain`）也可能在这些帧进入连接的队列之前就运行。现在它们
+  计入排队字节，排空等待者也会等它们。
+
 ### 修复：队列阈值等待者先于排空等待者运行
 
 - **akio-core**：一次写入（或关闭）同时满足若干 `Conn::on_queued_below` 阈值和队列清空时，
