@@ -22,6 +22,10 @@ pub(crate) enum ParseError {
 
 /// Parses a head from `buf`. `Ok(None)`: incomplete. `Ok(Some((head, n)))`: `n` bytes consumed.
 /// `resume` carries the progress over calls on the same growing buffer (see [`Resume`]).
+///
+/// Not inlined: its field storage (1 KiB) stays out of the caller's frame, so the handler the
+/// caller runs next reuses that stack instead of going deeper (M13-T17).
+#[inline(never)]
 pub(crate) fn parse_head(
     buf: &[u8],
     resume: &mut Resume,

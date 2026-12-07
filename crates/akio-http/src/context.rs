@@ -811,11 +811,11 @@ impl Responder {
 enum ReqCell {
     Own(Request),
     /// HTTP/1: the request parsed into this thread's spare one (ADR-242), handed back to the
-    /// thread once the handler is done ([`Context::recycle_request`]).
-    Boxed(Box<Request>),
+    /// thread once the handler is done ([`Context::recycle_request`]); `None` once handed back
+    /// (nothing reads it any more). Taken out of the cell in place: moving the whole cell (the
+    /// size of an inline [`Request`]) out to take it cost a copy per request (M13-T17).
+    Boxed(Option<Box<Request>>),
     Shared(Arc<Request>),
-    /// Handed back: nothing reads it any more.
-    Gone,
 }
 
 impl ReqCell {
@@ -824,10 +824,10 @@ impl ReqCell {
         let a = match self {
             ReqCell::Shared(a) => return a.clone(),
             ReqCell::Own(r) => Arc::new(std::mem::replace(r, Request::new(Method::Get, ""))),
-            ReqCell::Boxed(r) => {
+            ReqCell::Boxed(Some(r)) => {
                 Arc::new(std::mem::replace(&mut **r, Request::new(Method::Get, "")))
             }
-            ReqCell::Gone => Arc::new(Request::new(Method::Get, "")),
+            ReqCell::Boxed(None) => Arc::new(Request::new(Method::Get, "")),
         };
         *self = ReqCell::Shared(a.clone());
         a
@@ -839,9 +839,9 @@ impl std::ops::Deref for ReqCell {
     fn deref(&self) -> &Request {
         match self {
             ReqCell::Own(r) => r,
-            ReqCell::Boxed(r) => r,
+            ReqCell::Boxed(Some(r)) => r,
             ReqCell::Shared(a) => a,
-            ReqCell::Gone => &crate::message::EMPTY_REQUEST,
+            ReqCell::Boxed(None) => &crate::message::EMPTY_REQUEST,
         }
     }
 }
@@ -1086,7 +1086,7 @@ impl Context {
                 into_queue,
             })),
             fin: Finish::new(),
-            req: ReqCell::Boxed(req),
+            req: ReqCell::Boxed(Some(req)),
             params: Default::default(),
             locals: Vec::new(),
             status: None,
@@ -1124,8 +1124,8 @@ impl Context {
     /// keeps no more than is worth keeping.
     #[inline]
     pub(crate) fn recycle_request(&mut self) {
-        if matches!(self.req, ReqCell::Boxed(_)) {
-            if let ReqCell::Boxed(r) = std::mem::replace(&mut self.req, ReqCell::Gone) {
+        if let ReqCell::Boxed(r) = &mut self.req {
+            if let Some(r) = r.take() {
                 recycle_h1_request(r);
             }
             return;
@@ -1221,9 +1221,8 @@ impl Context {
         self.params.pin(self.req.path());
         match &mut self.req {
             ReqCell::Own(r) => Some(r),
-            ReqCell::Boxed(r) => Some(r),
+            ReqCell::Boxed(r) => r.as_deref_mut(),
             ReqCell::Shared(a) => Arc::get_mut(a),
-            ReqCell::Gone => None,
         }
     }
 

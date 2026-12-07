@@ -911,87 +911,18 @@ impl<S: Service> Session<S> {
 
     /// Validates a head, decides how the body is framed, and either dispatches or waits for it.
     fn on_head(&mut self, c: &Conn<Self>, mut req: Head, early: bool) {
-        if early {
-            // Arrived as TLS early data (maybe a replay): marked as an RFC 8470 intermediary
-            // would, so the application can answer 425 Too Early.
-            req.headers.append("early-data", "1");
-        }
-        let h = &req.headers;
-        // One pass over the fields for everything framing needs (a lookup per header name
-        // cost ~4% of pipelined throughput).
-        let (mut hosts, mut close, mut keep, mut te, mut te_n, mut expect, mut upgrade) =
-            (0u32, false, false, None, 0, None, false);
-        // Content-Length: every value must parse and agree.
-        let (mut cl, mut cl_bad) = (None::<usize>, false);
-        for (n, v) in h.iter() {
-            let token = |t: &str| v.split(',').any(|x| x.trim().eq_ignore_ascii_case(t));
-            match n.len() {
-                4 if n.eq_ignore_ascii_case("host") => hosts += 1,
-                6 if n.eq_ignore_ascii_case("expect") => {
-                    expect = expect.or(Some(v));
-                }
-                7 if n.eq_ignore_ascii_case("upgrade") => upgrade = true,
-                10 if n.eq_ignore_ascii_case("connection") => {
-                    close |= token("close");
-                    keep |= token("keep-alive");
-                }
-                14 if n.eq_ignore_ascii_case("content-length") => {
-                    match crate::parse::content_length(v).and_then(|n| usize::try_from(n).ok()) {
-                        Some(len) if cl.is_none_or(|l| l == len) => cl = Some(len),
-                        _ => cl_bad = true,
-                    }
-                }
-                17 if n.eq_ignore_ascii_case("transfer-encoding") => {
-                    te = te.or(Some(v));
-                    te_n += 1;
-                }
-                _ => {}
-            }
-        }
-        // RFC 9112 §3.2: no Host in HTTP/1.1, or more than one in any version, is a 400 (an
-        // intermediary behind this server could route by either one).
-        if (req.version == Version::Http11 && hosts == 0) || hosts > 1 {
-            return self.fail(c, 400);
-        }
-        let keep_alive = !self.draining
-            && match req.version {
-                Version::Http11 => !close,
-                Version::Http10 => keep,
-                Version::Http2 | Version::Http3 => true,
-            };
-        let mut declared = 0usize;
-        let kind = match (te, cl.is_none() && !cl_bad) {
-            (Some(_), false) => return self.fail(c, 400), // request smuggling vector
-            (Some(te), true) => {
-                let last = te.rsplit(',').next().unwrap_or("").trim();
-                if !last.eq_ignore_ascii_case("chunked") || te_n > 1 {
-                    return self.fail(c, 501);
-                }
-                Some(Kind::Chunked(Box::new(ChunkDecoder::new())))
-            }
-            (None, false) => {
-                if cl_bad {
-                    return self.fail(c, 400);
-                }
-                declared = cl.unwrap_or(0);
-                (declared > 0).then_some(Kind::Length(declared))
-            }
-            (None, true) => None,
+        let f = match framing(&mut req, early, self.draining) {
+            Ok(f) => f,
+            Err(status) => return self.fail(c, status),
         };
-        let expect_continue = req.version == Version::Http11
-            && expect.is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
-        // A target in absolute form names the host (`absolute_host`).
-        if req.absolute.is_some() {
-            absolute_host(&mut req);
-        }
         // The parser filled the request in where it stays (ADR-242); the rest is the server's.
         req.peer = akio_mux::proxy::client_addr(c);
         req.local = c.local_addr();
         req.peer_certificates = peer_chain(&mut self.peer_known, &mut self.peer_chain, c.inner());
-        let Some(kind) = kind else {
-            return self.dispatch(c, req, keep_alive, upgrade);
+        let Some(kind) = f.kind else {
+            return self.dispatch(c, req, f.keep_alive, f.upgrade);
         };
-        self.on_body_head(c, req, kind, declared, keep_alive, expect_continue);
+        self.on_body_head(c, req, kind, f.declared, f.keep_alive, f.expect_continue);
     }
 
     /// A head with a body: waits for a buffered body, or runs a streamed body's service now.
@@ -1113,28 +1044,17 @@ impl<S: Service> Session<S> {
                 Err(r) => req = r,
             }
         }
-        let pooled = self.cfg.handlers_on_logical_pool && !may_take_over(&req, upgrade);
+        if self.cfg.handlers_on_logical_pool && !may_take_over(&req, upgrade) {
+            return self.dispatch_pooled(c, req, keep_alive);
+        }
         // A handler run here usually answers before it returns: its position is an inline one,
         // sent straight away without the ordered queue's lock (ADR-215).
-        let reserved = if pooled {
-            c.reserve_response().map(|s| (s, None))
-        } else {
-            c.reserve_inline_response()
-        };
-        let Ok((slot, inline)) = reserved else {
+        let Ok((slot, inline)) = c.reserve_inline_response() else {
             self.state = State::Closed;
             return;
         };
-        let mut ctx = Context::new(
-            req,
-            slot,
-            keep_alive,
-            self.cfg.encode_into_send_queue && !pooled,
-        );
+        let mut ctx = Context::new(req, slot, keep_alive, self.cfg.encode_into_send_queue);
         ctx.set_observer(self.observer.as_ref());
-        if pooled {
-            return self.dispatch_pooled(c, ctx, keep_alive);
-        }
         let g = crate::trace::begin(&mut ctx);
         self.service.call(&mut ctx);
         drop(g);
@@ -1182,9 +1102,16 @@ impl<S: Service> Session<S> {
     }
 
     /// `handlers_on_logical_pool`: the handler runs on the pool; its response keeps its place
-    /// through the slot, and reading goes on meanwhile.
+    /// through an ordinary position, and reading goes on meanwhile. Its context is built here,
+    /// so that [`dispatch`](Self::dispatch)'s frame holds one context, not two (M13-T17).
     #[inline(never)]
-    fn dispatch_pooled(&mut self, c: &Conn<Self>, ctx: Context, keep_alive: bool) {
+    fn dispatch_pooled(&mut self, c: &Conn<Self>, req: Head, keep_alive: bool) {
+        let Ok(slot) = c.reserve_response() else {
+            self.state = State::Closed;
+            return;
+        };
+        let mut ctx = Context::new(req, slot, keep_alive, false);
+        ctx.set_observer(self.observer.as_ref());
         let exec = crate::pool::Executor::conn(c.inner().clone());
         crate::pool::call_on_pool(self.service.clone(), ctx, &exec);
         if !keep_alive {
@@ -1225,6 +1152,119 @@ impl<S: Service> Session<S> {
             slot.fill_close(out);
         }
     }
+}
+
+/// How a request head frames what follows it, and whether the connection stays open: what
+/// [`framing`] finds.
+struct Framing {
+    keep_alive: bool,
+    /// The head has an `Upgrade` field.
+    upgrade: bool,
+    /// The body's framing; `None`: no body.
+    kind: Option<Kind>,
+    /// The body's declared length (`Content-Length`), 0 without one.
+    declared: usize,
+    expect_continue: bool,
+}
+
+/// Validates a head and decides how its body is framed (RFC 9112 §6), or the status refusing it.
+/// Marks a head that arrived as TLS early data (`early`) and takes the host of a target in
+/// absolute form. Apart from [`Session`]: nothing here depends on the service, so it is compiled
+/// once, not once per service type (M13-T17).
+#[inline(never)]
+fn framing(req: &mut Request, early: bool, draining: bool) -> Result<Framing, u16> {
+    if early {
+        // Arrived as TLS early data (maybe a replay): marked as an RFC 8470 intermediary
+        // would, so the application can answer 425 Too Early.
+        req.headers.append("early-data", "1");
+    }
+    let h = &req.headers;
+    // One pass over the fields for everything framing needs (a lookup per header name
+    // cost ~4% of pipelined throughput).
+    let (mut hosts, mut close, mut keep, mut te, mut te_n, mut expect, mut upgrade) =
+        (0u32, false, false, None, 0, None, false);
+    // Content-Length: every value must parse and agree.
+    let (mut cl, mut cl_bad) = (None::<usize>, false);
+    for (n, v) in h.iter() {
+        match n.len() {
+            4 if n.eq_ignore_ascii_case("host") => hosts += 1,
+            6 if n.eq_ignore_ascii_case("expect") => {
+                expect = expect.or(Some(v));
+            }
+            7 if n.eq_ignore_ascii_case("upgrade") => upgrade = true,
+            10 if n.eq_ignore_ascii_case("connection") => {
+                let (c, k) = connection_tokens(v);
+                close |= c;
+                keep |= k;
+            }
+            14 if n.eq_ignore_ascii_case("content-length") => {
+                match crate::parse::content_length(v).and_then(|n| usize::try_from(n).ok()) {
+                    Some(len) if cl.is_none_or(|l| l == len) => cl = Some(len),
+                    _ => cl_bad = true,
+                }
+            }
+            17 if n.eq_ignore_ascii_case("transfer-encoding") => {
+                te = te.or(Some(v));
+                te_n += 1;
+            }
+            _ => {}
+        }
+    }
+    // RFC 9112 §3.2: no Host in HTTP/1.1, or more than one in any version, is a 400 (an
+    // intermediary behind this server could route by either one).
+    if (req.version == Version::Http11 && hosts == 0) || hosts > 1 {
+        return Err(400);
+    }
+    let keep_alive = !draining
+        && match req.version {
+            Version::Http11 => !close,
+            Version::Http10 => keep,
+            Version::Http2 | Version::Http3 => true,
+        };
+    let mut declared = 0usize;
+    let kind = match (te, cl.is_none() && !cl_bad) {
+        (Some(_), false) => return Err(400), // request smuggling vector
+        (Some(te), true) => {
+            let last = te.rsplit(',').next().unwrap_or("").trim();
+            if !last.eq_ignore_ascii_case("chunked") || te_n > 1 {
+                return Err(501);
+            }
+            Some(Kind::Chunked(Box::new(ChunkDecoder::new())))
+        }
+        (None, false) => {
+            if cl_bad {
+                return Err(400);
+            }
+            declared = cl.unwrap_or(0);
+            (declared > 0).then_some(Kind::Length(declared))
+        }
+        (None, true) => None,
+    };
+    let expect_continue = req.version == Version::Http11
+        && expect.is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
+    // A target in absolute form names the host (`absolute_host`).
+    if req.absolute.is_some() {
+        absolute_host(req);
+    }
+    Ok(Framing {
+        keep_alive,
+        upgrade,
+        kind,
+        declared,
+        expect_continue,
+    })
+}
+
+/// Whether a `Connection` field value lists `close` and `keep-alive`, in one pass over it.
+#[inline(never)]
+fn connection_tokens(v: &str) -> (bool, bool) {
+    let (mut close, mut keep) = (false, false);
+    for x in v.split(',') {
+        let x = x.trim();
+        close |= x.eq_ignore_ascii_case("close");
+        keep |= x.eq_ignore_ascii_case("keep-alive");
+    }
+    (close, keep)
 }
 
 /// The answer to a head that does not parse.
