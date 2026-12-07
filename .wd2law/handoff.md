@@ -1,9 +1,9 @@
 ---
-created_at: "2026-12-08T00:37:31+08:00"
+created_at: "2026-12-08T01:00:33+08:00"
 created_by: lesismal
 actor: agent:claude-code
 branch: main
-commit: d808e818
+commit: 2ab5b20f
 ---
 
-Next todo: M13-T16 Move cold paths out of the HTTP/1 hot path
+Next todo: M13-T17 Shrink the HTTP/1 hot path
