@@ -34,8 +34,24 @@ akio 尚未发布 1.0。在 1.0.0 发布之前，只有 `main` 分支的最新�
 
 不在范围内：`tools/` 下的压测与互通工具；不影响 akio 使用方式的依赖漏洞（请向上游报告，我们用 `cargo deny` 跟踪）；需要超出所配置限制的资源才能造成的拒绝服务。
 
+## 外部安全审查
+
+正在安排对 `akio-crypto`、`akio-tls`（连同 `akio-x509`）以及 `akio-http` 的 HTTP/1 和 HTTP/2 解析器的外部审查（时间允许时再加上 `akio-wasm`），任务 M14-T01。审查方拿到的材料在 [docs/security-review/](docs/security-review/README.zh-CN.md)：范围、威胁模型、入口点、`unsafe` 清单、已有的测试以及已知限制；审查合作的进展见 [docs/security-review/engagement.zh-CN.md](docs/security-review/engagement.zh-CN.md#状态)。
+
+审查发现的去向：
+
+- **审查期间**，每个发现都按[报告漏洞](#报告漏洞)一节私下报告，每个发现（或每组相关发现）一个 GitHub 私密通告，附审查方的编号和严重程度。按上文的目标时间处理；修复连同回归测试合入 `main`，并注明对应的发现。
+- **审查报告**在修复发布后归档到 `docs/security-review/`，附中英文摘要，并从这里链接。
+- **不修复的发现**（接受的风险、不在威胁模型内、或等待更大的改动）记录在下文[已接受的发现](#已接受的发现)中并说明理由；如果用户需要采取措施，仍然发布通告。
+
+## 已接受的发现
+
+暂无。每条记录：发现的编号和严重程度、受影响的 crate、不修复的理由，以及用户可以怎么做。
+
 ## 已有的加固措施
 
 - CI 中运行 `cargo deny check`（RustSec 漏洞通告、许可证、重复版本、来源）和 `cargo audit`；见 [deny.toml](deny.toml)。
 - 尽量少用 `unsafe`（[规则 22](docs/rules.zh-CN.md)）：它存在于 `akio-sys`（系统调用与操作系统绑定）、`akio-uring`、`akio-ebpf`、`akio-dpdk`、`akio-buf` 和 `akio-crypto` 的 CPU 指令模块，以及 `akio-brotli`、`akio-zstd` 中每个解码循环的一处 CPU 分派调用；这些 crate 为 `#![deny(unsafe_code)]`，只在列出的地方允许 `unsafe`，其它 crate 一律 `#![forbid(unsafe_code)]`。每个 `unsafe` 块都用 `SAFETY:` 注释说明其不变式，由 Clippy 强制检查，并有测试覆盖。审查流程见 [docs/unsafe-review.zh-CN.md](docs/unsafe-review.zh-CN.md)。
 - 纯 Rust crate 跑 Miri，`akio-core` 的并发原语跑 loom，协议解析器做模糊测试，工作区测试跑 AddressSanitizer 与 ThreadSanitizer（[tools/sanitizers](tools/sanitizers/README.zh-CN.md)）。
+- 对 `akio-crypto` 的秘密相关路径做统计性的常数时间测试（[docs/constant-time.zh-CN.md](docs/constant-time.zh-CN.md)）。
+- 对整个工作区的一次内部安全审查（2026-12-07）；其高危和中危发现已在任务 M13-T21 和 M13-T22 中修复（[CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)、[ADR-247](docs/adr/247-secure-web-defaults.zh-CN.md)）。
