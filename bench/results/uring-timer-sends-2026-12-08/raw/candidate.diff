@@ -1,0 +1,156 @@
+diff --git a/crates/akio-core/src/conn.rs b/crates/akio-core/src/conn.rs
+index fef21233..a30d490d 100644
+--- a/crates/akio-core/src/conn.rs
++++ b/crates/akio-core/src/conn.rs
+@@ -69,6 +69,14 @@ pub trait LoopLink: Send + Sync {
+     fn retime_conn(&self, _id: u64) -> bool {
+         false
+     }
++    /// Whether the calling thread is the owning loop's, and that loop hands queued bytes to the
++    /// kernel itself (io_uring ring sends, ADR-106). A send there from outside the connection's
++    /// callback (a loop timer, another connection's callback) is then queued and the loop woken,
++    /// so it goes out with the loop's next submission rather than in a `write` of its own
++    /// (M15-T52). `false` (the default): such a send is written at once.
++    fn batches_own_sends(&self) -> bool {
++        false
++    }
+ }
+ 
+ /// A type-erased completion for a connection's handler (see [`LoopLink::post_task`]).
+@@ -1638,6 +1646,13 @@ impl ConnInner {
+         w.corked || self.loop_cork.load(Ordering::Relaxed)
+     }
+ 
++    /// Whether an uncorked send is queued for the owning loop's ring sends rather than written
++    /// now (see [`LoopLink::batches_own_sends`]; call with the write lock held).
++    #[inline]
++    fn leave_to_ring(&self, w: &WriteState) -> bool {
++        w.ring && self.link.batches_own_sends()
++    }
++
+     /// Loop side: end of a callback. Uncorks and writes what the callback queued. Returns the
+     /// bytes still queued (what [`queued_bytes`](Self::queued_bytes) would say), so the loop
+     /// needs no second lock to check its backpressure; `Err` if the socket failed.
+@@ -2654,7 +2669,11 @@ impl ConnInner {
+         let corked = self.corked(&w);
+         // Fast path: nothing queued and not corked -> write straight to the socket. The last
+         // output of a callback ignores the loop's cork; a ring send must stay the only writer.
+-        let write_now = if last { !w.corked && !w.ring } else { !corked };
++        let write_now = if last {
++            !w.corked && !w.ring
++        } else {
++            !corked && !self.leave_to_ring(&w)
++        };
+         if was_empty && write_now {
+             loop {
+                 match self.raw_write(data) {
+@@ -2786,7 +2805,7 @@ impl ConnInner {
+         let was_empty = w.queue.is_empty();
+         let corked = self.corked(&w);
+         let mut off = 0;
+-        if was_empty && !corked {
++        if was_empty && !corked && !self.leave_to_ring(&w) {
+             loop {
+                 match self.raw_write(&data[off..]) {
+                     Ok(n) => {
+diff --git a/crates/akio-core/tests/ring_send.rs b/crates/akio-core/tests/ring_send.rs
+index 213e3408..1190f006 100644
+--- a/crates/akio-core/tests/ring_send.rs
++++ b/crates/akio-core/tests/ring_send.rs
+@@ -9,7 +9,7 @@ use std::{
+     net::{TcpListener, TcpStream},
+     sync::{
+         Arc,
+-        atomic::{AtomicUsize, Ordering},
++        atomic::{AtomicBool, AtomicUsize, Ordering},
+     },
+ };
+ 
+@@ -18,6 +18,8 @@ use akio_core::{Config, ConnInner, LoopLink, RingSend, RingSent, Task};
+ #[derive(Default)]
+ struct Link {
+     wakes: AtomicUsize,
++    /// What `batches_own_sends` answers: the test plays the owning loop's thread.
++    batches: AtomicBool,
+ }
+ 
+ impl LoopLink for Link {
+@@ -26,6 +28,9 @@ impl LoopLink for Link {
+     }
+     fn close_conn(&self, _id: u64, _err: Option<io::Error>) {}
+     fn post_task(&self, _id: u64, _task: Task) {}
++    fn batches_own_sends(&self) -> bool {
++        self.batches.load(Ordering::SeqCst)
++    }
+ }
+ 
+ /// A ring-mode connection on a nonblocking socket, its link, and the peer (nonblocking too).
+@@ -129,6 +134,51 @@ fn a_flush_describes_the_queue_instead_of_writing_it() {
+     assert_eq!(c.debug_state().0, 18, "bytes counted as sent");
+ }
+ 
++/// On the owning loop's thread outside the connection's callback (a loop timer's answer), a
++/// ring-send connection's uncorked sends are queued and the loop woken: the loop's ring send
++/// takes them, no `write` of their own (M15-T52). Elsewhere they are written at once.
++#[test]
++fn uncorked_sends_on_a_batching_loop_are_left_to_the_ring() {
++    let (c, link, mut peer) = conn(true);
++    link.batches.store(true, Ordering::SeqCst);
++    c.send(b"timer ").unwrap();
++    assert_eq!(
++        link.wakes.load(Ordering::SeqCst),
++        1,
++        "the loop is woken once"
++    );
++    c.send_owned(b"answer".to_vec()).unwrap();
++    assert_eq!(
++        link.wakes.load(Ordering::SeqCst),
++        1,
++        "queued behind the first"
++    );
++    assert!(read_now(&mut peer).is_empty(), "nothing written yet");
++    assert_eq!(c.queued_bytes(), 12);
++    let mut rs = RingSend::default();
++    assert!(!c.flush_queue_ring(&mut rs).unwrap(), "in flight");
++    assert_eq!(described(&rs), b"timer answer");
++    let n = kernel_send(&c, &rs, usize::MAX);
++    rs.clear();
++    assert!(drained(&c, n, &mut rs));
++    assert_eq!(read_n(&mut peer, 12), b"timer answer");
++
++    // Without ring sends, or off the loop's thread, the send is written now, as before.
++    for (ring, batches) in [(false, true), (true, false)] {
++        let (c, link, mut peer) = conn(ring);
++        link.batches.store(batches, Ordering::SeqCst);
++        c.send(b"now ").unwrap();
++        c.send_owned(b"too".to_vec()).unwrap();
++        assert_eq!(
++            link.wakes.load(Ordering::SeqCst),
++            0,
++            "ring {ring} batches {batches}"
++        );
++        assert_eq!(c.queued_bytes(), 0);
++        assert_eq!(read_n(&mut peer, 7), b"now too");
++    }
++}
++
+ #[test]
+ fn sends_during_a_send_in_flight_queue_behind_it() {
+     let (c, link, mut peer) = conn(true);
+diff --git a/crates/akio-uring/src/reactor.rs b/crates/akio-uring/src/reactor.rs
+index b220e6c9..aced019a 100644
+--- a/crates/akio-uring/src/reactor.rs
++++ b/crates/akio-uring/src/reactor.rs
+@@ -1075,6 +1075,12 @@ impl LoopLink for LoopShared {
+         self.post(Cmd::Retime(id));
+         true
+     }
++    fn batches_own_sends(&self) -> bool {
++        // Answers sent from loop timers (HttpArena `async`) go out as ring sends with the
++        // loop's next submission, not one `write` each (M15-T52). Only ring-send connections
++        // ask (`ConnInner::leave_to_ring`).
++        CURRENT_LOOP.with(Cell::get) == self.uid
++    }
+ }
+ 
+ /// `LoopConn::held_in`: input kept while reads are paused, which few connections ever have, so

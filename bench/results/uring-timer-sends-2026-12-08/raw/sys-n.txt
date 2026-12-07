@@ -1,0 +1,11 @@
+# started on Tue Dec  8 04:15:55 2026
+
+
+ Performance counter stats for process id '784483':
+
+                 0      syscalls:sys_enter_write                                              
+            54,175      syscalls:sys_enter_io_uring_enter                                      
+                 0      syscalls:sys_enter_sendto                                             
+
+       3.001095603 seconds time elapsed
+
