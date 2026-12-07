@@ -10,6 +10,11 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：ct-dudect 的 ML-KEM-768 解封装目标
+
+- **tools/ct-dudect**：`mlkem768-decaps`（密钥固定：封装给它的密文对随机字节，即隐式拒绝的两侧）和
+  `mlkem768-decaps-key`（第三个密钥的固定密文：全零种子对随机种子）。尚未在安静主机上运行。
+
 ### 修复：HTTP/2 流的排队字节包含正在进行的读取所写的帧
 
 - **akio-http**：I/O 线程处于一次读取之中时，它写出的 DATA 帧（一个 `WINDOW_UPDATE` 放行了某个流的

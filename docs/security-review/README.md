@@ -193,9 +193,10 @@ Already known and documented; a reviewer's view on each is welcome, but they are
 - **Constant time is argued, not enforced.** Masks pass through `black_box`; nothing stops the
   compiler from reintroducing branches into the Rust code (the assembly of the point operations
   was checked for conditional branches). Keys are not zeroized on drop.
-- **ML-KEM-768 has no dudect target yet.** Its constant-time claim (no secret-dependent branches,
-  indices or divisions; Barrett `Compress`) rests on the code; `tools/ct-dudect` does not measure
-  decapsulation. A target is to be added.
+- **ML-KEM-768's dudect targets have not run on the quiet host yet.** Its constant-time claim (no
+  secret-dependent branches, indices or divisions; Barrett `Compress`) rests on the code;
+  `tools/ct-dudect` measures decapsulation (`mlkem768-decaps`: valid vs random ciphertext;
+  `mlkem768-decaps-key`: all-zero vs random seed) since 2026-12-08, with no result recorded yet.
 - **`x25519-keygen` with the all-zero scalar** shows a |t| above 4.5 in some dudect runs and not
   in others (a difference of 0.1 to 2.5 cycles in about 42,000; none with a fixed random scalar).
   [constant-time.md](../constant-time.md#latest-results) reads it as a data-dependent power or

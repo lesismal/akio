@@ -12,7 +12,7 @@ use akio_crypto::hash::{Blake2b, Sha256};
 use akio_crypto::mac::Hmac;
 use akio_crypto::rsa::HashAlg;
 use akio_crypto::seed::Seed;
-use akio_crypto::{ed448, p256, p521, rsa, x448, x25519};
+use akio_crypto::{ed448, mlkem768, p256, p521, rsa, x448, x25519};
 
 use crate::ct;
 use crate::rng::Rng;
@@ -235,6 +235,22 @@ pub(crate) fn all() -> Vec<Spec> {
             batch: 100,
             about: "RSA-2048 OAEP decrypt, failing: a wrong label (lHash check) vs a random ciphertext (leading byte)",
             make: rsa_oaep,
+        },
+        Spec {
+            name: "mlkem768-decaps",
+            kind: Kind::Secret,
+            hw: false,
+            batch: 500,
+            about: "ML-KEM-768 decapsulate (re-encryption check, implicit rejection), fixed key: valid ciphertext vs random ciphertext",
+            make: mlkem768_decaps,
+        },
+        Spec {
+            name: "mlkem768-decaps-key",
+            kind: Kind::Secret,
+            hw: false,
+            batch: 500,
+            about: "ML-KEM-768 decapsulate, fixed ciphertext of another key: all-zero seed vs random seed",
+            make: mlkem768_decaps_key,
         },
         Spec {
             name: "aes128-gcm-open-tag",
@@ -622,6 +638,46 @@ fn rsa_oaep() -> Box<dyn Target> {
         |key, ct| {
             let r = key.decrypt_oaep(HashAlg::Sha1, black_box(ct), b"label");
             assert!(black_box(r).is_err());
+        },
+    )
+}
+
+/// ML-KEM-768 decapsulation with one key: a ciphertext encapsulated to it (the re-encryption
+/// matches, K is returned) vs random bytes (it does not, K̄ = J(z‖c) is returned). Which one it
+/// was is what implicit rejection hides.
+fn mlkem768_decaps() -> Box<dyn Target> {
+    boxed(
+        mlkem768::DecapsulationKey::from_seed(&[0x42; mlkem768::SEED_LEN]),
+        |dk, c, rng| {
+            if c == 0 {
+                dk.encapsulation_key().encapsulate_with(&rng.array()).0
+            } else {
+                rng.array::<{ mlkem768::CIPHERTEXT_LEN }>()
+            }
+        },
+        |dk, ct| {
+            black_box(dk.decapsulate(black_box(&ct[..])).ok());
+        },
+    )
+}
+
+/// ML-KEM-768 decapsulation of one ciphertext (encapsulated to a third key, so both classes
+/// reject): the key from the all-zero seed vs a key from a random seed.
+fn mlkem768_decaps_key() -> Box<dyn Target> {
+    let other = mlkem768::DecapsulationKey::from_seed(&[0x24; mlkem768::SEED_LEN]);
+    let (ct, _) = other.encapsulation_key().encapsulate_with(&[0x5a; 32]);
+    boxed(
+        ct,
+        |_, c, rng| {
+            let seed = if c == 0 {
+                [0; mlkem768::SEED_LEN]
+            } else {
+                rng.array()
+            };
+            mlkem768::DecapsulationKey::from_seed(&seed)
+        },
+        |ct, dk| {
+            black_box(black_box(&*dk).decapsulate(&ct[..]).ok());
         },
     )
 }

@@ -64,6 +64,8 @@ DATE 2017), written from scratch in the tool (no dependency besides `akio-crypto
 | `rsa2048-sign-msg` | RSA-2048 PKCS#1 v1.5 sign (CRT, blinding): all-zero digest vs random digest |
 | `rsa2048-sign-key` | RSA-2048 sign: test key A vs test key B (two fixed keys: a random 2048-bit key per measurement is too slow to make) |
 | `rsa2048-oaep-decrypt-check` | RSA-2048 OAEP decryption that fails: a ciphertext of another label (the label's digest differs) vs random bytes below `n` (the leading byte is not zero); which check failed is the secret (ADR-203) |
+| `mlkem768-decaps` | ML-KEM-768 decapsulation (re-encryption, constant-time compare, masked choice of K or K̄ = J(z‖c)), fixed key: a ciphertext encapsulated to the key vs random bytes; whether the ciphertext was valid is what implicit rejection hides (portable only: no hardware path, first pass) |
+| `mlkem768-decaps-key` | ML-KEM-768 decapsulation of a fixed ciphertext encapsulated to a third key (both classes reject): the key from the all-zero seed vs a key from a random seed (first pass) |
 | `aes128-gcm-open-tag` | AES-128-GCM open, 256 bytes: tag wrong in the last byte vs random tag (how much of the tag matches) |
 | `chacha20poly1305-open-tag` | the same for ChaCha20-Poly1305 |
 | `chacha20poly1305-open-tag-64` | the same at 64 bytes: the short-message head (one row-kernel call on AVX-512 that hands the Poly1305 key over in registers, up to 192 bytes) |
@@ -129,6 +131,7 @@ over the 102 tests, measurements in parentheses:
 | `rsa2048-sign-msg` | secret | 1.53 (235k) | 2.04 (74k) |
 | `rsa2048-sign-key` | secret | 3.29 (235k) | 1.42 (74k) |
 | `rsa2048-oaep-decrypt-check` | secret | not yet run on this host (added 2026-11-30; 1.31 over 93k on an Apple M-series Mac, 60 s) | — |
+| `mlkem768-decaps`, `mlkem768-decaps-key` | secret | — | not yet run on this host (added 2026-12-08; no hardware path, so the first pass runs the portable code) |
 | `aes128-gcm-open-tag` | secret | 1.27 (100M) | 2.40 (56.5M) |
 | `chacha20poly1305-open-tag` | secret | 2.19 (100M) | 2.40 (100M) |
 | `hmac-sha256-verify-tag` | secret | 1.10 (100M) | 0.93 (37.4M) |

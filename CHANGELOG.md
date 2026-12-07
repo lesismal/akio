@@ -10,6 +10,12 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: ML-KEM-768 decapsulation targets in ct-dudect
+
+- **tools/ct-dudect**: `mlkem768-decaps` (fixed key: a ciphertext encapsulated to it vs random
+  bytes, the two sides of implicit rejection) and `mlkem768-decaps-key` (a fixed ciphertext of
+  a third key: all-zero seed vs random seed). Not yet run on the quiet host.
+
 ### Fixed: an HTTP/2 stream's queued bytes include the frames of a read in progress
 
 - **akio-http**: while the I/O thread is in a read, the DATA frames it writes (a `WINDOW_UPDATE`
