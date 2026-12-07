@@ -850,3 +850,51 @@ fn state_outlives_the_server() {
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn copy_does_not_disclose_members_the_requester_cannot_read() {
+    // bob may read and bind everywhere, but not /pub/secret: a Depth infinity COPY of /pub
+    // must not copy it to where he can read it.
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("test", users)
+        .default_acl(vec![
+            Ace::grant(Principal::User("admin".into()), &[Privilege::All]).protected(),
+            Ace::grant(Principal::Authenticated, &[Privilege::All]),
+        ]);
+    let s = Server::start(dav);
+    let admin = basic("admin", "pw");
+    let bob = basic("bob", "pw");
+    let a = [("Authorization", admin.as_str())];
+    assert_eq!(s.req("MKCOL", "/pub", &a, b"").status, 201);
+    assert_eq!(s.req("PUT", "/pub/open", &a, b"o").status, 201);
+    assert_eq!(s.req("PUT", "/pub/secret", &a, b"s").status, 201);
+    let deny = r#"<D:acl xmlns:D="DAV:">
+  <D:ace><D:principal><D:href>/principals/bob</D:href></D:principal><D:deny><D:privilege><D:read/></D:privilege></D:deny></D:ace>
+</D:acl>"#;
+    assert_eq!(s.req("ACL", "/pub/secret", &a, deny.as_bytes()).status, 200);
+    let b = [("Authorization", bob.as_str())];
+    assert_eq!(s.req("GET", "/pub/secret", &b, b"").status, 403);
+    let r = s.req(
+        "COPY",
+        "/pub",
+        &[
+            ("Authorization", bob.as_str()),
+            ("Destination", "/mine"),
+            ("Depth", "infinity"),
+        ],
+        b"",
+    );
+    assert_eq!(r.status, 207, "{}", r.text());
+    assert!(r.text().contains("/mine/secret"), "{}", r.text());
+    assert_eq!(s.req("GET", "/mine/open", &b, b"").text(), "o");
+    assert_eq!(s.req("GET", "/mine/secret", &b, b"").status, 404);
+    // A MOVE needs no read privilege on the members: admin's move of the tree is whole.
+    let r = s.req(
+        "MOVE",
+        "/pub",
+        &[("Authorization", admin.as_str()), ("Destination", "/moved")],
+        b"",
+    );
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(s.req("GET", "/moved/secret", &a, b"").text(), "s");
+}

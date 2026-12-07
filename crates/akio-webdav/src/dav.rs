@@ -1938,7 +1938,10 @@ impl Inner {
     // --- COPY, MOVE --------------------------------------------------------------------------
 
     /// Copies `from` (and, with `deep`, all below it) to `to`, which does not exist; failures
-    /// go to `failed`.
+    /// go to `failed`. With `read`, each member below `from` is copied only if the requester
+    /// may read it (403 for it otherwise), as `from` itself was checked: a COPY must not
+    /// disclose a member an ACL hides. A MOVE, which needs no read privilege, passes `false`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn copy_tree(
         &self,
         call: &Call<'_>,
@@ -1946,6 +1949,7 @@ impl Inner {
         to: &DavPath,
         dir: bool,
         deep: bool,
+        read: bool,
         failed: &mut Vec<(DavPath, u16)>,
     ) {
         let res = if dir {
@@ -1973,8 +1977,12 @@ impl Inner {
             let (Some(a), Some(b)) = (from.join(&n), to.join(&n)) else {
                 continue;
             };
+            if read && self.need(call, &a, Privilege::Read).is_err() {
+                failed.push((b, 403));
+                continue;
+            }
             match self.fs.metadata(&a) {
-                Ok(m) => self.copy_tree(call, &a, &b, m.is_dir, true, failed),
+                Ok(m) => self.copy_tree(call, &a, &b, m.is_dir, true, read, failed),
                 Err(e) => failed.push((b, io_status(&e))),
             }
         }
@@ -2061,7 +2069,7 @@ impl Inner {
                         io::ErrorKind::Unsupported | io::ErrorKind::CrossesDevices
                     ) =>
                 {
-                    self.copy_tree(call, src, &dest, meta.is_dir, true, &mut failed);
+                    self.copy_tree(call, src, &dest, meta.is_dir, true, false, &mut failed);
                     if failed.is_empty() {
                         self.acls.move_tree(src, &dest);
                         self.versions.move_tree(src, &dest);
@@ -2071,7 +2079,7 @@ impl Inner {
                 Err(e) => return status(io_status(&e)),
             }
         } else {
-            self.copy_tree(call, src, &dest, meta.is_dir, deep, &mut failed);
+            self.copy_tree(call, src, &dest, meta.is_dir, deep, true, &mut failed);
         }
         if !failed.is_empty() {
             if failed.len() == 1 && failed[0].0 == dest {

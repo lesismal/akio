@@ -87,7 +87,8 @@ pub struct Config {
     /// do not accumulate. `idle_timeout`, when set and shorter, wins. Reloadable (open peers'
     /// timers are re-armed).
     pub udp_idle_timeout: Duration,
-    /// UDP: most peers one listener keeps open at once (default 65536; `None`: no limit). Every
+    /// UDP: most peers one listener keeps open at once, and one socket bound at run time
+    /// (`Engine::bind_udp` and its variants) (default 65536; `None`: no limit). Every
     /// datagram from a new source address creates a peer, so without a limit spoofed sources
     /// grow the table for `udp_idle_timeout`. While
     /// at the limit, datagrams from new peers are dropped without creating a connection and

@@ -608,6 +608,9 @@ impl Connection {
             }
             // Post-handshake messages and alerts are rare: move them out of `plain`.
             let content = plain.split_off(o.start);
+            if o.unprotected {
+                return Err(self.unprotected_alert(&content));
+            }
             if !self.on_record(o.typ, &content, plain, out)? {
                 return Ok(());
             }
@@ -660,6 +663,9 @@ impl Connection {
             *pos += n;
             if o.skipped {
                 continue;
+            }
+            if o.unprotected {
+                return Err(self.unprotected_alert(&rx[at + o.start..at + o.end]));
             }
             if !self.on_record(o.typ, &rx[at + o.start..at + o.end], plain, out)? {
                 return Ok(());
@@ -716,6 +722,24 @@ impl Connection {
 
     /// Handles the content of one opened record; `false` once close_notify arrived (the rest
     /// is ignored).
+    /// An alert that came unprotected after keys were set (TLS 1.3). While the handshake runs
+    /// it is a peer that failed before or while switching keys: taken as its error (even a
+    /// `close_notify`: never a clean close). After the handshake nothing comes unprotected:
+    /// anyone on the path could have sent it (a forged `close_notify` would truncate the data).
+    #[cold]
+    fn unprotected_alert(&self, content: &[u8]) -> Fatal {
+        if !self.m.handshaking() {
+            return Fatal::new(
+                Alert::UnexpectedMessage,
+                "unprotected alert after the handshake",
+            );
+        }
+        match content {
+            [_, d] => Fatal::peer(Alert::from_code(*d)),
+            _ => Fatal::new(Alert::DecodeError, "bad alert"),
+        }
+    }
+
     fn on_record(
         &mut self,
         typ: u8,

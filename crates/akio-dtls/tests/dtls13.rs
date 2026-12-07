@@ -700,3 +700,40 @@ fn handshake_timeout() {
     assert!((2..=4).contains(&sent), "{sent} retransmissions");
     assert!(c.update_keys(false).is_err());
 }
+
+#[test]
+fn resumption_meets_the_servers_client_certificate_requirement() {
+    // A session made where no client certificate was asked for (and so holding none) must not
+    // resume on a configuration that requires one, though both share the ticket key: the
+    // client gets a full handshake, which asks for its certificate.
+    let ci = Identity::generate_self_signed().unwrap();
+    let si = Identity::generate_self_signed().unwrap();
+    let key = TicketKey::from_secret(&[5; 32]).unwrap();
+    let cc = cfg13(&ci)
+        .with_session_resumption(true)
+        .with_verifier(PeerVerifier::Fingerprints(vec![si.fingerprint()]));
+    let open = cfg13(&si)
+        .with_session_resumption(true)
+        .with_require_client_certificate(false)
+        .with_ticket_key(key.clone());
+    let (mut c, mut s, mut sim) = handshake(cc.clone(), open, 1, PERFECT);
+    sim.run(&mut c, &mut s, Duration::from_secs(2), |c, s| {
+        c.poll_timeout().is_none() && s.poll_timeout().is_none()
+    });
+    assert_eq!(s.handshake_info().unwrap().peer_fingerprint, None);
+    let got = sessions(&events(&mut c));
+    let session = &got[0];
+    let strict = cfg13(&si)
+        .with_session_resumption(true)
+        .with_ticket_key(key);
+    let mut sim = Sim::new(2, PERFECT);
+    let mut c = Connection::client_resume(Arc::new(cc), sim.now, session).unwrap();
+    let mut s = Connection::server(Arc::new(strict), sim.now, b"x").unwrap();
+    sim.run(&mut c, &mut s, Duration::from_secs(5), connected);
+    assert!(!s.handshake_info().unwrap().resumed);
+    assert_eq!(
+        s.handshake_info().unwrap().peer_fingerprint,
+        Some(ci.fingerprint())
+    );
+    check_connected(&mut c, &mut s, &mut sim);
+}

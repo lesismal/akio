@@ -273,7 +273,9 @@ pub(crate) struct Settings {
 /// Checks a SETTINGS payload (well formed, no HTTP/2 identifiers, no duplicates, a valid
 /// extended CONNECT flag) and reads the values we use.
 pub(crate) fn check_settings(p: &[u8]) -> Result<Settings, u32> {
-    let mut seen = Vec::new();
+    // A set, not a list: a SETTINGS frame full of distinct (reserved) identifiers would
+    // otherwise cost a quadratic duplicate check.
+    let mut seen = std::collections::HashSet::new();
     let mut out = Settings::default();
     let mut pos = 0;
     while pos < p.len() {
@@ -281,7 +283,7 @@ pub(crate) fn check_settings(p: &[u8]) -> Result<Settings, u32> {
         pos += a;
         let (v, b) = frame::get_varint(&p[pos..]).ok_or(code::FRAME_ERROR)?;
         pos += b;
-        if (0x2..=0x5).contains(&id) || seen.contains(&id) {
+        if (0x2..=0x5).contains(&id) || !seen.insert(id) {
             return Err(code::SETTINGS_ERROR);
         }
         match id {
@@ -295,7 +297,6 @@ pub(crate) fn check_settings(p: &[u8]) -> Result<Settings, u32> {
             }
             _ => {}
         }
-        seen.push(id);
     }
     Ok(out)
 }
@@ -653,6 +654,24 @@ pub(crate) struct Blocked {
     /// The frames after it, re-encoded (DATA pieces as DATA frames).
     pub(crate) rest: Vec<u8>,
     pub(crate) fin: bool,
+}
+
+/// Bytes of frames a stream may carry past a section waiting for QPACK inserts, beyond one
+/// field section: held in memory until the inserts arrive, so a peer that never sends them
+/// cannot make it grow without bound.
+pub(crate) const MAX_BLOCKED_REST: usize = 256 * 1024;
+
+impl Blocked {
+    /// Holds a frame back; `false` when that would pass the bound (`max_field` plus
+    /// [`MAX_BLOCKED_REST`]).
+    pub(crate) fn hold(&mut self, ty: u64, p: &[u8], max_field: usize) -> bool {
+        let limit = max_field.saturating_add(MAX_BLOCKED_REST);
+        if self.rest.len().saturating_add(p.len()) > limit {
+            return false;
+        }
+        frame::put_frame(&mut self.rest, ty, p);
+        true
+    }
 }
 
 #[derive(Default)]
@@ -1106,12 +1125,15 @@ pub(crate) fn read_req(
     let mut on_piece = |piece: Piece<'_>| -> Result<(), Fail> {
         if let Some(b) = blocked.as_mut() {
             // Held back, in order, until the section before them can be decoded.
-            match piece {
-                Piece::Headers(p) => frame::put_frame(&mut b.rest, frame::HEADERS, p),
-                Piece::Data(p) => frame::put_frame(&mut b.rest, frame::DATA, p),
-                Piece::Skip(t) => check_request_frame(t)?,
-            }
-            return Ok(());
+            let held = match piece {
+                Piece::Headers(p) => b.hold(frame::HEADERS, p, max_field),
+                Piece::Data(p) => b.hold(frame::DATA, p, max_field),
+                Piece::Skip(t) => {
+                    check_request_frame(t)?;
+                    true
+                }
+            };
+            return held.then_some(()).ok_or(Fail::Conn(code::EXCESSIVE_LOAD));
         }
         match piece {
             Piece::Headers(p) => {
@@ -2452,6 +2474,38 @@ impl BodySink for StreamBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_duplicates_are_found_in_linear_time() {
+        let mut p = Vec::new();
+        for id in 0..20_000u64 {
+            // Reserved identifiers (0x1f * N + 0x21), all distinct.
+            frame::put_varint(&mut p, 0x1f * id + 0x21);
+            frame::put_varint(&mut p, 0);
+        }
+        assert!(check_settings(&p).is_ok());
+        frame::put_varint(&mut p, 0x21);
+        frame::put_varint(&mut p, 0);
+        assert_eq!(check_settings(&p).unwrap_err(), code::SETTINGS_ERROR);
+    }
+
+    #[test]
+    fn blocked_rest_is_bounded() {
+        let mut b = Blocked {
+            ric: 1,
+            section: Vec::new(),
+            rest: Vec::new(),
+            fin: false,
+        };
+        let piece = vec![0u8; 1024];
+        let mut held = 0;
+        while b.hold(frame::DATA, &piece, 100) {
+            held += 1;
+            assert!(held < 1000, "unbounded");
+        }
+        assert!(b.rest.len() <= 100 + MAX_BLOCKED_REST);
+        assert!(b.rest.len() + piece.len() > 100 + MAX_BLOCKED_REST - 8);
+    }
 
     /// A client that asks for `/f` and counts the response stream's bytes.
     struct Fetch {

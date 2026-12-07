@@ -591,6 +591,23 @@ fn qpack_blocked_streams() {
         Some(u64::from(code::QPACK_DECOMPRESSION_FAILED))
     );
 
+    // A blocked stream holds what follows its section only up to a bound: a peer that never
+    // sends the inserts and keeps sending DATA closes the connection with EXCESSIVE_LOAD
+    // instead of growing the server's memory.
+    let (c, rx) = connect(&e, addr);
+    uni(&c, control(&[]), false);
+    let id = c.open_bi().unwrap();
+    c.send(id, blocked_get()).unwrap();
+    let chunk = vec![b'x'; 16 * 1024];
+    for _ in 0..64 {
+        let mut f = Vec::new();
+        frame(&mut f, DATA, &chunk);
+        if c.send(id, f).is_err() {
+            break;
+        }
+    }
+    assert_eq!(closed_with(&rx), Some(u64::from(code::EXCESSIVE_LOAD)));
+
     // Encoder stream errors: a capacity above the server's maximum, a reference to an entry
     // that does not exist; a second encoder stream; decoder stream instructions for a table
     // the server never filled.

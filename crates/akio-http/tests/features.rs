@@ -1252,9 +1252,18 @@ fn csrf_double_submit_cookie() {
     let a = e.local_addrs()[0];
     let r = get(a, "/form", "");
     let cookie = r.header("set-cookie").unwrap().to_owned();
-    assert!(cookie.starts_with("csrf_token=") && cookie.contains("SameSite=Lax"));
+    assert!(
+        cookie.starts_with("__Host-csrf_token=")
+            && cookie.contains("; Path=/")
+            && cookie.contains("; Secure")
+            && cookie.contains("SameSite=Lax")
+            && !cookie.contains("Domain"),
+        "{cookie}"
+    );
     let token = String::from_utf8(r.body).unwrap();
-    assert_eq!(token.len(), 32);
+    // A nonce and its HMAC-SHA256.
+    let (nonce, tag) = token.split_once('.').unwrap();
+    assert_eq!((nonce.len(), tag.len()), (32, 64));
     let post = |extra: &str| {
         let mut s = connect(a);
         s.write_all(
@@ -1263,30 +1272,73 @@ fn csrf_double_submit_cookie() {
         .unwrap();
         read_resp(&mut s, false).status
     };
+    let both = |t: &str| format!("Cookie: __Host-csrf_token={t}\r\nX-CSRF-Token: {t}\r\n");
     assert_eq!(post(""), 403, "no cookie, no header");
     assert_eq!(
-        post(&format!("Cookie: csrf_token={token}\r\n")),
+        post(&format!("Cookie: __Host-csrf_token={token}\r\n")),
         403,
         "cookie alone"
     );
     assert_eq!(
         post(&format!(
-            "Cookie: csrf_token={token}\r\nX-CSRF-Token: {}\r\n",
+            "Cookie: __Host-csrf_token={token}\r\nX-CSRF-Token: {}\r\n",
             "0".repeat(32)
         )),
         403
     );
+    assert_eq!(post(&both(&token)), 200);
+    // A token this server did not sign, planted as cookie and header alike, is refused: a
+    // bare nonce (the old format), a forged tag, another nonce with this tag.
+    let forged = format!("{nonce}.{}", "0".repeat(64));
+    let swapped = format!("{}.{tag}", "a".repeat(32));
+    for t in [nonce, forged.as_str(), swapped.as_str()] {
+        assert_eq!(post(&both(t)), 403, "{t}");
+    }
+    // The old unprefixed cookie is not accepted either.
     assert_eq!(
         post(&format!(
             "Cookie: csrf_token={token}\r\nX-CSRF-Token: {token}\r\n"
         )),
-        200
+        403
     );
-    // An existing token is reused, not reissued.
-    let r = get(a, "/form", &format!("Cookie: csrf_token={token}\r\n"));
+    // A valid token is reused, not reissued; an old-format one is replaced.
+    let r = get(
+        a,
+        "/form",
+        &format!("Cookie: __Host-csrf_token={token}\r\n"),
+    );
     assert!(r.header("set-cookie").is_none());
     assert_eq!(r.body, token.as_bytes());
+    let r = get(a, "/form", &format!("Cookie: csrf_token={nonce}\r\n"));
+    assert!(
+        r.header("set-cookie")
+            .unwrap()
+            .starts_with("__Host-csrf_token=")
+    );
     stop(&e);
+
+    // Tokens signed with a shared key pass on every instance that has it.
+    let app = |k: &'static [u8]| {
+        Router::new()
+            .get("/form", |ctx: &mut Context| {
+                let t = ctx.local("csrf_token").unwrap().to_owned();
+                ctx.text(200, t);
+            })
+            .layer(middleware::csrf_with_key(k))
+    };
+    let (e1, e2) = (
+        start(app(b"0123456789abcdef0123456789abcdef")),
+        start(app(b"0123456789abcdef0123456789abcdef")),
+    );
+    let t = String::from_utf8(get(e1.local_addrs()[0], "/form", "").body).unwrap();
+    let r = get(
+        e2.local_addrs()[0],
+        "/form",
+        &format!("Cookie: __Host-csrf_token={t}\r\n"),
+    );
+    assert!(r.header("set-cookie").is_none());
+    stop(&e1);
+    stop(&e2);
 }
 
 #[test]

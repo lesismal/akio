@@ -109,8 +109,8 @@ Built-in middleware (`akio_http::middleware` and `akio_http::observe`):
 | `response_time()` | adds an `X-Response-Time` header |
 | `compress(Compress { min_bytes, level, brotli, zstd, stream })` | br/zstd (when set)/gzip/deflate for text-like bodies the client accepts |
 | `etag()` | adds an `ETag`, answers `If-None-Match` with 304 |
-| `csrf()` | double-submit cookie: `csrf_token` cookie, checked against the `X-CSRF-Token` header on unsafe methods |
-| `limiter(rate, burst)` | per-client-IP token bucket, 429 with `Retry-After` |
+| `csrf()` / `csrf_with_key(key)` | signed double-submit cookie: an HMAC-signed token in a `__Host-csrf_token` cookie (`Secure`: serve pages over HTTPS), checked against the `X-CSRF-Token` header on unsafe methods; `csrf_with_key` shares the key across instances (ADR-247) |
+| `limiter(rate, burst)` | per-client token bucket (an IPv4 address or an IPv6 /64, at most `LIMITER_MAX_CLIENTS` tracked), 429 with `Retry-After` |
 | `observe::HttpMetrics::middleware()` | request counters and latency histogram ([Observability](../observability.md)) |
 | `observe::access_log()` | structured access log through `akio::log` |
 

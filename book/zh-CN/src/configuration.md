@@ -100,7 +100,7 @@ false）、`pin_threads`（把 n 个 I/O 线程中的线程 `i` 绑到 `cpu % n 
 | `akio_http::client::ClientOptions` | `max_head_bytes`：64 KiB，`max_body_bytes`：64 MiB，`idle_timeout`：90 s，`max_idle_per_host`：32，`max_idle`：256 |
 | `akio_http::h2client::H2Options` | `initial_window`：1 MiB，`conn_window`：16 MiB，`enable_push`：false，`max_header_list`：64 KiB，`max_body_bytes`：64 MiB（缓冲式响应） |
 | `akio_ws::WsConfig` | `max_message_bytes`：16 MiB，`permessage_deflate`：true，`compress_min_bytes`：128 |
-| `akio_http::WsOptions` | `config`：`WsConfig::default()`，`protocols`：无，`origin_allowed`：无 |
+| `akio_http::WsOptions` | `config`：`WsConfig::default()`，`protocols`：无，`origin_allowed`：无（仅同源） |
 | `akio_ws::client::DialOptions` | `config`、`pmd`、`protocols`、`origin`、`headers`、`tls`：无，`server_name`：URL 中的主机，`handshake_timeout`：10 s，`close_timeout`：3 s，`proxy`：无，`max_redirects`：0 |
 | `akio_media::HubConfig` | `gop_cache_bytes`：16 MiB，`max_streams`：1024，`max_subscribers`：每路径 1000（0：不限） |
 | `akio_media::rtmp::RtmpConfig` | `chunk_size`：4096，`write_queue_limit`：2 MiB，`max_write_queue`：16 MiB，`handshake_timeout`：10 s，`idle_timeout`：60 s（播放者除外）；消息 16 MiB，每连接未完成消息合计 32 MiB |

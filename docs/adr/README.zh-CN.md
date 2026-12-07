@@ -209,3 +209,4 @@
 - [ADR-244：精简 WebSocket 回显路径；数据回调仍逐个计时](244-ws-echo-path-trimmed.zh-CN.md)（2026-12-05 采纳；HttpArena 上 WebSocket 对比 aegon）
 - [ADR-245：后量子混合密钥交换 X25519MLKEM768，默认开启](245-x25519mlkem768.zh-CN.md)（2026-12-07 采纳；任务 M13-T20）
 - [ADR-246：MSRV 1.86；brotli 与 zstd 解码循环的 BMI2 副本；`unsafe` 规则](246-msrv-186-bmi2-codecs.zh-CN.md)（2026-12-07 采纳；任务 M13-T01）
+- [ADR-247：默认同源 WebSocket、签名 CSRF 令牌与有界限流器](247-secure-web-defaults.zh-CN.md)（2026-12-07 采纳；任务 M13-T22）

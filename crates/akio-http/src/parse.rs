@@ -205,10 +205,32 @@ pub(crate) struct ChunkDecoder {
     st: St,
     size: u64,
     digits: u8,
+    /// Bytes of the current chunk extension.
+    ext: u16,
     trailer: Vec<u8>,
 }
 
 const MAX_TRAILER_BYTES: usize = 8 << 10;
+/// The longest chunk extension taken (`;name=value` after a chunk size).
+const MAX_CHUNK_EXT_BYTES: u16 = 4 << 10;
+
+/// Whether `s` is a token (RFC 9110 §5.6.2): a method or a field name, safe to write into a
+/// request line or head.
+pub(crate) fn is_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// A `Content-Length` value (RFC 9110 §8.6: `1*DIGIT`): digits only, no sign, space or other
+/// byte (`+5` or `5 ` would parse as 5 in Rust, which a front end may frame differently: a
+/// request smuggling desync). `None` for anything else, or past `u64`.
+pub(crate) fn content_length(v: &str) -> Option<u64> {
+    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    v.parse().ok()
+}
 
 impl ChunkDecoder {
     pub(crate) fn new() -> ChunkDecoder {
@@ -216,6 +238,7 @@ impl ChunkDecoder {
             st: St::Size,
             size: 0,
             digits: 0,
+            ext: 0,
             trailer: Vec::new(),
         }
     }
@@ -265,6 +288,7 @@ impl ChunkDecoder {
                         return Err(ChunkError::Bad);
                     } else if b == b';' || b == b' ' || b == b'\t' {
                         self.st = St::Ext;
+                        self.ext = 0;
                         i += 1;
                     } else if b == b'\r' {
                         self.st = St::SizeLf;
@@ -274,8 +298,18 @@ impl ChunkDecoder {
                     }
                 }
                 St::Ext => {
+                    // Ignored, but bounded, and only bytes a chunk extension may hold (tokens,
+                    // `=`, quoted strings, whitespace, obs-text): a bare LF or another control
+                    // byte would let a front end end the line elsewhere.
                     if b == b'\r' {
                         self.st = St::SizeLf;
+                    } else if (b < 0x20 && b != b'\t') || b == 0x7f {
+                        return Err(ChunkError::Bad);
+                    } else {
+                        self.ext += 1;
+                        if self.ext > MAX_CHUNK_EXT_BYTES {
+                            return Err(ChunkError::Bad);
+                        }
                     }
                     i += 1;
                 }
@@ -405,6 +439,29 @@ mod tests {
             Err(ChunkError::Bad),
             "absurd size is refused before it can overflow"
         );
+    }
+
+    #[test]
+    fn content_length_and_tokens_are_strict() {
+        assert_eq!(content_length("0"), Some(0));
+        assert_eq!(content_length("18446744073709551615"), Some(u64::MAX));
+        for bad in [
+            "",
+            "+5",
+            "-5",
+            " 5",
+            "5 ",
+            "5,5",
+            "0x5",
+            "18446744073709551616",
+            "５",
+        ] {
+            assert_eq!(content_length(bad), None, "{bad:?}");
+        }
+        assert!(is_token("GET") && is_token("X-Custom_1.~") && is_token("PROPFIND"));
+        for bad in ["", "GET /", "A:B", "A\r\nB", "\u{e9}", "a\tb", "a(b)"] {
+            assert!(!is_token(bad), "{bad:?}");
+        }
     }
 
     fn parse_head_once(b: &[u8]) -> Result<Option<(Head, usize)>, ParseError> {

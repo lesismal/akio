@@ -871,10 +871,12 @@ impl<S: Service> Session<S> {
                     close |= token("close");
                     keep |= token("keep-alive");
                 }
-                14 if n.eq_ignore_ascii_case("content-length") => match v.parse::<usize>() {
-                    Ok(len) if cl.is_none_or(|l| l == len) => cl = Some(len),
-                    _ => cl_bad = true,
-                },
+                14 if n.eq_ignore_ascii_case("content-length") => {
+                    match crate::parse::content_length(v).and_then(|n| usize::try_from(n).ok()) {
+                        Some(len) if cl.is_none_or(|l| l == len) => cl = Some(len),
+                        _ => cl_bad = true,
+                    }
+                }
                 17 if n.eq_ignore_ascii_case("transfer-encoding") => {
                     te = te.or(Some(v));
                     te_n += 1;

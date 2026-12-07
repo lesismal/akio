@@ -870,8 +870,20 @@ impl UdpLoop {
                 (b.sock.clone(), b.local)
             }
         };
-        // Admission: `udp_max_peers` bounds the peers of the whole listener (all its loops).
-        if bind.is_none() {
+        // Admission: `udp_max_peers` bounds the peers of the whole listener (all its loops),
+        // and those of each socket bound at run time (one loop each): a relay's or an SRT
+        // server's port takes datagrams from anyone, spoofed sources included.
+        if let Some(b) = bind {
+            let full = self.binds.get(&b).is_some_and(|b| {
+                self.cfg
+                    .udp_max_peers
+                    .is_some_and(|max| b.peers.len() >= max)
+            });
+            if full {
+                self.stats.rejected.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+        } else {
             let before = self.stats.peers.fetch_add(1, Ordering::Relaxed);
             if self.cfg.udp_max_peers.is_some_and(|max| before >= max) {
                 self.stats.peers.fetch_sub(1, Ordering::Relaxed);

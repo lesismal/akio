@@ -1309,10 +1309,15 @@ fn dl_piece(
 ) -> Result<(), H3Error> {
     if let Some(b) = d.blocked.as_mut() {
         // Held back, in order, until the trailers before them can be decoded.
-        match p {
-            Piece::Data(x) => frame::put_frame(&mut b.rest, frame::DATA, x),
-            Piece::Headers(h) => frame::put_frame(&mut b.rest, frame::HEADERS, h),
-            Piece::Skip(_) => {}
+        let held = match p {
+            Piece::Data(x) => b.hold(frame::DATA, x, max_field),
+            Piece::Headers(h) => b.hold(frame::HEADERS, h, max_field),
+            Piece::Skip(_) => true,
+        };
+        if !held {
+            return Err(H3Error::TooLarge(
+                "too much held behind a blocked field section",
+            ));
         }
         return Ok(());
     }
@@ -1441,7 +1446,11 @@ impl ClientConn {
             |ty, p| {
                 if let Some(b) = x.as_mut().and_then(|x| x.blocked.as_mut()) {
                     // Held back, in order, until the section before them can be decoded.
-                    frame::put_frame(&mut b.rest, ty, p);
+                    if !b.hold(ty, p, max_field) {
+                        return Err(H3Error::TooLarge(
+                            "too much held behind a blocked field section",
+                        ));
+                    }
                     return Ok(());
                 }
                 match ty {

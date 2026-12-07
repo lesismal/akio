@@ -104,7 +104,7 @@ port), `ebpf_programs` (prefer eBPF when privileged, true; classic BPF otherwise
 | `akio_http::client::ClientOptions` | `max_head_bytes`: 64 KiB, `max_body_bytes`: 64 MiB, `idle_timeout`: 90 s, `max_idle_per_host`: 32, `max_idle`: 256 |
 | `akio_http::h2client::H2Options` | `initial_window`: 1 MiB, `conn_window`: 16 MiB, `enable_push`: false, `max_header_list`: 64 KiB, `max_body_bytes`: 64 MiB (buffered responses) |
 | `akio_ws::WsConfig` | `max_message_bytes`: 16 MiB, `permessage_deflate`: true, `compress_min_bytes`: 128 |
-| `akio_http::WsOptions` | `config`: `WsConfig::default()`, `protocols`: none, `origin_allowed`: none |
+| `akio_http::WsOptions` | `config`: `WsConfig::default()`, `protocols`: none, `origin_allowed`: none (same origin only) |
 | `akio_ws::client::DialOptions` | `config`, `pmd`, `protocols`, `origin`, `headers`, `tls`: none, `server_name`: URL host, `handshake_timeout`: 10 s, `close_timeout`: 3 s, `proxy`: none, `max_redirects`: 0 |
 | `akio_media::HubConfig` | `gop_cache_bytes`: 16 MiB, `max_streams`: 1024, `max_subscribers`: 1000 per path (0: no limit) |
 | `akio_media::rtmp::RtmpConfig` | `chunk_size`: 4096, `write_queue_limit`: 2 MiB, `max_write_queue`: 16 MiB, `handshake_timeout`: 10 s, `idle_timeout`: 60 s (players exempt); messages 16 MiB, unfinished messages 32 MiB per connection |

@@ -10,6 +10,51 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 变更：默认同源 WebSocket、签名 CSRF 令牌与有界限流器
+
+ADR-247，任务 M13-T22。
+
+- **akio-http**：`WsOptions::origin_allowed` 未设置时，带 `Origin` 的 WebSocket 握手只接受来自
+  请求自身主机和端口的（防跨站 WebSocket 劫持）；不带 `Origin` 的握手照旧接受，设置了
+  `origin_allowed` 时由它单独决定。页面来自其他来源的服务需设置 `origin_allowed`。
+- **akio-http**：`middleware::csrf` 对令牌签名（一个 nonce 及其 HMAC-SHA256，密钥在构建中间件时
+  生成），并保存在带 `Secure` 的 `__Host-csrf_token` cookie 中，子域名或明文 HTTP 页面植入的令牌
+  不再能通过。新增的 `middleware::csrf_with_key` 可在重启和多实例间共享密钥。页面须通过 HTTPS
+  （或 `localhost`）提供，浏览器才会保存该 cookie；旧的 `csrf_token` cookie 会在下一次安全请求时
+  被替换。
+- **akio-http**：`middleware::limiter` 将 IPv6 客户端按 /64 计，最多保存
+  `LIMITER_MAX_CLIENTS`（65 536）个桶，先遗忘空闲客户端，再遗忘已满分片中最旧的八分之一。
+
+### 安全：审查中危问题对应的协议与解析加固
+
+任务 M13-T22。
+
+- **akio-tls**：握手完成后未加密发送的 TLS 1.3 告警（伪造的 `close_notify` 会截断数据流）以
+  `unexpected_message` 拒绝。会话恢复现在遵守配置的客户端认证：要求客户端证书时，没有客户端证书的
+  会话票据不会恢复；票据中的证书按当前的根证书和 CRL 重新校验。**akio-dtls** 的会话恢复采用同样
+  规则。
+- **akio-x509**：名称约束按规范化的 DNS 名比较（小写、去掉一个末尾的点），通配符 `*.parent` 会被
+  排除 `parent` 下一级主机的约束所排除。
+- **akio-http**：拒绝请求走私手法：含非数字字符的 `Content-Length`、多个不一致的
+  `Content-Length`（HTTP/2 也是）、带控制字符或超过 4 KiB 的分块扩展。客户端拒绝分帧有歧义的响应
+  （`Transfer-Encoding` 与 `Content-Length` 并存、多个不一致的长度），并拒绝发送含空格或控制字符
+  的 URL、不是 token 的方法或头部名（防请求拆分）。
+- **akio-epoll**：读被暂停（`hold_reads`）且对端挂断的连接不再因反复的挂断事件让事件循环空转；
+  连接以套接字的错误关闭，或在恢复读之前被挂起。
+- **akio（UDP）**：`udp_max_peers` 也限制已绑定 UDP 套接字的对端数。
+- **akio-quic**：欠对端的 RETIRE_CONNECTION_ID 帧改为集合，上限为连接 ID 限额的四倍；让本端退役
+  ID 快于发送速度的对端以 `CONNECTION_ID_LIMIT_ERROR` 关闭。
+- **akio-h3**：被 QPACK 插入阻塞的字段段之后的帧最多暂存一个字段段加 256 KiB（超过则
+  `H3_EXCESSIVE_LOAD`，客户端为 `TooLarge` 错误），SETTINGS 重复检查为线性时间。
+- **akio-regex**：对编译结果为空的内容的重复（`(?:){1000}{1000}{1000}`）以“过大”拒绝，而不是编译
+  数小时；量词链计入嵌套上限（`a{1}{1}...` 不再栈溢出）。
+- **akio-webdav**：深度 COPY 只复制请求者可读的成员（其余在多状态响应中为 403），不会泄露 ACL
+  隐藏的内容。MOVE 不变。
+- **akio-bittorrent**：只接受向该对端请求过、偏移和长度都一致的块。哈希校验失败的分片：唯一发送者
+  直接封禁，多个发送者各记一次（三次封禁）；被封禁的地址会断开，且不再拨号或接受。
+- **akio-uring**：未正常结束 `run`（展开退出）而被丢弃的事件循环，在释放内核可能仍会写入的缓冲区
+  之前，取消并收割所有在途操作。
+
 ### 安全：WebDAV 内存中暂存的 `PUT` 请求体、QUIC 乱序数据、DPDK 队列均有上限或独占
 
 任务 M13-T21，来自对整个工作区的安全审查。

@@ -10,6 +10,64 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed: same-origin WebSockets, signed CSRF tokens and a bounded rate limiter by default
+
+ADR-247, task M13-T22.
+
+- **akio-http**: with `WsOptions::origin_allowed` unset, a WebSocket handshake that carries an
+  `Origin` is accepted only from the request's own host and port (cross-site WebSocket
+  hijacking); handshakes without `Origin` are accepted as before, and `origin_allowed`, when set,
+  decides alone. Servers whose pages come from another origin set `origin_allowed`.
+- **akio-http**: `middleware::csrf` signs its tokens (a nonce and its HMAC-SHA256, under a key
+  drawn when the middleware is built) and keeps them in a `__Host-csrf_token` cookie with
+  `Secure`, so a token planted by a subdomain or a plain-HTTP page no longer passes. The new
+  `middleware::csrf_with_key` shares the key across restarts and instances. Pages must be served
+  over HTTPS (or from `localhost`) for browsers to keep the cookie; old `csrf_token` cookies are
+  replaced on the next safe request.
+- **akio-http**: `middleware::limiter` counts an IPv6 client by its /64 and keeps at most
+  `LIMITER_MAX_CLIENTS` (65 536) buckets, forgetting idle clients and then the oldest eighth of a
+  full shard.
+
+### Security: protocol and parser hardening from the review's medium findings
+
+Task M13-T22.
+
+- **akio-tls**: a TLS 1.3 alert sent unprotected after the handshake (a forged `close_notify`
+  that would truncate the stream) is refused with `unexpected_message`. Session resumption now
+  meets the configuration's client authentication: a ticket from a session without a client
+  certificate does not resume when one is required, and a certificate in a ticket is checked
+  against the current roots and CRLs. **akio-dtls** applies the same rule to resumption.
+- **akio-x509**: name constraints are compared on canonical DNS names (lowercase, one trailing
+  dot dropped), and a wildcard `*.parent` is excluded by a constraint excluding a host
+  directly under `parent`.
+- **akio-http**: request smuggling vectors are refused: a `Content-Length` with anything but
+  digits, several differing `Content-Length` values (also on HTTP/2), chunk extensions with
+  control characters or over 4 KiB. The client refuses responses whose framing is ambiguous
+  (`Transfer-Encoding` with `Content-Length`, several lengths that differ), and refuses to send a
+  URL with spaces or control characters, a method that is not a token or header names that are
+  not tokens (request splitting).
+- **akio-epoll**: a connection whose reads are held (`hold_reads`) and whose peer hangs up no
+  longer spins its loop on the repeated hang-up event; it is closed with the socket's error, or
+  parked until reads resume.
+- **akio (UDP)**: `udp_max_peers` also bounds the peers of a bound UDP socket.
+- **akio-quic**: RETIRE_CONNECTION_ID frames owed to the peer are a set bounded at four times
+  the connection ID limit; a peer making us retire IDs faster than we can send them is closed
+  with `CONNECTION_ID_LIMIT_ERROR`.
+- **akio-h3**: frames following a field section blocked on QPACK inserts are held up to one
+  field section plus 256 KiB (`H3_EXCESSIVE_LOAD`, or a `TooLarge` client error, past it), and
+  the SETTINGS duplicate check is linear.
+- **akio-regex**: repetitions of what compiles to nothing (`(?:){1000}{1000}{1000}`) are refused
+  as too large instead of compiling for hours, and a chain of quantifiers counts toward the
+  nesting limit (no stack overflow on `a{1}{1}...`).
+- **akio-webdav**: a deep COPY copies only the members the requester may read (403 in the
+  multistatus for the others), so it cannot disclose what an ACL hides. MOVE is unchanged.
+- **akio-bittorrent**: a block is taken only if it was requested from that peer at that offset
+  and length. A piece that fails its hash check bans its sole sender, or gives each of several
+  senders a strike (banned at three): banned addresses are disconnected and neither dialed nor
+  accepted again.
+- **akio-uring**: a loop dropped without finishing `run` (unwinding) cancels and reaps its
+  operations in flight before freeing the buffers the kernel may still write.
+
 ### Security: bounded WebDAV `PUT` bodies held in memory, QUIC out-of-order data, DPDK queues
 
 Task M13-T21, from a security review of the workspace.

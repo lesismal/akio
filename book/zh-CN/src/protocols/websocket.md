@@ -56,7 +56,8 @@ pub trait WsHandler: Send + 'static {
   `permessage_deflate`（true：客户端提出时接受）、`compress_min_bytes`（128）。
 - `protocols`：服务端支持的子协议；选择其中客户端最优先的那个。
 - `origin_allowed: Option<fn(&str) -> bool>`：带 `Origin` 头的请求，除非它返回 true，否则以 403
-  拒绝。不带 `Origin` 的请求（非浏览器客户端）不受影响。
+  拒绝。未设置时只允许请求自身的来源（其 `Host` 或 `:authority` 的主机和端口），其他站点的页面无法
+  带着用户的 cookie 打开连接（ADR-247）。不带 `Origin` 的请求（非浏览器客户端）不受影响。
 
 由于升级就是一个普通路由，挂在它前面的一切（认证、限流、日志等中间件）都作用于握手请求。
 

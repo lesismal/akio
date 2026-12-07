@@ -447,3 +447,100 @@ fn refusing_addr() -> std::net::SocketAddr {
     );
     a
 }
+
+/// A server that answers every request with `resp`, counting the connections it accepted.
+fn canned_server(
+    resp: &'static [u8],
+) -> (std::net::SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, BufReader, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = conns.clone();
+    thread::spawn(move || {
+        for c in l.incoming() {
+            let Ok(c) = c else { return };
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            thread::spawn(move || {
+                let mut w = c.try_clone().unwrap();
+                let mut r = BufReader::new(c);
+                'conn: loop {
+                    loop {
+                        let mut line = String::new();
+                        match r.read_line(&mut line) {
+                            Ok(0) | Err(_) => break 'conn,
+                            Ok(_) if line == "\r\n" => break,
+                            Ok(_) => {}
+                        }
+                    }
+                    if w.write_all(resp).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    (addr, conns)
+}
+
+#[test]
+fn response_framing_is_strict() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let e = client_engine();
+    let c = Client::new(e.clone());
+    // Several unequal Content-Length values: refused (else the rest frames the next response).
+    let (addr, _) =
+        canned_server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 20\r\n\r\nok");
+    let r = c
+        .send(ClientRequest::get(&format!("http://{addr}/")))
+        .wait();
+    assert!(matches!(r, Err(ClientError::Protocol(_))), "{r:?}");
+    // A sign or space in Content-Length: refused.
+    let (addr, _) = canned_server(b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok");
+    let r = c
+        .send(ClientRequest::get(&format!("http://{addr}/")))
+        .wait();
+    assert!(matches!(r, Err(ClientError::Protocol(_))), "{r:?}");
+    // Equal values are one length.
+    let (addr, conns) =
+        canned_server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok");
+    for _ in 0..2 {
+        let r = c
+            .send(ClientRequest::get(&format!("http://{addr}/")))
+            .wait();
+        assert_eq!(r.unwrap().body, b"ok");
+    }
+    assert_eq!(conns.load(SeqCst), 1, "kept alive");
+    // Transfer-Encoding and Content-Length together: chunked wins and the connection is not
+    // reused (RFC 9112 §6.3).
+    let (addr, conns) = canned_server(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+    );
+    for _ in 0..2 {
+        let r = c
+            .send(ClientRequest::get(&format!("http://{addr}/")))
+            .wait();
+        assert_eq!(r.unwrap().body, b"ok");
+    }
+    assert_eq!(conns.load(SeqCst), 2, "not reused after TE + CL");
+    stop(&e);
+}
+
+#[test]
+fn request_heads_cannot_be_split() {
+    let e = client_engine();
+    let c = Client::new(e.clone());
+    let (addr, conns) = canned_server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    for url in [
+        format!("http://{addr}/x HTTP/1.1\r\nX-Evil: 1\r\n\r\nGET /y"),
+        format!("http://{addr}/a b"),
+    ] {
+        let r = c.send(ClientRequest::get(&url)).wait();
+        assert!(matches!(r, Err(ClientError::InvalidUrl(_))), "{r:?}");
+    }
+    let mut req = ClientRequest::get(&format!("http://{addr}/"));
+    req.method = akio_http::Method::Other("GET / HTTP/1.1\r\nX: y\r\n\r\nGET".into());
+    assert!(matches!(c.send(req).wait(), Err(ClientError::Protocol(_))));
+    assert_eq!(conns.load(std::sync::atomic::Ordering::SeqCst), 0);
+    stop(&e);
+}

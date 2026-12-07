@@ -1623,13 +1623,14 @@ impl Core {
         let Ok(req) = self.build_request(fields) else {
             return self.peer_rst_new(sid, err::PROTOCOL);
         };
-        let content_length = match req.headers.get("content-length") {
-            None => None,
-            Some(v) => match v.parse::<u64>() {
-                Ok(n) => Some(n),
-                Err(_) => return self.peer_rst_new(sid, err::PROTOCOL),
-            },
-        };
+        // Every value digits only, and all equal (RFC 9110 §8.6).
+        let mut content_length = None;
+        for v in req.headers.get_all("content-length") {
+            match crate::parse::content_length(v) {
+                Some(n) if content_length.is_none_or(|l| l == n) => content_length = Some(n),
+                _ => return self.peer_rst_new(sid, err::PROTOCOL),
+            }
+        }
         self.open_peer += 1;
         let state = if end_stream {
             SState::HalfClosedRemote

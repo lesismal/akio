@@ -205,7 +205,7 @@ impl Connection {
         let old = self.remote_seq;
         self.remote_seq = seq;
         if self.remote_cids.remove(&old).is_some() {
-            self.pending.retire_cids.push(old);
+            self.pending.retire_cids.insert(old);
         }
         if self.preferred_address() == Some(p.remote) {
             self.on_preferred = true;
@@ -252,7 +252,7 @@ impl Connection {
         // The connection ID was used on that path: retire it.
         if let Some(s) = seq {
             if self.remote_cids.remove(&s).is_some() {
-                self.pending.retire_cids.push(s);
+                self.pending.retire_cids.insert(s);
             }
         }
         self.ep_events.push_back(EndpointEvent::MigrationFailed);

@@ -1637,8 +1637,13 @@ impl Conn12 {
             && ch.cipher_suites.contains(&state.suite.id())
             && self.config.cipher_suites.contains(&state.suite)
             && state.ems == ch.extensions.extended_master_secret
-            && (state.peer_chain.is_empty()
-                || self.config.verifier.verify(&state.peer_chain).is_ok());
+            // A resumed handshake asks for no certificate: the session's must meet this
+            // configuration (a ticket key or cache may be shared).
+            && (if state.peer_chain.is_empty() {
+                !self.config.require_client_certificate
+            } else {
+                self.config.verifier.verify(&state.peer_chain).is_ok()
+            });
         usable.then_some(state)
     }
 

@@ -95,8 +95,8 @@
 | `response_time()` | 添加 `X-Response-Time` 头 |
 | `compress(Compress { min_bytes, level, brotli, zstd, stream })` | 对客户端接受的文本类 body 做 br/zstd（设置时）/gzip/deflate |
 | `etag()` | 添加 `ETag`，对 `If-None-Match` 返回 304 |
-| `csrf()` | double-submit cookie：`csrf_token` cookie，非安全方法须在 `X-CSRF-Token` 头中带上同样的值 |
-| `limiter(rate, burst)` | 按客户端 IP 的令牌桶，超出返回 429 和 `Retry-After` |
+| `csrf()` / `csrf_with_key(key)` | 签名的 double-submit cookie：HMAC 签名的令牌放在 `__Host-csrf_token` cookie 中（`Secure`：页面须走 HTTPS），非安全方法须在 `X-CSRF-Token` 头中带上同样的值；`csrf_with_key` 让多个实例共享密钥（ADR-247） |
+| `limiter(rate, burst)` | 按客户端的令牌桶（IPv4 地址或 IPv6 /64，最多跟踪 `LIMITER_MAX_CLIENTS` 个），超出返回 429 和 `Retry-After` |
 | `observe::HttpMetrics::middleware()` | 请求计数与延迟直方图（[可观测性](../observability.md)） |
 | `observe::access_log()` | 通过 `akio::log` 输出结构化访问日志 |
 

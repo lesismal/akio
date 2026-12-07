@@ -684,7 +684,7 @@ fn check_name_constraints(ca: &Certificate, path: &[&Certificate]) -> Result<(),
             if nc
                 .excluded
                 .iter()
-                .any(|s| same_form(&s.0, n) && subtree_match(&s.0, n) != Some(false))
+                .any(|s| same_form(&s.0, n) && excluded_match(&s.0, n) != Some(false))
             {
                 return Err(Error::NameConstraintViolation);
             }
@@ -697,6 +697,31 @@ fn check_name_constraints(ca: &Certificate, path: &[&Certificate]) -> Result<(),
     Ok(())
 }
 
+/// A DNS name for constraint checks: lowercase, without one trailing dot.
+fn dns_canonical(s: &str) -> String {
+    s.strip_suffix('.').unwrap_or(s).to_ascii_lowercase()
+}
+
+/// Whether `name` may fall within the excluded subtree `base`: as [`subtree_match`], and for
+/// a wildcard DNS name also when some name it matches does (`*.corp.com` matches
+/// `secret.corp.com`, excluded by a `secret.corp.com` subtree; the wildcard stands for one
+/// label, so `a.secret.corp.com` or `.secret.corp.com` holds none of its names).
+fn excluded_match(base: &GeneralName, name: &GeneralName) -> Option<bool> {
+    if let (GeneralName::Dns(b), GeneralName::Dns(n)) = (base, name) {
+        let (b, n) = (dns_canonical(b), dns_canonical(n));
+        if let Some(parent) = n.strip_prefix("*.") {
+            if !b.starts_with('.')
+                && b.split_once('.').is_some_and(|(label, rest)| {
+                    !label.is_empty() && !label.contains('*') && rest == parent
+                })
+            {
+                return Some(true);
+            }
+        }
+    }
+    subtree_match(base, name)
+}
+
 fn same_form(a: &GeneralName, b: &GeneralName) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
@@ -706,12 +731,12 @@ fn same_form(a: &GeneralName, b: &GeneralName) -> bool {
 /// cannot evaluate (fail closed).
 fn subtree_match(base: &GeneralName, name: &GeneralName) -> Option<bool> {
     // A host within a constraint: equal, or (constraint ".example.com") any subdomain.
+    // (Both in canonical form: a trailing dot names the same host.)
     let host_in = |b: &str, host: &str| -> bool {
+        let (b, host) = (dns_canonical(b), dns_canonical(host));
         match b.strip_prefix('.') {
-            Some(_) => {
-                host.len() > b.len() && host.to_ascii_lowercase().ends_with(&b.to_ascii_lowercase())
-            }
-            None => host.eq_ignore_ascii_case(b),
+            Some(_) => host.len() > b.len() && host.ends_with(&b),
+            None => host == b,
         }
     };
     match (base, name) {
@@ -739,8 +764,13 @@ fn subtree_match(base: &GeneralName, name: &GeneralName) -> Option<bool> {
             Some(host_in(b, host))
         }
         (GeneralName::Dns(b), GeneralName::Dns(n)) => {
-            let n = n.strip_prefix("*.").unwrap_or(n).to_ascii_lowercase();
-            let b = b.to_ascii_lowercase();
+            // Compared in one form: lowercase, one trailing dot dropped (`victim.com.` is the
+            // name `victim.com` to hostname matching, so it must be to constraints too). A
+            // wildcard is compared as written: `*.corp.com` is within `corp.com` and
+            // `.corp.com`, as every name it matches is; whether an excluded subtree may hold
+            // one of them is `excluded_match`'s question.
+            let n = dns_canonical(n);
+            let b = dns_canonical(b);
             if b.is_empty() {
                 return Some(true);
             }
@@ -812,6 +842,52 @@ mod tests {
         assert_eq!(
             subtree_match(&d(".example.com"), &d("example.com")),
             Some(false)
+        );
+        // A trailing dot is the same name, on either side.
+        assert_eq!(
+            subtree_match(&d("victim.com"), &d("victim.com.")),
+            Some(true)
+        );
+        assert_eq!(
+            subtree_match(&d("victim.com"), &d("A.Victim.COM.")),
+            Some(true)
+        );
+        assert_eq!(
+            subtree_match(&d("victim.com."), &d("victim.com")),
+            Some(true)
+        );
+        // A wildcard is within a subtree when all its names are.
+        assert_eq!(subtree_match(&d("corp.com"), &d("*.corp.com")), Some(true));
+        assert_eq!(subtree_match(&d(".corp.com"), &d("*.corp.com")), Some(true));
+        assert_eq!(
+            subtree_match(&d("a.corp.com"), &d("*.corp.com")),
+            Some(false)
+        );
+        // Excluded when any of its names may be.
+        assert_eq!(
+            excluded_match(&d("secret.corp.com"), &d("*.corp.com")),
+            Some(true)
+        );
+        assert_eq!(
+            excluded_match(&d("Secret.Corp.com."), &d("*.corp.com.")),
+            Some(true)
+        );
+        assert_eq!(excluded_match(&d("corp.com"), &d("*.corp.com")), Some(true));
+        assert_eq!(
+            excluded_match(&d("a.secret.corp.com"), &d("*.corp.com")),
+            Some(false)
+        );
+        assert_eq!(
+            excluded_match(&d(".secret.corp.com"), &d("*.corp.com")),
+            Some(false)
+        );
+        assert_eq!(
+            excluded_match(&d("secret.other.com"), &d("*.corp.com")),
+            Some(false)
+        );
+        assert_eq!(
+            excluded_match(&d("victim.com"), &d("victim.com.")),
+            Some(true)
         );
         let ip = GeneralName::Ip(vec![10, 0, 0, 0, 255, 0, 0, 0]);
         assert_eq!(

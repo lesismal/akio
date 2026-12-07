@@ -865,7 +865,8 @@ impl ResponseHandler for Collect {
         let len = head
             .headers
             .get("content-length")
-            .and_then(|v| v.parse::<usize>().ok());
+            .and_then(crate::parse::content_length)
+            .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
         if len.is_some_and(|n| n > self.max) {
             body.cancel();
             return self.finish(Err(ClientError::TooLarge("response body too large")));
@@ -1020,6 +1021,12 @@ pub(crate) struct ParsedUrl {
 
 pub(crate) fn parse_url(url: &str) -> Result<ParsedUrl, ClientError> {
     let bad = || ClientError::InvalidUrl(url.to_owned());
+    // The authority and target are written into the request line and `Host` as they are: a
+    // space, a control byte (CR, LF) or a non-ASCII byte would split or bend the request
+    // (request splitting). Such a URL is refused; percent-encode those bytes.
+    if url.bytes().any(|b| b <= b' ' || b >= 0x7f) {
+        return Err(bad());
+    }
     let (tls, rest) = if let Some(r) = url.strip_prefix("http://") {
         (false, r)
     } else if let Some(r) = url.strip_prefix("https://") {
@@ -1599,7 +1606,13 @@ impl Client {
             }
             return;
         }
-        let pu = match parse_url(&req.url) {
+        let pu = match parse_url(&req.url).and_then(|p| {
+            if crate::parse::is_token(req.method.as_str()) {
+                Ok(p)
+            } else {
+                Err(ClientError::Protocol("the method is not a token"))
+            }
+        }) {
             Ok(p) => p,
             Err(e) => {
                 return match handler {
@@ -1655,7 +1668,8 @@ impl Client {
                     cookie.push_str("; ");
                 }
                 cookie.push_str(v);
-            } else if !n.eq_ignore_ascii_case("host")
+            } else if crate::parse::is_token(n)
+                && !n.eq_ignore_ascii_case("host")
                 && !n.eq_ignore_ascii_case("content-length")
                 && !(streamed.is_some() && n.eq_ignore_ascii_case("transfer-encoding"))
                 && !(v.is_empty() && n.eq_ignore_ascii_case("user-agent"))
@@ -2654,8 +2668,29 @@ impl ClientConn {
                     }
                     let head_only = self.active.as_ref().is_some_and(|a| a.head_only);
                     let no_body = head_only || status == 204 || status == 304;
-                    let te_chunked = headers.has_token("transfer-encoding", "chunked");
-                    let cl = headers.get("content-length").map(str::parse::<usize>);
+                    // Framing (RFC 9112 §6.3): with Transfer-Encoding, chunked only as the last
+                    // coding (else the body runs to the close) and Content-Length ignored, the
+                    // connection not reused after either case; without it, every
+                    // Content-Length value digits only and all equal (several unequal ones would
+                    // frame the next response wrong: response queue poisoning).
+                    let te = headers.get_all("transfer-encoding").last();
+                    let te_chunked = te.is_some_and(|v| {
+                        v.rsplit(',')
+                            .next()
+                            .is_some_and(|c| c.trim().eq_ignore_ascii_case("chunked"))
+                    });
+                    let mut cl: Option<Result<usize, ()>> = None;
+                    if te.is_none() {
+                        for v in headers.get_all("content-length") {
+                            let n = crate::parse::content_length(v)
+                                .and_then(|n| usize::try_from(n).ok());
+                            cl = match (cl, n) {
+                                (None, Some(n)) => Some(Ok(n)),
+                                (Some(Ok(l)), Some(n)) if l == n => Some(Ok(n)),
+                                _ => Some(Err(())),
+                            };
+                        }
+                    }
                     // A handler takes the body as it arrives and decides about its size.
                     let streaming = self.streaming();
                     let max_body = match self.opts() {
@@ -2674,13 +2709,16 @@ impl ClientConn {
                                     .fail(c, ClientError::TooLarge("response body too large"));
                             }
                             Some(Ok(n)) => Some(RState::Body { left: n }),
-                            Some(Err(_)) => {
+                            Some(Err(())) => {
                                 return self.fail(c, ClientError::Protocol("bad Content-Length"));
                             }
                             None => Some(RState::UntilClose),
                         }
                     };
-                    let conn_close = withheld || headers.has_token("connection", "close");
+                    let conn_close = withheld
+                        || headers.has_token("connection", "close")
+                        || (te.is_some()
+                            && (!te_chunked || headers.get("content-length").is_some()));
                     // The head is in: the header timeout ends, the idle one starts with the body.
                     let idle = self
                         .idle_timeout
@@ -3071,6 +3109,12 @@ mod tests {
             "http:///x",
             "http://u@h/",
             "http://h:notaport/",
+            // Request splitting: CR, LF, spaces and other bytes outside visible ASCII.
+            "http://a/x HTTP/1.1\r\nX-Evil: 1\r\n\r\nGET /y",
+            "http://a\r\nX: y/",
+            "http://a/x y",
+            "http://a/\u{e9}",
+            "http://a/\x00",
         ] {
             assert!(parse_url(bad).is_err(), "{bad}");
         }

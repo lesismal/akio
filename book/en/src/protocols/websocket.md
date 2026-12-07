@@ -64,7 +64,9 @@ the connection's other requests. See [WebSocket over HTTP/2](#websocket-over-htt
   (128).
 - `protocols`: subprotocols the server speaks; the client's first choice among them is selected.
 - `origin_allowed: Option<fn(&str) -> bool>`: requests with an `Origin` header are refused (403)
-  unless it returns true. Requests without `Origin` (non-browser clients) are not affected.
+  unless it returns true. Unset, only the request's own origin (the host and port of its `Host`
+  or `:authority`) is allowed, so another site's page cannot open a connection with the user's
+  cookies (ADR-247). Requests without `Origin` (non-browser clients) are not affected.
 
 Because the upgrade is an ordinary route, everything in front of it (middleware for
 authentication, rate limiting, logging) applies to the handshake request.

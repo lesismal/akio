@@ -894,6 +894,11 @@ fn push_status_line(out: &mut Vec<u8>, status: u16) {
 /// One field line of a response head.
 #[inline]
 fn push_field(out: &mut Vec<u8>, n: &str, v: &str) {
+    // A name that is not a token (a colon, a space, a line break: an application passing a
+    // peer's input as a name) would inject a field: it is dropped.
+    if !crate::parse::is_token(n) {
+        return;
+    }
     out.extend_from_slice(n.as_bytes());
     out.extend_from_slice(b": ");
     // Header injection guard: a value cannot contain a line break.

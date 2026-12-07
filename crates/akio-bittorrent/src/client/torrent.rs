@@ -56,6 +56,11 @@ const MAX_HASH_SERVING: usize = 8;
 /// Merkle trees kept to answer hash requests.
 const MAX_TREES: usize = 64;
 const WEB_SEED_BACKOFF_MAX: Duration = Duration::from_secs(600);
+/// Pieces failing their hash check a peer may have sent blocks of, with others, before its
+/// address is banned (one it sent alone bans it at once).
+const HASH_STRIKES: u8 = 3;
+/// Addresses kept banned or with strikes, per torrent: past it the oldest entries go.
+const MAX_BANNED: usize = 1024;
 /// A piece's rank: one a read waits for, then one in a reader's readahead (both taken in
 /// order), then high, normal and skipped files' pieces.
 const RANK_URGENT: u8 = 4;
@@ -359,6 +364,10 @@ pub(crate) struct TorrentState {
     pub(crate) downloaded: u64,
     pub(crate) uploaded: u64,
     hash_fails: u64,
+    /// Addresses that sent pieces failing their hash check (strikes, then a ban), bounded
+    /// by [`MAX_BANNED`]: insertion order, for evicting the oldest.
+    strikes: HashMap<IpAddr, u8>,
+    strike_order: VecDeque<IpAddr>,
     last_choke: Instant,
     last_optimistic: Instant,
     optimistic: Option<u64>,
@@ -515,6 +524,8 @@ impl TorrentShared {
                 downloaded: 0,
                 uploaded: 0,
                 hash_fails: 0,
+                strikes: HashMap::new(),
+                strike_order: VecDeque::new(),
                 last_choke: now,
                 last_optimistic: now,
                 optimistic: None,
@@ -1150,6 +1161,7 @@ impl TorrentState {
             self.remove_peer(old, cx);
         }
         if !self.running()
+            || self.is_banned(addr.ip())
             || self.peers.len() >= self.max_peers() + 5
             || !self.gate.conn_room()
             || !self.gate.allows(&addr)
@@ -1354,6 +1366,13 @@ impl TorrentState {
                 continue;
             }
             if k.banned || k.connected || connected.contains(addr) || k.next_try > now {
+                continue;
+            }
+            if self
+                .strikes
+                .get(&addr.ip())
+                .is_some_and(|&n| n >= HASH_STRIKES)
+            {
                 continue;
             }
             if !self.gate.allows(addr) {
@@ -2282,7 +2301,14 @@ impl TorrentState {
             let Some(p) = self.peers.get_mut(&key) else {
                 return;
             };
+            // Only a block asked of this peer, at its offset and length, is taken: anything
+            // else (unasked, or of another length) would let a peer fill blocks it was never
+            // given, or write past them.
+            let before = p.requests.len();
             p.requests.retain(|(x, _)| *x != r);
+            if p.requests.len() == before {
+                return;
+            }
             p.last_piece = now;
             p.downloaded += data.len() as u64;
             p.dl_round += data.len() as u64;
@@ -2331,13 +2357,21 @@ impl TorrentState {
             .is_some_and(|pd| pd.received == pd.blocks.len());
         if done {
             if let Some(pd) = self.downloading.remove(&index) {
-                self.verify_and_write(index, pd.buf, cx);
+                self.verify_and_write(index, pd.buf, pd.contributors, cx);
             }
         }
         self.fill_requests(key);
     }
 
-    fn verify_and_write(&mut self, index: u32, buf: Vec<u8>, cx: &mut Cx) {
+    /// Checks a downloaded piece and writes it; `contributors` sent its blocks, and answer
+    /// for it if it fails.
+    fn verify_and_write(
+        &mut self,
+        index: u32,
+        buf: Vec<u8>,
+        contributors: HashSet<IpAddr>,
+        cx: &mut Cx,
+    ) {
         let (Some(info), Some(storage)) = (self.info.clone(), self.storage.clone()) else {
             return;
         };
@@ -2357,7 +2391,7 @@ impl TorrentState {
                 Ok(false)
             };
             if let Some(t) = me.upgrade() {
-                t.with(|st, cx| st.piece_done(index, res, cx));
+                t.with(|st, cx| st.piece_done(index, res, contributors, cx));
             }
         });
         // A piece downloaded whole is work admitted already: resumed, it is not refused for a
@@ -2370,7 +2404,13 @@ impl TorrentState {
         }
     }
 
-    fn piece_done(&mut self, index: u32, res: std::io::Result<bool>, cx: &mut Cx) {
+    fn piece_done(
+        &mut self,
+        index: u32,
+        res: std::io::Result<bool>,
+        contributors: HashSet<IpAddr>,
+        cx: &mut Cx,
+    ) {
         self.verifying.remove(&index);
         if let Some(url) = self.ws_verifying.remove(&index) {
             if matches!(res, Ok(false)) {
@@ -2419,6 +2459,7 @@ impl TorrentState {
             Ok(false) => {
                 self.hash_fails += 1;
                 cx.events.push(TorrentEvent::HashFailed(index));
+                self.blame(&contributors, cx);
                 let keys: Vec<u64> = self.peers.keys().copied().collect();
                 for k in keys {
                     self.fill_requests(k);
@@ -2428,6 +2469,45 @@ impl TorrentState {
                 cx.events
                     .push(TorrentEvent::Error(format!("writing piece {index}: {e}")));
                 self.status = TorrentStatus::Error;
+            }
+        }
+    }
+
+    /// Whether `ip` is banned for sending pieces that failed their hash check.
+    fn is_banned(&self, ip: IpAddr) -> bool {
+        self.strikes.get(&ip).is_some_and(|&n| n >= HASH_STRIKES)
+    }
+
+    /// A piece the peers at `contributors` sent failed its hash check: a sole sender is
+    /// banned at once, each of several gets a strike (banned at [`HASH_STRIKES`]). A banned
+    /// address is disconnected and neither dialed nor accepted again.
+    fn blame(&mut self, contributors: &HashSet<IpAddr>, cx: &mut Cx) {
+        let add = if contributors.len() == 1 {
+            HASH_STRIKES
+        } else {
+            1
+        };
+        for &ip in contributors {
+            if !self.strikes.contains_key(&ip) {
+                if self.strike_order.len() >= MAX_BANNED {
+                    if let Some(old) = self.strike_order.pop_front() {
+                        self.strikes.remove(&old);
+                    }
+                }
+                self.strike_order.push_back(ip);
+            }
+            let n = self.strikes.entry(ip).or_insert(0);
+            *n = n.saturating_add(add).min(HASH_STRIKES);
+            if *n >= HASH_STRIKES {
+                let keys: Vec<u64> = self
+                    .peers
+                    .iter()
+                    .filter(|(_, p)| p.addr.ip() == ip)
+                    .map(|(k, _)| *k)
+                    .collect();
+                for k in keys {
+                    self.remove_peer(k, cx);
+                }
             }
         }
     }
@@ -3069,7 +3149,7 @@ impl TorrentState {
                     && !self.verifying.contains(&piece)
                 {
                     self.ws_verifying.insert(piece, url.to_owned());
-                    self.verify_and_write(piece, buf, cx);
+                    self.verify_and_write(piece, buf, HashSet::new(), cx);
                 }
             }
             Err(e) => self.web_seed_failed(url, e, cx),

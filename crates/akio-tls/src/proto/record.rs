@@ -111,6 +111,9 @@ pub(crate) struct Opened {
     pub(crate) end: usize,
     /// The record was rejected 0-RTT data and is to be ignored.
     pub(crate) skipped: bool,
+    /// An alert that came unprotected although read keys were set (TLS 1.3): anyone on the
+    /// path could have sent it, so it is never taken as a `close_notify`.
+    pub(crate) unprotected: bool,
 }
 
 impl RecordLayer {
@@ -269,6 +272,7 @@ impl RecordLayer {
                 start: 0,
                 end: blen,
                 skipped: false,
+                unprotected: false,
             })
         };
         let Some(c) = self.read.as_mut() else {
@@ -284,8 +288,12 @@ impl RecordLayer {
             Kind::Tls13 => {
                 if typ == CT_ALERT && len == 2 {
                     // An unprotected alert (a peer that failed before or while switching
-                    // keys): taken as what it says, never answered.
-                    return plain(typ, body);
+                    // keys): marked, so that the connection refuses it once the handshake is
+                    // done and never takes it as a clean close.
+                    return plain(typ, body).map(|o| Opened {
+                        unprotected: true,
+                        ..o
+                    });
                 }
                 if typ != CT_APPLICATION_DATA {
                     return fatal(Alert::UnexpectedMessage, "unprotected record after keys");
@@ -325,6 +333,7 @@ impl RecordLayer {
                     start: 0,
                     end: pos,
                     skipped: false,
+                    unprotected: false,
                 })
             }
             Kind::Tls12Gcm | Kind::Tls12ChaCha => {
@@ -356,6 +365,7 @@ impl RecordLayer {
                     start: 0,
                     end: plen,
                     skipped: false,
+                    unprotected: false,
                 })
             }
         }
@@ -371,6 +381,7 @@ impl RecordLayer {
             start: 0,
             end: 0,
             skipped: true,
+            unprotected: false,
         })
     }
 

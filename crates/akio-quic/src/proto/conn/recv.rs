@@ -720,8 +720,8 @@ impl Connection {
         }
         if seq < self.remote_retire_prior_to {
             // Already retired by an earlier frame.
-            self.pending.retire_cids.push(seq);
-            return Ok(());
+            self.pending.retire_cids.insert(seq);
+            return self.retire_bound();
         }
         self.remote_cids.insert(
             seq,
@@ -735,7 +735,7 @@ impl Connection {
             let old: Vec<u64> = self.remote_cids.range(..rpt).map(|(s, _)| *s).collect();
             for s in old {
                 self.remote_cids.remove(&s);
-                self.pending.retire_cids.push(s);
+                self.pending.retire_cids.insert(s);
             }
             if self.remote_seq < rpt {
                 if let Some((&s, _)) = self.remote_cids.iter().next() {
@@ -747,6 +747,18 @@ impl Connection {
             return Err(TransportError::new(
                 code::CONNECTION_ID_LIMIT_ERROR,
                 "too many connection ids",
+            ));
+        }
+        self.retire_bound()
+    }
+
+    /// Refuses a peer that makes us retire connection IDs faster than the
+    /// RETIRE_CONNECTION_ID frames for them can be sent (RFC 9000 §5.1.2).
+    fn retire_bound(&self) -> Result<(), TransportError> {
+        if self.pending.retire_cids.len() > MAX_PENDING_RETIRE {
+            return Err(TransportError::new(
+                code::CONNECTION_ID_LIMIT_ERROR,
+                "connection ids retired faster than they can be sent",
             ));
         }
         Ok(())
@@ -807,7 +819,7 @@ impl Connection {
             let old = self.remote_seq;
             self.remote_seq = s;
             self.remote_cids.remove(&old);
-            self.pending.retire_cids.push(old);
+            self.pending.retire_cids.insert(old);
         }
         self.path_cids.retain(|(a, _)| *a == from);
     }
@@ -1093,7 +1105,9 @@ impl Connection {
                     self.pending.new_cids.push(seq);
                 }
             }
-            SentFrame::RetireCid(seq) => self.pending.retire_cids.push(seq),
+            SentFrame::RetireCid(seq) => {
+                self.pending.retire_cids.insert(seq);
+            }
             SentFrame::HandshakeDone => self.pending.handshake_done = true,
             SentFrame::NewToken(t) => self.pending.new_token = Some(t),
         }
@@ -1338,5 +1352,40 @@ impl Connection {
             return self.mtu_upper;
         }
         self.mtu + (self.mtu_upper - self.mtu).div_ceil(2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::sim::Sim;
+    use super::*;
+    use crate::types::TransportConfig;
+
+    #[test]
+    fn retire_queue_is_bounded() {
+        // A peer that sends NEW_CONNECTION_ID frames each retiring the one before, while our
+        // RETIRE_CONNECTION_ID frames are not sent, fills the retire queue; past its bound the
+        // connection closes instead of growing it.
+        let (mut sim, tls) = Sim::default_pair(9);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let c = sim.sconn();
+        c.pending.retire_cids.clear();
+        let cid = |n: u64| ConnectionId::new(&n.to_be_bytes()).unwrap();
+        let mut seq = c.remote_cids.keys().next_back().copied().unwrap_or(0);
+        let err = loop {
+            seq += 1;
+            match c.on_new_cid(seq, seq, cid(seq), [0; 16]) {
+                Ok(()) => assert!(c.pending.retire_cids.len() <= MAX_PENDING_RETIRE),
+                Err(e) => break e,
+            }
+            assert!(
+                seq < 10 * MAX_PENDING_RETIRE as u64,
+                "the retire queue grew unbounded"
+            );
+        };
+        assert_eq!(err.code, code::CONNECTION_ID_LIMIT_ERROR);
+        // A frame naming an ID already retired adds to the queue under the same bound.
+        let err = c.on_new_cid(0, 0, cid(0), [0; 16]).unwrap_err();
+        assert_eq!(err.code, code::CONNECTION_ID_LIMIT_ERROR);
     }
 }

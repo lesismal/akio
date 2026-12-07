@@ -647,7 +647,8 @@ impl Server {
                         && !s.expired(now)
                         && suites::by_id(s.suite).is_some_and(|x| x.hash == suite.hash)
                         && s.sni == self.sni
-                        && s.quic_version == self.quic_accept_version;
+                        && s.quic_version == self.quic_accept_version
+                        && self.session_client_ok(&s.peer_chain);
                     if !usable {
                         continue;
                     }
@@ -962,6 +963,24 @@ impl Server {
         Ok(())
     }
 
+    /// Whether a session (a ticket or a cache entry) meets this configuration's client
+    /// authentication: a resumed handshake asks for no certificate, so the session's own must
+    /// do. Ticket keys may be shared between configurations (SNI variants, TCP and QUIC, a port
+    /// without client authentication), so a session made under one is checked against this
+    /// one: a client certificate is needed when one is required, and the session's chain
+    /// must verify under this configuration's roots and CRLs (today, so an expired or revoked
+    /// certificate no longer resumes). A session that does not is not resumed: the client
+    /// gets a full handshake.
+    fn session_client_ok(&self, chain: &[Vec<u8>]) -> bool {
+        let Some((roots, required)) = &self.cfg.client_auth else {
+            return true;
+        };
+        if chain.is_empty() {
+            return !*required;
+        }
+        verify_chain(roots, chain, None, self.cfg.client_crls.as_ref()).is_ok()
+    }
+
     /// Verifies a client chain, and the OCSP response stapled to it (TLS 1.3 only: `None`
     /// in TLS 1.2) under `client_ocsp_policy`.
     fn client_chain(&mut self, chain: Vec<Vec<u8>>, ocsp: Option<Vec<u8>>) -> Result<(), Fatal> {
@@ -1125,6 +1144,7 @@ impl Server {
                 && ch.suites.contains(&s.suite)
                 && s.sni == self.sni
                 && suites::by_id(s.suite).is_some_and(|x| x.tls12.is_some())
+                && self.session_client_ok(&s.peer_chain)
         });
         let default_algs = [
             sig::PKCS1_SHA256,

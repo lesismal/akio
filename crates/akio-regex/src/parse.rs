@@ -896,6 +896,10 @@ impl Parser {
     }
 
     fn quantifiers(&mut self, mut node: Node) -> Result<Node, Error> {
+        // Each quantifier wraps the node once more: a chain of them (`a{1}{1}{1}...`) nests
+        // as deeply as groups do, and counts toward the same bound, so that compiling and
+        // dropping the tree cannot overflow the stack.
+        let mut chain = 0;
         loop {
             let (min, max) = match self.peek() {
                 Some('*') => (0, None),
@@ -921,6 +925,10 @@ impl Parser {
                 }
                 _ => return Ok(node),
             };
+            chain += 1;
+            if self.depth + chain > MAX_DEPTH {
+                return self.err("repetitions nested too deeply");
+            }
             self.i += 1;
             // Lazy (`*?`) or, under `(?U)`, greedy: it changes where a match ends and what the
             // groups hold, not whether a text matches.

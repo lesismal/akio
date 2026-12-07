@@ -466,38 +466,81 @@ fn ct_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-/// Double-submit-cookie CSRF protection. Safe methods get a `csrf_token` cookie if they have none
-/// (readable by scripts, `SameSite=Lax`); `POST`/`PUT`/`PATCH`/`DELETE` must repeat the cookie's
-/// value in the `X-CSRF-Token` header or get `403`. The token is also `ctx.local("csrf_token")`.
+/// The CSRF cookie. The `__Host-` prefix makes browsers take it only with `Secure`, `Path=/`
+/// and no `Domain`: a sibling subdomain or a plain-HTTP page cannot plant one.
+const CSRF_COOKIE: &str = "__Host-csrf_token";
+
+/// Signed double-submit-cookie CSRF protection, with a signing key drawn at random when the
+/// middleware is built (tokens then last as long as the process: see [`csrf_with_key`] for a
+/// key shared by restarts and instances).
+///
+/// Safe methods get a `__Host-csrf_token` cookie (`Secure`, readable by scripts,
+/// `SameSite=Lax`) unless they carry a valid one; `POST`/`PUT`/`PATCH`/`DELETE` must carry the
+/// cookie and repeat its value in the `X-CSRF-Token` header, or get `403`. A token is a random
+/// nonce and its HMAC-SHA256 under the key, so only this server's tokens pass, never one
+/// planted by someone who can set cookies for the site. The token is also
+/// `ctx.local("csrf_token")`. `Secure` cookies are kept by browsers only from HTTPS origins
+/// (and `localhost`), so serve the pages over HTTPS. A `csrf_token` cookie of earlier
+/// versions is not accepted: safe requests get a new one (ADR-247).
 pub fn csrf() -> impl Middleware {
-    |ctx: &mut Context, next: &dyn Service| {
+    let mut key = [0u8; 32];
+    if akio_crypto::rand::fill_random(&mut key).is_err() {
+        // No OS randomness: `random_hex`'s fallback, as for the tokens themselves.
+        let k = format!("{}{}", random_hex(), random_hex());
+        return csrf_with_key(k.as_bytes());
+    }
+    csrf_with_key(&key)
+}
+
+/// [`csrf`] signing its tokens with `key` (at least 32 random bytes): tokens then stay valid
+/// across restarts and on every instance that shares the key.
+pub fn csrf_with_key(key: &[u8]) -> impl Middleware + use<> {
+    let mac = akio_crypto::mac::Hmac::<akio_crypto::hash::Sha256>::new(key);
+    let sign = move |nonce: &str| -> String {
+        let tag = mac.clone().chain(nonce.as_bytes()).finalize();
+        let mut out = String::with_capacity(nonce.len() + 1 + 64);
+        out.push_str(nonce);
+        out.push('.');
+        for x in tag.as_ref() {
+            out.push(char::from(HEX[usize::from(x >> 4)]));
+            out.push(char::from(HEX[usize::from(x & 15)]));
+        }
+        out
+    };
+    move |ctx: &mut Context, next: &dyn Service| {
         let cookie = ctx
             .header("cookie")
             .and_then(|c| {
                 c.split(';')
                     .filter_map(|kv| kv.trim().split_once('='))
-                    .find(|(k, _)| *k == "csrf_token")
-                    .map(|(_, v)| v.to_owned())
+                    .find(|(k, _)| *k == CSRF_COOKIE)
+                    .map(|(_, v)| v.trim().to_owned())
             })
-            .filter(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+            .filter(|v| {
+                v.split_once('.').is_some_and(|(nonce, _)| {
+                    nonce.len() == 32
+                        && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+                        && ct_eq(v, &sign(nonce))
+                })
+            });
         let unsafe_method = matches!(
             ctx.method(),
             Method::Post | Method::Put | Method::Patch | Method::Delete
         );
         if unsafe_method {
-            let sent = ctx.header("x-csrf-token").map(str::to_owned);
+            let sent = ctx.header("x-csrf-token").map(str::trim);
             match (&cookie, sent) {
-                (Some(c), Some(h)) if ct_eq(c, &h) => {}
+                (Some(c), Some(h)) if ct_eq(c, h) => {}
                 _ => return ctx.text(403, "CSRF token missing or wrong"),
             }
         }
         let token = match cookie {
             Some(t) => t,
             None => {
-                let t = random_hex();
+                let t = sign(&random_hex());
                 ctx.add_response_header(
                     "Set-Cookie",
-                    format!("csrf_token={t}; Path=/; SameSite=Lax"),
+                    format!("{CSRF_COOKIE}={t}; Path=/; Secure; SameSite=Lax"),
                 );
                 t
             }
@@ -507,34 +550,65 @@ pub fn csrf() -> impl Middleware {
     }
 }
 
-/// Per-client-IP token bucket: `rate` requests per second with bursts of `burst`; over the limit
-/// gets `429` with `Retry-After`.
+/// Clients [`limiter`] keeps buckets for, in all. Past it the clients heard from longest ago are
+/// forgotten (and start again with a full bucket), so a flood of addresses cannot grow the
+/// table without bound.
+pub const LIMITER_MAX_CLIENTS: usize = 65_536;
+
+/// The client a [`limiter`] bucket is for: an IPv4 address, or an IPv6 address's /64 (one
+/// host usually holds a whole /64, and could otherwise take a fresh bucket per request). An
+/// IPv4-mapped IPv6 address is its IPv4 address.
+fn limiter_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(a) => IpAddr::V6((a.to_bits() & !u128::from(u64::MAX)).into()),
+        v4 => v4,
+    }
+}
+
+/// Makes room in a full [`limiter`] shard of `cap` buckets: forgets the clients quiet for
+/// `idle`, and if that is not enough, the eighth heard from longest ago (a batch, so that a
+/// flood of new addresses costs a selection per eighth of the shard, not one per request).
+fn make_room(m: &mut HashMap<IpAddr, (f64, Instant)>, now: Instant, idle: Duration, cap: usize) {
+    m.retain(|_, (_, t)| now.duration_since(*t) < idle);
+    if m.len() >= cap {
+        let mut times: Vec<Instant> = m.values().map(|(_, t)| *t).collect();
+        let k = (cap / 8).min(times.len().saturating_sub(1));
+        let (_, cut, _) = times.select_nth_unstable(k);
+        let cut = *cut;
+        m.retain(|_, (_, t)| *t > cut);
+    }
+}
+
+/// Per-client token bucket: `rate` requests per second with bursts of `burst`; over the limit
+/// gets `429` with `Retry-After`. A client is an IPv4 address or an IPv6 /64; at most
+/// [`LIMITER_MAX_CLIENTS`] are tracked (ADR-247).
 pub fn limiter(rate: f64, burst: u32) -> impl Middleware {
     // Sharded by client address: threads serving different clients rarely share a lock.
     type Buckets = Mutex<(HashMap<IpAddr, (f64, Instant)>, u64)>;
     const SHARDS: usize = 16;
+    const PER_SHARD: usize = LIMITER_MAX_CLIENTS / SHARDS;
     let shards: Box<[Buckets]> = (0..SHARDS)
         .map(|_| Mutex::new((HashMap::new(), 0)))
         .collect();
     let burst = f64::from(burst.max(1));
     move |ctx: &mut Context, next: &dyn Service| {
-        let ip = ctx.peer().ip();
+        let ip = limiter_key(ctx.peer().ip());
         let shard = match ip {
             IpAddr::V4(a) => u64::from(a.to_bits()),
-            IpAddr::V6(a) => {
-                let b = a.to_bits();
-                (b as u64) ^ ((b >> 64) as u64)
-            }
+            IpAddr::V6(a) => (a.to_bits() >> 64) as u64,
         };
         let shard = (shard.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 60) as usize % SHARDS;
         let now = Instant::now();
         let wait = {
             let mut g = shards[shard].lock().unwrap_or_else(|p| p.into_inner());
             g.1 += 1;
+            let idle = Duration::from_secs_f64((burst / rate).max(1.0) + 60.0);
             if g.1 % 1024 == 0 {
                 // Forget clients that have been quiet long enough to be full again.
-                let idle = Duration::from_secs_f64((burst / rate).max(1.0) + 60.0);
                 g.0.retain(|_, (_, t)| now.duration_since(*t) < idle);
+            }
+            if g.0.len() >= PER_SHARD && !g.0.contains_key(&ip) {
+                make_room(&mut g.0, now, idle, PER_SHARD);
             }
             let e = g.0.entry(ip).or_insert((burst, now));
             e.0 = (e.0 + now.duration_since(e.1).as_secs_f64() * rate).min(burst);
@@ -592,6 +666,35 @@ mod tests {
         }
         // One kept compressor per format and level.
         assert_eq!(DEFLATERS.with(|d| d.borrow().len()), 10);
+    }
+
+    #[test]
+    fn limiter_keys_and_room() {
+        let k = |s: &str| limiter_key(s.parse().unwrap());
+        assert_eq!(k("192.0.2.7"), k("192.0.2.7"));
+        assert_ne!(k("192.0.2.7"), k("192.0.2.8"));
+        // One /64 is one client; another /64 is another.
+        assert_eq!(k("2001:db8:1:2:aaaa::1"), k("2001:db8:1:2:ffff:1:2:3"));
+        assert_eq!(k("2001:db8:1:2::1"), k("2001:db8:1:2::"));
+        assert_ne!(k("2001:db8:1:2::1"), k("2001:db8:1:3::1"));
+        // An IPv4-mapped address is its IPv4 address.
+        assert_eq!(k("::ffff:192.0.2.7"), k("192.0.2.7"));
+
+        // A full shard of busy clients loses its oldest eighth; quiet ones go first.
+        let t0 = Instant::now();
+        let idle = Duration::from_secs(3600);
+        let mut m = HashMap::new();
+        for i in 0..64u32 {
+            let at = t0 + Duration::from_millis(u64::from(i));
+            m.insert(IpAddr::from(i.to_be_bytes()), (1.0, at));
+        }
+        let now = t0 + Duration::from_secs(1);
+        make_room(&mut m, now, idle, 64);
+        assert!(m.len() < 64 && m.len() >= 48, "{}", m.len());
+        assert!(!m.contains_key(&IpAddr::from(0u32.to_be_bytes())));
+        assert!(m.contains_key(&IpAddr::from(63u32.to_be_bytes())));
+        make_room(&mut m, now + idle, idle, 64);
+        assert!(m.is_empty());
     }
 
     #[test]

@@ -671,7 +671,7 @@ impl Connection {
             if !room(buf, 1 + varint_len(seq)) {
                 break;
             }
-            self.pending.retire_cids.remove(0);
+            self.pending.retire_cids.remove(&seq);
             frame::put_simple(buf, ty::RETIRE_CONNECTION_ID, &[seq]);
             frames.push(SentFrame::RetireCid(seq));
             *eliciting = true;

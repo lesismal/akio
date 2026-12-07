@@ -998,9 +998,57 @@ pub struct WsOptions {
     /// Subprotocols the server speaks, in no particular order; the client's first choice among
     /// them is selected.
     pub protocols: Vec<String>,
-    /// If set, a request with an `Origin` header is refused with 403 unless this returns true for
-    /// it. Requests without `Origin` (non-browser clients) are not affected.
+    /// Which origins may open a WebSocket. A request with an `Origin` header is refused with
+    /// 403 unless this returns true for it; unset, only the request's own origin is allowed
+    /// (the `Origin` names the host and port of the request's `Host` or `:authority`; its
+    /// scheme only gives the default port), so a page on another site cannot open a
+    /// connection that carries the user's cookies (cross-site WebSocket hijacking, ADR-247).
+    /// Requests without `Origin` (non-browser clients) are not affected either way.
     pub origin_allowed: Option<fn(&str) -> bool>,
+}
+
+impl WsOptions {
+    /// Whether the request with headers `h` may open a WebSocket, by its `Origin`.
+    fn origin_ok(&self, h: &Headers) -> bool {
+        let Some(origin) = h.get("origin") else {
+            return true;
+        };
+        match self.origin_allowed {
+            Some(allowed) => allowed(origin),
+            None => same_origin(origin, h.get("host")),
+        }
+    }
+}
+
+/// Whether `origin` (an `Origin` header: `scheme://host[:port]`) names the host and port of
+/// `host` (the request's `Host`, or `:authority`), case-insensitively. The scheme is not
+/// compared (TLS may end in front of this server); it gives the port an origin or a host
+/// without one has. An opaque origin (`null`) is never the same.
+pub(crate) fn same_origin(origin: &str, host: Option<&str>) -> bool {
+    let Some(host) = host.map(str::trim).filter(|h| !h.is_empty()) else {
+        return false;
+    };
+    let Some((scheme, authority)) = origin.trim().split_once("://") else {
+        return false;
+    };
+    let default = if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("wss") {
+        ":443"
+    } else if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("ws") {
+        ":80"
+    } else {
+        return false;
+    };
+    if authority.is_empty() || authority.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    let bare = |a: &'_ str| -> String {
+        let a = a.to_ascii_lowercase();
+        match a.strip_suffix(default) {
+            Some(b) if !b.is_empty() => b.to_owned(),
+            _ => a,
+        }
+    };
+    bare(authority) == bare(host)
 }
 
 impl Context {
@@ -1410,7 +1458,7 @@ impl Context {
             .req
             .headers
             .get("content-length")
-            .and_then(|v| v.trim().parse::<u64>().ok());
+            .and_then(|v| crate::parse::content_length(v.trim()));
         if self.body_seen > self.body_max || declared.is_some_and(|n| n > self.body_max) {
             self.refuse_body();
             return false;
@@ -1900,11 +1948,9 @@ impl Context {
             self.text(400, "bad Sec-WebSocket-Key");
             return false;
         };
-        if let (Some(allowed), Some(origin)) = (opts.origin_allowed, h.get("origin")) {
-            if !allowed(origin) {
-                self.text(403, "origin not allowed");
-                return false;
-            }
+        if !opts.origin_ok(h) {
+            self.text(403, "origin not allowed");
+            return false;
         }
         let mut resp = Response::new(101)
             .header("Upgrade", "websocket")
@@ -1962,11 +2008,9 @@ impl Context {
             );
             return false;
         }
-        if let (Some(allowed), Some(origin)) = (opts.origin_allowed, h.get("origin")) {
-            if !allowed(origin) {
-                self.text(403, "origin not allowed");
-                return false;
-            }
+        if !opts.origin_ok(h) {
+            self.text(403, "origin not allowed");
+            return false;
         }
         let mut headers = Headers::new();
         if let Some(p) =
@@ -2696,7 +2740,7 @@ fn h1_length(resp: &Response) -> Option<u64> {
     }
     let mut len = None;
     for v in resp.headers.get_all("content-length") {
-        let n = v.trim().parse::<u64>().ok()?;
+        let n = crate::parse::content_length(v.trim())?;
         if len.is_some_and(|l| l != n) {
             return None;
         }

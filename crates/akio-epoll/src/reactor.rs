@@ -492,6 +492,9 @@ struct LoopConn {
     bp: bool,
     /// Peer sent EOF; we are only draining output.
     eof: bool,
+    /// Taken off the poller after a hang-up while it was not reading (`on_event`): until it
+    /// reads or writes again, when `refresh` adds it back.
+    parked: bool,
     /// Wheel tick of the last inbound data (idle timeout).
     last_active: u64,
     idle_timer: Option<TimerId>,
@@ -1538,6 +1541,7 @@ impl Loop {
                 reg_write: false,
                 bp: false,
                 eof: false,
+                parked: false,
                 last_active: now,
                 idle_timer,
                 idle: IdleRule::ENGINE,
@@ -1645,7 +1649,32 @@ impl Loop {
         }
         if half_open && ev.hup {
             self.hung_up(id);
+        } else if ev.hup {
+            self.hung_up_unread(id);
         }
+    }
+
+    /// A hang-up or error on a connection that is not reading (reads held by the handler or
+    /// the ordered-response cap, or paused by backpressure). The poller reports it whatever
+    /// the interest, and level-triggered again on every wait: left alone the loop would spin
+    /// until the reads resume. An error (a reset) closes the connection now; a plain hang-up
+    /// takes it off the poller, so what it received stays readable once its reads resume.
+    #[cold]
+    fn hung_up_unread(&mut self, id: u64) {
+        let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
+            return;
+        };
+        if lc.reg_read || lc.eof || lc.parked || !lc.inner.is_open() {
+            return;
+        }
+        if let Some(e) = lc.inner.stream().take_error().ok().flatten() {
+            self.finalize(id, Some(Error::Io(e)));
+            return;
+        }
+        self.poller.delete(lc.inner.stream().as_raw_fd());
+        lc.parked = true;
+        lc.reg_read = false;
+        lc.reg_write = false;
     }
 
     /// A half-open connection ([`on_event`](Self::on_event)) hung up or errored.
@@ -1823,10 +1852,15 @@ impl Loop {
         if (read, write) != (lc.reg_read, lc.reg_write) {
             lc.reg_read = read;
             lc.reg_write = write;
-            if let Err(e) = self
-                .poller
-                .modify(lc.inner.stream().as_raw_fd(), id, read, write)
-            {
+            let fd = lc.inner.stream().as_raw_fd();
+            let r = if lc.parked {
+                // Off the poller since a hang-up (`hung_up_unread`): back on it now.
+                lc.parked = false;
+                self.poller.add(fd, id, read, write)
+            } else {
+                self.poller.modify(fd, id, read, write)
+            };
+            if let Err(e) = r {
                 self.finalize(id, Some(Error::Io(e)));
                 return;
             }

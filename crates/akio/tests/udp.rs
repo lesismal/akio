@@ -645,6 +645,39 @@ fn peer_cap_drops_new_peers_and_counts_them() {
 }
 
 #[test]
+fn peer_cap_bounds_a_bound_socket_too() {
+    // A socket from `bind_udp` (a TURN relay's, an SRT server's) takes datagrams from anyone:
+    // its peers are bounded by `udp_max_peers` like a listener's.
+    let e = Engine::builder()
+        .config({
+            let mut v = cfg();
+            v.udp_max_peers = Some(2);
+            v
+        })
+        .udp_client_threads(1)
+        .build()
+        .unwrap();
+    e.start().unwrap();
+    let b = e
+        .bind_udp(localhost(), fn_acceptor(|_c: &Conn<Echo>| Echo))
+        .unwrap();
+    let addr = b.local_addr();
+    let (p1, p2, p3) = (client(addr), client(addr), client(addr));
+    for s in [&p1, &p2] {
+        s.send(b"in").unwrap();
+        assert_eq!(recv(s), b"in");
+    }
+    p3.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    p3.send(b"out").unwrap();
+    let mut buf = [0u8; 16];
+    assert!(p3.recv(&mut buf).is_err(), "a third peer must be refused");
+    p1.send(b"again").unwrap();
+    assert_eq!(recv(&p1), b"again");
+    stop(&e);
+}
+
+#[test]
 fn bound_socket_talks_to_many_peers_from_one_port() {
     // Replies come back through per-peer connections of the bound socket's acceptor.
     type Got = Arc<Mutex<Vec<(SocketAddr, Vec<u8>)>>>;

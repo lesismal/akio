@@ -1392,6 +1392,20 @@ fn ring_entries(opts: &UringOptions) -> u32 {
     }
 }
 
+/// A loop that unwinds out of [`Loop::run`] (a panic outside a handler's `catch_unwind`) skips
+/// the drain at its end: draining here as well keeps the kernel from writing into the
+/// provided buffers, the buffer ring or the wake buffer after the fields below free them.
+/// After a normal exit nothing is in flight and this does nothing.
+impl Drop for Loop {
+    fn drop(&mut self) {
+        self.drain_inflight();
+    }
+}
+
+/// Operations `drain_inflight` reaped, for the tests.
+#[cfg(test)]
+static DRAINED: AtomicUsize = AtomicUsize::new(0);
+
 impl Loop {
     pub(crate) fn new(
         shared: Arc<LoopShared>,
@@ -1714,6 +1728,8 @@ impl Loop {
                 // Count only: no callbacks or re-arming during teardown.
                 if !cqe_more(flags) {
                     self.inflight = self.inflight.saturating_sub(1);
+                    #[cfg(test)]
+                    DRAINED.fetch_add(1, Ordering::Relaxed);
                 }
                 if data & 0xf == OP_ACCEPT && res >= 0 {
                     // SAFETY: a fresh descriptor from the kernel that nothing else owns;
@@ -3337,6 +3353,34 @@ impl Loop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A loop dropped without `run` finishing (unwinding out of it) still cancels and reaps
+    /// what it has in flight before its buffers are freed.
+    #[test]
+    fn a_dropped_loop_drains_what_is_in_flight() {
+        let cfg = Arc::new(Config::default());
+        let pool = Pool::new(akio_core::PoolConfig::default());
+        let sh = LoopShared::new(pool, &cfg, LoopMeta::new("io_uring", None, 0)).unwrap();
+        let mut lp = Loop::new(
+            sh,
+            Vec::new(),
+            Vec::new(),
+            Arc::new(Roster::new()),
+            cfg,
+            &UringOptions::default(),
+            &RingPlace::default(),
+        )
+        .unwrap();
+        lp.init().unwrap();
+        // The wake-up read waits on the eventfd: in flight until cancelled.
+        lp.arm_loop_ops();
+        let _ = lp.ring.submit();
+        assert!(lp.inflight >= 1);
+        let before = DRAINED.load(Ordering::Relaxed);
+        let n = lp.inflight;
+        drop(lp);
+        assert!(DRAINED.load(Ordering::Relaxed) >= before + n);
+    }
 
     /// A ring the kernel has no memory for at the asked size is made at `SMALL_RING`; other
     /// errors, and `ENOMEM` at that size too, are returned, `ENOMEM` saying what was asked.

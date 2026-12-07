@@ -500,6 +500,37 @@ fn handshake_validation_and_subprotocols() {
 }
 
 #[test]
+fn only_the_same_origin_by_default() {
+    // No `origin_allowed`: a browser page of the same host and port may connect, another
+    // site's may not (cross-site WebSocket hijacking); non-browser clients send no Origin.
+    let e = start(echo_app(Arc::default(), WsOptions::default()));
+    let addr = e.local_addrs()[0];
+    for ok in ["http://x", "https://x", "https://X:443", "ws://x:80", ""] {
+        let extra = if ok.is_empty() {
+            String::new()
+        } else {
+            format!("Origin: {ok}\r\n")
+        };
+        drop(ws_connect(addr, &extra));
+    }
+    for refused in [
+        "https://evil.example",
+        "null",
+        "http://x:8080",
+        "https://x.evil.example",
+        "ftp://x",
+        "https://x/path",
+    ] {
+        let mut s = connect(addr);
+        s.write_all(handshake_request(&format!("Origin: {refused}\r\n")).as_bytes())
+            .unwrap();
+        let (st, _) = read_head(&mut s);
+        assert_eq!(st, 403, "{refused}");
+    }
+    stop(&e);
+}
+
+#[test]
 fn permessage_deflate_roundtrip_with_context_takeover() {
     let e = start(echo_app(Arc::default(), WsOptions::default()));
     let addr = e.local_addrs()[0];

@@ -10,7 +10,7 @@ mod send;
 mod sent;
 mod streams;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,6 +48,10 @@ const LOCAL_MAX_UDP_PAYLOAD: u64 = 1472;
 const MTU_PROBE_MAX: u16 = 1452;
 /// Undecryptable packets kept until their keys arrive.
 const MAX_BUFFERED_PACKETS: usize = 16;
+/// Connection IDs waiting to be retired (RETIRE_CONNECTION_ID not sent yet) past which the
+/// peer is told `CONNECTION_ID_LIMIT_ERROR` (RFC 9000 section 5.1.2): it makes them retire
+/// faster than this side can send the frames (a peer withholding ACKs closes the window).
+const MAX_PENDING_RETIRE: usize = 4 * LOCAL_CID_LIMIT as usize;
 /// Out-of-order CRYPTO bytes accepted per level.
 const MAX_CRYPTO_BUFFER: u64 = 64 * 1024;
 /// Out-of-order data held by a stream (or a CRYPTO level) is in at most one run per this many
@@ -287,7 +291,9 @@ pub(crate) struct PendingCtl {
     reset_stream: IdSet,
     stop_sending: IdSet,
     new_cids: Vec<u64>,
-    retire_cids: Vec<u64>,
+    /// Sequence numbers to retire: a set, as a peer may name one again and again (a
+    /// NEW_CONNECTION_ID below its own Retire Prior To), bounded by [`MAX_PENDING_RETIRE`].
+    retire_cids: BTreeSet<u64>,
     handshake_done: bool,
     new_token: Option<Bytes>,
     data_blocked: bool,

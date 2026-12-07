@@ -27,6 +27,10 @@ use crate::{
 
 /// Largest compiled program, in instructions.
 const MAX_INSTS: usize = 20_000;
+/// The most nodes compiling a pattern may visit. Repetitions of what compiles to nothing
+/// (`(?:){1000}{1000}{1000}`) push no instruction, so [`MAX_INSTS`] alone does not bound the
+/// work; this does.
+const MAX_EMITS: usize = 16 * MAX_INSTS;
 /// The DFA is built for programs of at most this many instructions.
 const DFA_MAX_INSTS: usize = 4096;
 /// Most DFA states built ahead of time.
@@ -119,6 +123,8 @@ struct Compiler {
     /// Compiling the capturing program: groups save their bounds, and lazy repetitions prefer
     /// to stop.
     caps: bool,
+    /// Nodes visited so far, bounded by [`MAX_EMITS`].
+    emits: usize,
 }
 
 impl Compiler {
@@ -138,6 +144,13 @@ impl Compiler {
     }
 
     fn emit(&mut self, n: &Node) -> Result<(), Error> {
+        self.emits += 1;
+        if self.emits > MAX_EMITS {
+            return Err(Error {
+                pos: 0,
+                msg: "pattern too large",
+            });
+        }
         match n {
             Node::Empty => {}
             Node::Char(c) => {
@@ -288,6 +301,7 @@ impl Compiler {
         let mut c = Compiler {
             insts: Vec::new(),
             caps,
+            emits: 0,
         };
         if parsed.opts.whole {
             c.push(Inst::Look(Look::StartText))?;

@@ -374,6 +374,36 @@ fn bodies_content_length_chunked_with_trailers_and_limits() {
 }
 
 #[test]
+fn request_smuggling_vectors_are_refused() {
+    let e = start(serve(app()));
+    let a = e.local_addrs()[0];
+    for raw in [
+        // A sign, a space or a list in Content-Length (Rust's parse takes `+5`).
+        "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: +5\r\n\r\nhello",
+        "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5, 5\r\n\r\nhello",
+        "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: -0\r\n\r\n",
+        // A bare LF or a control byte in a chunk extension.
+        "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1;a\nX\r\nx\r\n0\r\n\r\n",
+        "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1;a\x00\r\nx\r\n0\r\n\r\n",
+    ] {
+        assert_eq!(request(a, raw).status, 400, "{raw:?}");
+    }
+    // A chunk extension past its bound.
+    let raw = format!(
+        "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1;{}\r\nx\r\n0\r\n\r\n",
+        "a".repeat(5000)
+    );
+    assert_eq!(request(a, &raw).status, 400);
+    // Under the bound, and with quoted values and tabs, it is ignored.
+    let raw = format!(
+        "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5;{};q=\"a b\"\t\r\nhello\r\n0\r\n\r\n",
+        "a".repeat(4000)
+    );
+    assert_eq!(request(a, &raw).text(), "hello|-");
+    stop(&e);
+}
+
+#[test]
 fn keep_alive_close_http10_and_split_delivery() {
     let e = start(serve(app()));
     let a = e.local_addrs()[0];

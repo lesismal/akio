@@ -2681,8 +2681,13 @@ impl Conn13 {
                     .filter(|s| {
                         s.version == Version::Dtls13
                             && s.suite.prf_hash() == h
-                            && (s.peer_chain.is_empty()
-                                || self.config.verifier.verify(&s.peer_chain).is_ok())
+                            // A resumed handshake asks for no certificate: the session's
+                            // must meet this configuration (a ticket key may be shared).
+                            && (if s.peer_chain.is_empty() {
+                                !self.config.require_client_certificate
+                            } else {
+                                self.config.verifier.verify(&s.peer_chain).is_ok()
+                            })
                     })
                     .map(|s| (s.secret.clone(), false, Some(s)))
             } else {

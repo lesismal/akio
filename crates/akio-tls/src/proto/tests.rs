@@ -613,6 +613,66 @@ fn tls12_resumption() {
 }
 
 #[test]
+fn resumption_meets_the_configurations_client_authentication() {
+    // Two configurations share ticket keys (one port without client authentication, one
+    // with it required): a ticket from the first must not let a client without a
+    // certificate into the second, nor a certificate from other roots.
+    let sp = pki(Kind::P256, &["localhost"]);
+    let cp = pki(Kind::P256, &["client"]);
+    let other = pki(Kind::P256, &["client"]);
+    for tls12 in [false, true] {
+        let keys = crate::TicketKeys::new([9; 48]);
+        let open = server(&sp)
+            .session_tickets(true)
+            .session_ticket_keys(keys.clone())
+            .build()
+            .unwrap();
+        let mtls = server(&sp)
+            .session_tickets(true)
+            .session_ticket_keys(keys.clone())
+            .client_auth_required(cp.roots.clone())
+            .build()
+            .unwrap();
+        let anon = client(&sp).__tls12_only(tls12).build().unwrap();
+        let (c, _) = connect(&open, &anon, "localhost").unwrap();
+        assert!(!c.resumed());
+        // Resumed where no certificate is needed (the session is fine there)...
+        let (c, _) = connect(&open, &anon, "localhost").unwrap();
+        assert!(c.resumed(), "tls12={tls12}");
+        // ...but not where one is required: a full handshake, which needs a certificate.
+        connect(&open, &anon, "localhost").unwrap();
+        assert!(connect(&mtls, &anon, "localhost").is_err(), "tls12={tls12}");
+        // A session made with a certificate from other roots does not resume either.
+        let foreign = server(&sp)
+            .session_tickets(true)
+            .session_ticket_keys(keys.clone())
+            .client_auth_required(other.roots.clone())
+            .build()
+            .unwrap();
+        let other_client = client(&sp)
+            .client_cert(other.chain.clone(), other.key.clone())
+            .__tls12_only(tls12)
+            .build()
+            .unwrap();
+        connect(&foreign, &other_client, "localhost").unwrap();
+        assert!(
+            connect(&mtls, &other_client, "localhost").is_err(),
+            "tls12={tls12}"
+        );
+        // A session with a certificate this configuration trusts resumes.
+        let good = client(&sp)
+            .client_cert(cp.chain.clone(), cp.key.clone())
+            .__tls12_only(tls12)
+            .build()
+            .unwrap();
+        connect(&mtls, &good, "localhost").unwrap();
+        let (c, s) = connect(&mtls, &good, "localhost").unwrap();
+        assert!(c.resumed(), "tls12={tls12}");
+        assert_eq!(s.peer_certificates().len(), 1);
+    }
+}
+
+#[test]
 fn client_authentication() {
     let sp = pki(Kind::P256, &["localhost"]);
     for kind in [
@@ -1016,6 +1076,35 @@ fn close_notify() {
         assert!(s.received_close_notify());
         // Anything after close_notify is ignored.
         s.recv(b"garbage", &mut plain, &mut Vec::new()).unwrap();
+    }
+}
+
+#[test]
+fn unprotected_close_notify_after_the_handshake_is_refused() {
+    // TLS 1.3: an on-path attacker splices a plaintext close_notify into the stream. Taken as
+    // a clean close it would truncate the data undetected; it fails the connection instead,
+    // whether it comes alone or behind protected records in the same read.
+    let p = pki(Kind::P256, &["localhost"]);
+    let forged: &[u8] = &[21, 3, 3, 0, 2, 1, 0];
+    for behind in [false, true] {
+        let (mut c, mut s) = connect(
+            &server(&p).build().unwrap(),
+            &client(&p).build().unwrap(),
+            "localhost",
+        )
+        .unwrap();
+        let mut wire = Vec::new();
+        c.seal(b"part 1", &mut wire).unwrap();
+        let mut plain = Vec::new();
+        if !behind {
+            s.recv(&wire, &mut plain, &mut Vec::new()).unwrap();
+            wire.clear();
+        }
+        wire.extend_from_slice(forged);
+        let e = s.recv(&wire, &mut plain, &mut Vec::new()).unwrap_err();
+        assert!(!e.from_peer);
+        assert_eq!(e.alert, Alert::UnexpectedMessage);
+        assert!(!s.received_close_notify());
     }
 }
 

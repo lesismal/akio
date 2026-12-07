@@ -244,3 +244,24 @@ fn names_are_compared_as_go_compares_them() {
     let re = Regex::new(r"^\pLu$").unwrap();
     assert!(re.is_match("Au") && !re.is_match("A"));
 }
+
+#[test]
+fn hostile_patterns_are_refused_quickly() {
+    // Repetitions of what compiles to nothing: no instruction is pushed, yet the compiler
+    // would visit 10^12 nodes.
+    let t = std::time::Instant::now();
+    assert!(Regex::new("(?:){1000}{1000}{1000}{1000}").is_err());
+    assert!(Regex::new("(?:a{0}){1000}{1000}{1000}").is_err());
+    // A long chain of quantifiers nests the tree as deeply as groups would: refused, not a
+    // stack overflow when compiling or dropping it.
+    let chain = format!("a{}", "{1}".repeat(100_000));
+    assert!(Regex::new(&chain).is_err());
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        t.elapsed()
+    );
+    // Ordinary chains and repetitions still compile.
+    assert!(Regex::new("a{1}{1}{1}").unwrap().is_match("a"));
+    assert!(Regex::new("(?:){1000}x").unwrap().is_match("x"));
+}
