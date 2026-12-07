@@ -1,0 +1,7 @@
+ 03:09:38 up 1 day,  9:16,  5 users,  load average: 7.92, 4.29, 2.37
+%CPU PSR COMMAND
+ 783   0 /usr/local/bin/httparena-akio
+ 660  14 gcannon http://localhost:8080 --raw /root/arena/lesismal/requests/get.raw,/root/arena/lesismal/requests/post_cl.raw,/root/arena/lesismal/requests/post_chunked.raw -c 4096 -t 8 -d 20s -p 1
+ 118   3 /opt/fit-llm/bin/fit run -c /etc/fit-llm/fit.json
+ 100   6 ps -eo pcpu,psr,args --sort=-pcpu
+ 2.2  12 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock

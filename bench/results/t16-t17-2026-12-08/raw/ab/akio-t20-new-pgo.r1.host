@@ -1,0 +1,7 @@
+ 03:07:35 up 1 day,  9:14,  5 users,  load average: 8.64, 3.36, 1.87
+%CPU PSR COMMAND
+ 782  10 /usr/local/bin/httparena-akio
+ 653  13 gcannon http://localhost:8080 --raw /root/arena/lesismal/requests/get.raw,/root/arena/lesismal/requests/post_cl.raw,/root/arena/lesismal/requests/post_chunked.raw -c 4096 -t 8 -d 20s -p 1
+ 121   7 /opt/fit-llm/bin/fit run -c /etc/fit-llm/fit.json
+ 100  14 nvidia-smi --query-gpu=index,name,memory.total,memory.used,utilization.gpu,temperature.gpu,driver_version,power.draw,power.limit --format=csv,noheader,nounits
+ 2.2  12 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock

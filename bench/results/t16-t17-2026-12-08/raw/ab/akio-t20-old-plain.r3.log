@@ -1,0 +1,70 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t20-old-plain (akio-t20-old-plain, Rust)
+[info] subscribed tests: baseline
+[info] building image: httparena-akio-t20-old-plain
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  6.132MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> 387ad367b9f0
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in e4ae368a4262
+ ---> Removed intermediate container e4ae368a4262
+ ---> b08e6fc55538
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 80c78b814cb5
+ ---> Removed intermediate container 80c78b814cb5
+ ---> 9e2dfd61da81
+Step 5/6 : EXPOSE 8080
+ ---> Running in 35bf806baf42
+ ---> Removed intermediate container 35bf806baf42
+ ---> 3b53c060e574
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in f1e4efef1c75
+ ---> Removed intermediate container f1e4efef1c75
+ ---> bb6375d2a254
+Successfully built bb6375d2a254
+Successfully tagged httparena-akio-t20-old-plain:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t20-old-plain / baseline / 4096c (tool=gcannon) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+gcannon v0.6.1
+  Target:    localhost:8080/
+  Threads:   8
+  Conns:     4096 (512/thread)
+  Pipeline:  1
+  Req/conn:  unlimited (keep-alive)
+  Templates: 3
+  Expected:  200
+  Duration:  20s
+
+
+  Thread Stats   Avg      p50      p90      p99    p99.9
+    Latency   3.86ms   3.69ms   4.25ms   7.45ms   9.18ms
+
+  21224735 requests in 20.00s, 21224735 responses
+  Throughput: 1.06M req/s
+  Bandwidth:  119.40MB/s
+  Status codes: 2xx=21224735, 3xx=0, 4xx=0, 5xx=0
+  Latency samples: 21224735 / 21224735 responses (100.0%)
+  Per-template: 7078369,7074186,7072180
+  Per-template-ok: 7078369,7074186,7072180
+[info] CPU 801.2% | Mem 46MiB
+
+=== Best: 1061236 req/s (CPU: 801.2%, Mem: 46MiB) ===
+[info] input BW: 81.98MB/s (avg template: 81 bytes)
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t20-old-plain
+httparena-bench-akio-t20-old-plain
+[info] done

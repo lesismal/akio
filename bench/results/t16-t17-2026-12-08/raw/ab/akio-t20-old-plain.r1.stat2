@@ -1,0 +1,6 @@
+7069707,,l2_cache_req_stat.ic_fill_miss:u,26674889093,83.00,,
+81302965,,l2_cache_req_stat.ls_rd_blk_c:u,26687319712,83.00,,
+35123032,,l2_cache_req_stat.ic_fill_miss:k,26660549166,83.00,,
+618549547,,l2_cache_req_stat.ls_rd_blk_c:k,26679051376,83.00,,
+1802315829,,ic_tag_hit_miss.instruction_cache_miss:u,26685004434,83.00,,
+129834098,,l2_request_g1.l2_hw_pf:u,26667351709,83.00,,

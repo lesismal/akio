@@ -1,0 +1,7 @@
+ 03:11:45 up 1 day,  9:18,  5 users,  load average: 5.38, 4.72, 2.79
+%CPU PSR COMMAND
+ 780   1 /server
+ 660   4 gcannon http://localhost:8080 --raw /root/arena/lesismal/requests/get.raw,/root/arena/lesismal/requests/post_cl.raw,/root/arena/lesismal/requests/post_chunked.raw -c 4096 -t 8 -d 20s -p 1
+ 2.2  12 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+ 1.2   9 /usr/bin/containerd
+ 0.2  13 top
