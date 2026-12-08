@@ -1,0 +1,66 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-pgo-mixeq (akio-t23-pgo-mixeq, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,baseline-h2c,json-h2c,baseline-h3,unary-grpc,echo-ws
+[info] building image: httparena-akio-t23-pgo-mixeq
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  5.697MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> 6e538177daf4
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in 897021cc84e4
+ ---> Removed intermediate container 897021cc84e4
+ ---> 8fa9bdb0cc59
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 93d356b977f2
+ ---> Removed intermediate container 93d356b977f2
+ ---> c5b8bed61208
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in 9baf05d3a441
+ ---> Removed intermediate container 9baf05d3a441
+ ---> f0f698bb6623
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in b2aae75b3001
+ ---> Removed intermediate container b2aae75b3001
+ ---> d59f9a4e61af
+Successfully built d59f9a4e61af
+Successfully tagged httparena-akio-t23-pgo-mixeq:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-pgo-mixeq / pipelined / 4096c (tool=gcannon) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+gcannon v0.6.1
+  Target:    localhost:8080/pipeline
+  Threads:   8
+  Conns:     4096 (512/thread)
+  Pipeline:  16
+  Req/conn:  unlimited (keep-alive)
+  Expected:  200
+  Duration:  10s
+
+
+  Thread Stats   Avg      p50      p90      p99    p99.9
+    Latency   7.16ms   7.08ms   7.26ms   7.33ms   14.40ms
+
+  91625568 requests in 10.00s, 91610464 responses
+  Throughput: 9.16M req/s
+  Bandwidth:  1.01GB/s
+  Status codes: 2xx=91610464, 3xx=0, 4xx=0, 5xx=0
+  Latency samples: 91610464 / 91610464 responses (100.0%)
+[info] CPU 826.0% | Mem 45MiB
+
+=== Best: 9161046 req/s (CPU: 826.0%, Mem: 45MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-pgo-mixeq
+httparena-bench-akio-t23-pgo-mixeq
+[info] done

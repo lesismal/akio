@@ -1,0 +1,61 @@
+    Updating crates.io index
+     Locking 71 packages to highest Rust 1.99.1 compatible versions
+ Downloading crates ...
+  Downloaded itoa v1.0.19
+  Downloaded find-msvc-tools v0.1.17
+  Downloaded memchr v2.8.4
+  Downloaded mimalloc v0.1.52
+  Downloaded shlex v2.0.1
+  Downloaded zmij v1.0.23
+  Downloaded quote v1.0.47
+  Downloaded unicode-ident v1.0.27
+  Downloaded serde_core v1.0.229
+  Downloaded serde_derive v1.0.229
+  Downloaded proc-macro2 v1.0.107
+  Downloaded serde v1.0.229
+  Downloaded cc v1.13.0
+  Downloaded serde_json v1.0.157
+  Downloaded syn v3.0.10
+  Downloaded libmimalloc-sys v0.1.49
+   Compiling akio-buf v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-buf)
+   Compiling akio-regex v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-regex)
+   Compiling akio-timer v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-timer)
+   Compiling akio-zstd v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-zstd)
+   Compiling akio-brotli v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-brotli)
+   Compiling proc-macro2 v1.0.107
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.17
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.157
+   Compiling akio-protobuf v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-protobuf)
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.4
+   Compiling cc v1.13.0
+   Compiling akio-sys v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-sys)
+   Compiling akio-log v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-log)
+   Compiling akio-crypto v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-crypto)
+   Compiling syn v3.0.10
+   Compiling akio-pool v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-pool)
+   Compiling libmimalloc-sys v0.1.49
+   Compiling akio-core v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-core)
+   Compiling serde_derive v1.0.229
+   Compiling akio-epoll v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-epoll)
+   Compiling akio-uring v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-uring)
+   Compiling akio-ebpf v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-ebpf)
+   Compiling akio-mux v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-mux)
+   Compiling akio-deflate v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-deflate)
+   Compiling akio-x509 v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-x509)
+   Compiling mimalloc v0.1.52
+   Compiling akio-tls v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-tls)
+   Compiling akio v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio)
+   Compiling akio-ws v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-ws)
+   Compiling akio-quic v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-quic)
+   Compiling akio-http v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-http)
+   Compiling akio-h3 v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-h3)
+   Compiling akio-grpc v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-grpc)
+   Compiling httparena-akio v0.1.0 (/t23/entry)
+    Finished `release` profile [optimized] target(s) in 35.79s

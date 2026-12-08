@@ -1,0 +1,56 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-pgo-mix (akio-t23-pgo-mix, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,baseline-h2c,json-h2c,baseline-h3,unary-grpc,echo-ws
+[info] building image: httparena-akio-t23-pgo-mix
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  5.764MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> e4c9cec42474
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in bc66dd7f9681
+ ---> Removed intermediate container bc66dd7f9681
+ ---> 66d865e43e82
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in b0dd15344b3a
+ ---> Removed intermediate container b0dd15344b3a
+ ---> f207b83f3815
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in a72eb498bd33
+ ---> Removed intermediate container a72eb498bd33
+ ---> 4dbac2c7c71b
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in aedc21979be3
+ ---> Removed intermediate container aedc21979be3
+ ---> 71742de3d6ea
+Successfully built 71742de3d6ea
+Successfully tagged httparena-akio-t23-pgo-mix:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-pgo-mix / json-tls / 4096c (tool=wrk) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+Running 10s test @ https://localhost:8081
+  8 threads and 4096 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     5.56ms    9.90ms 288.83ms   98.52%
+    Req/Sec    55.83k     9.19k   70.41k    96.90%
+  4407984 requests in 10.09s, 14.90GB read
+Requests/sec: 436856.86
+Transfer/sec:      1.48GB
+[info] CPU 480.0% | Mem 85MiB
+
+=== Best: 436856 req/s (CPU: 480.0%, Mem: 85MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-pgo-mix
+httparena-bench-akio-t23-pgo-mix
+[info] done

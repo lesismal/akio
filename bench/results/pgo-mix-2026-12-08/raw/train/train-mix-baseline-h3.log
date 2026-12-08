@@ -1,0 +1,79 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-gen (akio-t23-gen, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,static-h2,baseline-h2c,json-h2c,baseline-h3,static-h3,unary-grpc,unary-grpc-tls,echo-ws,echo-ws-pipeline
+[info] building image: httparena-akio-t23-gen
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon   13.9MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> e42d16dcee04
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in 14c420b65982
+ ---> Removed intermediate container 14c420b65982
+ ---> 88e3f8a7e157
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 25dda8b7b909
+ ---> Removed intermediate container 25dda8b7b909
+ ---> 44bd5ddb3574
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in b8817c763af7
+ ---> Removed intermediate container b8817c763af7
+ ---> 545fee838fb9
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in 0346145470c0
+ ---> Removed intermediate container 0346145470c0
+ ---> 4bbcc851871a
+Successfully built 4bbcc851871a
+Successfully tagged httparena-akio-t23-gen:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-gen / baseline-h3 / 64c (tool=h2load-h3) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+61.
+54.
+
+TLS Protocol: TLSv1.3
+Cipher: TLS_AES_128_GCM_SHA256
+Server Temp Key: X25519 253 bits
+Certificate: RSA 2048 bits
+Negotiated Group: x25519
+Resumption: no
+Application protocol: h3
+46. Stopping all clients.
+20. Stopping all clients.
+
+finished in 10.03s, 1425945.50 req/s, 17.68MB/s
+requests: 14259455 total, 14263551 started, 14259455 done, 14259455 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 14259455 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 176.83MB (185420531) total, 108.81MB (114098776) headers (space savings 91.58%), 13.60MB (14259491) data
+UDP datagram: 741415 sent, 736901 received
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      201us     18.47ms      2.35ms     3.95ms     4.29ms     2.48ms       834us    67.48%
+connect     :     1.42ms     18.95ms     11.03ms    17.12ms    18.95ms    10.13ms      5.31ms    59.38%
+TTFB        :     2.69ms     23.63ms     19.43ms    21.43ms    23.63ms    18.53ms      3.70ms    89.06%
+req/s       :   13779.74    30832.25    21792.84   30674.01   30832.25   22278.55     5644.81    59.38%
+min RTT     :       54us      2.33ms       350us     2.14ms     2.33ms      632us       587us    84.38%
+smoothed RTT:      134us      3.52ms      1.76ms     3.49ms     3.52ms     1.93ms       834us    71.88%
+packets sent:       6898       15428       13247      15354      15428   11586.61     3078.56    60.94%
+packets recv:       6912       15472       13249      15405      15472   11515.08     3009.29    60.94%
+packets lost:          0           0           0          0          0       0.00        0.00   100.00%
+GRO packets :          1           3           2          2          2       1.63        0.48    63.31%
+[info] CPU 669.3% | Mem 28MiB
+
+=== Best: 1421680 req/s (CPU: 669.3%, Mem: 28MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-gen
+httparena-bench-akio-t23-gen
+[info] done

@@ -1,0 +1,7 @@
+ 05:31:41 up 1 day, 11:38,  3 users,  load average: 9.02, 12.31, 16.62
+%CPU PSR COMMAND
+ 1.5  12 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+ 1.4   9 /usr/bin/containerd
+ 0.2   6 /sbin/init splash
+ 0.1  12 [kworker/12:2-events]
+ 0.1   1 /usr/bin/gnome-shell

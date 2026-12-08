@@ -1,0 +1,7 @@
+ 05:16:53 up 1 day, 11:23,  3 users,  load average: 22.23, 26.84, 20.71
+%CPU PSR COMMAND
+ 1.6  12 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+ 1.3   9 /usr/bin/containerd
+ 0.2   4 /sbin/init splash
+ 0.1   4 /usr/bin/gnome-shell
+ 0.0   8 @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only

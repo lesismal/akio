@@ -1,0 +1,103 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-plain (akio-t23-plain, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,baseline-h2c,json-h2c,baseline-h3,unary-grpc,echo-ws
+[info] h2load nghttp2/1.69.0
+[info] building image: httparena-akio-t23-plain
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  6.134MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> 6076e6f3e9d0
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in 3fa2e8c4d1c8
+ ---> Removed intermediate container 3fa2e8c4d1c8
+ ---> 76e97ef90518
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 0e8c71c4abeb
+ ---> Removed intermediate container 0e8c71c4abeb
+ ---> 64175028703c
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in 4fecfabc9c44
+ ---> Removed intermediate container 4fecfabc9c44
+ ---> c3ce8b9c6bb4
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in 0e813a273ff3
+ ---> Removed intermediate container 0e813a273ff3
+ ---> ee68331e7188
+Successfully built ee68331e7188
+Successfully tagged httparena-akio-t23-plain:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-plain / json-h2c / 1024c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+57Main benchmark duration is started for thread #39.
+.
+Application protocol: h2c
+.Main benchmark duration is started for thread #6.
+
+.
+5Warm-up phase is over for thread #Warm-up phase is over for thread #24.
+62.
+31.
+
+.
+18.
+
+finished in 10.06s, 1965187.20 req/s, 6.48GB/s
+requests: 19651872 total, 19684640 started, 19651872 done, 19651872 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 19651872 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 64.81GB (69590506285) total, 75.25MB (78905944) headers (space savings 95.47%), 64.41GB (69157810325) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      103us     54.38ms     16.47ms    17.47ms    27.90ms    16.62ms      2.29ms    97.02%
+connect     :       23us      8.52ms       248us     5.14ms     6.53ms      989us      1.64ms    85.35%
+TTFB        :      765us     55.83ms     19.99ms    37.31ms    43.98ms    19.63ms      9.58ms    64.84%
+req/s       :     943.91     2051.09     1951.93    1974.37    1980.87    1919.06      123.49    98.24%
+[info] CPU 799.9% | Mem 33MiB
+
+=== Best: 1953466 req/s (CPU: 799.9%, Mem: 33MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-plain
+httparena-bench-akio-t23-plain
+
+==============================================
+=== akio-t23-plain / json-h2c / 4096c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+
+.
+Application protocol: h2c
+50. Stopping all clients.
+
+finished in 10.13s, 1944022.40 req/s, 6.41GB/s
+requests: 19440224 total, 19571296 started, 19440224 done, 19440224 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 19440224 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 64.10GB (68825214231) total, 75.30MB (78956928) headers (space savings 95.42%), 63.70GB (68396107991) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      193us    324.27ms     66.96ms    68.90ms    89.16ms    66.04ms     13.90ms    93.53%
+connect     :       25us     44.16ms      5.56ms    27.17ms    41.10ms     8.88ms      9.93ms    83.47%
+TTFB        :     2.22ms    339.23ms     78.18ms   228.59ms   288.21ms    95.53ms     71.10ms    69.87%
+req/s       :     438.33      518.34      473.70     486.37     495.95     474.58        8.88    71.63%
+[info] CPU 805.4% | Mem 93MiB
+
+=== Best: 1919074 req/s (CPU: 805.4%, Mem: 93MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-plain
+httparena-bench-akio-t23-plain
+[info] done

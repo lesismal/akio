@@ -1,0 +1,6 @@
+stopped: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+restored: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+stopped: svc gnome-remote-desktop.service svc fit-llm.service ctr fitconf-control-plane pp balanced 
+restored: svc gnome-remote-desktop.service svc fit-llm.service ctr fitconf-control-plane pp balanced 
+stopped: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+restored: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 

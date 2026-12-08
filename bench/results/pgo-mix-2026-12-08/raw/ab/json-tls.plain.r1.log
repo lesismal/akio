@@ -1,0 +1,56 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-plain (akio-t23-plain, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,baseline-h2c,json-h2c,baseline-h3,unary-grpc,echo-ws
+[info] building image: httparena-akio-t23-plain
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  6.134MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> ee6874661c8d
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in 4ee6387ced0e
+ ---> Removed intermediate container 4ee6387ced0e
+ ---> f4e1fe8ef0b4
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 09fa8e812c16
+ ---> Removed intermediate container 09fa8e812c16
+ ---> cee07d6a6bd3
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in a4bf05b5f989
+ ---> Removed intermediate container a4bf05b5f989
+ ---> c573e816d7b4
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in 4b9adafe64cf
+ ---> Removed intermediate container 4b9adafe64cf
+ ---> 91fa72efa5ff
+Successfully built 91fa72efa5ff
+Successfully tagged httparena-akio-t23-plain:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-plain / json-tls / 4096c (tool=wrk) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+Running 10s test @ https://localhost:8081
+  8 threads and 4096 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     5.20ms    7.22ms 211.73ms   98.85%
+    Req/Sec    56.22k     6.61k   65.55k    97.55%
+  4432975 requests in 10.09s, 14.98GB read
+Requests/sec: 439491.20
+Transfer/sec:      1.49GB
+[info] CPU 513.6% | Mem 86MiB
+
+=== Best: 439491 req/s (CPU: 513.6%, Mem: 86MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-plain
+httparena-bench-akio-t23-plain
+[info] done

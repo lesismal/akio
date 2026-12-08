@@ -1,0 +1,47 @@
+   Compiling akio-buf v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-buf)
+   Compiling akio-regex v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-regex)
+   Compiling akio-timer v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-timer)
+   Compiling akio-brotli v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-brotli)
+   Compiling akio-zstd v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-zstd)
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling find-msvc-tools v0.1.17
+   Compiling shlex v2.0.1
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.157
+   Compiling serde v1.0.229
+   Compiling akio-protobuf v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-protobuf)
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.4
+   Compiling cc v1.13.0
+   Compiling akio-sys v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-sys)
+   Compiling akio-log v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-log)
+   Compiling syn v3.0.10
+   Compiling akio-crypto v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-crypto)
+   Compiling akio-pool v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-pool)
+   Compiling akio-core v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-core)
+   Compiling libmimalloc-sys v0.1.49
+   Compiling serde_derive v1.0.229
+   Compiling akio-ebpf v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-ebpf)
+   Compiling akio-uring v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-uring)
+   Compiling akio-epoll v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-epoll)
+   Compiling akio-mux v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-mux)
+   Compiling mimalloc v0.1.52
+   Compiling akio-deflate v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-deflate)
+   Compiling akio-x509 v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-x509)
+   Compiling akio-tls v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-tls)
+   Compiling akio v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio)
+   Compiling akio-ws v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-ws)
+   Compiling akio-quic v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-quic)
+   Compiling akio-http v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-http)
+   Compiling akio-h3 v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-h3)
+   Compiling akio-grpc v1.0.0-rc.1 (/t23/entry/akio-src/crates/akio-grpc)
+   Compiling httparena-akio v0.1.0 (/t23/entry)
+warning: httparena_akio.485bb32ec3734636-cgu.0: function control flow change detected (hash mismatch) _RNvCs6d9YWBE32ok_14httparena_akio4main Hash = 152089800468050369 up to 484155 count discarded
+
+warning: httparena_akio.485bb32ec3734636-cgu.0: function control flow change detected (hash mismatch) _RNvXs6_Cs5hMebaX0m4T_7akio_h3INtB5_10ServerConnNtNtCs6mx8ygkH280_9akio_http6router6RouterENtCs1LTnr27foEV_9akio_quic11QuicHandler8on_closeCs6d9YWBE32ok_14httparena_akio Hash = 397221008644278613 up to 6656 count discarded
+
+warning: `httparena-akio` (bin "httparena-akio") generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 30.48s

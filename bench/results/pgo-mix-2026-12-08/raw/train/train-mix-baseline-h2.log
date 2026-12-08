@@ -1,0 +1,123 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-gen (akio-t23-gen, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,static-h2,baseline-h2c,json-h2c,baseline-h3,static-h3,unary-grpc,unary-grpc-tls,echo-ws,echo-ws-pipeline
+[info] h2load nghttp2/1.69.0
+[info] building image: httparena-akio-t23-gen
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon   13.9MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> 44b97e5b9864
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in cbce5b3a246d
+ ---> Removed intermediate container cbce5b3a246d
+ ---> 91ca3e5aeecd
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 98b391900ebf
+ ---> Removed intermediate container 98b391900ebf
+ ---> a5ee02e5145f
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in 53929330162d
+ ---> Removed intermediate container 53929330162d
+ ---> 2cb12379cecb
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in f85ae2865a72
+ ---> Removed intermediate container f85ae2865a72
+ ---> f67b966d7406
+Successfully built f67b966d7406
+Successfully tagged httparena-akio-t23-gen:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-gen / baseline-h2 / 256c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+46.
+
+4.
+
+1.
+.
+61.
+54.Main benchmark duration is started for thread #51.
+
+.
+55Main benchmark duration is started for thread #17.
+
+40.
+.
+31.
+TLS Protocol: TLSv1.3
+Cipher: TLS_AES_128_GCM_SHA256
+Server Temp Key: X25519 253 bits
+Certificate: RSA 2048 bits
+Negotiated Group: x25519
+Resumption: no
+Application protocol: h2
+. Stopping all clients.Stopped all clients for thread #12
+
+
+finished in 10.03s, 1470820.00 req/s, 32.27MB/s
+requests: 14708200 total, 14733800 started, 14708200 done, 14708200 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 14708200 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 322.70MB (338372824) total, 56.17MB (58902944) headers (space savings 95.78%), 14.03MB (14708200) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      199us     37.87ms     16.77ms    18.14ms    33.93ms    17.32ms      3.50ms    94.76%
+connect     :     2.37ms     35.74ms     16.27ms    32.37ms    34.44ms    16.83ms      8.23ms    61.72%
+TTFB        :     3.83ms     68.02ms     27.36ms    51.18ms    64.99ms    28.84ms     13.44ms    62.89%
+req/s       :    2759.83     6180.64     5939.55    6159.79    6179.46    5745.17      720.19    92.97%
+[info] CPU 789.2% | Mem 17MiB
+
+=== Best: 1466420 req/s (CPU: 789.2%, Mem: 17MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-gen
+httparena-bench-akio-t23-gen
+
+==============================================
+=== akio-t23-gen / baseline-h2 / 1024c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+55Warm-up started for thread #58.
+.Warm-up started for thread #35.
+
+53.
+TLS Protocol: TLSv1.3
+Cipher: TLS_AES_128_GCM_SHA256
+Server Temp Key: X25519 253 bits
+Certificate: RSA 2048 bits
+Negotiated Group: x25519
+Resumption: no
+Application protocol: h2
+10. Stopping all clients.
+
+finished in 10.07s, 1455500.00 req/s, 31.96MB/s
+requests: 14555000 total, 14657400 started, 14555000 done, 14555000 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 14555000 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 319.58MB (335101896) total, 55.79MB (58500576) headers (space savings 95.77%), 13.88MB (14555000) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      449us    142.81ms     69.54ms    71.22ms   103.43ms    68.53ms     10.86ms    93.74%
+connect     :     2.12ms    105.64ms     49.17ms    88.22ms    97.90ms    48.87ms     24.87ms    61.62%
+TTFB        :     5.09ms    238.55ms    100.75ms   183.27ms   196.54ms   104.69ms     49.84ms    63.87%
+req/s       :     689.93     1509.96     1429.84    1479.86    1499.82    1421.27       94.30    98.44%
+[info] CPU 787.0% | Mem 43MiB
+
+=== Best: 1445382 req/s (CPU: 787.0%, Mem: 43MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-gen
+httparena-bench-akio-t23-gen
+[info] done

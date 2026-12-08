@@ -1,0 +1,67 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-gen (akio-t23-gen, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,static-h2,baseline-h2c,json-h2c,baseline-h3,static-h3,unary-grpc,unary-grpc-tls,echo-ws,echo-ws-pipeline
+[info] building image: httparena-akio-t23-gen
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon   13.9MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> 96fecc370324
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in cd019611f766
+ ---> Removed intermediate container cd019611f766
+ ---> 7111cc33da66
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in d68089374962
+ ---> Removed intermediate container d68089374962
+ ---> 636656aa173b
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in 8d7b156efed2
+ ---> Removed intermediate container 8d7b156efed2
+ ---> 6eb680b3dbf8
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in 1331d65e9935
+ ---> Removed intermediate container 1331d65e9935
+ ---> 8eb7be14b13a
+Successfully built 8eb7be14b13a
+Successfully tagged httparena-akio-t23-gen:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-gen / async / 32000c (tool=gcannon) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+gcannon v0.6.1
+  Target:    localhost:8080/
+  Threads:   64
+  Conns:     32000 (500/thread)
+  Pipeline:  1
+  Req/conn:  unlimited (keep-alive)
+  Expected:  200
+  Duration:  10s
+
+
+  Thread Stats   Avg      p50      p90      p99    p99.9
+    Latency   50.79ms   52.90ms   59.80ms   62.80ms   105.70ms
+
+  5900340 requests in 10.01s, 5870640 responses
+  Throughput: 586.19K req/s
+  Bandwidth:  65.97MB/s
+  Status codes: 2xx=5870640, 3xx=0, 4xx=0, 5xx=0
+  Latency samples: 5870640 / 5870640 responses (100.0%)
+[info] CPU 739.7% | Mem 282MiB
+
+=== Best: 586477 req/s (CPU: 739.7%, Mem: 282MiB) ===
+[info] input BW: 26.85MB/s (avg template: 48 bytes)
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-gen
+httparena-bench-akio-t23-gen
+[info] done

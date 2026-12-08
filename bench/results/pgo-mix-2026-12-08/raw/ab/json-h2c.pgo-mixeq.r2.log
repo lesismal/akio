@@ -1,0 +1,104 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-pgo-mixeq (akio-t23-pgo-mixeq, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,baseline-h2c,json-h2c,baseline-h3,unary-grpc,echo-ws
+[info] h2load nghttp2/1.69.0
+[info] building image: httparena-akio-t23-pgo-mixeq
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  5.697MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> 7abd4d93c304
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in 112032b2d9b4
+ ---> Removed intermediate container 112032b2d9b4
+ ---> 22018310871a
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 8f2ec048583c
+ ---> Removed intermediate container 8f2ec048583c
+ ---> 5f081b29c3ae
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in 156e8a101d46
+ ---> Removed intermediate container 156e8a101d46
+ ---> 5f635617e928
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in 1e22c42083ce
+ ---> Removed intermediate container 1e22c42083ce
+ ---> b1cb85bf7f9d
+Successfully built b1cb85bf7f9d
+Successfully tagged httparena-akio-t23-pgo-mixeq:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-pgo-mixeq / json-h2c / 1024c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+27.
+27.
+48.
+Application protocol: h2c
+21.Main benchmark duration is started for thread #28.
+
+.
+54.
+
+
+finished in 10.05s, 2268491.40 req/s, 7.48GB/s
+requests: 22684914 total, 22717682 started, 22684914 done, 22684914 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 22684914 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 74.81GB (80331722992) total, 86.82MB (91038664) headers (space savings 95.48%), 74.35GB (79832299556) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      141us     47.08ms     14.28ms    15.16ms    27.73ms    14.46ms      2.02ms    97.11%
+connect     :       23us      9.27ms       212us     5.62ms     9.11ms      772us      1.67ms    91.99%
+TTFB        :      775us     48.28ms     16.07ms    39.89ms    43.63ms    18.52ms     11.85ms    61.04%
+req/s       :    1231.96     2329.53     2246.18    2271.96    2310.25    2215.21      109.22    96.09%
+[info] CPU 804.6% | Mem 33MiB
+
+=== Best: 2257205 req/s (CPU: 804.6%, Mem: 33MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-pgo-mixeq
+httparena-bench-akio-t23-pgo-mixeq
+
+==============================================
+=== akio-t23-pgo-mixeq / json-h2c / 4096c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+23Warm-up started for thread #53.
+.
+11.Warm-up started for thread #43.
+
+progress: Main benchmark duration is started for thread #49.
+9% of clients started
+Application protocol: h2c
+
+
+finished in 10.13s, 2203462.90 req/s, 7.27GB/s
+requests: 22034629 total, 22165701 started, 22034629 done, 22034629 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 22034629 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 72.65GB (78012264563) total, 85.20MB (89334548) headers (space savings 95.43%), 72.20GB (77526081413) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      763us    296.72ms     59.09ms    61.86ms    67.84ms    58.39ms     11.28ms    94.20%
+connect     :       25us     48.38ms      1.91ms    37.06ms    45.65ms     9.55ms     12.27ms    78.91%
+TTFB        :     3.24ms    298.21ms     63.73ms   199.42ms   253.17ms    81.37ms     58.44ms    69.92%
+req/s       :     479.95      569.56      538.33     553.53     556.77     537.94       10.36    69.90%
+[info] CPU 811.0% | Mem 91MiB
+
+=== Best: 2175185 req/s (CPU: 811.0%, Mem: 91MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-pgo-mixeq
+httparena-bench-akio-t23-pgo-mixeq
+[info] done

@@ -1,0 +1,7 @@
+ 05:35:03 up 1 day, 11:41,  3 users,  load average: 6.18, 9.26, 14.54
+%CPU PSR COMMAND
+12.2   8 /bin/bash /usr/local/sbin/truncate-deleted-logs.sh
+ 1.5  12 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+ 1.4   9 /usr/bin/containerd
+ 0.2   9 /sbin/init splash
+ 0.1   0 /usr/bin/gnome-shell

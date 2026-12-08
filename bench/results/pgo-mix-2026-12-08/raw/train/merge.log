@@ -1,0 +1,38 @@
+/t23/prof/base/baseline: 1 processes, max 4579667392
+/t23/prof/mix/async: 1 processes, max 1186135872
+/t23/prof/mix/baseline-h2: 2 processes, max 3781820669
+/t23/prof/mix/baseline-h2c: 3 processes, max 5827690363
+/t23/prof/mix/baseline-h3: 1 processes, max 7531658518
+/t23/prof/mix/baseline: 1 processes, max 1629336480
+/t23/prof/mix/echo-ws-pipeline: 3 processes, max 7518115800
+/t23/prof/mix/echo-ws: 3 processes, max 894655030
+/t23/prof/mix/json-comp: 2 processes, max 4548518678
+/t23/prof/mix/json-h2c: 2 processes, max 2382264733
+/t23/prof/mix/json-tls: 1 processes, max 1409453391
+/t23/prof/mix/limited-conn: 1 processes, max 1471417536
+/t23/prof/mix/pipelined: 1 processes, max 5481697216
+/t23/prof/mix/static-h2: 2 processes, max 17248817984
+/t23/prof/mix/static-h3: 1 processes, max 1688359416
+/t23/prof/mix/static-tls: 1 processes, max 1513034931
+/t23/prof/mix/unary-grpc-tls: 2 processes, max 11333619874
+/t23/prof/mix/unary-grpc: 2 processes, max 11152645422
+weight 15 /t23/prof/mix/async.profdata
+weight 5 /t23/prof/mix/baseline-h2.profdata
+weight 3 /t23/prof/mix/baseline-h2c.profdata
+weight 2 /t23/prof/mix/baseline-h3.profdata
+weight 11 /t23/prof/mix/baseline.profdata
+weight 2 /t23/prof/mix/echo-ws-pipeline.profdata
+weight 19 /t23/prof/mix/echo-ws.profdata
+weight 4 /t23/prof/mix/json-comp.profdata
+weight 7 /t23/prof/mix/json-h2c.profdata
+weight 12 /t23/prof/mix/json-tls.profdata
+weight 12 /t23/prof/mix/limited-conn.profdata
+weight 3 /t23/prof/mix/pipelined.profdata
+weight 1 /t23/prof/mix/static-h2.profdata
+weight 10 /t23/prof/mix/static-h3.profdata
+weight 11 /t23/prof/mix/static-tls.profdata
+weight 2 /t23/prof/mix/unary-grpc-tls.profdata
+weight 2 /t23/prof/mix/unary-grpc.profdata
+-rw-r--r-- 1 root root 2918536 Dec  7 19:58 /t23/prof/base.profdata
+-rw-r--r-- 1 root root 2930408 Dec  7 19:58 /t23/prof/mix.profdata
+-rw-r--r-- 1 root root 2930408 Dec  7 19:58 /t23/prof/mixeq.profdata

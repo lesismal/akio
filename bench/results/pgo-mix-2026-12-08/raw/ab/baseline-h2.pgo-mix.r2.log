@@ -1,0 +1,108 @@
+[info] available CPUs: 16
+[info] load generators: docker mode
+[info] framework: akio-t23-pgo-mix (akio-t23-pgo-mix, Rust)
+[info] subscribed tests: baseline,pipelined,limited-conn,async,json-comp,json-tls,static-tls,baseline-h2,baseline-h2c,json-h2c,baseline-h3,unary-grpc,echo-ws
+[info] h2load nghttp2/1.69.0
+[info] building image: httparena-akio-t23-pgo-mix
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  5.764MB
+Step 1/6 : FROM debian:bookworm-slim
+ ---> 734a72b3d614
+Step 2/6 : COPY httparena-akio /usr/local/bin/httparena-akio
+ ---> f14ebbdda959
+Step 3/6 : ENV AKIO_DEFAULT_SCHEDULING=event-loops
+ ---> Running in ab55a18b95f6
+ ---> Removed intermediate container ab55a18b95f6
+ ---> 2cdacfe0e7c3
+Step 4/6 : ENV MIMALLOC_ALLOW_THP=0
+ ---> Running in 71749d57129c
+ ---> Removed intermediate container 71749d57129c
+ ---> ff2b07bc5712
+Step 5/6 : EXPOSE 8080 8081 8082 8443 8443/udp
+ ---> Running in 26e0541802b4
+ ---> Removed intermediate container 26e0541802b4
+ ---> 316b2a1b2a11
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/httparena-akio"]
+ ---> Running in 8bac3236eead
+ ---> Removed intermediate container 8bac3236eead
+ ---> 2b0583d1c199
+Successfully built 2b0583d1c199
+Successfully tagged httparena-akio-t23-pgo-mix:latest
+[info] skipping system tuning as requested (SKIP_TUNE=true)
+
+==============================================
+=== akio-t23-pgo-mix / baseline-h2 / 256c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+52.Main benchmark duration is started for thread #63.
+
+TLS Protocol: TLSv1.3
+Cipher: TLS_AES_128_GCM_SHA256
+Server Temp Key: X25519 253 bits
+Certificate: RSA 2048 bits
+Negotiated Group: x25519
+Resumption: no
+Application protocol: h2
+20.
+
+
+finished in 10.07s, 6728250.00 req/s, 147.59MB/s
+requests: 67282500 total, 67308100 started, 67282500 done, 67282500 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 67282500 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 1.44GB (1547581218) total, 256.73MB (269199638) headers (space savings 95.79%), 64.17MB (67282500) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :       82us     59.41ms       250us    21.24ms    24.27ms     2.07ms      6.01ms    91.43%
+connect     :     1.81ms     63.62ms     10.00ms    37.72ms    62.94ms    13.79ms     12.54ms    86.33%
+TTFB        :     3.41ms     68.67ms     17.00ms    54.92ms    64.17ms    20.23ms     13.23ms    78.13%
+req/s       :   25142.17    27967.30    26097.80   27709.40   27899.22   26274.04      651.75    74.22%
+[info] CPU 425.7% | Mem 15MiB
+
+=== Best: 6681479 req/s (CPU: 425.7%, Mem: 15MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-pgo-mix
+httparena-bench-akio-t23-pgo-mix
+
+==============================================
+=== akio-t23-pgo-mix / baseline-h2 / 1024c (tool=h2load) ===
+==============================================
+[info] waiting for server...
+[info] server ready
+
+[run 1/1]
+-t: warning: the number of threads is greater than hardware cores.
+starting benchmark...
+18.
+15.
+
+TLS Protocol: TLSv1.3
+Cipher: TLS_AES_128_GCM_SHA256
+Server Temp Key: X25519 253 bits
+Certificate: RSA 2048 bits
+Negotiated Group: x25519
+Resumption: no
+Application protocol: h2
+
+finished in 10.06s, 6559540.00 req/s, 143.91MB/s
+requests: 65595400 total, 65697800 started, 65595400 done, 65595400 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 65595400 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 1.41GB (1509031096) total, 250.49MB (262662176) headers (space savings 95.78%), 62.56MB (65595400) data
+                 min         max         median     p95        p99        mean         sd        +/- sd
+request     :      105us    181.98ms      1.01ms    25.08ms    31.14ms     8.02ms     10.50ms    70.52%
+connect     :     1.87ms    201.96ms     40.04ms   149.85ms   166.30ms    50.90ms     41.01ms    72.95%
+TTFB        :     4.49ms    237.55ms     90.68ms   192.36ms   236.75ms    97.06ms     54.30ms    68.95%
+req/s       :    6026.35     7494.46     6283.38    7300.07    7367.60    6402.16      381.49    85.94%
+[info] CPU 423.4% | Mem 37MiB
+
+=== Best: 6520417 req/s (CPU: 423.4%, Mem: 37MiB) ===
+[info] dry-run — not saving (use --save to persist)
+httparena-bench-akio-t23-pgo-mix
+httparena-bench-akio-t23-pgo-mix
+[info] done

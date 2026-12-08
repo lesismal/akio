@@ -1,0 +1,8 @@
+#!/bin/bash
+# M13-T23 training only: on PATH before /usr/bin while HttpArena trains the instrumented entry. A
+# `docker run` of that entry's image gets the profile directory ($T23_PROFDIR) mounted at /prof and
+# T23_PROF=/prof; every other docker command passes through unchanged.
+if [ "${1:-}" = run ] && [ "${@: -1}" = httparena-akio-t23-gen ] && [ -n "${T23_PROFDIR:-}" ]; then
+  set -- run -v "$T23_PROFDIR:/prof" -e T23_PROF=/prof "${@:2}"
+fi
+exec /usr/bin/docker "$@"
