@@ -24,7 +24,7 @@
 //! authentication, NTLM).
 
 mod blake2b;
-mod hw;
+pub(crate) mod hw;
 mod md4;
 mod md5;
 mod sha1;

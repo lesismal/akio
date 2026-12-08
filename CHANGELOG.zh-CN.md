@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：Argon2id 与 BLAKE2b 向量化（akio-crypto）
+
+- **akio-crypto**：Argon2 与 BLAKE2b 的压缩函数按四个字一行来写，编译器会将其向量化；在带 AVX2 的
+  x86_64 上，Argon2 的压缩函数运行这段代码以 AVX2 编译的版本。`kdf::argon2id` 只在每个 lane 不少于
+  1 MiB 时才把 lane 分给线程。fit 的设置（time 3、64 MiB、4 个 lane）下 Argon2id 43.3 → 32.5 ms，
+  单 lane 100.5 → 59.2 ms，64 KiB 0.230 → 0.045 ms；BLAKE2b-512 快 1.33–1.40 倍（16 KiB 时
+  1,043 → 1,463 MB/s）。
+
 ### 性能：日志过滤正则跳过不可能开始匹配的字节（akio-regex）
 
 - **akio-regex**：多数字节不会改变的 DFA 状态（不锚定搜索的起始状态，以及在多数字节上自环的状态）在一个紧凑

@@ -1,0 +1,60 @@
+argon2   t=1 m=    64 KiB p=4     base                   n= 5 median      0.230  min      0.229 max      0.231
+argon2   t=1 m=    64 KiB p=4     go                     n= 5 median      0.070  min      0.070 max      0.074
+argon2   t=1 m=    64 KiB p=4     new                    n= 5 median      0.045  min      0.045 max      0.046
+argon2   t=1 m=    64 KiB p=4     new portable argon2    n= 5 median      0.056  min      0.056 max      0.057
+argon2   t=1 m=    64 KiB p=4     rustcrypto             n=15 median      0.044  min      0.043 max      0.048
+argon2   t=1 m=  1024 KiB p=4     base                   n= 5 median      0.334  min      0.331 max      0.346
+argon2   t=1 m=  1024 KiB p=4     go                     n= 5 median      0.241  min      0.226 max      0.256
+argon2   t=1 m=  1024 KiB p=4     new                    n= 5 median      0.215  min      0.214 max      0.226
+argon2   t=1 m=  1024 KiB p=4     new portable argon2    n= 5 median      0.399  min      0.398 max      0.401
+argon2   t=1 m=  1024 KiB p=4     rustcrypto             n=15 median      0.257  min      0.257 max      0.262
+argon2   t=1 m= 65536 KiB p=1     base                   n= 5 median     45.912  min     45.856 max     46.267
+argon2   t=1 m= 65536 KiB p=1     go                     n= 5 median     22.783  min     22.674 max     22.931
+argon2   t=1 m= 65536 KiB p=1     new                    n= 5 median     33.214  min     33.084 max     33.980
+argon2   t=1 m= 65536 KiB p=1     new portable argon2    n= 5 median     44.049  min     43.981 max     44.370
+argon2   t=1 m= 65536 KiB p=1     rustcrypto             n=15 median     35.470  min     35.313 max     35.772
+argon2   t=1 m= 65536 KiB p=4     base                   n= 5 median     28.327  min     28.283 max     28.427
+argon2   t=1 m= 65536 KiB p=4     go                     n= 5 median      9.888  min      7.946 max     10.383
+argon2   t=1 m= 65536 KiB p=4     new                    n= 5 median     24.994  min     24.941 max     25.287
+argon2   t=1 m= 65536 KiB p=4     new portable argon2    n= 5 median     27.845  min     27.715 max     28.261
+argon2   t=1 m= 65536 KiB p=4     rustcrypto             n=15 median     35.566  min     35.467 max     35.779
+argon2   t=3 m= 65536 KiB p=1     base                   n= 5 median    100.453  min     99.914 max    101.147
+argon2   t=3 m= 65536 KiB p=1     go                     n= 5 median     64.379  min     64.319 max     64.525
+argon2   t=3 m= 65536 KiB p=1     new                    n= 5 median     59.221  min     59.113 max     61.170
+argon2   t=3 m= 65536 KiB p=1     new portable argon2    n= 5 median     92.236  min     92.151 max     93.000
+argon2   t=3 m= 65536 KiB p=1     rustcrypto             n=15 median     67.175  min     66.991 max     67.408
+argon2   t=3 m= 65536 KiB p=4     base                   n= 5 median     43.291  min     42.773 max     43.435
+argon2   t=3 m= 65536 KiB p=4     go                     n= 5 median     22.825  min     21.132 max     23.249
+argon2   t=3 m= 65536 KiB p=4     new                    n= 5 median     32.507  min     32.462 max     32.833
+argon2   t=3 m= 65536 KiB p=4     new portable argon2    n= 5 median     40.677  min     40.370 max     41.041
+argon2   t=3 m= 65536 KiB p=4     rustcrypto             n=15 median     67.601  min     67.317 max     67.901
+blake2b  1024                     base                   n= 5 median    993.700  min    989.900 max    997.000
+blake2b  1024                     base portable          n= 5 median    993.700  min    991.400 max   1000.500
+blake2b  1024                     blake2                 n=20 median   1500.800  min   1490.500 max   1506.100
+blake2b  1024                     go                     n= 5 median   1235.600  min   1233.700 max   1238.800
+blake2b  1024                     new                    n= 5 median   1391.800  min   1375.500 max   1394.400
+blake2b  1024                     new portable           n= 5 median   1379.800  min   1375.700 max   1392.500
+blake2b  16384                    base                   n= 5 median   1043.100  min   1034.700 max   1047.100
+blake2b  16384                    base portable          n= 5 median   1039.300  min   1027.800 max   1047.500
+blake2b  16384                    blake2                 n=20 median   1535.800  min   1524.500 max   1554.700
+blake2b  16384                    go                     n= 5 median   1259.500  min   1258.800 max   1260.500
+blake2b  16384                    new                    n= 5 median   1463.100  min   1446.800 max   1464.000
+blake2b  16384                    new portable           n= 5 median   1466.500  min   1463.500 max   1467.900
+blake2b  256                      base                   n= 5 median    868.400  min    865.100 max    881.100
+blake2b  256                      base portable          n= 5 median    877.600  min    864.700 max    884.200
+blake2b  256                      blake2                 n=20 median   1381.200  min   1332.900 max   1390.500
+blake2b  256                      go                     n= 5 median   1208.400  min   1205.600 max   1210.400
+blake2b  256                      new                    n= 5 median   1205.300  min   1168.500 max   1209.500
+blake2b  256                      new portable           n= 5 median   1168.400  min   1158.500 max   1187.500
+blake2b  4096                     base                   n= 5 median   1032.300  min   1027.100 max   1036.800
+blake2b  4096                     base portable          n= 5 median   1029.600  min   1027.600 max   1034.300
+blake2b  4096                     blake2                 n=20 median   1528.250  min   1523.100 max   1538.300
+blake2b  4096                     go                     n= 5 median   1254.500  min   1254.000 max   1254.900
+blake2b  4096                     new                    n= 5 median   1443.600  min   1442.300 max   1446.800
+blake2b  4096                     new portable           n= 5 median   1445.900  min   1445.300 max   1447.400
+blake2b  64                       base                   n= 5 median    395.100  min    365.200 max    396.400
+blake2b  64                       base portable          n= 5 median    396.600  min    392.200 max    398.400
+blake2b  64                       blake2                 n=20 median    576.550  min    547.000 max    585.900
+blake2b  64                       go                     n= 5 median    577.800  min    576.700 max    578.300
+blake2b  64                       new                    n= 5 median    508.900  min    503.700 max    509.500
+blake2b  64                       new portable           n= 5 median    503.400  min    500.300 max    512.600

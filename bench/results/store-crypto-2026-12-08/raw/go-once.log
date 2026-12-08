@@ -1,0 +1,7 @@
+argon2id once t=3 m=65536 KiB p=4   go     35.414 ms
+argon2id once t=3 m=65536 KiB p=4   go     35.533 ms
+argon2id once t=3 m=65536 KiB p=4   go     35.393 ms
+argon2id once t=3 m=65536 KiB p=4   go     35.430 ms
+argon2id once t=3 m=65536 KiB p=4   go     35.167 ms
+Job for fit-llm.service failed because the control process exited with error code.
+See "systemctl status fit-llm.service" and "journalctl -xeu fit-llm.service" for details.

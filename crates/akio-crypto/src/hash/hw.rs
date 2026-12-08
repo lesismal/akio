@@ -65,6 +65,39 @@ pub(super) fn sha512(state: &mut [u64; 8], blocks: &[u8]) -> bool {
     false
 }
 
+/// Argon2's compression function G ([`crate::kdf`]'s portable code compiled for AVX2, x86_64),
+/// unless the portable code is forced; `false` (nothing done) otherwise.
+#[inline]
+pub(crate) fn argon2_g(
+    prev: &[u64; 128],
+    reference: &[u64; 128],
+    next: &mut [u64; 128],
+    xor: bool,
+) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if cpu::has(Feature::Avx2) && cpu::cpu_has(Feature::Avx2) {
+        // SAFETY: `cpu_has` confirmed AVX2, which `argon2_g_avx2` is compiled for.
+        unsafe { argon2_g_avx2(prev, reference, next, xor) };
+        return true;
+    }
+    let _ = (prev, reference, next, xor);
+    false
+}
+
+/// # Safety
+///
+/// The CPU must have AVX2.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn argon2_g_avx2(
+    prev: &[u64; 128],
+    reference: &[u64; 128],
+    next: &mut [u64; 128],
+    xor: bool,
+) {
+    crate::kdf::argon2::compress(prev, reference, next, xor);
+}
+
 /// The SHA-256 round constants, four per group.
 const K32X4: [[u32; 4]; 16] = {
     let k = super::sha256::K;
@@ -458,5 +491,35 @@ mod imp {
     /// Never called: the SHA feature is never detected on this architecture.
     pub(super) unsafe fn sha256(_: &mut [u32; 8], _: &[u8]) {
         unreachable!("no SHA instructions on this architecture")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The AVX2 compilation of Argon2's compression gives the portable code's result (a no-op
+    /// where AVX2 is absent or the portable code is forced).
+    #[test]
+    fn argon2_avx2_matches_the_portable_code() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for round in 0..64 {
+            let mut prev = [0u64; 128];
+            let mut reference = [0u64; 128];
+            let mut out = [0u64; 128];
+            prev.fill_with(&mut next);
+            reference.fill_with(&mut next);
+            out.fill_with(&mut next);
+            let mut want = out;
+            let xor = round % 2 == 1;
+            if super::argon2_g(&prev, &reference, &mut out, xor) {
+                crate::kdf::argon2::compress(&prev, &reference, &mut want, xor);
+                assert_eq!(out, want, "argon2 round {round}");
+            }
+        }
     }
 }

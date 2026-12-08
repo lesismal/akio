@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: Argon2id and BLAKE2b vectorized (akio-crypto)
+
+- **akio-crypto**: Argon2's compression and BLAKE2b's are written on rows of four words, which
+  the compiler vectorizes; on x86_64 with AVX2, Argon2's runs that code compiled for AVX2.
+  `kdf::argon2id` fills lanes on threads only when each lane has 1 MiB or more. Argon2id at
+  fit's setting (time 3, 64 MiB, 4 lanes) 43.3 → 32.5 ms, one lane 100.5 → 59.2 ms, 64 KiB
+  0.230 → 0.045 ms; BLAKE2b-512 1.33–1.40× faster (1,043 → 1,463 MB/s at 16 KiB).
+
 ### Performance: log-filter regexps skip bytes no match starts with (akio-regex)
 
 - **akio-regex**: DFA states that most bytes leave unchanged (the start states of an unanchored

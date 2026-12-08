@@ -18,6 +18,10 @@ const SYNC_POINTS: usize = 4;
 const VERSION: u32 = 0x13;
 /// Argon2id's type number `y`.
 const TYPE_ID: u64 = 2;
+/// The shortest segment (in blocks) filled on its own thread: 256 blocks (256 KiB of memory per
+/// slice and lane, 1 MiB per lane) take about 60 µs, against 20 to 30 µs to start and join a
+/// scoped thread.
+const MIN_THREADED_SEGMENT: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Block([u64; WORDS]);
@@ -66,8 +70,9 @@ struct Geometry {
 /// a thread that may block (a control thread or the logical pool, never an I/O thread); the
 /// caller bounds both costs when they come from outside (a file header, a request).
 ///
-/// Lanes are filled on up to `lanes` threads (no more than the CPUs available), and one after
-/// another if a thread cannot be started; the output does not depend on it.
+/// Lanes are filled on up to `lanes` threads (no more than the CPUs available, and only when each
+/// lane has 1 MiB or more), and one after another if a thread cannot be started; the output does
+/// not depend on it.
 ///
 /// ```
 /// use akio_crypto::kdf;
@@ -92,7 +97,13 @@ pub fn argon2id(
         memory_kib,
         u32::from(lanes),
         out,
-        std::thread::available_parallelism().map_or(1, usize::from),
+        // Threads start for every slice of every pass: worth it only for segments long enough
+        // to outlast that start.
+        if memory_kib as usize / (SYNC_POINTS * usize::from(lanes.max(1))) < MIN_THREADED_SEGMENT {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, usize::from)
+        },
     )
 }
 
@@ -421,102 +432,135 @@ fn next_addresses(addr: &mut Block, input: &mut Block) {
 }
 
 /// The compression function G (RFC 9106, section 3.5): `next = P(prev ⊕ ref) ⊕ prev ⊕ ref`,
-/// XORed into the old `next` when `xor` (passes after the first, version 0x13).
+/// XORed into the old `next` when `xor` (passes after the first, version 0x13). On x86_64 with
+/// AVX2 the same code compiled for AVX2 runs instead (`hash::hw`).
 fn fill_block(prev: &Block, reference: &Block, next: &mut Block, xor: bool) {
-    let mut r = Block::ZERO;
-    for ((r, a), b) in r.0.iter_mut().zip(prev.0).zip(reference.0) {
+    if !crate::hash::hw::argon2_g(&prev.0, &reference.0, &mut next.0, xor) {
+        compress(&prev.0, &reference.0, &mut next.0, xor);
+    }
+}
+
+/// The body of [`fill_block`], inlined into each of its compilations (portable and AVX2).
+#[inline(always)]
+pub(crate) fn compress(
+    prev: &[u64; WORDS],
+    reference: &[u64; WORDS],
+    next: &mut [u64; WORDS],
+    xor: bool,
+) {
+    let mut r = [0u64; WORDS];
+    for ((r, a), b) in r.iter_mut().zip(prev).zip(reference) {
         *r = a ^ b;
     }
-    let mut tmp = r;
-    if xor {
-        for (t, n) in tmp.0.iter_mut().zip(next.0) {
-            *t ^= n;
+    let mut q = r;
+    // P on each row of sixteen words...
+    for row in q.chunks_exact_mut(16) {
+        let mut v = [
+            [row[0], row[1], row[2], row[3]],
+            [row[4], row[5], row[6], row[7]],
+            [row[8], row[9], row[10], row[11]],
+            [row[12], row[13], row[14], row[15]],
+        ];
+        permute(&mut v);
+        for (i, w) in v.iter().enumerate() {
+            row[4 * i..4 * i + 4].copy_from_slice(w);
         }
     }
-    let v = &mut r.0;
-    for row in 0..8 {
-        let b = row * 16;
-        round(
-            v,
-            [
-                b,
-                b + 1,
-                b + 2,
-                b + 3,
-                b + 4,
-                b + 5,
-                b + 6,
-                b + 7,
-                b + 8,
-                b + 9,
-                b + 10,
-                b + 11,
-                b + 12,
-                b + 13,
-                b + 14,
-                b + 15,
-            ],
-        );
-    }
+    // ...then on each column of two words in each of the eight rows.
     for col in 0..8 {
-        let b = col * 2;
-        round(
-            v,
-            [
-                b,
-                b + 1,
-                b + 16,
-                b + 17,
-                b + 32,
-                b + 33,
-                b + 48,
-                b + 49,
-                b + 64,
-                b + 65,
-                b + 80,
-                b + 81,
-                b + 96,
-                b + 97,
-                b + 112,
-                b + 113,
-            ],
-        );
+        let b = 2 * col;
+        let mut v = [
+            [q[b], q[b + 1], q[b + 16], q[b + 17]],
+            [q[b + 32], q[b + 33], q[b + 48], q[b + 49]],
+            [q[b + 64], q[b + 65], q[b + 80], q[b + 81]],
+            [q[b + 96], q[b + 97], q[b + 112], q[b + 113]],
+        ];
+        permute(&mut v);
+        for (i, w) in v.iter().enumerate() {
+            let at = b + 32 * i;
+            q[at] = w[0];
+            q[at + 1] = w[1];
+            q[at + 16] = w[2];
+            q[at + 17] = w[3];
+        }
     }
-    for ((n, t), r) in next.0.iter_mut().zip(tmp.0).zip(r.0) {
-        *n = t ^ r;
+    if xor {
+        for ((n, q), r) in next.iter_mut().zip(q).zip(r) {
+            *n ^= q ^ r;
+        }
+    } else {
+        for ((n, q), r) in next.iter_mut().zip(q).zip(r) {
+            *n = q ^ r;
+        }
     }
 }
 
-/// BLAKE2b's round without a message, on the multiply-hardened `GB` (RFC 9106, section 3.6),
-/// over the sixteen words at `i`.
+/// Four words, one per column of the sixteen-word state `P` works on.
+type Row = [u64; 4];
+
+/// BLAKE2b's round without a message, on the multiply-hardened `GB` (RFC 9106, section 3.6):
+/// the four columns, then the four diagonals (rows `b`, `c` and `d` turned by one, two and three
+/// words so that the diagonals line up as columns).
 #[inline(always)]
-fn round(v: &mut [u64; WORDS], i: [usize; 16]) {
-    gb(v, i[0], i[4], i[8], i[12]);
-    gb(v, i[1], i[5], i[9], i[13]);
-    gb(v, i[2], i[6], i[10], i[14]);
-    gb(v, i[3], i[7], i[11], i[15]);
-    gb(v, i[0], i[5], i[10], i[15]);
-    gb(v, i[1], i[6], i[11], i[12]);
-    gb(v, i[2], i[7], i[8], i[13]);
-    gb(v, i[3], i[4], i[9], i[14]);
+fn permute(v: &mut [Row; 4]) {
+    gb4(v);
+    let [a, b, c, d] = *v;
+    *v = [
+        a,
+        [b[1], b[2], b[3], b[0]],
+        [c[2], c[3], c[0], c[1]],
+        [d[3], d[0], d[1], d[2]],
+    ];
+    gb4(v);
+    let [a, b, c, d] = *v;
+    *v = [
+        a,
+        [b[3], b[0], b[1], b[2]],
+        [c[2], c[3], c[0], c[1]],
+        [d[1], d[2], d[3], d[0]],
+    ];
+}
+
+/// `GB` on four columns at once.
+#[inline(always)]
+fn gb4(v: &mut [Row; 4]) {
+    let [mut a, mut b, mut c, mut d] = *v;
+    a = bla_mka(a, b);
+    d = xor_rot(d, a, 32);
+    c = bla_mka(c, d);
+    b = xor_rot(b, c, 24);
+    a = bla_mka(a, b);
+    d = xor_rot(d, a, 16);
+    c = bla_mka(c, d);
+    b = xor_rot(b, c, 63);
+    *v = [a, b, c, d];
+}
+
+/// `x + y + 2·lo(x)·lo(y)` on each word.
+#[inline(always)]
+fn bla_mka(x: Row, y: Row) -> Row {
+    [
+        mka(x[0], y[0]),
+        mka(x[1], y[1]),
+        mka(x[2], y[2]),
+        mka(x[3], y[3]),
+    ]
 }
 
 #[inline(always)]
-fn bla_mka(x: u64, y: u64) -> u64 {
+fn mka(x: u64, y: u64) -> u64 {
     let m = u64::from(x as u32) * u64::from(y as u32);
     x.wrapping_add(y).wrapping_add(m.wrapping_mul(2))
 }
 
 #[inline(always)]
-fn gb(v: &mut [u64; WORDS], a: usize, b: usize, c: usize, d: usize) {
-    v[a] = bla_mka(v[a], v[b]);
-    v[d] = (v[d] ^ v[a]).rotate_right(32);
-    v[c] = bla_mka(v[c], v[d]);
-    v[b] = (v[b] ^ v[c]).rotate_right(24);
-    v[a] = bla_mka(v[a], v[b]);
-    v[d] = (v[d] ^ v[a]).rotate_right(16);
-    v[c] = bla_mka(v[c], v[d]);
-    v[b] = (v[b] ^ v[c]).rotate_right(63);
+fn xor_rot(a: Row, b: Row, n: u32) -> Row {
+    [
+        (a[0] ^ b[0]).rotate_right(n),
+        (a[1] ^ b[1]).rotate_right(n),
+        (a[2] ^ b[2]).rotate_right(n),
+        (a[3] ^ b[3]).rotate_right(n),
+    ]
 }
 
 #[cfg(test)]

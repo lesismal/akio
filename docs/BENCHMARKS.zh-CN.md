@@ -1400,6 +1400,48 @@ AVX-512 的机器），与 `main` 交替运行五轮取中位数，MB/s：加密
 
 16 KiB 两行在轮间波动之内（解密之前 4,302–4,390，之后 4,267–4,404；它们运行的代码没有变化）。AVX2 与可移植密钥在 64 B 时由 311 / 277 升到 335 / 302 MB/s（加密 / 解密，两种密钥相同）（AAD 分组与密钥流头的移动对它们同样适用）。使用 TLS_CHACHA20_POLY1305_SHA256 的 TLS 1.3 记录，加密 + 解密：1 KiB 1,055 → 1,100 MB/s（rustls + ring 的 1.16 倍 → 1.21 倍），16 KiB 2,237 → 2,252，64 KiB 2,215 → 2,252。在此之前单独测过两个较小的步骤（同一主机，安静）：只做只存储的密钥流头、密钥不走寄存器时解密 64 B 为 428–431 MB/s；只把密钥放进寄存器没有变化（返回的 `Head` 仍让它经过内存）。遗留：64 字节时解密仍比加密慢约 13%（Poly1305 链必须等内核结束才能开始，而加密能与 XOR 重叠），八分组的密钥流头（见上）仍经过清零的缓冲区。`tools/ct-dudect`（新目标 `chacha20poly1305-open-tag-64`）：见 docs/constant-time.zh-CN.md。
 
+#### fit 的存储：Argon2id、BLAKE2b-512、XChaCha20-Poly1305（`--example store_bench`，CPU 2-5 / CPU 2）
+
+fit 用 Argon2id（time 3、64 MiB、4 个 lane）派生存储密钥，并用 XChaCha20-Poly1305 加密条目
+（akit A230、A231；ADR-179）。五轮交替运行的中位数，对比此前的代码（`6080101e`）、RustCrypto 的
+`argon2` 0.5 与 `blake2` 0.10，以及 Go 的 golang.org/x/crypto v0.58.0
+（`bench/results/store-crypto-2026-12-08/`）。Argon2 在四个 CPU 上运行（`GOMAXPROCS=4`；RustCrypto
+的 `argon2` 不开 `parallel` 特性时为单线程）。
+
+Argon2 与 BLAKE2b 的压缩函数现在按四个字一行来写（先对 `G` 的四列，再对四条对角线），编译器会将其向量化；
+在带 AVX2 的 x86_64 上，Argon2 的压缩函数运行这段代码以 AVX2 编译的版本（`hash::hw` 中的
+`#[target_feature]` 副本，与 RustCrypto 的 `argon2` 做法相同；BLAKE2b 以 AVX2 编译并不更快，因此没有副本）。
+只有每个 lane 不少于 1 MiB 时才把 lane 分给线程：低于此值时，每个 slice 都要启动线程的开销超过了节省的时间。
+
+| Argon2id（每次调用 ms） | 之前 | 之后 | RustCrypto | Go（循环） |
+|---|---:|---:|---:|---:|
+| time 3、64 MiB、4 个 lane（fit） | 43.29 | 32.51 | 67.60 | 22.83 |
+| time 3、64 MiB、1 个 lane | 100.45 | 59.22 | 67.18 | 64.38 |
+| time 1、1 MiB、4 个 lane | 0.334 | 0.215 | 0.257 | 0.241 |
+| time 1、64 KiB、4 个 lane | 0.230 | 0.045 | 0.044 | 0.070 |
+
+对 64 MiB 的一遍处理，单 lane 需 13.0 ms（原为 27.3；RustCrypto 15.9，Go 20.8），四个 lane 需
+3.8 ms（原为 7.5；Go 6.5）。一次 64 MiB 调用余下的约 21 ms 是内核缺页并清零这块内存（单是 64 MiB
+就要 20.8 ms）。Go 的基准循环在第一次调用后复用其堆：在新进程中调用一次（fit 打开存储时正是如此）
+需 35.4 ms。没有 AVX2 时（`AKIO_CRYPTO_PORTABLE=1`），fit 的设置需 40.68 ms。
+
+| BLAKE2b-512（MB/s） | 64 B | 256 B | 1 KiB | 4 KiB | 16 KiB |
+|---|---:|---:|---:|---:|---:|
+| 之前 | 395 | 868 | 994 | 1,032 | 1,043 |
+| 之后 | 509 | 1,205 | 1,392 | 1,444 | 1,463 |
+| `blake2` 0.10 | 577 | 1,381 | 1,501 | 1,528 | 1,536 |
+| Go `blake2b.Sum512` | 578 | 1,208 | 1,236 | 1,255 | 1,260 |
+
+| XChaCha20-Poly1305 加密（MB/s） | 64 B | 1 KiB | 16 KiB |
+|---|---:|---:|---:|
+| akio-crypto XChaCha20-Poly1305 | 361 | 2,357 | 4,612 |
+| akio-crypto ChaCha20-Poly1305 | 591 | 2,822 | 4,693 |
+| RustCrypto XChaCha20-Poly1305 | 53 | 651 | 1,943 |
+| Go XChaCha20-Poly1305 | 340 | 2,193 | 3,688 |
+
+每条消息一次的 HChaCha20 子密钥（一个 ChaCha20 块）在 64 B 时占 39%，在 16 KiB 时占 2%，与 Go
+相同；解密与加密速度相同。XChaCha20-Poly1305 未作改动。
+
 ### Deflate（`akio-deflate`，`--example bench` 与 `--example pmd_echo`，CPU 2）
 
 对比 flate2 1.1 的 `zlib-rs` 后端（运行时选择 AVX2/BMI2 路径；akio-deflate 是 `#![forbid(unsafe_code)]`，

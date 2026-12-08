@@ -1,0 +1,334 @@
+stopped: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+=== round 1
+--- base
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     43.262 ms   argon2     67.492 ms   ratio  1.56
+argon2id t=3 m= 65536 KiB p=1   akio    100.701 ms   argon2     67.084 ms   ratio  0.67
+argon2id t=1 m= 65536 KiB p=4   akio     28.427 ms   argon2     35.486 ms   ratio  1.25
+argon2id t=1 m= 65536 KiB p=1   akio     45.912 ms   argon2     35.401 ms   ratio  0.77
+argon2id t=1 m=  1024 KiB p=4   akio      0.346 ms   argon2      0.258 ms   ratio  0.75
+argon2id t=1 m=    64 KiB p=4   akio      0.231 ms   argon2      0.044 ms   ratio  0.19
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     392.6 MB/s   blake2     568.3 MB/s   ratio  0.69
+blake2b-512    256 B   akio     865.1 MB/s   blake2    1358.6 MB/s   ratio  0.64
+blake2b-512   1024 B   akio     989.9 MB/s   blake2    1495.2 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1027.1 MB/s   blake2    1526.0 MB/s   ratio  0.67
+blake2b-512  16384 B   akio    1034.7 MB/s   blake2    1535.8 MB/s   ratio  0.67
+--- base portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     398.4 MB/s   blake2     575.4 MB/s   ratio  0.69
+blake2b-512    256 B   akio     880.5 MB/s   blake2    1381.9 MB/s   ratio  0.64
+blake2b-512   1024 B   akio     993.5 MB/s   blake2    1498.5 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1027.6 MB/s   blake2    1533.8 MB/s   ratio  0.67
+blake2b-512  16384 B   akio    1037.2 MB/s   blake2    1543.9 MB/s   ratio  0.67
+--- new
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     32.833 ms   argon2     67.548 ms   ratio  2.06
+argon2id t=3 m= 65536 KiB p=1   akio     61.170 ms   argon2     67.175 ms   ratio  1.10
+argon2id t=1 m= 65536 KiB p=4   akio     24.994 ms   argon2     35.482 ms   ratio  1.42
+argon2id t=1 m= 65536 KiB p=1   akio     33.980 ms   argon2     35.390 ms   ratio  1.04
+argon2id t=1 m=  1024 KiB p=4   akio      0.226 ms   argon2      0.259 ms   ratio  1.15
+argon2id t=1 m=    64 KiB p=4   akio      0.046 ms   argon2      0.044 ms   ratio  0.95
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     504.6 MB/s   blake2     578.2 MB/s   ratio  0.87
+blake2b-512    256 B   akio    1209.5 MB/s   blake2    1380.5 MB/s   ratio  0.88
+blake2b-512   1024 B   akio    1394.4 MB/s   blake2    1504.9 MB/s   ratio  0.93
+blake2b-512   4096 B   akio    1443.6 MB/s   blake2    1525.0 MB/s   ratio  0.95
+blake2b-512  16384 B   akio    1461.2 MB/s   blake2    1533.5 MB/s   ratio  0.95
+--- new portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     502.1 MB/s   blake2     580.8 MB/s   ratio  0.86
+blake2b-512    256 B   akio    1160.8 MB/s   blake2    1377.8 MB/s   ratio  0.84
+blake2b-512   1024 B   akio    1375.7 MB/s   blake2    1490.5 MB/s   ratio  0.92
+blake2b-512   4096 B   akio    1445.3 MB/s   blake2    1528.7 MB/s   ratio  0.95
+blake2b-512  16384 B   akio    1467.9 MB/s   blake2    1534.9 MB/s   ratio  0.96
+--- new portable argon2
+akio-crypto hardware paths: []
+argon2id t=3 m= 65536 KiB p=4   akio     40.677 ms   argon2     67.568 ms   ratio  1.66
+argon2id t=3 m= 65536 KiB p=1   akio     92.236 ms   argon2     67.075 ms   ratio  0.73
+argon2id t=1 m= 65536 KiB p=4   akio     28.173 ms   argon2     35.574 ms   ratio  1.26
+argon2id t=1 m= 65536 KiB p=1   akio     44.049 ms   argon2     35.482 ms   ratio  0.81
+argon2id t=1 m=  1024 KiB p=4   akio      0.401 ms   argon2      0.257 ms   ratio  0.64
+argon2id t=1 m=    64 KiB p=4   akio      0.057 ms   argon2      0.044 ms   ratio  0.77
+--- go
+argon2id t=3 m= 65536 KiB p=4   go     23.249 ms
+argon2id t=3 m= 65536 KiB p=1   go     64.525 ms
+argon2id t=1 m= 65536 KiB p=4   go     10.383 ms
+argon2id t=1 m= 65536 KiB p=1   go     22.783 ms
+argon2id t=1 m=  1024 KiB p=4   go      0.226 ms
+argon2id t=1 m=    64 KiB p=4   go      0.070 ms
+blake2b-512     64 B   go     577.9 MB/s
+blake2b-512    256 B   go    1208.3 MB/s
+blake2b-512   1024 B   go    1234.1 MB/s
+blake2b-512   4096 B   go    1254.9 MB/s
+blake2b-512  16384 B   go    1258.8 MB/s
+=== round 2
+--- base
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     43.291 ms   argon2     67.735 ms   ratio  1.56
+argon2id t=3 m= 65536 KiB p=1   akio     99.914 ms   argon2     67.160 ms   ratio  0.67
+argon2id t=1 m= 65536 KiB p=4   akio     28.378 ms   argon2     35.705 ms   ratio  1.26
+argon2id t=1 m= 65536 KiB p=1   akio     45.882 ms   argon2     35.459 ms   ratio  0.77
+argon2id t=1 m=  1024 KiB p=4   akio      0.334 ms   argon2      0.258 ms   ratio  0.77
+argon2id t=1 m=    64 KiB p=4   akio      0.230 ms   argon2      0.044 ms   ratio  0.19
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     395.1 MB/s   blake2     585.9 MB/s   ratio  0.67
+blake2b-512    256 B   akio     881.1 MB/s   blake2    1384.0 MB/s   ratio  0.64
+blake2b-512   1024 B   akio     997.0 MB/s   blake2    1506.1 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1030.3 MB/s   blake2    1527.0 MB/s   ratio  0.67
+blake2b-512  16384 B   akio    1043.1 MB/s   blake2    1549.9 MB/s   ratio  0.67
+--- base portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     395.3 MB/s   blake2     572.1 MB/s   ratio  0.69
+blake2b-512    256 B   akio     864.7 MB/s   blake2    1385.9 MB/s   ratio  0.62
+blake2b-512   1024 B   akio     993.7 MB/s   blake2    1495.0 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1029.1 MB/s   blake2    1525.8 MB/s   ratio  0.67
+blake2b-512  16384 B   akio    1027.8 MB/s   blake2    1535.2 MB/s   ratio  0.67
+--- new
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     32.502 ms   argon2     67.642 ms   ratio  2.08
+argon2id t=3 m= 65536 KiB p=1   akio     59.186 ms   argon2     67.285 ms   ratio  1.14
+argon2id t=1 m= 65536 KiB p=4   akio     25.287 ms   argon2     35.552 ms   ratio  1.41
+argon2id t=1 m= 65536 KiB p=1   akio     33.106 ms   argon2     35.470 ms   ratio  1.07
+argon2id t=1 m=  1024 KiB p=4   akio      0.215 ms   argon2      0.257 ms   ratio  1.20
+argon2id t=1 m=    64 KiB p=4   akio      0.045 ms   argon2      0.044 ms   ratio  0.98
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     509.5 MB/s   blake2     574.0 MB/s   ratio  0.89
+blake2b-512    256 B   akio    1205.3 MB/s   blake2    1383.9 MB/s   ratio  0.87
+blake2b-512   1024 B   akio    1391.8 MB/s   blake2    1495.8 MB/s   ratio  0.93
+blake2b-512   4096 B   akio    1446.8 MB/s   blake2    1532.0 MB/s   ratio  0.94
+blake2b-512  16384 B   akio    1463.6 MB/s   blake2    1538.8 MB/s   ratio  0.95
+--- new portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     512.6 MB/s   blake2     583.1 MB/s   ratio  0.88
+blake2b-512    256 B   akio    1187.5 MB/s   blake2    1388.3 MB/s   ratio  0.86
+blake2b-512   1024 B   akio    1392.5 MB/s   blake2    1503.1 MB/s   ratio  0.93
+blake2b-512   4096 B   akio    1447.2 MB/s   blake2    1528.6 MB/s   ratio  0.95
+blake2b-512  16384 B   akio    1467.1 MB/s   blake2    1535.8 MB/s   ratio  0.96
+--- new portable argon2
+akio-crypto hardware paths: []
+argon2id t=3 m= 65536 KiB p=4   akio     40.559 ms   argon2     67.507 ms   ratio  1.66
+argon2id t=3 m= 65536 KiB p=1   akio     92.179 ms   argon2     67.394 ms   ratio  0.73
+argon2id t=1 m= 65536 KiB p=4   akio     27.774 ms   argon2     35.557 ms   ratio  1.28
+argon2id t=1 m= 65536 KiB p=1   akio     44.049 ms   argon2     35.466 ms   ratio  0.81
+argon2id t=1 m=  1024 KiB p=4   akio      0.399 ms   argon2      0.257 ms   ratio  0.64
+argon2id t=1 m=    64 KiB p=4   akio      0.056 ms   argon2      0.044 ms   ratio  0.77
+--- go
+argon2id t=3 m= 65536 KiB p=4   go     22.112 ms
+argon2id t=3 m= 65536 KiB p=1   go     64.319 ms
+argon2id t=1 m= 65536 KiB p=4   go      7.946 ms
+argon2id t=1 m= 65536 KiB p=1   go     22.674 ms
+argon2id t=1 m=  1024 KiB p=4   go      0.251 ms
+argon2id t=1 m=    64 KiB p=4   go      0.072 ms
+blake2b-512     64 B   go     576.7 MB/s
+blake2b-512    256 B   go    1208.4 MB/s
+blake2b-512   1024 B   go    1236.8 MB/s
+blake2b-512   4096 B   go    1254.4 MB/s
+blake2b-512  16384 B   go    1259.2 MB/s
+=== round 3
+--- base
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     43.295 ms   argon2     67.600 ms   ratio  1.56
+argon2id t=3 m= 65536 KiB p=1   akio    101.147 ms   argon2     67.126 ms   ratio  0.66
+argon2id t=1 m= 65536 KiB p=4   akio     28.327 ms   argon2     35.467 ms   ratio  1.25
+argon2id t=1 m= 65536 KiB p=1   akio     46.267 ms   argon2     35.345 ms   ratio  0.76
+argon2id t=1 m=  1024 KiB p=4   akio      0.337 ms   argon2      0.257 ms   ratio  0.76
+argon2id t=1 m=    64 KiB p=4   akio      0.229 ms   argon2      0.044 ms   ratio  0.19
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     396.4 MB/s   blake2     584.8 MB/s   ratio  0.68
+blake2b-512    256 B   akio     878.4 MB/s   blake2    1384.7 MB/s   ratio  0.63
+blake2b-512   1024 B   akio     995.7 MB/s   blake2    1501.8 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1033.3 MB/s   blake2    1538.3 MB/s   ratio  0.67
+blake2b-512  16384 B   akio    1043.4 MB/s   blake2    1554.7 MB/s   ratio  0.67
+--- base portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     396.6 MB/s   blake2     584.3 MB/s   ratio  0.68
+blake2b-512    256 B   akio     877.6 MB/s   blake2    1375.8 MB/s   ratio  0.64
+blake2b-512   1024 B   akio     996.4 MB/s   blake2    1500.0 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1034.3 MB/s   blake2    1531.5 MB/s   ratio  0.68
+blake2b-512  16384 B   akio    1045.8 MB/s   blake2    1542.2 MB/s   ratio  0.68
+--- new
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     32.462 ms   argon2     67.714 ms   ratio  2.09
+argon2id t=3 m= 65536 KiB p=1   akio     59.539 ms   argon2     67.185 ms   ratio  1.13
+argon2id t=1 m= 65536 KiB p=4   akio     24.941 ms   argon2     35.589 ms   ratio  1.43
+argon2id t=1 m= 65536 KiB p=1   akio     33.214 ms   argon2     35.772 ms   ratio  1.08
+argon2id t=1 m=  1024 KiB p=4   akio      0.215 ms   argon2      0.258 ms   ratio  1.20
+argon2id t=1 m=    64 KiB p=4   akio      0.045 ms   argon2      0.044 ms   ratio  0.97
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     503.7 MB/s   blake2     574.1 MB/s   ratio  0.88
+blake2b-512    256 B   akio    1188.3 MB/s   blake2    1385.2 MB/s   ratio  0.86
+blake2b-512   1024 B   akio    1375.5 MB/s   blake2    1500.6 MB/s   ratio  0.92
+blake2b-512   4096 B   akio    1442.5 MB/s   blake2    1525.4 MB/s   ratio  0.95
+blake2b-512  16384 B   akio    1446.8 MB/s   blake2    1538.7 MB/s   ratio  0.94
+--- new portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     500.3 MB/s   blake2     578.5 MB/s   ratio  0.86
+blake2b-512    256 B   akio    1158.5 MB/s   blake2    1332.9 MB/s   ratio  0.87
+blake2b-512   1024 B   akio    1382.0 MB/s   blake2    1492.3 MB/s   ratio  0.93
+blake2b-512   4096 B   akio    1447.4 MB/s   blake2    1528.5 MB/s   ratio  0.95
+blake2b-512  16384 B   akio    1466.2 MB/s   blake2    1534.7 MB/s   ratio  0.96
+--- new portable argon2
+akio-crypto hardware paths: []
+argon2id t=3 m= 65536 KiB p=4   akio     40.837 ms   argon2     67.687 ms   ratio  1.66
+argon2id t=3 m= 65536 KiB p=1   akio     92.307 ms   argon2     67.224 ms   ratio  0.73
+argon2id t=1 m= 65536 KiB p=4   akio     27.845 ms   argon2     35.713 ms   ratio  1.28
+argon2id t=1 m= 65536 KiB p=1   akio     44.106 ms   argon2     35.551 ms   ratio  0.81
+argon2id t=1 m=  1024 KiB p=4   akio      0.399 ms   argon2      0.258 ms   ratio  0.65
+argon2id t=1 m=    64 KiB p=4   akio      0.056 ms   argon2      0.044 ms   ratio  0.77
+--- go
+argon2id t=3 m= 65536 KiB p=4   go     22.825 ms
+argon2id t=3 m= 65536 KiB p=1   go     64.343 ms
+argon2id t=1 m= 65536 KiB p=4   go      9.888 ms
+argon2id t=1 m= 65536 KiB p=1   go     22.931 ms
+argon2id t=1 m=  1024 KiB p=4   go      0.232 ms
+argon2id t=1 m=    64 KiB p=4   go      0.070 ms
+blake2b-512     64 B   go     577.0 MB/s
+blake2b-512    256 B   go    1208.9 MB/s
+blake2b-512   1024 B   go    1233.7 MB/s
+blake2b-512   4096 B   go    1254.5 MB/s
+blake2b-512  16384 B   go    1260.5 MB/s
+=== round 4
+--- base
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     42.773 ms   argon2     67.410 ms   ratio  1.58
+argon2id t=3 m= 65536 KiB p=1   akio    100.453 ms   argon2     67.028 ms   ratio  0.67
+argon2id t=1 m= 65536 KiB p=4   akio     28.312 ms   argon2     35.503 ms   ratio  1.25
+argon2id t=1 m= 65536 KiB p=1   akio     45.856 ms   argon2     35.313 ms   ratio  0.77
+argon2id t=1 m=  1024 KiB p=4   akio      0.331 ms   argon2      0.257 ms   ratio  0.78
+argon2id t=1 m=    64 KiB p=4   akio      0.229 ms   argon2      0.043 ms   ratio  0.19
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     396.0 MB/s   blake2     571.2 MB/s   ratio  0.69
+blake2b-512    256 B   akio     866.4 MB/s   blake2    1377.6 MB/s   ratio  0.63
+blake2b-512   1024 B   akio     993.7 MB/s   blake2    1493.0 MB/s   ratio  0.67
+blake2b-512   4096 B   akio    1032.3 MB/s   blake2    1529.0 MB/s   ratio  0.68
+blake2b-512  16384 B   akio    1041.9 MB/s   blake2    1531.3 MB/s   ratio  0.68
+--- base portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     398.3 MB/s   blake2     576.5 MB/s   ratio  0.69
+blake2b-512    256 B   akio     884.2 MB/s   blake2    1384.9 MB/s   ratio  0.64
+blake2b-512   1024 B   akio    1000.5 MB/s   blake2    1502.2 MB/s   ratio  0.67
+blake2b-512   4096 B   akio    1029.6 MB/s   blake2    1533.7 MB/s   ratio  0.67
+blake2b-512  16384 B   akio    1047.5 MB/s   blake2    1550.3 MB/s   ratio  0.68
+--- new
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     32.542 ms   argon2     67.719 ms   ratio  2.08
+argon2id t=3 m= 65536 KiB p=1   akio     59.113 ms   argon2     66.991 ms   ratio  1.13
+argon2id t=1 m= 65536 KiB p=4   akio     25.234 ms   argon2     35.557 ms   ratio  1.41
+argon2id t=1 m= 65536 KiB p=1   akio     33.084 ms   argon2     35.495 ms   ratio  1.07
+argon2id t=1 m=  1024 KiB p=4   akio      0.221 ms   argon2      0.257 ms   ratio  1.16
+argon2id t=1 m=    64 KiB p=4   akio      0.045 ms   argon2      0.044 ms   ratio  0.97
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     509.2 MB/s   blake2     569.2 MB/s   ratio  0.89
+blake2b-512    256 B   akio    1168.5 MB/s   blake2    1383.3 MB/s   ratio  0.84
+blake2b-512   1024 B   akio    1381.3 MB/s   blake2    1505.1 MB/s   ratio  0.92
+blake2b-512   4096 B   akio    1442.3 MB/s   blake2    1526.9 MB/s   ratio  0.94
+blake2b-512  16384 B   akio    1463.1 MB/s   blake2    1535.2 MB/s   ratio  0.95
+--- new portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     505.5 MB/s   blake2     581.2 MB/s   ratio  0.87
+blake2b-512    256 B   akio    1171.6 MB/s   blake2    1375.6 MB/s   ratio  0.85
+blake2b-512   1024 B   akio    1378.5 MB/s   blake2    1504.0 MB/s   ratio  0.92
+blake2b-512   4096 B   akio    1445.9 MB/s   blake2    1528.0 MB/s   ratio  0.95
+blake2b-512  16384 B   akio    1466.5 MB/s   blake2    1538.1 MB/s   ratio  0.95
+--- new portable argon2
+akio-crypto hardware paths: []
+argon2id t=3 m= 65536 KiB p=4   akio     40.370 ms   argon2     67.317 ms   ratio  1.67
+argon2id t=3 m= 65536 KiB p=1   akio     92.151 ms   argon2     67.173 ms   ratio  0.73
+argon2id t=1 m= 65536 KiB p=4   akio     27.715 ms   argon2     35.566 ms   ratio  1.28
+argon2id t=1 m= 65536 KiB p=1   akio     43.981 ms   argon2     35.442 ms   ratio  0.81
+argon2id t=1 m=  1024 KiB p=4   akio      0.399 ms   argon2      0.258 ms   ratio  0.65
+argon2id t=1 m=    64 KiB p=4   akio      0.057 ms   argon2      0.044 ms   ratio  0.77
+--- go
+argon2id t=3 m= 65536 KiB p=4   go     23.073 ms
+argon2id t=3 m= 65536 KiB p=1   go     64.467 ms
+argon2id t=1 m= 65536 KiB p=4   go      9.970 ms
+argon2id t=1 m= 65536 KiB p=1   go     22.871 ms
+argon2id t=1 m=  1024 KiB p=4   go      0.241 ms
+argon2id t=1 m=    64 KiB p=4   go      0.070 ms
+blake2b-512     64 B   go     578.3 MB/s
+blake2b-512    256 B   go    1205.6 MB/s
+blake2b-512   1024 B   go    1235.6 MB/s
+blake2b-512   4096 B   go    1254.7 MB/s
+blake2b-512  16384 B   go    1259.5 MB/s
+=== round 5
+--- base
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     43.435 ms   argon2     67.601 ms   ratio  1.56
+argon2id t=3 m= 65536 KiB p=1   akio    100.438 ms   argon2     67.408 ms   ratio  0.67
+argon2id t=1 m= 65536 KiB p=4   akio     28.283 ms   argon2     35.613 ms   ratio  1.26
+argon2id t=1 m= 65536 KiB p=1   akio     46.017 ms   argon2     35.556 ms   ratio  0.77
+argon2id t=1 m=  1024 KiB p=4   akio      0.333 ms   argon2      0.257 ms   ratio  0.77
+argon2id t=1 m=    64 KiB p=4   akio      0.231 ms   argon2      0.044 ms   ratio  0.19
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     365.2 MB/s   blake2     547.0 MB/s   ratio  0.67
+blake2b-512    256 B   akio     868.4 MB/s   blake2    1378.2 MB/s   ratio  0.63
+blake2b-512   1024 B   akio     989.9 MB/s   blake2    1505.9 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1036.8 MB/s   blake2    1523.1 MB/s   ratio  0.68
+blake2b-512  16384 B   akio    1047.1 MB/s   blake2    1537.1 MB/s   ratio  0.68
+--- base portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     392.2 MB/s   blake2     577.4 MB/s   ratio  0.68
+blake2b-512    256 B   akio     869.7 MB/s   blake2    1375.7 MB/s   ratio  0.63
+blake2b-512   1024 B   akio     991.4 MB/s   blake2    1497.1 MB/s   ratio  0.66
+blake2b-512   4096 B   akio    1030.7 MB/s   blake2    1527.1 MB/s   ratio  0.67
+blake2b-512  16384 B   akio    1039.3 MB/s   blake2    1524.5 MB/s   ratio  0.68
+--- new
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+argon2id t=3 m= 65536 KiB p=4   akio     32.507 ms   argon2     67.901 ms   ratio  2.09
+argon2id t=3 m= 65536 KiB p=1   akio     59.221 ms   argon2     67.407 ms   ratio  1.14
+argon2id t=1 m= 65536 KiB p=4   akio     24.955 ms   argon2     35.654 ms   ratio  1.43
+argon2id t=1 m= 65536 KiB p=1   akio     33.249 ms   argon2     35.541 ms   ratio  1.07
+argon2id t=1 m=  1024 KiB p=4   akio      0.214 ms   argon2      0.257 ms   ratio  1.20
+argon2id t=1 m=    64 KiB p=4   akio      0.045 ms   argon2      0.044 ms   ratio  0.98
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+blake2b-512     64 B   akio     508.9 MB/s   blake2     576.6 MB/s   ratio  0.88
+blake2b-512    256 B   akio    1209.2 MB/s   blake2    1390.5 MB/s   ratio  0.87
+blake2b-512   1024 B   akio    1393.9 MB/s   blake2    1501.1 MB/s   ratio  0.93
+blake2b-512   4096 B   akio    1445.9 MB/s   blake2    1526.1 MB/s   ratio  0.95
+blake2b-512  16384 B   akio    1464.0 MB/s   blake2    1530.5 MB/s   ratio  0.96
+--- new portable
+akio-crypto hardware paths: []
+blake2b-512     64 B   akio     503.4 MB/s   blake2     570.0 MB/s   ratio  0.88
+blake2b-512    256 B   akio    1168.4 MB/s   blake2    1380.1 MB/s   ratio  0.85
+blake2b-512   1024 B   akio    1379.8 MB/s   blake2    1501.0 MB/s   ratio  0.92
+blake2b-512   4096 B   akio    1445.9 MB/s   blake2    1532.3 MB/s   ratio  0.94
+blake2b-512  16384 B   akio    1463.5 MB/s   blake2    1528.5 MB/s   ratio  0.96
+--- new portable argon2
+akio-crypto hardware paths: []
+argon2id t=3 m= 65536 KiB p=4   akio     41.041 ms   argon2     67.732 ms   ratio  1.65
+argon2id t=3 m= 65536 KiB p=1   akio     93.000 ms   argon2     67.316 ms   ratio  0.72
+argon2id t=1 m= 65536 KiB p=4   akio     28.261 ms   argon2     35.779 ms   ratio  1.27
+argon2id t=1 m= 65536 KiB p=1   akio     44.370 ms   argon2     35.678 ms   ratio  0.80
+argon2id t=1 m=  1024 KiB p=4   akio      0.398 ms   argon2      0.262 ms   ratio  0.66
+argon2id t=1 m=    64 KiB p=4   akio      0.056 ms   argon2      0.048 ms   ratio  0.84
+--- go
+argon2id t=3 m= 65536 KiB p=4   go     21.132 ms
+argon2id t=3 m= 65536 KiB p=1   go     64.379 ms
+argon2id t=1 m= 65536 KiB p=4   go      7.947 ms
+argon2id t=1 m= 65536 KiB p=1   go     22.782 ms
+argon2id t=1 m=  1024 KiB p=4   go      0.256 ms
+argon2id t=1 m=    64 KiB p=4   go      0.074 ms
+blake2b-512     64 B   go     577.8 MB/s
+blake2b-512    256 B   go    1210.4 MB/s
+blake2b-512   1024 B   go    1238.8 MB/s
+blake2b-512   4096 B   go    1254.0 MB/s
+blake2b-512  16384 B   go    1259.9 MB/s
+=== alloc
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+alloc 64 MiB   zero-filled   20.775 ms   kernel-zeroed and touched   20.918 ms
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+alloc 64 MiB   zero-filled   20.763 ms   kernel-zeroed and touched   20.966 ms
+=== xchacha
+akio-crypto hardware paths: [aes clmul sha crc avx2 vaes avx512 adx ifma]
+xchacha seal     64 B   akio-x     361.2 MB/s   akio-chacha     590.5   rc-x      53.3   x/chacha  0.61   x/rc  6.78
+xchacha open+seal     64 B   akio-x     179.0 MB/s   akio-chacha     283.4   x/chacha  0.63
+xchacha seal   1024 B   akio-x    2357.2 MB/s   akio-chacha    2821.7   rc-x     650.5   x/chacha  0.84   x/rc  3.62
+xchacha open+seal   1024 B   akio-x    1181.2 MB/s   akio-chacha    1398.7   x/chacha  0.84
+xchacha seal  16384 B   akio-x    4612.2 MB/s   akio-chacha    4693.0   rc-x    1942.8   x/chacha  0.98   x/rc  2.37
+xchacha open+seal  16384 B   akio-x    2311.3 MB/s   akio-chacha    2357.4   x/chacha  0.98
+xchacha seal     64 B   go-x     340.3 MB/s   go-chacha     560.2   open go-x     349.6
+xchacha seal   1024 B   go-x    2193.0 MB/s   go-chacha    2628.4   open go-x    2215.7
+xchacha seal  16384 B   go-x    3687.8 MB/s   go-chacha    3782.2   open go-x    3722.3
+restored: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+DONE

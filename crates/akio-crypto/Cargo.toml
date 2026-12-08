@@ -31,6 +31,9 @@ crc32fast = "1"
 base64 = "0.22"
 hkdf = "0.12"
 chacha20poly1305 = "0.10"
+# Argon2id and BLAKE2b-512 in the comparison of examples/store_bench.rs (fit's store).
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+blake2 = "0.10"
 # Public-key cross-checks and the comparison in examples/pk_bench.rs.
 ring = "0.17"
 p256 = { version = "0.13", features = ["ecdsa"] }

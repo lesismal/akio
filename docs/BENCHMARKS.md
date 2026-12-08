@@ -1678,6 +1678,50 @@ Poly1305 chain cannot start before the kernel ends, where sealing overlaps the X
 eight-block heads (above) still go through the zeroed buffer.
 `tools/ct-dudect` (new target `chacha20poly1305-open-tag-64`): see docs/constant-time.md.
 
+#### fit's store: Argon2id, BLAKE2b-512, XChaCha20-Poly1305 (`--example store_bench`, CPUs 2-5 / CPU 2)
+
+fit derives its store key with Argon2id (time 3, 64 MiB, 4 lanes) and seals entries with
+XChaCha20-Poly1305 (akit A230, A231; ADR-179). Medians of five alternating rounds against the
+previous code (`6080101e`), RustCrypto's `argon2` 0.5 and `blake2` 0.10, and Go's
+golang.org/x/crypto v0.58.0 (`bench/results/store-crypto-2026-12-08/`). Argon2 runs on four CPUs
+(`GOMAXPROCS=4`; RustCrypto's `argon2` is single-threaded without its `parallel` feature).
+
+Argon2's compression G and BLAKE2b's are now written on rows of four words (the four columns of
+`G`, then the diagonals), which the compiler vectorizes; on x86_64 with AVX2, Argon2's runs that
+code compiled for AVX2 (a `#[target_feature]` copy in `hash::hw`, as RustCrypto's `argon2` does;
+BLAKE2b's was no faster compiled for AVX2 and has none). Lanes go to threads only when each lane
+has 1 MiB or more: below that, the threads started for every slice cost more than they saved.
+
+| Argon2id (ms per call) | before | after | RustCrypto | Go (loop) |
+|---|---:|---:|---:|---:|
+| time 3, 64 MiB, 4 lanes (fit) | 43.29 | 32.51 | 67.60 | 22.83 |
+| time 3, 64 MiB, 1 lane | 100.45 | 59.22 | 67.18 | 64.38 |
+| time 1, 1 MiB, 4 lanes | 0.334 | 0.215 | 0.257 | 0.241 |
+| time 1, 64 KiB, 4 lanes | 0.230 | 0.045 | 0.044 | 0.070 |
+
+A pass over 64 MiB takes 13.0 ms on one lane (was 27.3; RustCrypto 15.9, Go 20.8) and 3.8 ms on
+four (was 7.5; Go 6.5). The rest of a 64 MiB call, about 21 ms, is the kernel faulting in and
+zeroing the memory (20.8 ms for 64 MiB alone). Go's benchmark loop reuses its heap after the first
+call: one call in a fresh process, as fit makes when it opens its store, takes 35.4 ms. Without
+AVX2 (`AKIO_CRYPTO_PORTABLE=1`) fit's setting takes 40.68 ms.
+
+| BLAKE2b-512 (MB/s) | 64 B | 256 B | 1 KiB | 4 KiB | 16 KiB |
+|---|---:|---:|---:|---:|---:|
+| before | 395 | 868 | 994 | 1,032 | 1,043 |
+| after | 509 | 1,205 | 1,392 | 1,444 | 1,463 |
+| `blake2` 0.10 | 577 | 1,381 | 1,501 | 1,528 | 1,536 |
+| Go `blake2b.Sum512` | 578 | 1,208 | 1,236 | 1,255 | 1,260 |
+
+| XChaCha20-Poly1305 seal (MB/s) | 64 B | 1 KiB | 16 KiB |
+|---|---:|---:|---:|
+| akio-crypto XChaCha20-Poly1305 | 361 | 2,357 | 4,612 |
+| akio-crypto ChaCha20-Poly1305 | 591 | 2,822 | 4,693 |
+| RustCrypto XChaCha20-Poly1305 | 53 | 651 | 1,943 |
+| Go XChaCha20-Poly1305 | 340 | 2,193 | 3,688 |
+
+The HChaCha20 subkey per message (one ChaCha20 block) costs 39% at 64 B and 2% at 16 KiB, as in
+Go; opening runs at the speed of sealing. XChaCha20-Poly1305 was not changed.
+
 ### Deflate (`akio-deflate`, `--example bench` and `--example pmd_echo`, CPU 2)
 
 Against flate2 1.1 with the `zlib-rs` backend (AVX2/BMI2 paths chosen at run time; akio-deflate

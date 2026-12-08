@@ -207,45 +207,110 @@ impl Blake2b512 {
 
 super::impl_hash!(Blake2b512, 128, 64);
 
+/// Four words of the working vector, one per column (RFC 7693's `G` runs on the four columns,
+/// then on the four diagonals, at once).
+type Row = [u64; 4];
+
 #[inline(always)]
-fn g(v: &mut [u64; 16], a: usize, b: usize, c: usize, d: usize, x: u64, y: u64) {
-    v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
-    v[d] = (v[d] ^ v[a]).rotate_right(32);
-    v[c] = v[c].wrapping_add(v[d]);
-    v[b] = (v[b] ^ v[c]).rotate_right(24);
-    v[a] = v[a].wrapping_add(v[b]).wrapping_add(y);
-    v[d] = (v[d] ^ v[a]).rotate_right(16);
-    v[c] = v[c].wrapping_add(v[d]);
-    v[b] = (v[b] ^ v[c]).rotate_right(63);
+fn add(a: Row, b: Row) -> Row {
+    [
+        a[0].wrapping_add(b[0]),
+        a[1].wrapping_add(b[1]),
+        a[2].wrapping_add(b[2]),
+        a[3].wrapping_add(b[3]),
+    ]
+}
+
+#[inline(always)]
+fn xor_rot(a: Row, b: Row, n: u32) -> Row {
+    [
+        (a[0] ^ b[0]).rotate_right(n),
+        (a[1] ^ b[1]).rotate_right(n),
+        (a[2] ^ b[2]).rotate_right(n),
+        (a[3] ^ b[3]).rotate_right(n),
+    ]
+}
+
+/// `G` on four columns (or diagonals) at once, with message words `x` and `y`.
+#[inline(always)]
+fn g4(v: &mut [Row; 4], x: Row, y: Row) {
+    let [mut a, mut b, mut c, mut d] = *v;
+    a = add(add(a, b), x);
+    d = xor_rot(d, a, 32);
+    c = add(c, d);
+    b = xor_rot(b, c, 24);
+    a = add(add(a, b), y);
+    d = xor_rot(d, a, 16);
+    c = add(c, d);
+    b = xor_rot(b, c, 63);
+    *v = [a, b, c, d];
+}
+
+/// One round with the message permutation `s`: the columns, then the diagonals (rows `b`, `c`
+/// and `d` turned by one, two and three words so that the diagonals line up as columns).
+#[inline(always)]
+fn round(v: &mut [Row; 4], m: &[u64; 16], s: &[usize; 16]) {
+    g4(
+        v,
+        [m[s[0]], m[s[2]], m[s[4]], m[s[6]]],
+        [m[s[1]], m[s[3]], m[s[5]], m[s[7]]],
+    );
+    let [a, b, c, d] = *v;
+    *v = [
+        a,
+        [b[1], b[2], b[3], b[0]],
+        [c[2], c[3], c[0], c[1]],
+        [d[3], d[0], d[1], d[2]],
+    ];
+    g4(
+        v,
+        [m[s[8]], m[s[10]], m[s[12]], m[s[14]]],
+        [m[s[9]], m[s[11]], m[s[13]], m[s[15]]],
+    );
+    let [a, b, c, d] = *v;
+    *v = [
+        a,
+        [b[3], b[0], b[1], b[2]],
+        [c[2], c[3], c[0], c[1]],
+        [d[1], d[2], d[3], d[0]],
+    ];
 }
 
 /// RFC 7693's F: compresses `block` into `h`, `t` bytes counted so far, `last` for the final
-/// block.
+/// block. Written on rows of four words so that the compiler vectorizes it (SSE2 on x86_64,
+/// NEON on aarch64); compiled for AVX2 it is no faster.
 fn compress(h: &mut [u64; 8], block: &[u8; 128], t: u128, last: bool) {
     let mut m = [0u64; 16];
     for (w, b) in m.iter_mut().zip(block.chunks_exact(8)) {
         *w = u64::from_le_bytes(b.try_into().unwrap_or_else(|_| unreachable!()));
     }
-    let mut v = [0u64; 16];
-    v[..8].copy_from_slice(h);
-    v[8..].copy_from_slice(&IV);
-    v[12] ^= t as u64;
-    v[13] ^= (t >> 64) as u64;
-    if last {
-        v[14] = !v[14];
-    }
-    for s in &SIGMA {
-        g(&mut v, 0, 4, 8, 12, m[s[0]], m[s[1]]);
-        g(&mut v, 1, 5, 9, 13, m[s[2]], m[s[3]]);
-        g(&mut v, 2, 6, 10, 14, m[s[4]], m[s[5]]);
-        g(&mut v, 3, 7, 11, 15, m[s[6]], m[s[7]]);
-        g(&mut v, 0, 5, 10, 15, m[s[8]], m[s[9]]);
-        g(&mut v, 1, 6, 11, 12, m[s[10]], m[s[11]]);
-        g(&mut v, 2, 7, 8, 13, m[s[12]], m[s[13]]);
-        g(&mut v, 3, 4, 9, 14, m[s[14]], m[s[15]]);
-    }
-    for i in 0..8 {
-        h[i] ^= v[i] ^ v[i + 8];
+    let mut v: [Row; 4] = [
+        [h[0], h[1], h[2], h[3]],
+        [h[4], h[5], h[6], h[7]],
+        [IV[0], IV[1], IV[2], IV[3]],
+        [
+            IV[4] ^ t as u64,
+            IV[5] ^ (t >> 64) as u64,
+            if last { !IV[6] } else { IV[6] },
+            IV[7],
+        ],
+    ];
+    // Twelve rounds written out, so that every message index is a constant.
+    round(&mut v, &m, &SIGMA[0]);
+    round(&mut v, &m, &SIGMA[1]);
+    round(&mut v, &m, &SIGMA[2]);
+    round(&mut v, &m, &SIGMA[3]);
+    round(&mut v, &m, &SIGMA[4]);
+    round(&mut v, &m, &SIGMA[5]);
+    round(&mut v, &m, &SIGMA[6]);
+    round(&mut v, &m, &SIGMA[7]);
+    round(&mut v, &m, &SIGMA[8]);
+    round(&mut v, &m, &SIGMA[9]);
+    round(&mut v, &m, &SIGMA[10]);
+    round(&mut v, &m, &SIGMA[11]);
+    for i in 0..4 {
+        h[i] ^= v[0][i] ^ v[2][i];
+        h[i + 4] ^= v[1][i] ^ v[3][i];
     }
 }
 

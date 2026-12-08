@@ -12,7 +12,7 @@
 //! kdf::hkdf::<Sha256>(b"salt", b"input key material", b"info", &mut okm).unwrap();
 //! ```
 
-mod argon2;
+pub(crate) mod argon2;
 
 pub use argon2::argon2id;
 
