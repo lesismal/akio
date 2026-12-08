@@ -1,0 +1,85 @@
+echo	epoll-none	1	627109	5.1060	lost=0 opened=0	2.24
+echo	epoll-allow	1	767343	5.0095	lost=0 opened=0	2.89
+echo	epoll-lookup	1	770864	4.9256	lost=0 opened=0	3.60
+echo	uring-none	1	664530	5.0848	lost=0 opened=0	3.77
+echo	uring-allow	1	705812	4.9234	lost=0 opened=0	4.42
+echo	uring-lookup	1	784236	4.9054	lost=0 opened=0	4.90
+peer	peer-none	1	644834	5.5332	lost=0 opened=6446605	5.04
+peer	peer-allow	1	693494	5.5055	lost=0 opened=6933136	5.57
+peer	peer-lookup	1	637372	5.6247	lost=0 opened=6372012	5.32
+peer	bound-none	1	93870	5.9124	lost=402 opened=1093205	4.58
+peer	bound-allow	1	119425	5.8112	lost=348 opened=1380140	3.95
+fresh	none	1	322572	8.2090	lost=0 opened=3225132	4.12
+fresh	lookup	1	321847	8.2244	lost=0 opened=3217888	4.04
+flood	refuse	1	2483663	0.8045	handled/s=348400 sent/s=3169125 kdrops=6854616 cpu=2.00	6.34
+flood	deny	1	3138824	0.6369	handled/s=3136624 sent/s=3149984 kdrops=111594 cpu=2.00	8.84
+quic	none	1	8236	NA	(0 failed	8.09
+quic	allow	1	8117	NA	(0 failed	7.31
+echo	epoll-allow	2	665893	5.1134	lost=0 opened=0	7.34
+echo	epoll-lookup	2	605252	5.2623	lost=0 opened=0	7.07
+echo	uring-none	2	762677	4.8815	lost=0 opened=0	7.20
+echo	uring-allow	2	740097	4.9223	lost=0 opened=0	7.17
+echo	uring-lookup	2	663692	5.1033	lost=0 opened=0	6.58
+echo	epoll-none	2	707504	5.0487	lost=0 opened=0	6.64
+peer	peer-allow	2	557700	5.8185	lost=0 opened=5575477	5.98
+peer	peer-lookup	2	632427	5.6386	lost=0 opened=6323432	5.82
+peer	bound-none	2	141716	5.6239	lost=333 opened=1588055	4.67
+peer	bound-allow	2	108452	5.3019	lost=332 opened=1146570	4.10
+peer	peer-none	2	643392	5.5270	lost=0 opened=6432267	4.25
+fresh	lookup	2	322651	8.2194	lost=0 opened=3226300	4.45
+fresh	none	2	323767	8.1756	lost=0 opened=3236973	5.00
+flood	deny	2	3136031	0.6368	handled/s=3134326 sent/s=3148609 kdrops=125779 cpu=2.00	6.41
+flood	refuse	2	2460160	0.8125	handled/s=372172 sent/s=3119625 kdrops=6594642 cpu=2.00	7.65
+quic	allow	2	8266	NA	(0 failed	7.16
+quic	none	2	8190	NA	(0 failed	6.74
+echo	epoll-lookup	3	776193	4.8944	lost=0 opened=0	6.59
+echo	uring-none	3	720494	5.0007	lost=0 opened=0	6.82
+echo	uring-allow	3	720855	4.9469	lost=0 opened=0	7.15
+echo	uring-lookup	3	666311	5.1703	lost=0 opened=0	6.57
+echo	epoll-none	3	749708	4.9873	lost=0 opened=0	6.79
+echo	epoll-allow	3	780320	4.9249	lost=0 opened=0	6.86
+peer	peer-lookup	3	630273	5.6420	lost=0 opened=6301563	6.66
+peer	bound-none	3	124720	5.5564	lost=328 opened=1358712	5.46
+peer	bound-allow	3	141639	5.4505	lost=328 opened=1543253	4.93
+peer	peer-none	3	660843	5.5974	lost=0 opened=6607487	4.90
+peer	peer-allow	3	537472	5.7677	lost=0 opened=5373222	5.07
+fresh	none	3	324673	8.1374	lost=0 opened=3245943	5.44
+fresh	lookup	3	320515	8.2305	lost=0 opened=3204433	5.22
+flood	refuse	3	2491463	0.8023	handled/s=348532 sent/s=3160162 kdrops=6686982 cpu=2.00	6.21
+flood	deny	3	2991778	0.6655	handled/s=2989845 sent/s=3091557 kdrops=997782 cpu=1.99	6.99
+quic	none	3	8112	NA	(0 failed	6.53
+quic	allow	3	8161	NA	(0 failed	6.36
+echo	uring-none	4	819501	4.7614	lost=0 opened=0	6.53
+echo	uring-allow	4	700542	5.1060	lost=0 opened=0	6.13
+echo	uring-lookup	4	700757	5.0303	lost=0 opened=0	6.07
+echo	epoll-none	4	742949	4.8536	lost=0 opened=0	6.28
+echo	epoll-allow	4	782048	4.9652	lost=0 opened=0	6.60
+echo	epoll-lookup	4	749119	5.0072	lost=0 opened=0	7.05
+peer	bound-none	4	99243	5.9249	lost=401 opened=1156152	5.62
+peer	bound-allow	4	125401	5.5582	lost=349 opened=1399142	4.91
+peer	peer-none	4	654794	5.5850	lost=0 opened=6546843	4.98
+peer	peer-allow	4	713030	5.5061	lost=0 opened=7129148	5.60
+peer	peer-lookup	4	628305	5.7106	lost=0 opened=6281756	5.63
+fresh	lookup	4	323393	8.1944	lost=0 opened=3233325	5.69
+fresh	none	4	322166	8.2256	lost=0 opened=3221046	5.73
+flood	deny	4	3105470	0.6418	handled/s=3103304 sent/s=3153573 kdrops=481028 cpu=1.99	6.61
+flood	refuse	4	2479093	0.8063	handled/s=347137 sent/s=3153974 kdrops=6748803 cpu=2.00	7.75
+quic	allow	4	8099	NA	(0 failed	7.33
+quic	none	4	8309	NA	(0 failed	7.05
+echo	uring-allow	5	701379	5.0173	lost=0 opened=0	6.67
+echo	uring-lookup	5	669644	5.0086	lost=0 opened=0	6.65
+echo	epoll-none	5	741342	4.9276	lost=0 opened=0	6.87
+echo	epoll-allow	5	709147	5.0173	lost=0 opened=0	6.72
+echo	epoll-lookup	5	674427	5.1155	lost=0 opened=0	6.83
+echo	uring-none	5	834323	4.7416	lost=0 opened=0	6.37
+peer	bound-allow	5	94228	5.5291	lost=346 opened=1086435	5.47
+peer	peer-none	5	651573	5.6156	lost=0 opened=6514425	5.33
+peer	peer-allow	5	745107	5.3388	lost=0 opened=7448850	5.82
+peer	peer-lookup	5	653636	5.5750	lost=0 opened=6534849	5.72
+peer	bound-none	5	114247	5.2605	lost=329 opened=1205746	5.29
+fresh	none	5	320773	8.2426	lost=0 opened=3207089	5.55
+fresh	lookup	5	320575	8.2165	lost=0 opened=3205112	5.47
+flood	refuse	5	2488018	0.8035	handled/s=348521 sent/s=3155713 kdrops=6676942 cpu=2.00	6.48
+flood	deny	5	3111592	0.6408	handled/s=3109857 sent/s=3148465 kdrops=368727 cpu=1.99	7.20
+quic	none	5	8259	NA	(0 failed	6.56
+quic	allow	5	8233	NA	(0 failed	6.24
