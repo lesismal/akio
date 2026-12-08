@@ -14,7 +14,10 @@ All notable changes to `akio` are documented here. The format follows
 
 - **tools/ct-dudect**: `mlkem768-decaps` (fixed key: a ciphertext encapsulated to it vs random
   bytes, the two sides of implicit rejection) and `mlkem768-decaps-key` (a fixed ciphertext of
-  a third key: all-zero seed vs random seed). Not yet run on the quiet host.
+  a third key: all-zero seed vs random seed). First run (2026-12-08, docs/constant-time.md): valid
+  vs invalid ciphertext at the noise floor, but decapsulation's time depends on its data (about
+  138,000 cycles when every input repeats, up to 221,000 when the ciphertext varies) with no
+  data-dependent branch in the disassembly; an open item, not yet explained.
 
 ### Fixed: an HTTP/2 stream's queued bytes include the frames of a read in progress
 

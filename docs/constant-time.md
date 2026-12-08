@@ -131,7 +131,8 @@ over the 102 tests, measurements in parentheses:
 | `rsa2048-sign-msg` | secret | 1.53 (235k) | 2.04 (74k) |
 | `rsa2048-sign-key` | secret | 3.29 (235k) | 1.42 (74k) |
 | `rsa2048-oaep-decrypt-check` | secret | not yet run on this host (added 2026-11-30; 1.31 over 93k on an Apple M-series Mac, 60 s) | — |
-| `mlkem768-decaps`, `mlkem768-decaps-key` | secret | — | not yet run on this host (added 2026-12-08; no hardware path, so the first pass runs the portable code) |
+| `mlkem768-decaps` | secret | **5.21** (878k), rerun **6.30** (879k); 2026-12-08, see below | — (no hardware path: the first pass runs the portable code) |
+| `mlkem768-decaps-key` | secret | **5,753** (750k), rerun **5,778** (750k); 2026-12-08, see below | — |
 | `aes128-gcm-open-tag` | secret | 1.27 (100M) | 2.40 (56.5M) |
 | `chacha20poly1305-open-tag` | secret | 2.19 (100M) | 2.40 (100M) |
 | `hmac-sha256-verify-tag` | secret | 1.10 (100M) | 0.93 (37.4M) |
@@ -190,6 +191,31 @@ one pass (no hardware path): `p521-ecdh` 0.96 (134,400 measurements), `p521-keyg
 (579,000), `p521-sign` 2.09 (278,100), `sanity-null` 0.88 (10⁸). No difference seen. The P-521
 code was not disassembled; its argument is the source (masked selects and full-table scans,
 complete formulas without special cases, fixed inversion chains) plus this measurement.
+
+ML-KEM-768 (2026-12-08, the first run of its targets), same host, core 2 (`taskset -c 2`, the
+host idle at load 0.1–0.4 but not through `quiet.sh`), 60 s per target, one pass (no hardware
+path). **Both targets flag, and the cause is not yet found: an open item.**
+
+| Run | Target | Max \|t\| (measurements) | Mean, class 0 | Mean, class 1 |
+|---|---|---:|---:|---:|
+| special fixed class | `mlkem768-decaps` (valid vs random ciphertext, fixed key) | 5.21 (878k), rerun 6.30 (879k) | 220,479 | 220,488 |
+| special fixed class | `mlkem768-decaps-key` (all-zero vs random seed, fixed ciphertext) | 5,753 (750k), rerun 5,778 (750k) | 137,022 | 178,793 |
+| `--fixed-random 7`, 15 s | `mlkem768-decaps` (one fixed random ciphertext vs random) | 4,197 (347k) | 138,094 | 221,917 |
+| `--fixed-random 7`, 15 s | `mlkem768-decaps-key` (one fixed random seed vs random) | 1,717 (187k) | 137,331 | 179,367 |
+
+Reading: `mlkem768-decaps` with its special class (valid against invalid ciphertext, the
+difference implicit rejection must hide) is at the noise floor's edge, a few cycles in 220,000,
+like `p256-sign` above. The large differences are of another kind: decapsulation takes about
+138,000 cycles when every input of the class is the same (the same key and the same
+ciphertext, whether the special one or a fixed random one), about 179,000 when only the key
+varies and about 221,000 when the ciphertext varies. The time depends on the data, not on the
+all-zero seed. In the x86_64 disassembly of `decapsulate`, `encrypt`, `ntt`, `ntt_inv`,
+`mul_acc`, `sample_cbd2`, the SHA-3 / SHAKE functions and `ct_eq`, every conditional branch is a
+loop bound, a length or a bounds check and there is no division or bit scan, so no code path
+explains it. Other targets show nothing like it with `--fixed-random` (`x25519-keygen` above:
+nothing). Until it is explained (performance counters for branch misses and memory-ordering
+events per class, then a target that varies only `ŝ` with `ρ` and `t̂` fixed), ML-KEM-768
+decapsulation is not shown to be constant time by measurement; the claim rests on the code.
 
 aarch64 (2026-11-19, after the assembly divsteps and the OpenSSL addition formulas of the P-256
 twin): Apple M4 Pro, macOS, hardware path, `cntvct_el0` (1 GHz on this chip, judging by the means:
