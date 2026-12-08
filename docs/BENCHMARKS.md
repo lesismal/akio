@@ -3700,8 +3700,21 @@ against the `regex` crate on a 44-byte path:
 | replace_all `<$1>` | 2,049 ns | 568 ns | 3.6 |
 | replace_all `${2}:${1}` | 2,022 ns | 421 ns | 4.8 |
 
-The groups come from the Pike VM, where `regex` has a one-pass / bounded-backtracker engine;
-about 1 µs a call, no hot path in akio uses it.
+The groups came from the Pike VM. Since M15-T10 a bounded backtracker finds them on texts short
+enough (instructions × (length + 1) ≤ 256 Ki bits), as Go and `regex` do. Same run, base
+`825835a0` against it, medians of 3 alternating rounds
+([bench/results/regex-backtrack-2026-12-08](../bench/results/regex-backtrack-2026-12-08/report.md)):
+
+| Case | before | after | speedup | regex | after / regex |
+|---|---:|---:|---:|---:|---:|
+| captures, 2 groups | 1,259 ns | 280 ns | 4.5 | 201 ns | 1.39 |
+| captures, 3 named groups | 835 ns | 164 ns | 5.1 | 156 ns | 1.05 |
+| captures, 2 groups (unanchored pairs) | 818 ns | 271 ns | 3.0 | 145 ns | 1.87 |
+| replace_all `<$1>` | 2,064 ns | 942 ns | 2.2 | 575 ns | 1.64 |
+| replace_all `${2}:${1}` | 1,931 ns | 662 ns | 2.9 | 420 ns | 1.58 |
+
+What is left: an unanchored search tries each start in turn, where `regex` first finds the match
+with its lazy DFA; no hot path in akio uses groups.
 
 **KCP (`kcp-bench` against kcp-go v5, `go run . bench` in `tools/interop/kcp`).** Both sides run
 kcptun's fast3 (nodelay 1, interval 10 ms, resend 2, no congestion control) with 1,024-segment

@@ -1,0 +1,47 @@
+stopped: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+== round 1 base
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio   1258.8 ns   regex    200.2 ns   ratio  6.29
+captures named                               akio    816.8 ns   regex    160.4 ns   ratio  5.09
+captures pairs                               akio    805.8 ns   regex    147.0 ns   ratio  5.48
+replace_all digits                           akio   2050.1 ns   regex    563.2 ns   ratio  3.64
+replace_all pairs swapped                    akio   1876.6 ns   regex    416.4 ns   ratio  4.51
+== round 1 new
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    280.1 ns   regex    211.5 ns   ratio  1.32
+captures named                               akio    168.7 ns   regex    160.2 ns   ratio  1.05
+captures pairs                               akio    271.0 ns   regex    144.2 ns   ratio  1.88
+replace_all digits                           akio    984.1 ns   regex    586.9 ns   ratio  1.68
+replace_all pairs swapped                    akio    661.5 ns   regex    423.9 ns   ratio  1.56
+== round 2 base
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio   1488.5 ns   regex    207.7 ns   ratio  7.17
+captures named                               akio    912.3 ns   regex    154.9 ns   ratio  5.89
+captures pairs                               akio    899.3 ns   regex    144.1 ns   ratio  6.24
+replace_all digits                           akio   2064.3 ns   regex    564.2 ns   ratio  3.66
+replace_all pairs swapped                    akio   1930.6 ns   regex    415.1 ns   ratio  4.65
+== round 2 new
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    281.1 ns   regex    193.7 ns   ratio  1.45
+captures named                               akio    163.0 ns   regex    151.1 ns   ratio  1.08
+captures pairs                               akio    272.5 ns   regex    144.2 ns   ratio  1.89
+replace_all digits                           akio    938.5 ns   regex    593.5 ns   ratio  1.58
+replace_all pairs swapped                    akio    667.0 ns   regex    418.8 ns   ratio  1.59
+== round 3 base
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio   1258.0 ns   regex    203.0 ns   ratio  6.20
+captures named                               akio    834.5 ns   regex    157.4 ns   ratio  5.30
+captures pairs                               akio    818.3 ns   regex    145.4 ns   ratio  5.63
+replace_all digits                           akio   2128.2 ns   regex    561.6 ns   ratio  3.79
+replace_all pairs swapped                    akio   2024.3 ns   regex    424.3 ns   ratio  4.77
+== round 3 new
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    279.5 ns   regex    198.3 ns   ratio  1.41
+captures named                               akio    163.5 ns   regex    149.7 ns   ratio  1.09
+captures pairs                               akio    271.2 ns   regex    145.0 ns   ratio  1.87
+replace_all digits                           akio    942.1 ns   regex    609.9 ns   ratio  1.54
+replace_all pairs swapped                    akio    657.9 ns   regex    422.3 ns   ratio  1.56
+restored: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+Job for fit-llm.service failed because the control process exited with error code.
+See "systemctl status fit-llm.service" and "journalctl -xeu fit-llm.service" for details.
+DONE

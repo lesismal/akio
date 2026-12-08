@@ -77,14 +77,14 @@ thread_local! {
 }
 
 /// The category of the character before `at` in `text` (`EDGE` at the start).
-fn cat_before(prog: &Prog, text: &str, at: usize) -> u8 {
+pub(crate) fn cat_before(prog: &Prog, text: &str, at: usize) -> u8 {
     text.get(..at)
         .and_then(|s| s.chars().next_back())
         .map_or(EDGE, |c| prog.category(c))
 }
 
 /// The category of the character starting at `at` in `text` (`EDGE` at the end).
-fn cat_at(prog: &Prog, text: &str, at: usize) -> u8 {
+pub(crate) fn cat_at(prog: &Prog, text: &str, at: usize) -> u8 {
     text.get(at..)
         .and_then(|s| s.chars().next())
         .map_or(EDGE, |c| prog.category(c))

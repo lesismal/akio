@@ -81,9 +81,11 @@
 //! [`find`](Regex::find), [`captures`](Regex::captures) and the functions built on them return
 //! the leftmost-first match, as Go's `regexp` and the `regex` crate do: the match that starts
 //! first, and among those the one the pattern prefers (the left alternative, more of a greedy
-//! repetition, less of a lazy one). They run a Pike VM with capture slots over a second program
-//! (the same pattern with an instruction saving each group's bounds), in time linear in the
-//! text times the program's size, with per-thread working memory kept between searches. A search
+//! repetition, less of a lazy one). They run over a second program (the same pattern with an
+//! instruction saving each group's bounds): a bounded backtracker when the text is short enough
+//! (one visited bit per position and instruction, at most 256 Ki), a Pike VM with capture slots
+//! otherwise; both in time linear in the text times the program's size, with per-thread working
+//! memory kept between searches. A search
 //! from the start of a text that does not match costs a DFA pass ([`is_match`](Regex::is_match));
 //! a literal pattern is found with `str::find`.
 //!
@@ -103,6 +105,7 @@
 
 use std::{borrow::Cow, error, fmt, ops::Range, str::FromStr, sync::Arc};
 
+mod backtrack;
 mod exec;
 mod parse;
 mod pike;
@@ -269,10 +272,20 @@ impl Regex {
             return None;
         }
         let mut slots = [pike::NONE; 2];
-        if !pike::search(&self.prog, text, start, &mut slots) {
+        if !self.search_slots(text, start, &mut slots) {
             return None;
         }
         Some(slots[0]..slots[1])
+    }
+
+    /// The leftmost-first match from `start` (a character boundary) into `out`: the bounded
+    /// backtracker where the text is short enough for it, the Pike VM otherwise.
+    fn search_slots(&self, text: &str, start: usize, out: &mut [usize]) -> bool {
+        if backtrack::fits(&self.prog, text, start) {
+            backtrack::search(&self.prog, text, start, out)
+        } else {
+            pike::search(&self.prog, text, start, out)
+        }
     }
 
     /// Every successive match in `text`, as Go's `FindAllString` finds them: after each match
@@ -298,7 +311,7 @@ impl Regex {
             return None;
         }
         let mut slots = vec![pike::NONE; self.captures_len().saturating_mul(2)];
-        if !pike::search(&self.prog, text, start, &mut slots) {
+        if !self.search_slots(text, start, &mut slots) {
             return None;
         }
         Some(Captures {
@@ -354,14 +367,22 @@ impl Regex {
     /// Go's `ReplaceAllString`: an empty match right after a match is not replaced, and the
     /// search always moves on by at least one character. Borrowed when nothing matched.
     pub fn replace_all<'t>(&self, text: &'t str, template: &str) -> Cow<'t, str> {
-        let mut out = String::new();
+        if !self.is_match(text) {
+            return Cow::Borrowed(text);
+        }
+        // One set of slots for every match.
+        let mut caps = Captures {
+            slots: vec![pike::NONE; self.captures_len().saturating_mul(2)].into(),
+            names: Arc::clone(&self.prog.names),
+        };
+        let mut out = String::with_capacity(text.len());
         let mut last = 0;
         let mut pos = 0;
         let mut any = false;
         while pos <= text.len() {
-            let Some(caps) = self.captures_at(text, pos) else {
+            if !self.search_slots(text, pos, &mut caps.slots) {
                 break;
-            };
+            }
             let m = caps.range();
             any = true;
             out.push_str(text.get(last..m.start).unwrap_or(""));
@@ -386,6 +407,19 @@ impl Regex {
         }
         out.push_str(text.get(last..).unwrap_or(""));
         Cow::Owned(out)
+    }
+
+    /// The groups the Pike VM alone finds (no backtracker): the fuzz target compares the two.
+    #[cfg(feature = "fuzzing")]
+    #[doc(hidden)]
+    pub fn pike_captures(&self, text: &str) -> Option<Vec<Option<Range<usize>>>> {
+        let mut slots = vec![pike::NONE; self.captures_len().saturating_mul(2)];
+        pike::search(&self.prog, text, 0, &mut slots).then(|| {
+            slots
+                .chunks(2)
+                .map(|p| (p[0] != pike::NONE && p[1] != pike::NONE).then(|| p[0]..p[1]))
+                .collect()
+        })
     }
 
     /// Runs the NFA alone (no DFA): the fuzz target compares the two.

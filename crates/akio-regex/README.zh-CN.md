@@ -11,7 +11,8 @@
 - 模式是否出现在这段文本的某处？`Regex::is_match(&str)`，以及
   `Regex::is_match_fmt(format_args!(..))`：在格式化的同时逐段匹配，不拼接字符串，也不分配内存。
 - 匹配在哪、各分组捕获了什么（ADR-115）：`find`、`find_at`、`find_iter`、`captures`（`Captures::get`、
-  `name`、`range`），采用 Go `regexp` 与 `regex` crate 的最左优先语义，由带捕获的 Pike VM 以线性时间完成；
+  `name`、`range`），采用 Go `regexp` 与 `regex` crate 的最左优先语义，以线性时间完成：短文本用有界回溯，
+  长文本用带捕获的 Pike VM；
   `expand` 与 `replace_all` 遵循 Go 的模板规则（`$1`、`${name}`、`$$`），同 `Regexp.Expand` 与
   `ReplaceAllString`。
 - `RegexBuilder` 选项：`whole_text(true)` 只匹配整段文本（相当于 `\A(?:...)\z`），`ascii_classes(true)`

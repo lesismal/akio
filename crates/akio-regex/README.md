@@ -14,7 +14,8 @@ the pattern. It is the engine behind `akio-log`'s env_logger-style message filte
   no string built and no allocation.
 - Where, and what the groups hold (ADR-115): `find`, `find_at`, `find_iter`, `captures`
   (`Captures::get`, `name`, `range`), with the leftmost-first semantics of Go's `regexp` and the
-  `regex` crate, on a capturing Pike VM in linear time; `expand` and `replace_all` with Go's
+  `regex` crate, in linear time: a bounded backtracker on short texts, a capturing Pike VM on
+  long ones; `expand` and `replace_all` with Go's
   template rules (`$1`, `${name}`, `$$`), as `Regexp.Expand` and `ReplaceAllString`.
 - `RegexBuilder` options: `whole_text(true)` matches the whole text only (as `\A(?:...)\z`), and
   `ascii_classes(true)` makes `\d \w \s` and `\b` ASCII. The router uses both.

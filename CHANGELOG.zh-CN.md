@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：正则分组由有界回溯求出（akio-regex）
+
+- **akio-regex**：文本足够短时（指令数 × (长度 + 1) ≤ 256 Ki 位），`captures`、`find` 与 `replace_all`
+  用有界回溯求分组（与 Go 的 `regexp` 和 `regex` crate 相同），否则仍用 Pike VM；结果不变。在 44 字节
+  的路径上，`captures` 快 3.0–5.1 倍，`replace_all` 快 2.2–2.9 倍（现为 `regex` crate 用时的 1.05–1.87 倍
+  与 1.58–1.64 倍）。`replace_all` 的所有匹配共用一组槽位。
+
 ### 修复：ML-KEM-768 在 NTT 中按秘密系数分支（x86_64）
 
 - **akio-crypto**：`mlkem768` 用掩码写成的条件减法（`csub`）在 x86_64 上被 LLVM 在 NTT 的标量层编译成每个系数一次

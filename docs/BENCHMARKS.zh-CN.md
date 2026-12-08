@@ -3125,7 +3125,19 @@ ADR 的提交与其父提交，交替顺序 7 轮；取中位数，以及各轮�
 | replace_all `<$1>` | 2,049 ns | 568 ns | 3.6 |
 | replace_all `${2}:${1}` | 2,022 ns | 421 ns | 4.8 |
 
-分组来自 Pike VM，而 `regex` 有 one-pass / 有界回溯引擎；每次调用约 1 µs，akio 没有热路径用到它。
+分组原来来自 Pike VM。自 M15-T10 起，文本足够短时（指令数 × (长度 + 1) ≤ 256 Ki 位）由有界回溯引擎求出，
+与 Go 和 `regex` 的做法相同。同一次运行，基线 `825835a0` 对比新版本，3 轮交替的中位数
+（[bench/results/regex-backtrack-2026-12-08](../bench/results/regex-backtrack-2026-12-08/report.md)）：
+
+| 用例 | 之前 | 之后 | 加速 | regex | 之后 / regex |
+|---|---:|---:|---:|---:|---:|
+| captures，2 个组 | 1,259 ns | 280 ns | 4.5 | 201 ns | 1.39 |
+| captures，3 个命名组 | 835 ns | 164 ns | 5.1 | 156 ns | 1.05 |
+| captures，2 个组（不锚定的配对） | 818 ns | 271 ns | 3.0 | 145 ns | 1.87 |
+| replace_all `<$1>` | 2,064 ns | 942 ns | 2.2 | 575 ns | 1.64 |
+| replace_all `${2}:${1}` | 1,931 ns | 662 ns | 2.9 | 420 ns | 1.58 |
+
+剩下的：不锚定的搜索逐个起点尝试，而 `regex` 先用惰性 DFA 找到匹配；akio 没有热路径用到分组。
 
 **KCP（`kcp-bench` 对 kcp-go v5，`tools/interop/kcp` 下的 `go run . bench`）。** 两边都用 kcptun 的 fast3
 （nodelay 1，间隔 10 ms，resend 2，不做拥塞控制），窗口 1024 个分片，MTU 1400 字节，客户端与服务端在同一

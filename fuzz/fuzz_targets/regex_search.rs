@@ -85,6 +85,13 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             found,
             "captures: pattern {pattern:?}, subject {s:?}"
         );
+        // The bounded backtracker against the Pike VM: the same groups (M15-T10).
+        assert_eq!(
+            ours.captures(s)
+                .map(|c| (0..c.len()).map(|i| c.get(i)).collect::<Vec<_>>()),
+            ours.pike_captures(s),
+            "backtracker: pattern {pattern:?}, subject {s:?}"
+        );
         assert!(
             ours.find_iter(s).eq(theirs.find_iter(s).map(|m| m.range())),
             "find_iter: pattern {pattern:?}, subject {s:?}"

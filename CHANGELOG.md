@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: regex groups found by a bounded backtracker (akio-regex)
+
+- **akio-regex**: `captures`, `find` and `replace_all` find the groups with a bounded
+  backtracker (as Go's `regexp` and the `regex` crate do) when the text is short enough
+  (instructions × (length + 1) ≤ 256 Ki bits), the Pike VM otherwise; the answers are the same.
+  On a 44-byte path, `captures` is 3.0–5.1× and `replace_all` 2.2–2.9× faster (now 1.05–1.87×
+  and 1.58–1.64× the `regex` crate's time). `replace_all` reuses one set of slots for all its
+  matches.
+
 ### Fixed: ML-KEM-768 branched on secret coefficients in the NTT (x86_64)
 
 - **akio-crypto**: `mlkem768`'s masked conditional subtraction (`csub`) was compiled by LLVM into
