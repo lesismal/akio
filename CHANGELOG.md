@@ -10,14 +10,23 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed: ML-KEM-768 branched on secret coefficients in the NTT (x86_64)
+
+- **akio-crypto**: `mlkem768`'s masked conditional subtraction (`csub`) was compiled by LLVM into
+  a conditional branch per coefficient in the NTT's scalar layers on x86_64, so decapsulation
+  (and encapsulation and key generation) took a time that depended on secret data: found by
+  ct-dudect's new targets (|t| in the thousands; 138,000 to 221,000 cycles by input) and
+  located with hardware counters (3,700 branch mispredictions per decapsulation, 98% in `ntt`).
+  The mask now goes through `black_box`; the timing no longer depends on the data (dudect
+  |t| ≤ 2.4). Cost: decapsulation 1.08× slower (52.2 µs → 56.3 µs on the benchmark host), as
+  the barrier also stops the NTT's wide layers from being vectorized.
+
 ### Added: ML-KEM-768 decapsulation targets in ct-dudect
 
 - **tools/ct-dudect**: `mlkem768-decaps` (fixed key: a ciphertext encapsulated to it vs random
   bytes, the two sides of implicit rejection) and `mlkem768-decaps-key` (a fixed ciphertext of
-  a third key: all-zero seed vs random seed). First run (2026-12-08, docs/constant-time.md): valid
-  vs invalid ciphertext at the noise floor, but decapsulation's time depends on its data (about
-  138,000 cycles when every input repeats, up to 221,000 when the ciphertext varies) with no
-  data-dependent branch in the disassembly; an open item, not yet explained.
+  a third key: all-zero seed vs random seed). Their first run found the timing leak fixed
+  above.
 
 ### Fixed: an HTTP/2 stream's queued bytes include the frames of a read in progress
 

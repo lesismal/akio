@@ -193,15 +193,13 @@ Already known and documented; a reviewer's view on each is welcome, but they are
 - **Constant time is argued, not enforced.** Masks pass through `black_box`; nothing stops the
   compiler from reintroducing branches into the Rust code (the assembly of the point operations
   was checked for conditional branches). Keys are not zeroized on drop.
-- **ML-KEM-768 decapsulation's timing depends on its data, cause unknown.** Its constant-time
-  claim (no secret-dependent branches, indices or divisions; Barrett `Compress`) rests on the
-  code. The first dudect run (2026-12-08, [constant-time.md](../constant-time.md#latest-results))
-  finds valid against invalid ciphertext at the noise floor (|t| 5.2–6.3, a few cycles in
-  220,000), but a large difference whenever the inputs repeat: about 138,000 cycles when the key
-  and ciphertext are the same every time, 179,000 when the key varies, 221,000 when the
-  ciphertext varies (|t| in the thousands, with the special and with a fixed random class). The
-  x86_64 disassembly shows no data-dependent branch or division. Not yet explained; a reviewer's
-  eye on it is especially welcome.
+- **ML-KEM-768 had a compiler-introduced timing leak, fixed 2026-12-08.** The first dudect run of
+  its decapsulation ([constant-time.md](../constant-time.md#latest-results)) found the time
+  depending on the key and ciphertext (|t| in the thousands): LLVM had compiled the masked
+  `csub` into a conditional branch per coefficient in the NTT's scalar layers on x86_64. The
+  mask now goes through `black_box` (decapsulation 1.08× slower); dudect is clean after it.
+  The lesson for review: masks written outside `ct.rs` are worth a look in the release
+  assembly of each target, since the source alone did not show this.
 - **`x25519-keygen` with the all-zero scalar** shows a |t| above 4.5 in some dudect runs and not
   in others (a difference of 0.1 to 2.5 cycles in about 42,000; none with a fixed random scalar).
   [constant-time.md](../constant-time.md#latest-results) reads it as a data-dependent power or

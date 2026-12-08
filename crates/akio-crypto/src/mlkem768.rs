@@ -104,8 +104,11 @@ const fn gammas() -> [u16; 128] {
 #[inline(always)]
 fn csub(x: u32) -> u32 {
     let t = x.wrapping_sub(Q);
-    // The top bit of `t` is set exactly when `x < q` (x < 2q < 2³¹).
-    let keep = 0u32.wrapping_sub(t >> 31);
+    // The top bit of `t` is set exactly when `x < q` (x < 2q < 2³¹). The mask goes through
+    // `black_box`: without it LLVM sees a select and, in the NTT's scalar layers on x86_64,
+    // turns it into a conditional branch on the coefficient (found by `tools/ct-dudect`,
+    // 2026-12-08: thousands of mispredictions per decapsulation).
+    let keep = std::hint::black_box(0u32.wrapping_sub(t >> 31));
     (t & !keep) | (x & keep)
 }
 
