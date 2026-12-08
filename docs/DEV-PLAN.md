@@ -424,7 +424,7 @@ benchmark task updates the row when it has measured or optimized. Status as of 2
 | HTTP/1 `Connection: close` honoured, `limit_body`, sized streamed responses, `Request::local` | akio-http `context`, `session`, `message`, `h2`, akio-h3, akio-quic (ADR-157) | yes (BENCHMARKS "Older rows": HTTP/1.1, pipelined, h2c 0.997–1.002×, HTTP/3 0.980× (0.963–1.035); uploads 0.986× and with `limit_body` inside their spread; chunked downloads 1.001×; a sized stream 7.4% less CPU per MB) | n/a | The in-process client reads a sized body in smaller pieces (more wake-ups), so its rate is lower there; not a server cost. |
 | HTTP/1 client | akio-http `client` (ADR-059) | partial (`client-bench` A/B only, 270k req/s; 2026-11-26 A/B with timeouts, epoll and io_uring) | partial (one deadline timer per connection, `95bca264`; timer jobs queued per thread without waking the timer thread, a 10 s timeout costs 1.6-3.3% instead of 15-17%, `815b2eba`) | No reference comparison (hyper client, reqwest). |
 | Router and route regexps | akio-http, akio-regex (ADR-051) | yes (`router-bench`, "Codec micro benchmarks") | yes (~28 ns, 0 allocations per lookup; route regexps faster than `regex`) | – |
-| Log-filter regexps | akio-regex, akio-log (ADR-047) | yes ("Codec micro benchmarks", `logregex`) | partial | Alternations without a match 92 vs 16 ns and `\b\d+ms\b` 93 vs 33 ns against `regex`; compile slower. Off the hot path (filters only). |
+| Log-filter regexps | akio-regex, akio-log (ADR-047) | yes ("Codec micro benchmarks", `logregex`; `bench/results/log-regex-accel-2026-12-08`) | yes (M15-T13: accelerated DFA states skip the bytes no match starts with; searches 0.35–0.74 of their time, route constraints unchanged; faster than or level with `regex` on 5 of 8 cases) | Against `regex`'s SIMD literal prefilters: an alternation without a match 42.5 vs 15.6 ns, `\b\d+ms\b` 63.3 vs 32.4 ns; compile slower. Off the hot path (filters only). |
 | HTTP/2 | akio-http (M4) | yes (campaign h2c, h2 over TLS; 2026-11-26 A/B inline and pooled) | yes (frames in place, flat HPACK; 1.22–1.34x fib; RFC 9113 §8.2.1 checks from the HPACK decoder's byte classes, +10–14% inline, `610587da`) | At h2load's ceiling: lower bounds. Handlers inline by default (ADR-176); the pool path is 9–13x slower (two thread hand-offs per request). |
 | Compression middleware, streamed responses | akio-http `compress` (ADR-074) | yes ("Compressed streamed responses", brotli streaming sections) | yes (fixed costs per write and per stream) | – |
 | WebSocket (HTTP/1, HTTP/2, HTTP/3) | akio-ws (M3, ADR-060, ADR-011) | yes (campaign echo, memory, "WebSocket over HTTP/2") | partial (memory, echo +7–11% in the rules audit) | No micro-bench of frame parsing, masking and UTF-8 validation; no pass on them. |
@@ -515,8 +515,7 @@ benchmark task updates the row when it has measured or optimized. Status as of 2
 Open todos (rows not `yes` / `yes`), roughly by weight: KCP bulk with FEC against kcp-go (0.65×, 2026-11-30); the
 crypto primitives behind RustCrypto (AES-CTR, SHA-512, base64, MD5, PBKDF2, HMAC-SHA1, which feed
 KCP, SRTP and STUN); WebSocket frame parsing, masking and UTF-8; reference comparisons for gRPC,
-arpc, DTLS, SRTP, SCTP, the HTTP/1 client, media and BitTorrent; the
-log-filter regexps; io_uring ring-based sends; eBPF tuning; the logical pool and akio-mux
+arpc, DTLS, SRTP, SCTP, the HTTP/1 client, media and BitTorrent; io_uring ring-based sends; eBPF tuning; the logical pool and akio-mux
 micro-benchmarks; the hardware-bound rows (DPDK on a NIC, NUMA across nodes, aarch64). kqueue is not benchmarked (D204).
 
 ## 5. Engineering rules

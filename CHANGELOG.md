@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: log-filter regexps skip bytes no match starts with (akio-regex)
+
+- **akio-regex**: DFA states that most bytes leave unchanged (the start states of an unanchored
+  search, and states that loop on most bytes) skip those bytes in a tight loop. Unanchored
+  `is_match` on an 86-byte log line takes 0.35–0.74 of its time (`timeout|refused|unreachable`
+  without a match 85.6 → 42.5 ns, `\b\d+ms\b` 85.6 → 63.3 ns); route constraints are
+  unchanged; compiling a small pattern is 8–10% slower.
+
 ### Performance: regex groups found by a bounded backtracker (akio-regex)
 
 - **akio-regex**: `captures`, `find` and `replace_all` find the groups with a bounded

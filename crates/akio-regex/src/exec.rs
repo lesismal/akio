@@ -46,6 +46,17 @@ const MATCH: u32 = u32::MAX;
 const DEAD: u32 = u32::MAX - 1;
 /// Not built: the step is taken by the NFA.
 const MISS: u32 = u32::MAX - 2;
+/// A transition into an accelerated state carries its [`Accel`]'s number plus one in the bits
+/// above [`ROW`]; the state index is in the bits of `ROW`.
+const ROW: u32 = (1 << 20) - 1;
+const ACCEL_SHIFT: u32 = 20;
+const _: () = assert!(DFA_MAX_ENTRIES <= ROW as usize);
+/// Most accelerated families, so that their numbers fit the bits above [`ROW`].
+const MAX_ACCELS: usize = 255;
+/// Fewest ASCII bytes a family must skip to be accelerated.
+const MIN_ACCEL_BYTES: usize = 32;
+/// In [`Accel::step`]: the byte is not skipped.
+const STOP: u32 = u32::MAX;
 
 /// Character categories, as the assertions see them.
 pub(crate) const EDGE: u8 = 0;
@@ -490,28 +501,12 @@ impl Prog {
     #[inline]
     pub(crate) fn dfa_match(&self, s: &str) -> Option<bool> {
         let d = self.dfa.as_ref()?;
-        let b = s.as_bytes();
-        let mut st = d.start;
-        let mut i = 0;
-        while let Some(&byte) = b.get(i) {
-            let (k, len) = if byte < 0x80 {
-                (d.ascii[usize::from(byte)], 1)
-            } else {
-                let c = s[i..].chars().next()?;
-                (d.class_of(c), c.len_utf8())
-            };
-            let nx = *d.trans.get(st as usize + usize::from(k))?;
-            if nx >= MISS {
-                return match nx {
-                    MATCH => Some(true),
-                    DEAD => Some(false),
-                    _ => None,
-                };
-            }
-            st = nx;
-            i += len;
+        match d.run(s, 0, d.start)? {
+            (_, _, Some(MATCH)) => Some(true),
+            (_, _, Some(DEAD)) => Some(false),
+            (_, _, Some(_)) => None,
+            (_, st, None) => Some(d.trans.get(st as usize + d.classes)? == &MATCH),
         }
-        Some(d.trans.get(st as usize + d.classes)? == &MATCH)
     }
 
     pub(crate) fn start(&self) -> Search<'_> {
@@ -618,14 +613,150 @@ struct Dfa {
     /// [`MATCH`], [`DEAD`], [`MISS`]. The entry after the classes is the end of the input:
     /// [`MATCH`] or [`DEAD`] (no division to find a state's number when a search ends).
     trans: Vec<u32>,
+    /// The accelerated families, numbered by the bits above [`ROW`] of the transitions into
+    /// them.
+    accels: Vec<Accel>,
     /// Pending set and previous category of each state (by state number).
     states: Vec<(Box<[u32]>, u8)>,
     /// State index of each sorted pending set, per previous category.
     index: [HashMap<Box<[u32]>, u32>; 4],
+    /// The start state's index, with its [`Accel`] number when it has one.
     start: u32,
 }
 
+/// A family of states the DFA may leave in a tight loop over the bytes that keep it in the
+/// family: the start states of an unanchored search (one per previous category: a byte no match
+/// can start with leads from each to the one of its own category), or a state that loops on
+/// most bytes. Such bytes are skipped without the dependent transition-table load of each step.
+#[derive(Debug)]
+struct Accel {
+    /// The state after each ASCII byte, from any state of the family; [`STOP`] for a byte that
+    /// leaves it (or whose step differs by state).
+    step: [u32; 128],
+}
+
 impl Dfa {
+    /// Runs from state `st` (accelerated or not) over `s[i..]`: where it stopped, the state
+    /// index there, and the transition that stopped it ([`MATCH`], [`DEAD`] or [`MISS`]), or
+    /// `None` at the end of `s`. `None` when `i` is not a character boundary.
+    // Inlined into each caller: as a call, its result goes through memory and the route
+    // patterns' 5–10 ns searches took 1–2 ns longer.
+    #[inline(always)]
+    fn run(&self, s: &str, mut i: usize, mut st: u32) -> Option<(usize, u32, Option<u32>)> {
+        let b = s.as_bytes();
+        loop {
+            if st > ROW {
+                // An accelerated state: skip the bytes that keep the DFA in its family.
+                let a = self.accels.get((st >> ACCEL_SHIFT) as usize - 1)?;
+                st &= ROW;
+                while let Some(&byte) = b.get(i) {
+                    let Some(&nx) = a.step.get(usize::from(byte)) else {
+                        break;
+                    };
+                    if nx == STOP {
+                        break;
+                    }
+                    st = nx;
+                    i += 1;
+                }
+            }
+            // The tight loop: one compare catches both the sentinels and the accelerated
+            // targets, which lie above `ROW`.
+            loop {
+                let Some(&byte) = b.get(i) else {
+                    return Some((i, st, None));
+                };
+                let (k, len) = if byte < 0x80 {
+                    (self.ascii[usize::from(byte)], 1)
+                } else {
+                    let c = s.get(i..)?.chars().next()?;
+                    (self.class_of(c), c.len_utf8())
+                };
+                let nx = *self.trans.get(st as usize + usize::from(k))?;
+                if nx > ROW {
+                    if nx >= MISS {
+                        return Some((i, st, Some(nx)));
+                    }
+                    st = nx;
+                    i += len;
+                    break;
+                }
+                st = nx;
+                i += len;
+            }
+        }
+    }
+
+    /// Finds the accelerated families and marks the transitions into them (and the start).
+    fn accelerate(&mut self, prog: &Prog) {
+        let row = self.classes + 1;
+        let n = self.states.len();
+        let mut family_of: Vec<Option<usize>> = vec![None; n];
+        let mut accels: Vec<Accel> = Vec::new();
+        // The start states: pending {0} after each category.
+        if !prog.anchored {
+            let starts: Vec<Option<u32>> = (0..4)
+                .map(|c| self.index[c].get(&[0u32][..]).copied())
+                .collect();
+            let members: Vec<u32> = starts.iter().flatten().copied().collect();
+            let mut step = [STOP; 128];
+            let mut count = 0;
+            for (b, slot) in step.iter_mut().enumerate() {
+                let c = prog.category(char::from(b as u8));
+                let Some(Some(to)) = starts.get(c as usize) else {
+                    continue;
+                };
+                let k = usize::from(self.ascii[b]);
+                if members.iter().all(|&m| self.trans[m as usize + k] == *to) {
+                    *slot = *to;
+                    count += 1;
+                }
+            }
+            if count >= MIN_ACCEL_BYTES {
+                for &m in &members {
+                    family_of[m as usize / row] = Some(accels.len());
+                }
+                accels.push(Accel { step });
+            }
+        }
+        // States that loop on most bytes.
+        for (s, fam) in family_of.iter_mut().enumerate() {
+            if fam.is_some() || accels.len() >= MAX_ACCELS {
+                continue;
+            }
+            let at = (s * row) as u32;
+            let mut step = [STOP; 128];
+            let mut count = 0;
+            for (b, slot) in step.iter_mut().enumerate() {
+                if self.trans[at as usize + usize::from(self.ascii[b])] == at {
+                    *slot = at;
+                    count += 1;
+                }
+            }
+            if count >= MIN_ACCEL_BYTES {
+                *fam = Some(accels.len());
+                accels.push(Accel { step });
+            }
+        }
+        let mark = |t: u32| -> u32 {
+            if t >= MISS {
+                return t;
+            }
+            match family_of[t as usize / row] {
+                Some(f) => t | ((f as u32 + 1) << ACCEL_SHIFT),
+                None => t,
+            }
+        };
+        for s in 0..n {
+            for k in 0..self.classes {
+                let e = &mut self.trans[s * row + k];
+                *e = mark(*e);
+            }
+        }
+        self.start = mark(self.start);
+        self.accels = accels;
+    }
+
     /// The class of a non-ASCII character.
     fn class_of(&self, c: char) -> u8 {
         let i = self.other.partition_point(|&(lo, _)| lo <= c as u32);
@@ -711,6 +842,7 @@ impl Dfa {
             other,
             classes,
             trans: Vec::new(),
+            accels: Vec::new(),
             states: Vec::new(),
             index: Default::default(),
             start: 0,
@@ -748,6 +880,7 @@ impl Dfa {
             }
             s += 1;
         }
+        dfa.accelerate(prog);
         Some(dfa)
     }
 
@@ -830,7 +963,7 @@ impl Search<'_> {
         let Some(d) = &prog.dfa else {
             return;
         };
-        let (pcs, prev) = &d.states[st as usize / (d.classes + 1)];
+        let (pcs, prev) = &d.states[(st & ROW) as usize / (d.classes + 1)];
         let sc = self.scratch();
         sc.pending.clear();
         for &pc in pcs {
@@ -861,28 +994,14 @@ impl Search<'_> {
         while i < b.len() {
             match self.mode {
                 Mode::Done(_) => return,
-                Mode::Dfa(mut st) => {
+                Mode::Dfa(st) => {
                     let Some(d) = &prog.dfa else {
                         return;
                     };
-                    let mut special = None;
-                    while let Some(&byte) = b.get(i) {
-                        let (k, len) = if byte < 0x80 {
-                            (d.ascii[byte as usize], 1)
-                        } else {
-                            match s[i..].chars().next() {
-                                Some(c) => (d.class_of(c), c.len_utf8()),
-                                None => return,
-                            }
-                        };
-                        let nx = d.trans[st as usize + k as usize];
-                        if nx >= MISS {
-                            special = Some(nx);
-                            break;
-                        }
-                        st = nx;
-                        i += len;
-                    }
+                    let Some((at, st, special)) = d.run(s, i, st) else {
+                        return;
+                    };
+                    i = at;
                     match special {
                         Some(MATCH) => self.mode = Mode::Done(true),
                         Some(DEAD) => self.mode = Mode::Done(false),
@@ -914,7 +1033,7 @@ impl Search<'_> {
                 .prog
                 .dfa
                 .as_ref()
-                .is_some_and(|d| d.trans[st as usize + d.classes] == MATCH),
+                .is_some_and(|d| d.trans[(st & ROW) as usize + d.classes] == MATCH),
             Mode::Nfa(prev) => {
                 let prog = self.prog;
                 let sc = self.scratch();
@@ -947,5 +1066,107 @@ impl Search<'_> {
     #[cfg(test)]
     pub(crate) fn dfa_states(prog: &Prog) -> Option<usize> {
         prog.dfa.as_ref().map(|d| d.states.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ROW, Search};
+    use crate::Regex;
+
+    /// The accelerated families of `re`'s DFA.
+    fn accels(re: &Regex) -> usize {
+        re.prog.dfa.as_ref().map_or(0, |d| d.accels.len())
+    }
+
+    /// The DFA (whole and fed in pieces of every size up to 7 bytes) against the NFA alone.
+    fn same(re: &Regex, text: &str) {
+        let want = Search::nfa_only(&re.prog, text);
+        assert_eq!(re.is_match(text), want, "{:?} on {text:?}", re.as_str());
+        for size in 1..8 {
+            let mut s = re.prog.start();
+            let mut rest = text;
+            while !rest.is_empty() {
+                let mut cut = size.min(rest.len());
+                while !rest.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                s.feed(&rest[..cut]);
+                rest = &rest[cut..];
+            }
+            assert_eq!(s.finish(), want, "{:?} on {text:?} in {size}s", re.as_str());
+        }
+    }
+
+    #[test]
+    fn log_patterns_are_accelerated() {
+        for p in [
+            "timeout|refused|unreachable",
+            r"\b\d+ms\b",
+            "(?i)CONNECTION (reset|refused)",
+            r"conn \d+\.\d+\.\d+\.\d+:\d+",
+            "(?m)^error: .*$",
+        ] {
+            let re = Regex::new(p).unwrap();
+            assert!(accels(&re) > 0, "{p:?}");
+            let d = re.prog.dfa.as_ref().unwrap();
+            assert!(d.start > ROW, "{p:?}: the start state is accelerated");
+        }
+        // Almost every byte can start a match: the start state is not accelerated.
+        let re = Regex::new("[^z]x").unwrap();
+        assert!(re.prog.dfa.as_ref().unwrap().start <= ROW);
+    }
+
+    #[test]
+    fn accelerated_dfa_agrees_with_the_nfa() {
+        let line =
+            "2026-11-19T08:00:00Z conn 10.0.0.7:51234 closed: connection reset by peer after 15ms";
+        let utf8 =
+            "2026-11-19T08:00:00Z conn « 10.0.0.7 » fermée : connexion réinitialisée après 15ms";
+        let patterns = [
+            "timeout|refused|unreachable",
+            "reset|refused",
+            r"\b\d+ms\b",
+            r"\B\d+ms",
+            r"\d+ms\b$",
+            "(?i)CONNECTION (reset|refused)",
+            r"conn \d+\.\d+\.\d+\.\d+:\d+",
+            "(?m)^error: .*$",
+            "(?m)z$",
+            r"after \d+ms\z",
+            r"\A2026",
+            "[ab]*a[ab]{12}c",
+            "(?i)réinitialisée",
+            "é|ü",
+            r"\w+ée",
+            "x*",
+        ];
+        let mut texts: Vec<String> = vec![String::new(), line.into(), utf8.into()];
+        for t in [line, utf8] {
+            let cuts: Vec<usize> = (0..=t.len()).filter(|&i| t.is_char_boundary(i)).collect();
+            for (j, &a) in cuts.iter().enumerate().step_by(5) {
+                for &b in cuts.iter().skip(j).step_by(7) {
+                    texts.push(t[a..b].into());
+                }
+            }
+        }
+        texts.extend(
+            [
+                "15ms",
+                "a15ms",
+                " 15ms ",
+                "15msx",
+                "x\nerror: y\n",
+                "z\n",
+                "zz",
+            ]
+            .map(String::from),
+        );
+        for p in patterns {
+            let re = Regex::new(p).unwrap();
+            for t in &texts {
+                same(&re, t);
+            }
+        }
     }
 }

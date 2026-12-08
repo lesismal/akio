@@ -421,7 +421,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | HTTP/1 遵从 `Connection: close`、`limit_body`、有长度的流式响应、`Request::local` | akio-http `context`、`session`、`message`、`h2`，akio-h3，akio-quic（ADR-157） | 是（BENCHMARKS“较早的行”：HTTP/1.1、流水线、h2c 0.997–1.002 倍，HTTP/3 0.980 倍（0.963–1.035）；上传 0.986 倍，设 `limit_body` 在离散范围内；分块下载 1.001 倍；定长流每 MB CPU 少 7.4%） | 不适用 | 进程内客户端读取定长 body 时每次读得更少（唤醒更多），所以那里速率较低；不是服务端开销。 |
 | HTTP/1 客户端 | akio-http `client`（ADR-059） | 部分（只有 `client-bench` A/B，270k req/s；2026-11-26 带超时的 A/B，epoll 与 io_uring） | 部分（每连接一个截止时间定时器，`95bca264`；定时器任务按线程排队、不唤醒定时器线程，10 秒超时的开销从 15–17% 降到 1.6–3.3%，`815b2eba`） | 没有与参考实现对比（hyper 客户端、reqwest）。 |
 | 路由与路由正则 | akio-http、akio-regex（ADR-051） | 是（`router-bench`，“编解码微基准”） | 是（每次查找约 28 ns、0 次分配；路由正则快于 `regex`） | – |
-| 日志过滤正则 | akio-regex、akio-log（ADR-047） | 是（“编解码微基准”，`logregex`） | 部分 | 对比 `regex`：无匹配的多选分支 92 对 16 ns，`\b\d+ms\b` 93 对 33 ns；编译更慢。不在热路径上（只用于过滤）。 |
+| 日志过滤正则 | akio-regex、akio-log（ADR-047） | 是（“编解码微基准”，`logregex`；`bench/results/log-regex-accel-2026-12-08`） | 是（M15-T13：加速的 DFA 状态跳过不可能开始匹配的字节；搜索耗时降为原来的 0.35–0.74，路由约束不变；8 个用例中 5 个快于或持平 `regex`） | 对比 `regex` 的 SIMD 字面量预过滤：无匹配的多选分支 42.5 对 15.6 ns，`\b\d+ms\b` 63.3 对 32.4 ns；编译更慢。不在热路径上（只用于过滤）。 |
 | HTTP/2 | akio-http（M4） | 是（测评 h2c、TLS 上的 h2；2026-11-26 内联与池上的 A/B） | 是（帧原地解析、扁平 HPACK；fib 的 1.22–1.34x；RFC 9113 §8.2.1 检查改用 HPACK 解码器给出的字节类别，内联 +10–14%，`610587da`） | 处于 h2load 的上限：是下界。处理函数默认内联（ADR-176）；池路径慢 9–13 倍（每个请求两次线程交接）。 |
 | 压缩中间件、流式响应 | akio-http `compress`（ADR-074） | 是（“压缩的流式响应”、brotli 流式各节） | 是（每次写入和每个流的固定开销） | – |
 | WebSocket（HTTP/1、HTTP/2、HTTP/3） | akio-ws（M3、ADR-060、ADR-011） | 是（测评 echo、内存，“HTTP/2 上的 WebSocket”） | 部分（内存；规则审计中 echo +7–11%） | 帧解析、掩码和 UTF-8 校验没有微基准，也没有优化过。 |
@@ -512,7 +512,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
 （AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
 UTF-8；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；
-日志过滤正则；io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
+io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
 跨节点 NUMA、aarch64）。kqueue 不做基准测试（D204）。
 
 ## 5. 工程规范

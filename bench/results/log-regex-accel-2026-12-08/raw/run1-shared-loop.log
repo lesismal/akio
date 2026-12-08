@@ -1,0 +1,283 @@
+stopped: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+== round 1 base logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.4 ns   regex     13.2 ns   ratio  0.56
+timeout|refused|unreachable (86 B, no match) akio     85.6 ns   regex     15.4 ns   ratio  5.55
+(?i)CONNECTION (reset|refused) (86 B)        akio     63.5 ns   regex     83.2 ns   ratio  0.76
+\b\d+ms\b (86 B)                             akio     85.6 ns   regex     32.6 ns   ratio  2.63
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     30.5 ns   regex     35.3 ns   ratio  0.86
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     85.5 ns   regex     26.9 ns   ratio  3.18
+timeout|refused|unreachable (UTF-8, no match) akio     85.7 ns   regex     15.6 ns   ratio  5.49
+(?i)réinitialisée (UTF-8)                    akio     76.0 ns   regex     52.3 ns   ratio  1.45
+compile connection reset                     akio  15397.6 ns   regex   1949.5 ns   ratio  7.90
+compile (?i)CONNECTION (reset|refused)       akio  25038.5 ns   regex  56099.8 ns   ratio  0.45
+compile \b\d+ms\b                            akio 101736.6 ns   regex  39513.2 ns   ratio  2.57
+== round 1 base regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      5.7 ns   regex     15.3 ns   ratio  0.38
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      7.6 ns   regex     16.6 ns   ratio  0.46
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     10.4 ns   regex     19.5 ns   ratio  0.54
+(?:v[0-9]+|latest) on "latest"               akio      5.6 ns   regex     14.3 ns   ratio  0.39
+[0-9]+ on "12345x"                           akio      5.2 ns   regex     12.6 ns   ratio  0.41
+compile \d{4}-\d{2}-\d{2}                    akio   7170.9 ns   regex 109910.7 ns   ratio  0.07
+== round 1 base captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    279.3 ns   regex    208.9 ns   ratio  1.34
+captures named                               akio    168.6 ns   regex    146.9 ns   ratio  1.15
+captures pairs                               akio    289.5 ns   regex    141.1 ns   ratio  2.05
+replace_all digits                           akio    955.4 ns   regex    594.3 ns   ratio  1.61
+replace_all pairs swapped                    akio    693.1 ns   regex    411.5 ns   ratio  1.68
+== round 1 new logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.5 ns   regex     11.6 ns   ratio  0.65
+timeout|refused|unreachable (86 B, no match) akio     43.0 ns   regex     15.7 ns   ratio  2.74
+(?i)CONNECTION (reset|refused) (86 B)        akio     37.2 ns   regex     81.6 ns   ratio  0.46
+\b\d+ms\b (86 B)                             akio     64.6 ns   regex     32.7 ns   ratio  1.98
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     21.3 ns   regex     34.9 ns   ratio  0.61
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     30.0 ns   regex     27.2 ns   ratio  1.10
+timeout|refused|unreachable (UTF-8, no match) akio     47.8 ns   regex     15.8 ns   ratio  3.03
+(?i)réinitialisée (UTF-8)                    akio     52.6 ns   regex     52.3 ns   ratio  1.01
+compile connection reset                     akio  16757.8 ns   regex   1982.0 ns   ratio  8.45
+compile (?i)CONNECTION (reset|refused)       akio  26313.1 ns   regex  56708.0 ns   ratio  0.46
+compile \b\d+ms\b                            akio 100660.0 ns   regex  38222.6 ns   ratio  2.63
+== round 1 new regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      7.5 ns   regex     15.7 ns   ratio  0.48
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      9.9 ns   regex     16.8 ns   ratio  0.59
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     13.1 ns   regex     19.7 ns   ratio  0.67
+(?:v[0-9]+|latest) on "latest"               akio      6.7 ns   regex     15.0 ns   ratio  0.45
+[0-9]+ on "12345x"                           akio      6.4 ns   regex     12.6 ns   ratio  0.51
+compile \d{4}-\d{2}-\d{2}                    akio   7763.2 ns   regex 111082.6 ns   ratio  0.07
+== round 1 new captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    280.4 ns   regex    185.5 ns   ratio  1.51
+captures named                               akio    167.3 ns   regex    151.4 ns   ratio  1.11
+captures pairs                               akio    312.1 ns   regex    141.9 ns   ratio  2.20
+replace_all digits                           akio    914.3 ns   regex    572.5 ns   ratio  1.60
+replace_all pairs swapped                    akio    693.8 ns   regex    421.8 ns   ratio  1.64
+== round 2 base logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.4 ns   regex     12.4 ns   ratio  0.60
+timeout|refused|unreachable (86 B, no match) akio     85.5 ns   regex     15.3 ns   ratio  5.57
+(?i)CONNECTION (reset|refused) (86 B)        akio     63.5 ns   regex     84.2 ns   ratio  0.75
+\b\d+ms\b (86 B)                             akio     85.5 ns   regex     33.1 ns   ratio  2.58
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     30.5 ns   regex     37.2 ns   ratio  0.82
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     85.8 ns   regex     27.3 ns   ratio  3.15
+timeout|refused|unreachable (UTF-8, no match) akio     85.8 ns   regex     15.9 ns   ratio  5.40
+(?i)réinitialisée (UTF-8)                    akio     76.1 ns   regex     53.0 ns   ratio  1.44
+compile connection reset                     akio  15481.1 ns   regex   1983.6 ns   ratio  7.80
+compile (?i)CONNECTION (reset|refused)       akio  24302.2 ns   regex  55932.3 ns   ratio  0.43
+compile \b\d+ms\b                            akio 100821.0 ns   regex  38741.8 ns   ratio  2.60
+== round 2 base regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      5.8 ns   regex     15.3 ns   ratio  0.38
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      7.7 ns   regex     16.5 ns   ratio  0.47
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     10.5 ns   regex     19.7 ns   ratio  0.53
+(?:v[0-9]+|latest) on "latest"               akio      5.4 ns   regex     14.3 ns   ratio  0.38
+[0-9]+ on "12345x"                           akio      5.2 ns   regex     12.6 ns   ratio  0.41
+compile \d{4}-\d{2}-\d{2}                    akio   7140.8 ns   regex 109987.4 ns   ratio  0.06
+== round 2 base captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    277.4 ns   regex    211.3 ns   ratio  1.31
+captures named                               akio    166.1 ns   regex    145.9 ns   ratio  1.14
+captures pairs                               akio    290.6 ns   regex    140.9 ns   ratio  2.06
+replace_all digits                           akio    905.2 ns   regex    645.9 ns   ratio  1.40
+replace_all pairs swapped                    akio    692.7 ns   regex    423.0 ns   ratio  1.64
+== round 2 new logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.5 ns   regex     12.3 ns   ratio  0.61
+timeout|refused|unreachable (86 B, no match) akio     42.5 ns   regex     15.9 ns   ratio  2.68
+(?i)CONNECTION (reset|refused) (86 B)        akio     37.4 ns   regex     81.6 ns   ratio  0.46
+\b\d+ms\b (86 B)                             akio     64.6 ns   regex     32.2 ns   ratio  2.00
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     21.4 ns   regex     34.8 ns   ratio  0.61
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     30.0 ns   regex     27.4 ns   ratio  1.10
+timeout|refused|unreachable (UTF-8, no match) akio     48.1 ns   regex     16.0 ns   ratio  3.00
+(?i)réinitialisée (UTF-8)                    akio     52.5 ns   regex     52.2 ns   ratio  1.00
+compile connection reset                     akio  17760.4 ns   regex   1949.5 ns   ratio  9.11
+compile (?i)CONNECTION (reset|refused)       akio  28647.6 ns   regex  56711.4 ns   ratio  0.51
+compile \b\d+ms\b                            akio 101427.1 ns   regex  38360.0 ns   ratio  2.64
+== round 2 new regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      7.5 ns   regex     15.9 ns   ratio  0.48
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      9.9 ns   regex     16.9 ns   ratio  0.59
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     13.1 ns   regex     19.5 ns   ratio  0.67
+(?:v[0-9]+|latest) on "latest"               akio      6.7 ns   regex     14.6 ns   ratio  0.46
+[0-9]+ on "12345x"                           akio      6.4 ns   regex     12.4 ns   ratio  0.51
+compile \d{4}-\d{2}-\d{2}                    akio   7781.0 ns   regex 111523.5 ns   ratio  0.07
+== round 2 new captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    282.7 ns   regex    205.7 ns   ratio  1.37
+captures named                               akio    168.0 ns   regex    144.7 ns   ratio  1.16
+captures pairs                               akio    293.3 ns   regex    142.3 ns   ratio  2.06
+replace_all digits                           akio    912.2 ns   regex    573.4 ns   ratio  1.59
+replace_all pairs swapped                    akio    697.2 ns   regex    413.6 ns   ratio  1.69
+== round 3 base logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.5 ns   regex     12.3 ns   ratio  0.61
+timeout|refused|unreachable (86 B, no match) akio     85.6 ns   regex     15.1 ns   ratio  5.68
+(?i)CONNECTION (reset|refused) (86 B)        akio     63.4 ns   regex     84.3 ns   ratio  0.75
+\b\d+ms\b (86 B)                             akio     85.7 ns   regex     32.4 ns   ratio  2.64
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     30.5 ns   regex     35.0 ns   ratio  0.87
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     85.4 ns   regex     26.2 ns   ratio  3.26
+timeout|refused|unreachable (UTF-8, no match) akio     85.7 ns   regex     15.5 ns   ratio  5.52
+(?i)réinitialisée (UTF-8)                    akio     76.0 ns   regex     52.8 ns   ratio  1.44
+compile connection reset                     akio  15283.1 ns   regex   1970.2 ns   ratio  7.76
+compile (?i)CONNECTION (reset|refused)       akio  25110.8 ns   regex  55832.4 ns   ratio  0.45
+compile \b\d+ms\b                            akio 100061.8 ns   regex  39167.1 ns   ratio  2.55
+== round 3 base regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      5.8 ns   regex     15.2 ns   ratio  0.38
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      7.5 ns   regex     16.6 ns   ratio  0.45
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     10.5 ns   regex     19.3 ns   ratio  0.54
+(?:v[0-9]+|latest) on "latest"               akio      5.4 ns   regex     14.2 ns   ratio  0.38
+[0-9]+ on "12345x"                           akio      5.2 ns   regex     12.6 ns   ratio  0.41
+compile \d{4}-\d{2}-\d{2}                    akio   7105.2 ns   regex 110922.5 ns   ratio  0.06
+== round 3 base captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    278.6 ns   regex    213.2 ns   ratio  1.31
+captures named                               akio    165.4 ns   regex    167.1 ns   ratio  0.99
+captures pairs                               akio    291.6 ns   regex    139.7 ns   ratio  2.09
+replace_all digits                           akio    928.1 ns   regex    572.7 ns   ratio  1.62
+replace_all pairs swapped                    akio    704.2 ns   regex    409.8 ns   ratio  1.72
+== round 3 new logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.3 ns   regex     12.2 ns   ratio  0.60
+timeout|refused|unreachable (86 B, no match) akio     43.1 ns   regex     15.8 ns   ratio  2.73
+(?i)CONNECTION (reset|refused) (86 B)        akio     37.2 ns   regex     81.7 ns   ratio  0.46
+\b\d+ms\b (86 B)                             akio     64.4 ns   regex     32.6 ns   ratio  1.98
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     21.5 ns   regex     34.8 ns   ratio  0.62
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     29.7 ns   regex     27.3 ns   ratio  1.09
+timeout|refused|unreachable (UTF-8, no match) akio     47.6 ns   regex     15.7 ns   ratio  3.04
+(?i)réinitialisée (UTF-8)                    akio     52.6 ns   regex     52.6 ns   ratio  1.00
+compile connection reset                     akio  17417.5 ns   regex   1901.1 ns   ratio  9.16
+compile (?i)CONNECTION (reset|refused)       akio  28022.0 ns   regex  56558.3 ns   ratio  0.50
+compile \b\d+ms\b                            akio 100305.1 ns   regex  37987.2 ns   ratio  2.64
+== round 3 new regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      7.5 ns   regex     16.0 ns   ratio  0.47
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      9.9 ns   regex     16.9 ns   ratio  0.59
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     13.1 ns   regex     19.5 ns   ratio  0.67
+(?:v[0-9]+|latest) on "latest"               akio      6.7 ns   regex     14.7 ns   ratio  0.46
+[0-9]+ on "12345x"                           akio      6.4 ns   regex     12.4 ns   ratio  0.51
+compile \d{4}-\d{2}-\d{2}                    akio   7779.6 ns   regex 110197.6 ns   ratio  0.07
+== round 3 new captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    282.7 ns   regex    188.9 ns   ratio  1.50
+captures named                               akio    167.1 ns   regex    145.5 ns   ratio  1.15
+captures pairs                               akio    291.0 ns   regex    141.3 ns   ratio  2.06
+replace_all digits                           akio    902.3 ns   regex    581.5 ns   ratio  1.55
+replace_all pairs swapped                    akio    690.9 ns   regex    415.9 ns   ratio  1.66
+== round 4 base logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.5 ns   regex     12.4 ns   ratio  0.60
+timeout|refused|unreachable (86 B, no match) akio     85.6 ns   regex     15.1 ns   ratio  5.66
+(?i)CONNECTION (reset|refused) (86 B)        akio     63.5 ns   regex     83.4 ns   ratio  0.76
+\b\d+ms\b (86 B)                             akio     85.4 ns   regex     32.7 ns   ratio  2.62
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     30.4 ns   regex     35.0 ns   ratio  0.87
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     85.5 ns   regex     26.7 ns   ratio  3.21
+timeout|refused|unreachable (UTF-8, no match) akio     85.6 ns   regex     15.4 ns   ratio  5.57
+(?i)réinitialisée (UTF-8)                    akio     76.0 ns   regex     52.8 ns   ratio  1.44
+compile connection reset                     akio  15277.6 ns   regex   1925.8 ns   ratio  7.93
+compile (?i)CONNECTION (reset|refused)       akio  24909.6 ns   regex  56162.2 ns   ratio  0.44
+compile \b\d+ms\b                            akio  99540.6 ns   regex  39042.0 ns   ratio  2.55
+== round 4 base regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      5.8 ns   regex     15.5 ns   ratio  0.37
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      7.5 ns   regex     16.5 ns   ratio  0.46
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     10.5 ns   regex     19.4 ns   ratio  0.54
+(?:v[0-9]+|latest) on "latest"               akio      5.4 ns   regex     14.2 ns   ratio  0.38
+[0-9]+ on "12345x"                           akio      5.2 ns   regex     12.6 ns   ratio  0.41
+compile \d{4}-\d{2}-\d{2}                    akio   7317.6 ns   regex 110050.0 ns   ratio  0.07
+== round 4 base captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    276.6 ns   regex    205.4 ns   ratio  1.35
+captures named                               akio    165.1 ns   regex    148.0 ns   ratio  1.12
+captures pairs                               akio    292.1 ns   regex    142.5 ns   ratio  2.05
+replace_all digits                           akio    918.4 ns   regex    573.8 ns   ratio  1.60
+replace_all pairs swapped                    akio    689.8 ns   regex    407.7 ns   ratio  1.69
+== round 4 new logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.7 ns   regex     12.2 ns   ratio  0.63
+timeout|refused|unreachable (86 B, no match) akio     42.8 ns   regex     15.7 ns   ratio  2.73
+(?i)CONNECTION (reset|refused) (86 B)        akio     37.2 ns   regex     82.0 ns   ratio  0.45
+\b\d+ms\b (86 B)                             akio     64.5 ns   regex     32.5 ns   ratio  1.99
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     21.4 ns   regex     35.3 ns   ratio  0.61
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     29.6 ns   regex     27.8 ns   ratio  1.07
+timeout|refused|unreachable (UTF-8, no match) akio     46.6 ns   regex     15.6 ns   ratio  2.98
+(?i)réinitialisée (UTF-8)                    akio     52.5 ns   regex     52.8 ns   ratio  0.99
+compile connection reset                     akio  17527.0 ns   regex   1962.5 ns   ratio  8.93
+compile (?i)CONNECTION (reset|refused)       akio  27879.9 ns   regex  56077.4 ns   ratio  0.50
+compile \b\d+ms\b                            akio 100359.5 ns   regex  37488.3 ns   ratio  2.68
+== round 4 new regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      7.5 ns   regex     15.7 ns   ratio  0.48
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      9.9 ns   regex     16.8 ns   ratio  0.59
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     13.1 ns   regex     19.5 ns   ratio  0.67
+(?:v[0-9]+|latest) on "latest"               akio      6.7 ns   regex     14.7 ns   ratio  0.46
+[0-9]+ on "12345x"                           akio      6.4 ns   regex     12.3 ns   ratio  0.52
+compile \d{4}-\d{2}-\d{2}                    akio   7702.1 ns   regex 109407.8 ns   ratio  0.07
+== round 4 new captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    289.0 ns   regex    202.0 ns   ratio  1.43
+captures named                               akio    169.1 ns   regex    159.0 ns   ratio  1.06
+captures pairs                               akio    292.8 ns   regex    141.1 ns   ratio  2.07
+replace_all digits                           akio    901.6 ns   regex    574.9 ns   ratio  1.57
+replace_all pairs swapped                    akio    692.0 ns   regex    418.1 ns   ratio  1.66
+== round 5 base logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.6 ns   regex     12.2 ns   ratio  0.62
+timeout|refused|unreachable (86 B, no match) akio     85.9 ns   regex     15.0 ns   ratio  5.74
+(?i)CONNECTION (reset|refused) (86 B)        akio     63.5 ns   regex     83.2 ns   ratio  0.76
+\b\d+ms\b (86 B)                             akio     85.5 ns   regex     32.8 ns   ratio  2.61
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     30.4 ns   regex     34.8 ns   ratio  0.87
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     85.6 ns   regex     26.5 ns   ratio  3.24
+timeout|refused|unreachable (UTF-8, no match) akio     86.0 ns   regex     15.1 ns   ratio  5.69
+(?i)réinitialisée (UTF-8)                    akio     76.2 ns   regex     53.0 ns   ratio  1.44
+compile connection reset                     akio  15138.8 ns   regex   1927.8 ns   ratio  7.85
+compile (?i)CONNECTION (reset|refused)       akio  25414.2 ns   regex  56386.1 ns   ratio  0.45
+compile \b\d+ms\b                            akio  99718.8 ns   regex  38751.5 ns   ratio  2.57
+== round 5 base regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      5.8 ns   regex     15.5 ns   ratio  0.37
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      7.5 ns   regex     16.8 ns   ratio  0.45
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     10.5 ns   regex     19.7 ns   ratio  0.53
+(?:v[0-9]+|latest) on "latest"               akio      5.4 ns   regex     14.2 ns   ratio  0.38
+[0-9]+ on "12345x"                           akio      5.2 ns   regex     12.5 ns   ratio  0.41
+compile \d{4}-\d{2}-\d{2}                    akio   7190.9 ns   regex 109433.6 ns   ratio  0.07
+== round 5 base captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    273.3 ns   regex    207.3 ns   ratio  1.32
+captures named                               akio    165.0 ns   regex    147.0 ns   ratio  1.12
+captures pairs                               akio    292.2 ns   regex    141.4 ns   ratio  2.07
+replace_all digits                           akio    920.5 ns   regex    582.1 ns   ratio  1.58
+replace_all pairs swapped                    akio    690.2 ns   regex    402.1 ns   ratio  1.72
+== round 5 new logregex
+Message filter regexps (unanchored search, akio-regex)
+connection reset (86 B)                      akio      7.4 ns   regex     12.2 ns   ratio  0.61
+timeout|refused|unreachable (86 B, no match) akio     42.8 ns   regex     15.7 ns   ratio  2.73
+(?i)CONNECTION (reset|refused) (86 B)        akio     37.1 ns   regex     82.2 ns   ratio  0.45
+\b\d+ms\b (86 B)                             akio     64.5 ns   regex     32.5 ns   ratio  1.99
+conn \d+\.\d+\.\d+\.\d+:\d+ (86 B)           akio     21.5 ns   regex     35.3 ns   ratio  0.61
+[ab]*a[ab]{12}c (86 B, DFA capped)           akio     29.6 ns   regex     26.9 ns   ratio  1.10
+timeout|refused|unreachable (UTF-8, no match) akio     48.1 ns   regex     15.8 ns   ratio  3.06
+(?i)réinitialisée (UTF-8)                    akio     52.5 ns   regex     54.1 ns   ratio  0.97
+compile connection reset                     akio  17502.2 ns   regex   1961.3 ns   ratio  8.92
+compile (?i)CONNECTION (reset|refused)       akio  27923.5 ns   regex  56798.6 ns   ratio  0.49
+compile \b\d+ms\b                            akio 101072.3 ns   regex  37927.8 ns   ratio  2.66
+== round 5 new regex
+Route constraint regexps (whole-segment match)
+[0-9]+ on "1234567"                          akio      7.6 ns   regex     15.6 ns   ratio  0.48
+\d{4}-\d{2}-\d{2} on "2026-11-14"            akio      9.9 ns   regex     17.0 ns   ratio  0.58
+[a-z0-9_-]{3,16} on "akio-http_user"         akio     13.1 ns   regex     19.5 ns   ratio  0.67
+(?:v[0-9]+|latest) on "latest"               akio      6.7 ns   regex     14.7 ns   ratio  0.46
+[0-9]+ on "12345x"                           akio      6.4 ns   regex     12.3 ns   ratio  0.52
+compile \d{4}-\d{2}-\d{2}                    akio   7767.2 ns   regex 109837.9 ns   ratio  0.07
+== round 5 new captures
+Groups and templates (ADR-115, path-sized texts)
+captures users, date                         akio    277.8 ns   regex    186.2 ns   ratio  1.49
+captures named                               akio    167.8 ns   regex    147.8 ns   ratio  1.13
+captures pairs                               akio    299.3 ns   regex    141.3 ns   ratio  2.12
+replace_all digits                           akio    911.2 ns   regex    573.8 ns   ratio  1.59
+replace_all pairs swapped                    akio    692.6 ns   regex    437.9 ns   ratio  1.58
+restored: svc gnome-remote-desktop.service ctr fitconf-control-plane pp balanced 
+DONE

@@ -2086,6 +2086,23 @@ DFA 无论 ASCII 与否都约为每字符 1 ns；在 `regex` 的 SIMD 字面量�
 `overhead` 基准：`Filter::matches` 无模式 7.1 ns，带 `/connection (reset|refused)` 匹配 72 字节消息 107 ns
 （含格式化）。
 
+自 M15-T13（2026-12-08）起，多数字节不会改变的状态（例如不锚定搜索的起始状态）在一个循环里跳过这些字节，
+不再做依赖上一步的查表。同一次运行对比 `6080101e`，基准机上 5 轮交替
+（[bench/results/log-regex-accel-2026-12-08](../bench/results/log-regex-accel-2026-12-08/report.md)），单位 ns：
+
+| 操作 | 之前 | 之后 | regex |
+|---|---:|---:|---:|
+| `connection reset` | 7.4 | 6.9 | 12.2 |
+| `timeout\|refused\|unreachable`，无匹配 | 85.6 | 42.5 | 15.6 |
+| `(?i)CONNECTION (reset\|refused)` | 63.5 | 36.5 | 83.0 |
+| `\b\d+ms\b` | 85.6 | 63.3 | 32.4 |
+| `conn \d+\.\d+\.\d+\.\d+:\d+` | 30.4 | 20.2 | 35.5 |
+| `[ab]*a[ab]{12}c`（DFA 受限） | 85.6 | 30.0 | 27.1 |
+| `timeout\|refused\|unreachable`，非 ASCII 行，无匹配 | 85.9 | 48.5 | 15.6 |
+| `(?i)réinitialisée`，非 ASCII 行 | 76.2 | 52.1 | 53.2 |
+
+路由约束不变（0.96–1.02）；小模式的编译慢 8–10%。
+
 头部解析器在 x86_64 上先用 SSE2、超过 32 字节后用 AVX2 扫描，其他平台用安全的 SWAR 每次扫描 8 字节
 （ADR-225；gpu51 同次运行，2026-12-02）：完整头部为 httparse 的 0.86–0.97 倍耗时，分段到达的头部快
 2.2 倍。

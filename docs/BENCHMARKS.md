@@ -2491,6 +2491,24 @@ The DFA runs at about 1 ns per character, ASCII or not; `regex` is faster where 
 search applies. akio-log's `overhead` bench: `Filter::matches` costs 7.1 ns without a pattern and
 107 ns with `/connection (reset|refused)` on a 72-byte message, formatting included.
 
+Since M15-T13 (2026-12-08) states that most bytes leave unchanged, such as the start states of an
+unanchored search, skip those bytes in a loop without the dependent table load. Same run against
+`6080101e`, 5 alternating rounds on the benchmark host
+([bench/results/log-regex-accel-2026-12-08](../bench/results/log-regex-accel-2026-12-08/report.md)), ns:
+
+| Operation | before | after | regex |
+|---|---:|---:|---:|
+| `connection reset` | 7.4 | 6.9 | 12.2 |
+| `timeout\|refused\|unreachable`, no match | 85.6 | 42.5 | 15.6 |
+| `(?i)CONNECTION (reset\|refused)` | 63.5 | 36.5 | 83.0 |
+| `\b\d+ms\b` | 85.6 | 63.3 | 32.4 |
+| `conn \d+\.\d+\.\d+\.\d+:\d+` | 30.4 | 20.2 | 35.5 |
+| `[ab]*a[ab]{12}c` (DFA capped) | 85.6 | 30.0 | 27.1 |
+| `timeout\|refused\|unreachable`, non-ASCII line, no match | 85.9 | 48.5 | 15.6 |
+| `(?i)réinitialisée`, non-ASCII line | 76.2 | 52.1 | 53.2 |
+
+Route constraints unchanged (0.96–1.02); compiling 8–10% slower on small patterns.
+
 The head parser scans with SSE2, then AVX2 past 32 bytes, on x86_64 and 8 bytes at a time in safe
 SWAR elsewhere (ADR-225; gpu51 same-run, 2026-12-02): 0.86–0.97× of httparse's time on whole heads,
 2.2× faster on heads that arrive in pieces.

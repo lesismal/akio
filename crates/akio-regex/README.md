@@ -32,10 +32,13 @@ the pattern. It is the engine behind `akio-log`'s env_logger-style message filte
 - Engine: a Thompson NFA. A pattern that is a plain literal is searched with `str::contains`.
   Otherwise a DFA is built when the regex is compiled (up to 2048 states, over character classes
   that no instruction tells apart: a table for ASCII, intervals for everything else), so a search
-  costs one class lookup and one table load per character. A transition outside the DFA is taken
+  costs one class lookup and one table load per character. States that most bytes leave unchanged
+  (the start states of an unanchored search, states looping on most bytes) skip those bytes in a
+  tight loop without the table load. A transition outside the DFA is taken
   by a Pike VM from the state's thread set, using per-thread working memory kept between searches,
-  and the search goes back to the DFA as soon as it reaches a known state. There is no
-  backtracking: `(a*)*b` on 100 000 `a`s takes linear time.
+  and the search goes back to the DFA as soon as it reaches a known state. Nothing backtracks
+  without bound (the groups' backtracker visits each position and instruction once): `(a*)*b` on
+  100 000 `a`s takes linear time.
 - The Unicode tables (`\w`, `\d`, `\s`, general categories, scripts, simple case folding) are generated from regex-syntax by
   `tools/regex-tables`, so the differential fuzz target `regex_search` compares the two engines
   on the same Unicode data.
