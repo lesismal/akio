@@ -1,9 +1,9 @@
 ---
-created_at: "2026-12-08T04:46:41+08:00"
+created_at: "2026-12-08T09:42:17+08:00"
 created_by: lesismal
 actor: agent:claude-code
 branch: main
-commit: 63a2239a
+commit: de90c5bd
 sessions:
     - S20261208-031329
 ---
@@ -14,4 +14,4 @@ sessions:
 - next: user engages a reviewer per docs/security-review/engagement.md
 - next: file report and close findings
 
-Next todo: M15-T03 Benchmark: UDP accept filter: per-peer and datagram listeners, bound sockets, QUIC Initials
+Next todo: M15-T04 Benchmark: Logical pool (spawn_blocking)
