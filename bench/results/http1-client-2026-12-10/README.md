@@ -1,10 +1,10 @@
 # HTTP/1 client against hyper and reqwest (M15-T12)
 
-**Status: method and harness only — no figures yet.** The Linux benchmark host was unreachable on
-2026-12-10 (`ssh gpu51` times out; the host sits on a stopped Tailscale network, and
-`docs/rules.md` rule 17 excludes macOS, Docker Desktop and a loaded host), so no measurement has
-been taken. This file records what will be measured, how, and where the numbers go once the host
-is back; `tools/bench/client-ref.sh` and the `http-client-ref` harness are the reproducible part.
+**Status: measured 2026-12-10 on the benchmark host under `quiet.sh run`.** The figures, the
+method as run and the analysis are in [report.md](report.md); they are summarized in the "HTTP/1
+client against hyper and reqwest" section of [docs/BENCHMARKS.md](../../../docs/BENCHMARKS.md).
+This file is the method and the reproduction: `tools/bench-ref/http-client-ref` (the hyper and
+reqwest clients) and `tools/bench/client-ref.sh` (the three-client runner) are the reusable part.
 
 ## What is measured
 
@@ -28,22 +28,23 @@ Recorded per run, and in the results table beside every number:
 - host (`uname -sr`, CPU count), commit (`git rev-parse --short HEAD`), load average
   (`/proc/loadavg`).
 
-Two concurrency levels are planned: `CONC=64` (throughput) and `CONC=8` (the per-request cost with
+Two concurrency levels are measured: `CONC=64` (throughput) and `CONC=8` (the per-request cost with
 less queueing). The reference crate versions are pinned in
-`tools/bench-ref/http-client-ref/Cargo.lock` and are stated with the numbers.
+`tools/bench-ref/http-client-ref/Cargo.lock` (hyper 1.13.1, hyper-util 0.1.21, reqwest 0.13.5).
 
 ## Method
 
 - Server: `http-bench 0.0.0.0:<port> 4 epoll` (4 I/O threads), a fresh server per run, pinned to
   `$SRV_CPUS` (default `0-3`).
-- Client: pinned to `$CLI_CPUS` (default `4-11`), 2 threads, 64 loops; the client order is rotated
-  every round so a burst of noise does not land on one client only.
+- Client: pinned to `$CLI_CPUS` (default `4-7,12-15`: 8-11 are the SMT siblings of the server
+  cores and stay idle), 2 threads, `CONC` loops; the client order is rotated every round so a
+  burst of noise does not land on one client only.
 - Rounds: 5 rounds of 5 s, medians; only on the quiet Linux host, under `quiet.sh run`, waiting
   for a quiet host (`lib.sh`'s `wait_quiet`).
 
 ## Reproduce
 
-One command, from this working machine to the benchmark host (192.168.1.3, `root`, key
+One command, from the working machine to the benchmark host (192.168.1.3, `root`, key
 `~/.ssh/id_ed25519_llm51`; `DIR=/root/t12`), does everything in a single `quiet.sh run` window:
 
 ```sh
@@ -64,17 +65,14 @@ OUT=/tmp/raw-64.tsv tools/bench/client-ref.sh 5 64 2
 ```
 
 `client-ref.sh` writes `HTTP/1 client` (requests/s) and `HTTP/1 client CPU` (ns/request) rows; the
-log holds each round's raw output line and load average. Then write the numbers into
-[docs/BENCHMARKS.md](../../../docs/BENCHMARKS.md) and the DEV-PLAN section 4 row for the HTTP/1
-client (the row is `partial` / `partial` until then, with "No reference comparison (hyper client,
-reqwest)" as its left note).
+log holds each round's raw output line and load average.
 
-## What the row needs
+## Where the numbers went
 
-The DEV-PLAN row (`akio-http client`, ADR-059) currently says benchmarked **partial** (only the
-`client-bench` A/B, 270k req/s, and the 2026-11-26 timeout A/B) and optimized **partial**, with
-"No reference comparison (hyper client, reqwest)" left. The comparison above supplies the missing
-reference figures; the row can then say **yes** for benchmarked with the table cited, and
-**optimized** either as measured (if akio's client is at or above the references, with the figures
-that show it) or with the gap the comparison finds and the change that closes it, re-measured the
-same way.
+The DEV-PLAN section 4 row for the HTTP/1 client (akio-http `client`, ADR-059) was `partial` /
+`partial` with "No reference comparison (hyper client, reqwest)" left; this run is that
+comparison. The row now cites this directory as **benchmarked: yes** (with the `client-bench` A/B
+and the 2026-11-26 timeout A/B before it) and **optimized: yes** (no cost left that the references
+do not also pay: at the same 2 client threads the akio client's CPU per request is 0.85× hyper's
+and 0.61× reqwest's, and its requests/s 1.19× and 1.64× theirs), with what stays unmeasured in its
+left note (TLS, pipelined and streamed client requests, the h2 client, latency percentiles).

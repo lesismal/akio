@@ -4708,6 +4708,38 @@ What this shows:
 - With 7.9 M requests/s here, h2load's HTTP/1.1 pipelined ceiling on this host is above the 4–5 M
   noted under Limits; that figure stands for HTTP/2.
 
+### HTTP/1 client against hyper and reqwest (M15-T12, one window, 2026-12-10)
+
+The HTTP/1.1 client alone: akio's `Client` against hyper 1's pooled client and reqwest 0.13's
+default client, all three driving the same `http-bench` server (`GET /plaintext`) in another
+process with the same loops: 2 client threads, 64 (or 8) keep-alive request loops, one request in
+flight per loop, one warm-up request, 5 rounds of 5 s, a fresh server per run, the client order
+rotated by round; medians, `±` is half the min–max spread. Server on CPUs 0-3 (4 I/O threads),
+clients on 4-7 and 12-15, under `quiet.sh run` on the benchmark host (Ryzen 7 7800X3D, Linux
+7.0.0-44, load average 2.42 1.80 1.36 at the window start, the tail of the build before it and near
+2.5 during the window from its own 6 threads; `fit-llm` stopped for the window). The client and
+server binaries are from commit `1fc349c6`. Raw rows, the per-round lines and the one command are in
+[bench/results/http1-client-2026-12-10](../bench/results/http1-client-2026-12-10/report.md).
+
+| Client | 64 loops, req/s | CPU/req | 8 loops, req/s | CPU/req |
+|---|---:|---:|---:|---:|
+| akio `Client` | **306,078** (±0.8%) | **6.52 µs** | **282,674** (±1.4%) | **7.07 µs** |
+| hyper (pooled) | 257,000 (±0.5%) | 7.71 µs | 254,182 (±0.5%) | 7.85 µs |
+| reqwest (default) | 186,426 (±0.8%) | 10.64 µs | 180,329 (±0.8%) | 11.01 µs |
+
+- **Ahead of both references at the same thread count.** akio does 1.19× hyper's pooled client and
+  1.64× reqwest's requests/s at 64 loops (1.11× and 1.57× at 8), at 0.85× hyper's and 0.61×
+  reqwest's CPU per request (0.90× and 0.64× at 8).
+- **The client is the limit in every column.** With 2 client threads the client process spends
+  1.98–2.00 CPU-seconds per wall second, so requests/s follows 2 threads / CPU per request and the
+  ranking is CPU per request. The server is not the limit (the same 4-thread `http-bench`, whose
+  keep-alive HTTP/1.1 capacity in the campaign is 729k req/s with h2load).
+- akio sends one request field (`User-Agent: akio-http`) that hyper's client does not (reqwest
+  sends `Accept: */*`), so against hyper the comparison is conservative for akio. The references
+  are as their defaults ship, not tuned.
+- Not measured: TLS, pipelined client requests, streamed request bodies, the h2 client, latency
+  percentiles; the in-process `client-bench` mode (its own server on the same threads) is separate.
+
 ## Not measured
 
 - **DPDK** with a real NIC (none on the host); `akio-dpdk` only through its stack benchmark above.
