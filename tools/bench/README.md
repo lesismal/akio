@@ -10,6 +10,7 @@ CPUs, several rounds, a fresh server per run. Linux only (taskset, `/proc`, perf
 |---|---|
 | `build.sh` | builds every server and the load generator in release mode into `$CARGO_TARGET_DIR` (default `/tmp/t`); fib-ref needs Go and a fib checkout (`FIB_SRC`, default `/fib`) |
 | `http.sh [cases]` | HTTP/1.1 and HTTP/2: `plaintext`, `pipelined` (16 requests in flight per connection), `json`, `h2` (h2c, 64 connections x 16 streams), `h2many` (h2c, 16 x 128), `h2tls` (HTTP/2 over TLS 1.3 with ALPN, 64 x 16), `ws` (WebSocket echo), `wsz` (the same with permessage-deflate, not in the default set) |
+| `client-ref.sh [secs] [conns] [threads]` | HTTP/1 client against hyper and reqwest (M15-T12): `client-bench` (akio `Client`) and `http-client-ref` (hyper's pooled client, reqwest's default client) drive `GET /plaintext` with the same request loops against a fresh `http-bench` server per run; requests/s and client CPU per request, the client order rotated by round |
 | `echo.sh [cases]` | TCP / UDP / TLS echo and TLS handshakes per second; `connect` (not in the default set): new TCP connections per second; on loopback the client's reuse of TIME_WAIT ports bounds it (about 33k/s on gpu51) until the TIME_WAIT table overflows, so compare servers only in runs of their own |
 | `ktls.sh` | kernel TLS against akio-tls's own record layer (HTTP/1.1 over TLS, `ktls-bench` example, `ktls` feature; `VETH=1` puts the client behind a veth pair) |
 | `ktls-engine.sh` | kernel TLS in the engine (ADR-067): interleaved A/B of TLS echo, handshakes and HTTPS between two builds and `AKIO_KTLS` modes, waiting for a quiet host before each run |
@@ -31,7 +32,10 @@ for `akio` (`akio-epoll`, `akio-uring`), and the out-of-tree references in `tool
 (`tokio-ref`, `hyper-ref`, `monoio-ref`, `fib-ref`). `monoio-ref` (monoio 0.2, thread-per-core: one
 runtime and one `SO_REUSEPORT` listener per thread) serves TCP echo and HTTP/1.1 (`/plaintext`,
 `/json`, pipelining; httparse, no HTTP/2); it runs as `monoio-uring` (its io_uring driver) and
-`monoio-epoll` (its legacy epoll driver).
+`monoio-epoll` (its legacy epoll driver). The reference clients of `client-ref.sh` are
+`tools/bench-ref/http-client-ref` (hyper's legacy pooled client, reqwest's default client); `akio`'s
+side is `client-bench`, which given a URL serves nothing itself, so every client drives the same
+server.
 
 ## Load generators
 
@@ -39,6 +43,12 @@ HTTP/1.1 uses `wrk` (pipelining through a Lua script) when it is installed, othe
 --h1` (pipelining with `-m 16`); force one with `H1GEN=wrk|h2load`. HTTP/2 always uses `h2load`.
 The two HTTP/1.1 generators give different absolute numbers, so compare only runs made with the
 same one.
+
+`client-ref.sh` is the client-side comparison: akio's `Client` (`client-bench`), hyper's pooled
+client and reqwest's client drive one `http-bench` server with the same `GET /plaintext` request
+loops, and it reports requests/s and the client's own CPU per request (its process), not the
+server's throughput. Its numbers go into `docs/BENCHMARKS.md` only from the quiet Linux benchmark
+host, with the host, the commit and the load average recorded beside them.
 
 ## Knobs
 
@@ -63,11 +73,14 @@ fib-ref.
 ```sh
 export CARGO_TARGET_DIR=/path/to/target
 cargo build --release -p akio-http --example http-bench
+cargo build --release -p akio-http --example client-bench
 (cd tools/bench-ref/hyper-ref && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/ref cargo build --release)
+(cd tools/bench-ref/http-client-ref && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/ref cargo build --release)
 (cd tools/bench-ref/monoio-ref && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/ref cargo build --release)
 cp -r tools/bench-ref/fib-ref /tmp/fibref && cd /tmp/fibref &&
   go mod edit -replace github.com/lesismal/fib=/path/to/fib && go build -o $CARGO_TARGET_DIR/fib-ref . && cd -
 SRV_CPUS=0-3 CLI_CPUS=4-7,12-15 THREADS=4 CLI_THREADS=8 SECS=5 RUNS=3 \
   KINDS="akio-epoll akio-uring hyper fib" tools/bench/http.sh plaintext,pipelined,json,h2,h2many,h2tls
+SRV_CPUS=0-3 CLI_CPUS=4-11 tools/bench/client-ref.sh 5 64 2   # akio vs hyper vs reqwest
 SRV_CPUS=0-3 CLI_CPUS=4-7,12-15 tools/bench/profile.sh h2 akio-epoll   # needs perf
 ```

@@ -1,0 +1,23 @@
+[package]
+name = "http-client-ref"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Reference HTTP/1 clients for docs/BENCHMARKS.md (M15-T12): hyper's pooled client and reqwest's,
+# the same request loops and measurement as `crates/akio-http/examples/client-bench.rs`. Kept out
+# of the `akio` workspace on purpose.
+[workspace]
+
+[dependencies]
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "tokio"] }
+libc = "0.2"
+reqwest = { version = "0.13", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

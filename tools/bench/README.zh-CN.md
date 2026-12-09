@@ -10,6 +10,7 @@
 |---|---|
 | `build.sh` | 以 release 模式把所有服务端和压测客户端编译到 `$CARGO_TARGET_DIR`（默认 `/tmp/t`）；fib-ref 需要 Go 和 fib 源码（`FIB_SRC`，默认 `/fib`） |
 | `http.sh [cases]` | HTTP/1.1 与 HTTP/2：`plaintext`、`pipelined`（每连接 16 个请求在途）、`json`、`h2`（h2c，64 连接 × 16 流）、`h2many`（h2c，16 × 128）、`h2tls`（TLS 1.3 + ALPN 上的 HTTP/2，64 × 16）、`ws`（WebSocket echo）、`wsz`（同上但启用 permessage-deflate，不在默认集合中） |
+| `client-ref.sh [secs] [conns] [threads]` | HTTP/1 客户端对比 hyper 与 reqwest（M15-T12）：`client-bench`（akio 的 `Client`）和 `http-client-ref`（hyper 的连接池客户端、reqwest 的默认客户端）用相同的请求循环、每次运行都新起一个 `http-bench` 服务端来压 `GET /plaintext`；输出请求/秒与每请求客户端 CPU，各轮轮换客户端顺序 |
 | `echo.sh [cases]` | TCP / UDP / TLS echo，以及每秒 TLS 握手数；`connect`（不在默认集合中）：每秒新建 TCP 连接数；在回环上它受客户端从 TIME_WAIT 复用端口的限制（gpu51 上约 33k/秒），直到 TIME_WAIT 表溢出，所以只在各自单独的运行中比较服务端 |
 | `ktls.sh` | 内核 TLS 对比 akio-tls 自己的记录层（TLS 上的 HTTP/1.1，`ktls-bench` 示例，`ktls` feature；`VETH=1` 让客户端位于 veth 对的另一端） |
 | `ktls-engine.sh` | 引擎中的内核 TLS（ADR-067）：两个构建与不同 `AKIO_KTLS` 模式之间交错进行的 TLS 回显、握手与 HTTPS A/B，每次运行前等待主机空闲 |
@@ -30,13 +31,18 @@
 （`akio-epoll`、`akio-uring`），参照实现放在仓库外的工作区 `tools/bench-ref/` 中（`tokio-ref`、
 `hyper-ref`、`monoio-ref`、`fib-ref`）。`monoio-ref`（monoio 0.2，每核一线程：每个线程一个运行时和一个
 `SO_REUSEPORT` listener）提供 TCP echo 和 HTTP/1.1（`/plaintext`、`/json`、流水线；用 httparse 解析，
-没有 HTTP/2），分两种运行：`monoio-uring`（它的 io_uring driver）和 `monoio-epoll`（它的 legacy epoll driver）。
+没有 HTTP/2），分两种运行：`monoio-uring`（它的 io_uring driver）和 `monoio-epoll`（它的 legacy epoll driver）。`client-ref.sh` 的参考客户端是 `tools/bench-ref/http-client-ref`（hyper 的 legacy 连接池客户端、
+reqwest 的默认客户端），`akio` 一侧是 `client-bench`：给定 URL 后它自己不启动服务端，所以三个客户端压的是同一个服务端。
 
 ## 压测客户端
 
 HTTP/1.1 在装有 `wrk` 时用 `wrk`（通过 Lua 脚本做流水线），否则用 `h2load --h1`（用 `-m 16` 做流水线）；
 可用 `H1GEN=wrk|h2load` 指定。HTTP/2 一律用 `h2load`。两种 HTTP/1.1 客户端得到的绝对数值不同，
 只比较用同一种客户端得到的结果。
+
+`client-ref.sh` 是客户端一侧的对比：akio 的 `Client`（`client-bench`）、hyper 的连接池客户端和 reqwest 的客户端
+用相同的 `GET /plaintext` 请求循环压同一个 `http-bench` 服务端，输出请求/秒和客户端自身（进程）的每请求 CPU，
+而不是服务端吞吐。它的数字只在安静的 Linux 基准主机上写入 `docs/BENCHMARKS.md`，并在旁边记录主机、commit 和 load average。
 
 ## 参数
 
@@ -58,11 +64,14 @@ A/B 对比：把旧版本的二进制（`http-bench`、`bench-server`）复制�
 ```sh
 export CARGO_TARGET_DIR=/path/to/target
 cargo build --release -p akio-http --example http-bench
+cargo build --release -p akio-http --example client-bench
 (cd tools/bench-ref/hyper-ref && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/ref cargo build --release)
+(cd tools/bench-ref/http-client-ref && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/ref cargo build --release)
 (cd tools/bench-ref/monoio-ref && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/ref cargo build --release)
 cp -r tools/bench-ref/fib-ref /tmp/fibref && cd /tmp/fibref &&
   go mod edit -replace github.com/lesismal/fib=/path/to/fib && go build -o $CARGO_TARGET_DIR/fib-ref . && cd -
 SRV_CPUS=0-3 CLI_CPUS=4-7,12-15 THREADS=4 CLI_THREADS=8 SECS=5 RUNS=3 \
   KINDS="akio-epoll akio-uring hyper fib" tools/bench/http.sh plaintext,pipelined,json,h2,h2many,h2tls
+SRV_CPUS=0-3 CLI_CPUS=4-11 tools/bench/client-ref.sh 5 64 2   # akio 对比 hyper、reqwest
 SRV_CPUS=0-3 CLI_CPUS=4-7,12-15 tools/bench/profile.sh h2 akio-epoll   # 需要 perf
 ```
