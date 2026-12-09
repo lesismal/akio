@@ -4887,3 +4887,57 @@ entry for entry), and the matcher's functions have the same sizes in both binari
 cases are where the hot loops fell: with loops aligned to 64 bytes in both builds they are gone
 (0.990–1.008), and `C`, which keeps the new code apart, is at 0.925–1.023 unaligned. A later
 change elsewhere in the crate can move them again by as much.
+
+## Per-task cost of the logical pool (M15-T04, 2026-12-10)
+
+The pool alone, in the micro-benchmark added for the DEV-PLAN row: `crates/akio-pool/benches/handoff.rs`,
+empty jobs (a zero-sized closure: no allocation, no handler), four pool threads, 200,000 jobs per
+producer, on the benchmark host (Ryzen 7 7800X3D, 16 threads, Linux 7.0.0-44) under `quiet.sh`,
+akio `ba25c1f7` (main) plus the bench. Medians: 7 rounds for the numbers below, 9 alternating
+rounds for the A/B (7 for its round trips), the host otherwise idle; the load average in the rows,
+0.4-2.2, is the bench's own threads. Setup, ranges, the raw rows
+and what is not measured: [`bench/results/pool-2026-12-10/report.md`](../bench/results/pool-2026-12-10/report.md).
+
+| Per task, main | 1 producer | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| Admission (`try_execute`) | 12.5 | 54.1 | 69.4 | 89.5 |
+| Admission, `try_execute_batch` 8 jobs per call | 3.0 | 9.4 | 14.4 | 21.2 |
+| Admission, `try_execute_batch` 64 jobs per call | 1.4 | 2.4 | 2.9 | 8.9 |
+| Admission, `Pool::resume` | 12.0 | 48.6 | 55.7 | 79.4 |
+
+| | ns per task |
+|---|---:|
+| Completion (`drain`, 4 threads) | 115.3 |
+| Steady state (`flow`), 1 / 2 / 4 / 8 producers | 359.2 / 256.5 / 179.1 / 191.4 |
+| Round trip, the thread looking for work | 598.5 |
+| Round trip, the thread parked | 4,046 |
+
+Admission alone is 12.5 ns — one lock, one push, the atomics around it — and grows to 89.5 ns
+with eight submitters: the shared lock is what contention costs. Batching the hand-off reaches
+3.0 and 1.4 ns per job (8 and 64 jobs per call) with one submitter and 21.2 / 8.9 with eight, so
+that is the ceiling a caller with several jobs at hand can have today. The resume lane costs the
+same as new work on the way in.
+
+Completion is the expensive half: an empty job takes the queue's lock twice and touches the
+completion counter, and four threads contend for the same lines, 115.3 ns per task. `perf` on
+the producer-fed steady state puts 24.5% of its cycles in
+`<std::sync::mutex::futex::Mutex>::lock_contended` and 21% in the kernel's futex wake paths.
+
+That is what the row's `optimized` comes from: a thread that finds the backlog past 1,024 jobs
+takes up to 8 under the same lock and runs them in turn (`DRAIN` / `DRAIN_BACKLOG` in
+`akio-pool`), publishing the queue's length once per batch instead of once per job. Same-run A/B,
+main (`b`) against the change (`n`), 9 alternating rounds:
+
+| | `b` ns/task | `n` ns/task | `n/b` |
+|---|---:|---:|---:|
+| Completion, backlogged (`drain`) | 111.5 | 32.1 | **0.289** |
+| Steady state, 8 producers | 191.0 | 153.4 | **0.786** |
+| Steady state, 1 / 2 / 4 producers | 357.3 / 257.0 / 172.0 | 357.3 / 258.7 / 171.9 | 1.005 / 1.004 / 1.034 |
+| Round trip, looking for work / parked | 609.7 / 4,113 | 603.1 / 4,088 | 0.990 / 0.993 |
+
+Batching from four jobs on (the pool's allowance) instead of 1,024 was tried first and not kept:
+on a contended host it gave `drain` 0.460 but the producer-fed steady state 1.230 at four
+producers, so the batch is gated on a real backlog. Admission contention is not addressed; a
+per-thread hand-off is not done. Not measured: h2c and coded file bodies through the pool, the
+pool at other thread counts, `DRAIN` / `DRAIN_BACKLOG` above and below 8 / 1,024, the stand-in
+threads of `akio::blocking`, the pressure watcher.

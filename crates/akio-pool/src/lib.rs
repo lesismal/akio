@@ -80,6 +80,19 @@ const MAX_SPINNING: usize = 1;
 /// and a look that finds work turns it back on for every pass.
 const SPIN_PROBE: u32 = 16;
 
+/// The most jobs a thread takes out of the queue under one lock when the pool is far behind
+/// ([`Pool::next_batch_locked`]). What a batch saves is the lock, the wake-up decision and the
+/// completion counter once per batch instead of once per job.
+const DRAIN: usize = 8;
+
+/// The backlog (queued jobs left after the one a thread just took) past which it takes a batch
+/// of up to [`DRAIN`] under the same lock: a queue this deep is burst work that arrived faster
+/// than the pool could run it, and clearing it with fewer locks and fewer counter updates is
+/// free of any scheduling cost. Below it (the steady state of a pool that keeps up) the thread
+/// takes one job per look, as before: there a batch would only hold jobs a sleeping thread
+/// could have run, and lengthen the lock's hold for the submitters.
+const DRAIN_BACKLOG: usize = 1_024;
+
 thread_local! {
     /// The pool this thread works for, while it is a pool thread.
     static CURRENT: RefCell<Option<Weak<Pool>>> = const { RefCell::new(None) };
@@ -516,12 +529,45 @@ impl Pool {
         Ok(())
     }
 
-    /// The next job, resumed work first (under the lock).
-    fn next_locked(&self, st: &mut State) -> Option<Job> {
-        let job = st.resumes.pop_front().or_else(|| st.queue.pop_front())?;
+    /// Appends to `batch` the next job, resumed work first, and — when the backlog left is past
+    /// [`DRAIN_BACKLOG`] — up to [`DRAIN`] - 1 more under the same lock. Returns whether it took
+    /// any. The jobs are run in the order they were queued, and the queue's length is published
+    /// once per batch rather than once per job.
+    fn next_batch_locked(&self, st: &mut State, batch: &mut Vec<Job>) -> bool {
+        let Some(job) = self.next_locked(st) else {
+            return false;
+        };
+        batch.push(job);
+        // Cheapest possible test: the steady state of a pool that keeps up pays two loads and
+        // a compare per job, nothing else.
+        let extras = if st.queue.len() + st.resumes.len() > DRAIN_BACKLOG {
+            DRAIN - 1
+        } else {
+            0
+        };
+        for _ in 0..extras {
+            match self.next_locked(st) {
+                Some(job) => batch.push(job),
+                None => break,
+            }
+        }
         self.queued
             .store(st.queue.len() + st.resumes.len(), Ordering::SeqCst);
-        Some(job)
+        true
+    }
+
+    /// Runs one job, counting a panic and a completion (after the lock is dropped).
+    fn run_locked_job(&self, job: Job) {
+        if catch_unwind(AssertUnwindSafe(job)).is_err() {
+            self.panicked.fetch_add(1, Ordering::Relaxed);
+        }
+        self.completed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The next job, resumed work first (under the lock). Does not publish the queue's length:
+    /// the caller does, once for what it took.
+    fn next_locked(&self, st: &mut State) -> Option<Job> {
+        st.resumes.pop_front().or_else(|| st.queue.pop_front())
     }
 
     /// After `added` jobs were queued (under the lock): starts threads if every live one is
@@ -664,13 +710,14 @@ impl Pool {
         let mut spun = false;
         // Leaving with jobs queued: a sleeping thread is woken to take this one's place.
         let mut hand_over = false;
+        // Reused across batches, so a batch costs no allocation after the first.
+        let mut batch: Vec<Job> = Vec::with_capacity(DRAIN);
         loop {
-            if let Some(job) = self.next_locked(&mut st) {
+            if self.next_batch_locked(&mut st, &mut batch) {
                 drop(st);
-                if catch_unwind(AssertUnwindSafe(job)).is_err() {
-                    self.panicked.fetch_add(1, Ordering::Relaxed);
+                for job in batch.drain(..) {
+                    self.run_locked_job(job);
                 }
-                self.completed.fetch_add(1, Ordering::Relaxed);
                 spun = false;
                 st = self.lock();
                 // More threads than the allowance: one started for a thread that was blocked

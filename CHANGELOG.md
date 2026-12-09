@@ -10,6 +10,16 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: the logical pool takes a batch when it is behind (akio-pool)
+
+- **akio-pool**: a thread that finds the backlog past 1,024 jobs takes up to 8 under one lock and
+  runs them in turn (`DRAIN` / `DRAIN_BACKLOG`) instead of taking the lock twice per job, and the
+  queue's length is published once per batch. Completion of a backlogged queue 115.3 → 32.1 ns
+  per empty task (0.289) and the eight-producer steady state 191 → 153 ns per task (0.786);
+  below the threshold the hand-off is unchanged (same-run A/B, quiet host). New micro-benchmark
+  `crates/akio-pool/benches/handoff.rs`; report in `bench/results/pool-2026-12-10`, DEV-PLAN row
+  yes / yes.
+
 ### Performance: Argon2id and BLAKE2b vectorized (akio-crypto)
 
 - **akio-crypto**: Argon2's compression and BLAKE2b's are written on rows of four words, which
