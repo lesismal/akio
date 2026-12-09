@@ -69,7 +69,15 @@ bench's own output per run.
 drain, flow; `roundtrip/`: the round trips). [raw/ab](raw/ab) is the 9-round A/B against the
 batched completion. [raw/contended-ab](raw/contended-ab) is the first candidate's A/B from a
 window with a kind control plane starting and restarting on the host: ratios only, no absolute
-number in the report comes from it. Each has `rows.tsv` (tag, driver round, then the bench's
-columns), `env.txt` (host, kernel, CPUs, load average, free space, commits) and the bench's
-output per run. The driver's first version overwrote the round column with a wrong field; these
-`rows.tsv` files were re-derived from the per-run output and the driver is fixed.
+number in the report comes from it. Each has `rows.tsv` (the tag, the driver's round, the load
+average the row was taken at, then the bench's own nine columns — its own round column is always
+1, one call is one round), `env.txt` (host, kernel, CPUs, load average, free space, commits) and
+the bench's output per run. The first rows.tsv the driver wrote had no driver round (the bench's
+own column was always 1) and a later one dropped the load, so the committed rows were rebuilt
+from the bench's per-run output with the load average from the driver's record; `run.sh` now
+writes both.
+
+The A/B's `n` build is the tree committed as `f34cc24d`; `raw/ab/fast/env.txt` names it by the
+driver tag `drain-batch-cheap-guard` rather than a commit. Later commits to
+`crates/akio-pool/src/lib.rs` only correct comments and add the tests of the batched path, so the
+compiled code the numbers were taken from is the code at the tip.

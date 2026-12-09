@@ -4894,8 +4894,8 @@ The pool alone, in the micro-benchmark added for the DEV-PLAN row: `crates/akio-
 empty jobs (a zero-sized closure: no allocation, no handler), four pool threads, 200,000 jobs per
 producer, on the benchmark host (Ryzen 7 7800X3D, 16 threads, Linux 7.0.0-44) under `quiet.sh`,
 akio `ba25c1f7` (main) plus the bench. Medians: 7 rounds for the numbers below, 9 alternating
-rounds for the A/B (7 for its round trips), the host otherwise idle; the load average in the rows,
-0.4-2.2, is the bench's own threads. Setup, ranges, the raw rows
+rounds for the A/B (7 for its round trips), the host otherwise idle; the load average recorded
+with every row, 0.48-1.63, is the bench's own threads. Setup, ranges, the raw rows
 and what is not measured: [`bench/results/pool-2026-12-10/report.md`](../bench/results/pool-2026-12-10/report.md).
 
 | Per task, main | 1 producer | 2 | 4 | 8 |
@@ -4934,6 +4934,12 @@ main (`b`) against the change (`n`), 9 alternating rounds:
 | Steady state, 8 producers | 191.0 | 153.4 | **0.786** |
 | Steady state, 1 / 2 / 4 producers | 357.3 / 257.0 / 172.0 | 357.3 / 258.7 / 171.9 | 1.005 / 1.004 / 1.034 |
 | Round trip, looking for work / parked | 609.7 / 4,113 | 603.1 / 4,088 | 0.990 / 0.993 |
+
+The one row above the 3% bar is the four-producer steady state (1.034 by round; 0.999 on the
+medians, 171.9 against 172.0 ns). Its per-round ratios run both ways (0.939-1.088), and the
+control — `submit` at two producers, whose code the change does not touch — is 1.070 in the same
+run, which is this bench's build-to-build spread at that point; the row is read as spread, and
+whether the backlog reaches 1,024 at four producers is not instrumented.
 
 Batching from four jobs on (the pool's allowance) instead of 1,024 was tried first and not kept:
 on a contended host it gave `drain` 0.460 but the producer-fed steady state 1.230 at four

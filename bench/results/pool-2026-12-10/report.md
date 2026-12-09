@@ -9,8 +9,9 @@ win?
 eight submitters; a task's completion costs 115 ns with four threads. The completion is the
 expensive half because every job takes the queue's lock twice and touches the completion counter;
 the job itself is empty. Batching the completion — a thread takes up to 8 jobs under one lock once
-the backlog is past 1,024 — cuts that to 32 ns per task (0.29), and 191 → 153 ns per task in the
-eight-producer steady state (0.79), with nothing else outside the build-to-build noise. That is
+the backlog is past 1,024 — cuts that to 32 ns per task (0.289 against the A/B's own main, 111.5
+ns; 0.278 against the 115.3 ns standalone baseline), and 191 → 153 ns per task in the
+eight-producer steady state (0.786), with nothing else outside the build-to-build noise. That is
 adopted. The shared lock's contention between submitters (12 → 89 ns from one to eight) remains;
 a per-thread hand-off, which would cut it, is not done.**
 
@@ -34,12 +35,13 @@ producer for the queue scenarios and 20,000 round trips with a 200 µs idle gap.
 `tools/build.sh` builds one source tree per tag with its own `CARGO_TARGET_DIR`;
 `tools/run.sh` takes rows, alternating the tag order every round, alone on the host inside
 `/root/akio-bench/quiet.sh run` (exclusive `/root/bench.lock`, model service and kind cluster
-stopped, performance power profile, restored afterwards). The driver's first version overwrote
-the benchmark's round column with a wrong field; the rows here were re-derived from the bench's
-own per-run output ([raw](raw/)) and the driver is fixed.
+stopped, performance power profile, restored afterwards). A row is `tag`, the driver's round, the
+load average the row was taken at, then the bench's own nine columns (its round column is always
+1: one call is one round). The rows in [raw](raw/) were rebuilt from the bench's per-run output
+with the load average from the driver's own record; the driver writes both itself now.
 
 The host was otherwise idle when each run started (no other bench or build; the load average in
-the rows, 0.4-2.2, is the bench's own threads). One earlier window (01:22-01:30) had a kind control
+the rows, 0.48-1.63, is the bench's own threads). One earlier window (01:22-01:30) had a kind control
 plane starting and restarting on the host; its rows are kept in
 [raw/contended-ab](raw/contended-ab) but no absolute number below comes from it. 7 rounds for the
 baseline, 9 rounds for the A/B's queue scenarios and 7 for its round trips (the round-trip
@@ -105,7 +107,10 @@ once per job, and the completion counter is still bumped once per job. Below the
 steady state of a pool that keeps up — the thread takes one job per look exactly as before.
 
 Same-run A/B, `b` (main) against `n` (the change), alternating order every round, 9 rounds,
-load average 0.2-2.2 (the bench's own); `n/b` is the median of the per-round ratios:
+load average 0.48-1.63 (the bench's own); `n/b` is the median of the per-round ratios. The `n`
+build is the tree committed as `f34cc24d` (its env.txt names it by the driver tag
+`drain-batch-cheap-guard`); later commits to `crates/akio-pool/src/lib.rs` only fix comments and
+add the tests of this path, so its compiled code is the code measured:
 
 | scenario | `b` ns/task (median) | `n` ns/task (median) | `n/b` | per-round `n/b` |
 |---|---:|---:|---:|---|
@@ -124,11 +129,19 @@ load average 0.2-2.2 (the bench's own); `n/b` is the median of the per-round rat
 - **Completion of a backlog: 111.5 → 32.1 ns per task, 0.289, every round 0.276-0.297.** Three
   and a half times, on the half that measured most expensive.
 - **The eight-producer steady state: 191 → 153 ns per task, 0.786, every round 0.747-0.862.**
-  At eight producers the queue is past 1,024 often, so the completion is batched; at one to four
-  producers it is not, and the rows are flat (0.94-1.09 per round around 1.00).
-- **Nothing else moves outside the noise.** `submit` does not touch the changed code at all, yet
-  the two rows differ by up to 7% at two producers: that is the build-to-build spread of this
-  bench, not the change. `roundtrip` and `flow` at one to four producers are within it.
+  The likely reason is depth: with eight producers submitting faster than four threads complete,
+  the backlog spends time past 1,024, where the batch runs; at one to four producers it does not
+  reach it. The bench does not print the queue's depth, so this is the mechanism the numbers
+  suggest, not one measured here.
+- **One row does not fit cleanly, and it is not a win.** `flow` at four producers has a median
+  per-round `n/b` of 1.034 — above the 3% bar — while the ratio of its medians is 0.999 (171.9
+  against 172.0 ns) and its per-round ratios run both ways (0.939-1.088). The control is `submit`
+  at two producers: the change does not touch the submit path at all, yet that row's median
+  per-round ratio is 1.070 in this run. That is the size of the bench's build-to-build spread at
+  that point, so the row is read as spread, not as a regression — a judgement on a wide spread,
+  not a demonstration that nothing changed.
+- **Nothing else moves outside the noise.** `roundtrip` (0.990 / 0.993 for spin / sleep) and
+  `flow` at one and two producers (1.005 / 1.004) are within the same spread.
 
 ### The iteration before it, and why the threshold (measured, not adopted)
 

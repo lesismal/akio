@@ -13,8 +13,10 @@
 # exclusive flock on the same file would wait for the outer one for ever).
 #
 # Output under $W/run-<stamp>/:
-#   rows.tsv   variant, load average, then the bench's columns (scenario, variant, round,
-#              threads, producers, jobs, wall_ns, ns_per_job, jobs_per_s), one row per run
+#   rows.tsv   one row per run: the driver's tag, the driver's round, the load average when the
+#              row was taken, then the bench's own nine columns (scenario, variant, round,
+#              threads, producers, jobs, wall_ns, ns_per_job, jobs_per_s; the bench runs one
+#              round per call, so its round column is always 1)
 #   env.txt    host, kernel, CPUs, load average, free space, the commit of every build
 #   <tag>-<r>.out  the bench's stdout for that run
 #   done       written once every round finished
@@ -60,10 +62,11 @@ for r in $(seq 1 "$ROUNDS"); do
         bin=$(cat "$W/bin-$tag")
         echo "== round $r: $tag, load $(loadavg)" >&2
         "$bin" --rounds 1 "$@" > "$O/$tag-$r.out" 2>&1
-        # The bench runs one round per call, so its own round column is always 1: the driver's
-        # round replaces it, and the driver's order (alternated above) is what pairs b with n.
+        # The driver's round goes next to the tag (the bench's own round column is always 1
+        # here: one call is one round), with the load average the row was taken at; the bench's
+        # columns follow unchanged. The order the rounds alternate in is what pairs b with n.
         awk -v OFS='\t' -v tag="$tag" -v la="$(loadavg)" -v rnd="$r" \
-            '!/^#/ && NF { $3 = rnd; print tag, la, $0 }' \
+            '!/^#/ && NF { print tag, rnd, la, $0 }' \
             "$O/$tag-$r.out" >> "$O/rows.tsv"
     done
     first=$(( (first + 1) % n ))
