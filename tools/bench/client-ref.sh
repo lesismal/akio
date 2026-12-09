@@ -22,9 +22,11 @@
 set -u
 . "$(dirname "$0")/lib.sh"
 OUT=${OUT:-/tmp/bench-client-ref.tsv}
-SECS=${1:-$SECS}
+: >"$OUT" # fresh rows per invocation, not appended to an earlier run
 CONC=${CONC:-64}
-CTHREADS=${2:-${CTHREADS:-2}}
+SECS=${1:-$SECS}
+CONC=${2:-$CONC}
+CTHREADS=${3:-${CTHREADS:-2}}
 CLIENTS=${CLIENTS:-akio hyper reqwest}
 URL_PATH=${URL_PATH:-/plaintext}
 CLIENT_BENCH=${CLIENT_BENCH:-$T/release/examples/client-bench}

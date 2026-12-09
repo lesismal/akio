@@ -10,15 +10,19 @@ SECS=${SECS:-5}
 CTHREADS=${CTHREADS:-2}
 CONCS=${CONCS:-"64 8"}
 COMMIT=${COMMIT:-unknown}
+# The campaign pinning: server on CPUs 0-3, client on 4-7 and 12-15 (8-11 are the SMT
+# siblings of the server cores and stay idle).
+export SRV_CPUS=${SRV_CPUS:-0-3}
+export CLI_CPUS=${CLI_CPUS:-4-7,12-15}
 cd "$DIR/src"
 export CARGO_TARGET_DIR=$DIR/target
 export CLIENT_BENCH=$DIR/target/release/examples/client-bench
 export HTTP_CLIENT_REF=$DIR/target/release/http-client-ref
 cpu=$(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo | sed 's/^ *//')
-echo "# window $(date -u +%FT%TZ): $(hostname), $(uname -sr), $(nproc) CPUs, $cpu, load $(cut -d' ' -f1-3 /proc/loadavg), commit $COMMIT"
+echo "# window $(date -u +%FT%TZ): $(hostname), $(uname -sr), $(nproc) CPUs, $cpu, load $(cut -d' ' -f1-3 /proc/loadavg), commit $COMMIT, server on $SRV_CPUS, client on $CLI_CPUS"
 for conc in $CONCS; do
   echo "# case CONC=$conc, $ROUNDS rounds x ${SECS}s"
-  OUT=$DIR/raw-$conc.tsv CONC=$conc CTHREADS=$CTHREADS COMMIT=$COMMIT \
+  OUT=$DIR/raw-$conc.tsv CONC=$conc CTHREADS=$CTHREADS RUNS=$ROUNDS COMMIT=$COMMIT \
     tools/bench/client-ref.sh "$SECS" "$conc" "$CTHREADS" >"$DIR/run-$conc.log" 2>&1
   cat "$DIR/run-$conc.log"
   echo "# after CONC=$conc: load $(cut -d' ' -f1-3 /proc/loadavg)"
