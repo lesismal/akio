@@ -1,0 +1,61 @@
+# Linux 7.0.0-44-generic, 16 CPUs; server on 0-3 (4 threads), client on 4-7,12-15 (2 threads); 5s x 5 rounds; 971ac1e2
+# round 1 akio: load 2.68, port 7401
+HTTP/1 client	GET /plaintext x 8	akio	1	282723
+HTTP/1 client CPU	GET /plaintext x 8	akio	1	7072
+# round 1 akio: client-bench: 282723 req/s (1413677 in 5.00 s, 8 loops, epoll, h1, timeout None, cpu 9.998 s, 7072 ns/req, 0 failed)
+# round 1 hyper: load 2.41, port 7402
+HTTP/1 client	GET /plaintext x 8	hyper	1	254590
+HTTP/1 client CPU	GET /plaintext x 8	hyper	1	7831
+# round 1 hyper: http-client-ref hyper: 254590 req/s (1273139 in 5.00 s, 8 loops, 2 threads, cpu 9.969 s, 7831 ns/req, 0 failed)
+# round 1 reqwest: load 2.54, port 7403
+HTTP/1 client	GET /plaintext x 8	reqwest	1	180887
+HTTP/1 client CPU	GET /plaintext x 8	reqwest	1	10971
+# round 1 reqwest: http-client-ref reqwest: 180887 req/s (904560 in 5.00 s, 8 loops, 2 threads, cpu 9.924 s, 10971 ns/req, 0 failed)
+# round 2 hyper: load 2.50, port 7404
+HTTP/1 client	GET /plaintext x 8	hyper	2	252116
+HTTP/1 client CPU	GET /plaintext x 8	hyper	2	7904
+# round 2 hyper: http-client-ref hyper: 252116 req/s (1260770 in 5.00 s, 8 loops, 2 threads, cpu 9.965 s, 7904 ns/req, 0 failed)
+# round 2 reqwest: load 2.54, port 7405
+HTTP/1 client	GET /plaintext x 8	reqwest	2	178358
+HTTP/1 client CPU	GET /plaintext x 8	reqwest	2	11127
+# round 2 reqwest: http-client-ref reqwest: 178358 req/s (891916 in 5.00 s, 8 loops, 2 threads, cpu 9.924 s, 11127 ns/req, 0 failed)
+# round 2 akio: load 2.29, port 7406
+HTTP/1 client	GET /plaintext x 8	akio	2	277669
+HTTP/1 client CPU	GET /plaintext x 8	akio	2	7202
+# round 2 akio: client-bench: 277669 req/s (1388406 in 5.00 s, 8 loops, epoll, h1, timeout None, cpu 9.999 s, 7202 ns/req, 0 failed)
+# round 3 reqwest: load 2.35, port 7407
+HTTP/1 client	GET /plaintext x 8	reqwest	3	180340
+HTTP/1 client CPU	GET /plaintext x 8	reqwest	3	11008
+# round 3 reqwest: http-client-ref reqwest: 180340 req/s (901826 in 5.00 s, 8 loops, 2 threads, cpu 9.927 s, 11008 ns/req, 0 failed)
+# round 3 akio: load 2.40, port 7408
+HTTP/1 client	GET /plaintext x 8	akio	3	280679
+HTTP/1 client CPU	GET /plaintext x 8	akio	3	7123
+# round 3 akio: client-bench: 280679 req/s (1403458 in 5.00 s, 8 loops, epoll, h1, timeout None, cpu 9.997 s, 7123 ns/req, 0 failed)
+# round 3 hyper: load 2.53, port 7409
+HTTP/1 client	GET /plaintext x 8	hyper	3	254649
+HTTP/1 client CPU	GET /plaintext x 8	hyper	3	7832
+# round 3 hyper: http-client-ref hyper: 254649 req/s (1273431 in 5.00 s, 8 loops, 2 threads, cpu 9.973 s, 7832 ns/req, 0 failed)
+# round 4 akio: load 2.44, port 7410
+HTTP/1 client	GET /plaintext x 8	akio	4	282674
+HTTP/1 client CPU	GET /plaintext x 8	akio	4	7073
+# round 4 akio: client-bench: 282674 req/s (1413428 in 5.00 s, 8 loops, epoll, h1, timeout None, cpu 9.997 s, 7073 ns/req, 0 failed)
+# round 4 hyper: load 2.48, port 7411
+HTTP/1 client	GET /plaintext x 8	hyper	4	253106
+HTTP/1 client CPU	GET /plaintext x 8	hyper	4	7875
+# round 4 hyper: http-client-ref hyper: 253106 req/s (1265720 in 5.00 s, 8 loops, 2 threads, cpu 9.968 s, 7875 ns/req, 0 failed)
+# round 4 reqwest: load 2.60, port 7412
+HTTP/1 client	GET /plaintext x 8	reqwest	4	177994
+HTTP/1 client CPU	GET /plaintext x 8	reqwest	4	11143
+# round 4 reqwest: http-client-ref reqwest: 177994 req/s (890095 in 5.00 s, 8 loops, 2 threads, cpu 9.918 s, 11143 ns/req, 0 failed)
+# round 5 hyper: load 2.56, port 7413
+HTTP/1 client	GET /plaintext x 8	hyper	5	254182
+HTTP/1 client CPU	GET /plaintext x 8	hyper	5	7851
+# round 5 hyper: http-client-ref hyper: 254182 req/s (1271106 in 5.00 s, 8 loops, 2 threads, cpu 9.979 s, 7851 ns/req, 0 failed)
+# round 5 reqwest: load 2.51, port 7414
+HTTP/1 client	GET /plaintext x 8	reqwest	5	180329
+HTTP/1 client CPU	GET /plaintext x 8	reqwest	5	11007
+# round 5 reqwest: http-client-ref reqwest: 180329 req/s (901773 in 5.00 s, 8 loops, 2 threads, cpu 9.926 s, 11007 ns/req, 0 failed)
+# round 5 akio: load 2.43, port 7415
+HTTP/1 client	GET /plaintext x 8	akio	5	285424
+HTTP/1 client CPU	GET /plaintext x 8	akio	5	7006
+# round 5 akio: client-bench: 285424 req/s (1427187 in 5.00 s, 8 loops, epoll, h1, timeout None, cpu 9.999 s, 7006 ns/req, 0 failed)

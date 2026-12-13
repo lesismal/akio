@@ -1,14 +1,19 @@
-//! HTTP client throughput (ADR-059 A/B, A171 A/B):
-//! `client-bench [seconds] [concurrency] [threads] [epoll|uring] [h1|h2] [timeout-ms]`.
+//! HTTP client throughput (ADR-059 A/B, A171 A/B, M15-T12 reference comparison):
+//! `client-bench [seconds] [concurrency] [threads] [epoll|uring] [h1|h2] [timeout-ms] [url]`.
 //!
 //! Serves `GET /plaintext` on loopback and drives it with [`Client`] (`h1`) or with one
 //! [`H2Client`] connection per client thread (`h2`, prior knowledge): `concurrency` request
 //! loops, each sending the next request from the previous one's callback, for `seconds`; prints
-//! requests per second. A `timeout-ms` above 0 sets [`ClientRequest::timeout`] on every
-//! request. Defaults: 5 s, 64 loops, 2 client and 2 server threads, epoll, `h1`, no timeout.
+//! requests per second, the process's user + system CPU time and the CPU per request. A
+//! `timeout-ms` above 0 sets [`ClientRequest::timeout`] on every request. Defaults: 5 s, 64
+//! loops, 2 client and 2 server threads, epoll, `h1`, no timeout.
 //! With `uring` both the server and the client connections run on io_uring (the client engine
 //! dials from the threads of an io_uring listener of its own, since `client_threads` are
 //! epoll).
+//!
+//! A `url` drives that URL instead and serves nothing: this is how `tools/bench/client-ref.sh`
+//! puts akio's client, hyper's and reqwest's against one server (HTTP/1.1 only, so `url` with
+//! `h2` is refused).
 
 use std::{
     sync::{
@@ -53,6 +58,7 @@ struct Loop {
     url: Arc<str>,
     timeout: Option<Duration>,
     done: Arc<AtomicU64>,
+    failed: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
 }
 
@@ -65,11 +71,33 @@ fn run(l: Arc<Loop>) {
     l.driver.send(req, move |r| {
         if r.is_ok_and(|r| r.status == 200) {
             l2.done.fetch_add(1, Ordering::Relaxed);
+        } else {
+            l2.failed.fetch_add(1, Ordering::Relaxed);
         }
         if !l2.stop.load(Ordering::Relaxed) {
             run(l2);
         }
     });
+}
+
+/// User + system CPU time of the process so far; the server runs in another process when `url`
+/// is given, so this is the client's own cost. Zero where `getrusage` does not exist (the
+/// benchmark host runs Linux).
+#[cfg(unix)]
+fn cpu_time() -> Duration {
+    // SAFETY: `ru` is plain old data, fully written by getrusage.
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: RUSAGE_SELF with a valid, writable `rusage`.
+    let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut ru) };
+    assert_eq!(rc, 0, "getrusage failed");
+    let secs = u64::try_from(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec).expect("cpu seconds");
+    let usecs = u64::try_from(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec).expect("cpu microseconds");
+    Duration::new(secs, 0) + Duration::from_micros(usecs)
+}
+
+#[cfg(not(unix))]
+fn cpu_time() -> Duration {
+    Duration::ZERO
 }
 
 fn main() {
@@ -83,6 +111,11 @@ fn main() {
         0 => None,
         ms => Some(Duration::from_millis(ms)),
     };
+    let external = args.next();
+    if h2 && external.is_some() {
+        eprintln!("client-bench: an external url drives h1 only");
+        std::process::exit(2);
+    }
     let backend = || {
         if uring {
             Backend::IoUring(Default::default())
@@ -90,20 +123,25 @@ fn main() {
             Backend::Epoll
         }
     };
-    let router = Router::new().get("/plaintext", |ctx: &mut Context| {
-        ctx.text(200, "Hello, World!");
-    });
-    let server = Engine::builder()
-        .listen(
-            Listener::tcp("127.0.0.1:0".parse().expect("addr"))
-                .backend(backend())
-                .threads(threads)
-                .serve(serve(router)),
-        )
-        .build()
-        .expect("server");
-    server.start().expect("start");
-    let addr = server.local_addrs()[0];
+    let server = if external.is_none() {
+        let router = Router::new().get("/plaintext", |ctx: &mut Context| {
+            ctx.text(200, "Hello, World!");
+        });
+        let server = Engine::builder()
+            .listen(
+                Listener::tcp("127.0.0.1:0".parse().expect("addr"))
+                    .backend(backend())
+                    .threads(threads)
+                    .serve(serve(router)),
+            )
+            .build()
+            .expect("server");
+        server.start().expect("start");
+        Some(server)
+    } else {
+        None
+    };
+    let addr = server.as_ref().map(|s| s.local_addrs()[0]);
     let ce = if uring {
         // Dials go to the last TCP listener's threads: an io_uring one that serves nothing.
         Engine::builder().listen(
@@ -117,10 +155,20 @@ fn main() {
     };
     let ce = Arc::new(ce.build().expect("client engine"));
     ce.start().expect("start");
-    let url: Arc<str> = format!("http://{addr}/plaintext").into();
+    let url: Arc<str> = match external {
+        Some(url) => url.into(),
+        None => format!("http://{}/plaintext", addr.expect("in-process server")).into(),
+    };
     let driver = if h2 {
         let conns = (0..threads)
-            .map(|_| H2Client::dial_blocking(&ce, addr, None, H2Options::default()))
+            .map(|_| {
+                H2Client::dial_blocking(
+                    &ce,
+                    addr.expect("in-process server"),
+                    None,
+                    H2Options::default(),
+                )
+            })
             .collect::<std::io::Result<Vec<_>>>()
             .expect("h2 connect");
         Driver::H2(Arc::new(conns), Arc::new(AtomicUsize::new(0)))
@@ -135,27 +183,35 @@ fn main() {
     let warm = rx.recv_timeout(Duration::from_secs(10)).expect("warm-up");
     assert_eq!(warm.expect("warm-up"), 200);
     let done = Arc::new(AtomicU64::new(0));
+    let failed = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let start = Instant::now();
+    let start_cpu = cpu_time();
     for _ in 0..conc {
         run(Arc::new(Loop {
             driver: driver.clone(),
             url: url.clone(),
             timeout,
             done: done.clone(),
+            failed: failed.clone(),
             stop: stop.clone(),
         }));
     }
     std::thread::sleep(Duration::from_secs(secs));
     let n = done.load(Ordering::Relaxed);
+    let fails = failed.load(Ordering::Relaxed);
     let took = start.elapsed().as_secs_f64();
+    let cpu = cpu_time().saturating_sub(start_cpu);
+    let ns = cpu.as_secs_f64() * 1e9 / n.max(1) as f64;
     stop.store(true, Ordering::Relaxed);
     println!(
-        "client-bench: {:.0} req/s ({n} in {took:.2} s, {conc} loops, {}, {}, timeout {:?})",
+        "client-bench: {:.0} req/s ({n} in {took:.2} s, {conc} loops, {}, {}, timeout {:?}, \
+         cpu {:.3} s, {ns:.0} ns/req, {fails} failed)",
         n as f64 / took,
         if uring { "uring" } else { "epoll" },
         if h2 { "h2" } else { "h1" },
         timeout,
+        cpu.as_secs_f64(),
     );
     std::thread::sleep(Duration::from_millis(200));
     std::process::exit(0);

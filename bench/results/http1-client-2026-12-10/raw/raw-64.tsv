@@ -1,0 +1,30 @@
+HTTP/1 client	GET /plaintext x 64	akio	1	304495
+HTTP/1 client CPU	GET /plaintext x 64	akio	1	6560
+HTTP/1 client	GET /plaintext x 64	hyper	1	257924
+HTTP/1 client CPU	GET /plaintext x 64	hyper	1	7673
+HTTP/1 client	GET /plaintext x 64	reqwest	1	184761
+HTTP/1 client CPU	GET /plaintext x 64	reqwest	1	10705
+HTTP/1 client	GET /plaintext x 64	hyper	2	255133
+HTTP/1 client CPU	GET /plaintext x 64	hyper	2	7753
+HTTP/1 client	GET /plaintext x 64	reqwest	2	185521
+HTTP/1 client CPU	GET /plaintext x 64	reqwest	2	10695
+HTTP/1 client	GET /plaintext x 64	akio	2	305039
+HTTP/1 client CPU	GET /plaintext x 64	akio	2	6554
+HTTP/1 client	GET /plaintext x 64	reqwest	3	186426
+HTTP/1 client CPU	GET /plaintext x 64	reqwest	3	10640
+HTTP/1 client	GET /plaintext x 64	akio	3	309187
+HTTP/1 client CPU	GET /plaintext x 64	akio	3	6468
+HTTP/1 client	GET /plaintext x 64	hyper	3	256418
+HTTP/1 client CPU	GET /plaintext x 64	hyper	3	7723
+HTTP/1 client	GET /plaintext x 64	akio	4	306078
+HTTP/1 client CPU	GET /plaintext x 64	akio	4	6524
+HTTP/1 client	GET /plaintext x 64	hyper	4	257000
+HTTP/1 client CPU	GET /plaintext x 64	hyper	4	7708
+HTTP/1 client	GET /plaintext x 64	reqwest	4	186980
+HTTP/1 client CPU	GET /plaintext x 64	reqwest	4	10612
+HTTP/1 client	GET /plaintext x 64	hyper	5	257225
+HTTP/1 client CPU	GET /plaintext x 64	hyper	5	7702
+HTTP/1 client	GET /plaintext x 64	reqwest	5	187734
+HTTP/1 client CPU	GET /plaintext x 64	reqwest	5	10585
+HTTP/1 client	GET /plaintext x 64	akio	5	306469
+HTTP/1 client CPU	GET /plaintext x 64	akio	5	6523
