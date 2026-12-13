@@ -80,6 +80,20 @@ const MAX_SPINNING: usize = 1;
 /// and a look that finds work turns it back on for every pass.
 const SPIN_PROBE: u32 = 16;
 
+/// The most jobs a thread takes out of the queue under one lock when the pool is far behind
+/// ([`Pool::next_batch_locked`]). What a batch saves is the lock, the wake-up decision and the
+/// store of the queue's length once per batch instead of once per job; each job still bumps the
+/// completion counter ([`Pool::run_locked_job`]).
+const DRAIN: usize = 8;
+
+/// The backlog (queued jobs left after the one a thread just took) past which it takes a batch
+/// of up to [`DRAIN`] under the same lock: a queue this deep is burst work that arrived faster
+/// than the pool could run it, and clearing it with fewer locks and fewer length stores is free
+/// of any scheduling cost. Below it (the steady state of a pool that keeps up) the thread
+/// takes one job per look, as before: there a batch would only hold jobs a sleeping thread
+/// could have run, and lengthen the lock's hold for the submitters.
+const DRAIN_BACKLOG: usize = 1_024;
+
 thread_local! {
     /// The pool this thread works for, while it is a pool thread.
     static CURRENT: RefCell<Option<Weak<Pool>>> = const { RefCell::new(None) };
@@ -516,12 +530,45 @@ impl Pool {
         Ok(())
     }
 
-    /// The next job, resumed work first (under the lock).
-    fn next_locked(&self, st: &mut State) -> Option<Job> {
-        let job = st.resumes.pop_front().or_else(|| st.queue.pop_front())?;
+    /// Appends to `batch` the next job, resumed work first, and — when the backlog left is past
+    /// [`DRAIN_BACKLOG`] — up to [`DRAIN`] - 1 more under the same lock. Returns whether it took
+    /// any. The jobs are run in the order they were queued, and the queue's length is published
+    /// once per batch rather than once per job.
+    fn next_batch_locked(&self, st: &mut State, batch: &mut Vec<Job>) -> bool {
+        let Some(job) = self.next_locked(st) else {
+            return false;
+        };
+        batch.push(job);
+        // Cheapest possible test: the steady state of a pool that keeps up pays two loads and
+        // a compare per job, nothing else.
+        let extras = if st.queue.len() + st.resumes.len() > DRAIN_BACKLOG {
+            DRAIN - 1
+        } else {
+            0
+        };
+        for _ in 0..extras {
+            match self.next_locked(st) {
+                Some(job) => batch.push(job),
+                None => break,
+            }
+        }
         self.queued
             .store(st.queue.len() + st.resumes.len(), Ordering::SeqCst);
-        Some(job)
+        true
+    }
+
+    /// Runs one job, counting a panic and a completion (after the lock is dropped).
+    fn run_locked_job(&self, job: Job) {
+        if catch_unwind(AssertUnwindSafe(job)).is_err() {
+            self.panicked.fetch_add(1, Ordering::Relaxed);
+        }
+        self.completed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The next job, resumed work first (under the lock). Does not publish the queue's length:
+    /// the caller does, once for what it took.
+    fn next_locked(&self, st: &mut State) -> Option<Job> {
+        st.resumes.pop_front().or_else(|| st.queue.pop_front())
     }
 
     /// After `added` jobs were queued (under the lock): starts threads if every live one is
@@ -664,13 +711,14 @@ impl Pool {
         let mut spun = false;
         // Leaving with jobs queued: a sleeping thread is woken to take this one's place.
         let mut hand_over = false;
+        // Reused across batches, so a batch costs no allocation after the first.
+        let mut batch: Vec<Job> = Vec::with_capacity(DRAIN);
         loop {
-            if let Some(job) = self.next_locked(&mut st) {
+            if self.next_batch_locked(&mut st, &mut batch) {
                 drop(st);
-                if catch_unwind(AssertUnwindSafe(job)).is_err() {
-                    self.panicked.fetch_add(1, Ordering::Relaxed);
+                for job in batch.drain(..) {
+                    self.run_locked_job(job);
                 }
-                self.completed.fetch_add(1, Ordering::Relaxed);
                 spun = false;
                 st = self.lock();
                 // More threads than the allowance: one started for a thread that was blocked
@@ -1300,5 +1348,128 @@ mod tests {
             p.shutdown();
             p.join();
         }
+    }
+
+    /// A pool whose only thread is inside a job that waits for `release`: the test can then look
+    /// at the queue itself, with nothing taking from it. Dropping this releases the thread,
+    /// shuts the pool down and waits for it.
+    struct Parked {
+        pool: Arc<Pool>,
+        release: Option<std::sync::mpsc::Sender<()>>,
+    }
+
+    impl Drop for Parked {
+        fn drop(&mut self) {
+            if let Some(tx) = self.release.take() {
+                let _ = tx.send(());
+            }
+            self.pool.shutdown();
+            self.pool.join();
+        }
+    }
+
+    fn parked_pool() -> Parked {
+        let pool = Pool::new(cfg(1, 1, 4_096));
+        let (release, rx) = std::sync::mpsc::channel();
+        let inside = Arc::new(AtomicUsize::new(0));
+        let seen = inside.clone();
+        pool.try_execute(Box::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+            let _ = rx.recv_timeout(Duration::from_secs(10));
+        }))
+        .ok()
+        .unwrap();
+        wait_until(|| inside.load(Ordering::SeqCst) == 1);
+        Parked {
+            pool,
+            release: Some(release),
+        }
+    }
+
+    /// A job that reports its id, once, when it is dropped: the popped jobs of a batch are never
+    /// run by the test, so their drop order is the order the batch holds them in.
+    struct Mark(usize, Arc<Mutex<Vec<usize>>>);
+
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            self.1
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(self.0);
+        }
+    }
+
+    fn mark_job(id: usize, seen: &Arc<Mutex<Vec<usize>>>) -> Job {
+        let mark = Mark(id, seen.clone());
+        Box::new(move || drop(mark))
+    }
+
+    fn take_batch(pool: &Pool) -> Vec<Job> {
+        let mut st = pool.lock();
+        let mut batch = Vec::new();
+        assert!(
+            pool.next_batch_locked(&mut st, &mut batch),
+            "a job was queued"
+        );
+        batch
+    }
+
+    /// A batch is taken only once the backlog left is past [`DRAIN_BACKLOG`]; below the line a
+    /// thread takes one job, so a batch never holds work a second thread could have run.
+    #[test]
+    fn a_batch_is_taken_only_when_the_pool_is_behind() {
+        let p = parked_pool();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..(DRAIN_BACKLOG + 2) {
+            p.pool.try_execute(mark_job(i, &seen)).ok().unwrap();
+        }
+        let batch = take_batch(&p.pool);
+        assert_eq!(batch.len(), DRAIN);
+        drop(batch);
+        assert_eq!(
+            seen.lock().unwrap_or_else(|p| p.into_inner()).as_slice(),
+            (0..DRAIN).collect::<Vec<_>>().as_slice(),
+            "the batch holds the oldest jobs, in the order they were queued"
+        );
+
+        // One job over the line still leaves exactly the line after the first pop: no batch.
+        let p = parked_pool();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..=DRAIN_BACKLOG {
+            p.pool.try_execute(mark_job(i, &seen)).ok().unwrap();
+        }
+        let batch = take_batch(&p.pool);
+        assert_eq!(
+            batch.len(),
+            1,
+            "the backlog left is at the line, not past it"
+        );
+        drop(batch);
+        assert_eq!(
+            seen.lock().unwrap_or_else(|p| p.into_inner()).as_slice(),
+            &[0]
+        );
+    }
+
+    /// A batch takes resumed work first, as a single look does, and then new work in queue order.
+    #[test]
+    fn a_batch_takes_resumed_work_first() {
+        let p = parked_pool();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        p.pool.resume(mark_job(1_000, &seen)).ok().unwrap();
+        p.pool.resume(mark_job(1_001, &seen)).ok().unwrap();
+        for i in 0..(DRAIN_BACKLOG + 2) {
+            p.pool.try_execute(mark_job(i, &seen)).ok().unwrap();
+        }
+        let batch = take_batch(&p.pool);
+        assert_eq!(batch.len(), DRAIN);
+        drop(batch);
+        let seen = seen.lock().unwrap_or_else(|p| p.into_inner());
+        assert_eq!(seen[..2], [1_000, 1_001], "resumed work comes first");
+        assert_eq!(
+            seen[2..],
+            (0..DRAIN - 2).collect::<Vec<_>>()[..],
+            "then new work, in the order it was queued"
+        );
     }
 }

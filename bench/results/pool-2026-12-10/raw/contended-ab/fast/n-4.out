@@ -1,0 +1,11 @@
+# akio-pool hand-off bench: threads=4 iters=200000 producers=[1, 2, 4, 8] rounds=1 gap_us=1000
+# scenario	variant	round	threads	producers	jobs	wall_ns	ns_per_job	jobs_per_s
+submit	new	1	4	1	200000	2636178	13.18	75867411
+submit	new	1	4	2	400000	23576577	58.94	16965991
+submit	new	1	4	4	800000	56070708	70.09	14267699
+submit	new	1	4	8	1600000	144197149	90.12	11095920
+drain	release	1	4	4	800000	39090457	48.86	20465353
+flow	steady	1	4	1	200000	73254235	366.27	2730218
+flow	steady	1	4	2	400000	107743580	269.36	3712518
+flow	steady	1	4	4	800000	171068387	213.84	4676492
+flow	steady	1	4	8	1600000	287606776	179.75	5563151

@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：逻辑池落后时成批取任务（akio-pool）
+
+- **akio-pool**：发现积压超过 1,024 个任务的线程在同一把锁下取至多 8 个、依次执行（`DRAIN` /
+  `DRAIN_BACKLOG`），而不是每个任务取两次锁；队列长度每批发布一次。有积压时完成任务 111.5 → 32.1 ns
+  （0.289，A/B 自己的 main；独立基线是 115.3），8 个提交者的稳态 191 → 153 ns（0.786）；阈值以下交接不变（安静主机上的同轮 A/B）。新增微基准
+  `crates/akio-pool/benches/handoff.rs`；报告在 `bench/results/pool-2026-12-10`，DEV-PLAN 行 yes / yes。
+
 ### 性能：Argon2id 与 BLAKE2b 向量化（akio-crypto）
 
 - **akio-crypto**：Argon2 与 BLAKE2b 的压缩函数按四个字一行来写，编译器会将其向量化；在带 AVX2 的

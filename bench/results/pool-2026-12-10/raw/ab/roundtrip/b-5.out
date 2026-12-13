@@ -1,0 +1,4 @@
+# akio-pool hand-off bench: threads=4 iters=20000 producers=[1, 2, 4, 8] rounds=1 gap_us=200
+# scenario	variant	round	threads	producers	jobs	wall_ns	ns_per_job	jobs_per_s
+roundtrip	spin	1	1	1	10000	6097393	609.74	1640045
+roundtrip	sleep	1	1	1	10000	41283149	4128.31	242230
