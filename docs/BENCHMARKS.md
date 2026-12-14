@@ -5089,3 +5089,44 @@ control frames.
 | `echo_text_4k_p4_epoll` | epoll | 1,941,550 | **2,041,859** | **1.046×** (1.034–1.108×) | 1.938 → **1.840 µs/msg** (0.951×) |
 | `echo_utf8_4k_p4_epoll` | epoll | 1,083,167 | **1,827,301** | **1.685×** (1.658–1.845×) | 3.439 → **2.063 µs/msg** (0.600×) |
 | `echo_bin_16k_p4_epoll` | epoll | 635,414 | 647,541 | 1.011× (0.970–1.102×) | 5.473 → 5.354 µs/msg (0.978×) |
+
+## WebAssembly plugins (M15-T11, ADR-125, same-run A/B, 2026-12-14)
+
+Follow-up to W5 (2026-11-26) covering the Proxy-Wasm Go SDK `http_routing` guest (canary route with
+`proxy_on_memory_allocate` re-entry and pass-through), saturated `InstancePool` (`pool-busy`, 8 in
+flight), module decode/validate/translate + instantiation (`load-*`) on the three committed guests,
+and the three open interpreter cuts from W5 (`0de5cdd2` + `a8774b95`): zero `Arc` clones per host
+call / guest entry (`StoreInner` + `CallCtx`/`HostCall`), fall-through `Fuel` hoisting & compaction
+(`optimize_code`), Go resume `br_table` direct threading + dead `Const32` elimination, and a
+single-byte LEB128 fast path.
+
+Measured on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7800X3D, CPUs 2–3) under
+`quiet.sh run`, 5 alternating rounds × 2 s (`before`: `25616c01`, `after`: `a8774b95`, 150/150 rows,
+0 failures). Full report and raw data:
+[`bench/results/wasm-2026-12-14/report.md`](../bench/results/wasm-2026-12-14/report.md).
+
+| Case | `before` (`25616c01`) | `after` (`a8774b95`) | `after / before` | Per-round range |
+|---|---:|---:|---:|---|
+| `headers` (fit Go guest, 4.35 MiB) | 5,186 ns | **4,667 ns** | **0.900×** (−10.0%) | 0.874–0.938 |
+| `pw-route` (Proxy-Wasm `http_routing`, canary) | 20,353 ns | **17,193 ns** | **0.845×** (−15.5%) | 0.824–0.865 |
+| `pw-pass` (Proxy-Wasm `http_routing`, pass-through) | 12,989 ns | **10,420 ns** | **0.802×** (−19.8%) | 0.765–0.856 |
+| `entry` (export returning constant) | 75.0 ns | **75.0 ns** | **1.000×** | 1.000–1.014 |
+| `loop` (12,001 instructions) | 6,070 ns | **5,549 ns** | **0.914×** (−8.6%) | 0.829–0.960 |
+| `host` (1,000 typed host calls + loop) | 23,234 ns | **22,371 ns** | **0.963×** (−3.7%) | 0.951–0.984 |
+| `host-per-call` (`(host − loop) / 1000`) | 17.2 ns | **16.8 ns** | **0.977×** (−2.3%) | 0.971–1.024 |
+| `pool` (`headers`, idle wake-up) | 11,883 ns | **11,188 ns** | **0.942×** (−5.8%) | 0.934–0.958 |
+| `pool-busy` (`headers`, 8 in flight) | 6,220 ns | **5,688 ns** | **0.914×** (−8.6%) | 0.883–0.937 |
+| `load-mod-headers` (`Module::new`, 4.35 MiB) | 38.79 ms (112.2 MiB/s) | 42.13 ms (103.3 MiB/s) | 1.086× (+8.6%) | 1.081–1.088 |
+| `load-inst-headers` (`instantiate` + `_initialize`) | 3.24 ms | **3.05 ms** | **0.943×** (−5.7%) | 0.939–0.955 |
+| `load-mod-routing` (`Module::new`, 2.76 MiB) | 23.32 ms (118.4 MiB/s) | 25.48 ms (108.4 MiB/s) | 1.093× (+9.3%) | 1.084–1.097 |
+| `load-inst-routing` (`instantiate` + `_initialize`) | 1.62 ms | **1.41 ms** | **0.871×** (−12.9%) | 0.841–0.907 |
+| `load-mod-sync` (`Module::new`, 0.16 MiB) | 1.77 ms (89.9 MiB/s) | 1.89 ms (84.6 MiB/s) | 1.063× (+6.3%) | 1.060–1.069 |
+| `load-inst-sync` (`instantiate` + `_initialize`) | 15.27 µs | **15.13 µs** | **0.991×** (−0.9%) | 0.977–1.021 |
+
+`headers` is now **1.33×** wazero's compiler (3,520 ns, W5) — closing **79.4%** of the pre-W5 gap
+(9,089 → 4,667 ns) — and **8.9× faster** than wazero's interpreter (41,700 ns). Proxy-Wasm
+`http_routing` drops by **−15.5% to −19.8%** per request, and saturated `InstancePool` hand-off
+(`pool-busy − headers`) is ~1.02 µs vs ~6.52 µs when waking an idle worker (`pool − headers`). The
+post-translation `optimize_code` pass adds +6.3–9.3% (+0.11–3.34 ms) to one-time `Module::new`
+while speeding up every instance's `_initialize` (−5.7% to −12.9% on the Go guests) and every guest
+call.

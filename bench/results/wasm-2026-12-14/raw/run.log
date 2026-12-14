@@ -1,0 +1,163 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+# window 2026-12-14T06:36:46Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, cpus=2-3, load 0.05 0.39 1.20, base=25616c01 head=a8774b95, rounds=5 secs=2
+0fbd250b57789acd7b5b75f646b96c2d8978a8120ce4868453ca8780eb87e5ee  /root/t11/bin/wasm-bench-before
+317913d00e2e7ca3bdaec717cd89345ffdffbe9d968ba42262d27444da0c4639  /root/t11/bin/wasm-bench-after
+=== round 1 / 5 (load 0.05 0.39 1.20) ===
+--- round 1 before (load 0.05 0.39 1.20) ---
+headers                    5383.0 ns a call  (376831 calls), 8193 instructions, 0.66 ns an instruction
+pw-route                  21190.0 ns a call  (98303 calls), 31636 instructions, 0.67 ns an instruction
+pw-pass                   13600.0 ns a call  (147455 calls), 24269 instructions, 0.56 ns an instruction
+entry                        75.0 ns a call  (26394623 calls)
+loop                       5989.0 ns a call  (344063 calls), 12001 instructions, 0.49 ns an instruction
+host                      23220.0 ns a call  (98303 calls), 17.2 ns a host call (the loop's cost taken off)
+pool                      11921.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  6437.0 ns a call  (311295 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       38984606.0 ns a call  (52 calls), 4.35 MiB (38.98 ms, 111.6 MiB/s)
+load-inst-headers       3186823.0 ns a call  (628 calls), instantiate + init (3.19 ms)
+load-mod-routing       23351895.0 ns a call  (86 calls), 2.76 MiB (23.35 ms, 118.3 MiB/s)
+load-inst-routing       1580835.0 ns a call  (1266 calls), instantiate + init (1.58 ms)
+load-mod-sync           1774137.0 ns a call  (1128 calls), 0.16 MiB (1.77 ms, 89.9 MiB/s)
+load-inst-sync            15211.0 ns a call  (131481 calls), instantiate + init (0.02 ms)
+--- round 1 after (load 0.49 0.47 1.19) ---
+headers                    4703.0 ns a call  (425983 calls), 10366 instructions, 0.45 ns an instruction
+pw-route                  18337.0 ns a call  (114687 calls), 31636 instructions, 0.58 ns an instruction
+pw-pass                   10409.0 ns a call  (196607 calls), 24269 instructions, 0.43 ns an instruction
+entry                        75.0 ns a call  (26525695 calls)
+loop                       5329.0 ns a call  (376831 calls), 12001 instructions, 0.44 ns an instruction
+host                      22084.0 ns a call  (98303 calls), 16.8 ns a host call (the loop's cost taken off)
+pool                      11140.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  5684.0 ns a call  (360447 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       42388877.0 ns a call  (48 calls), 4.35 MiB (42.39 ms, 102.7 MiB/s)
+load-inst-headers       3043283.0 ns a call  (658 calls), instantiate + init (3.04 ms)
+load-mod-routing       25484903.0 ns a call  (79 calls), 2.76 MiB (25.48 ms, 108.4 MiB/s)
+load-inst-routing       1394646.0 ns a call  (1435 calls), instantiate + init (1.39 ms)
+load-mod-sync           1897157.0 ns a call  (1055 calls), 0.16 MiB (1.90 ms, 84.0 MiB/s)
+load-inst-sync            15294.0 ns a call  (130770 calls), instantiate + init (0.02 ms)
+=== round 2 / 5 (load 0.69 0.52 1.18) ===
+--- round 2 after (load 0.69 0.52 1.18) ---
+headers                    4634.0 ns a call  (442367 calls), 8193 instructions, 0.57 ns an instruction
+pw-route                  17023.0 ns a call  (131071 calls), 31636 instructions, 0.54 ns an instruction
+pw-pass                   10417.0 ns a call  (196607 calls), 24269 instructions, 0.43 ns an instruction
+entry                        75.0 ns a call  (26394623 calls)
+loop                       5336.0 ns a call  (376831 calls), 12001 instructions, 0.44 ns an instruction
+host                      22096.0 ns a call  (98303 calls), 16.8 ns a host call (the loop's cost taken off)
+pool                      11188.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  5606.0 ns a call  (360447 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       42200563.0 ns a call  (48 calls), 4.35 MiB (42.20 ms, 103.1 MiB/s)
+load-inst-headers       3058211.0 ns a call  (654 calls), instantiate + init (3.06 ms)
+load-mod-routing       25490094.0 ns a call  (79 calls), 2.76 MiB (25.49 ms, 108.3 MiB/s)
+load-inst-routing       1413355.0 ns a call  (1416 calls), instantiate + init (1.41 ms)
+load-mod-sync           1894927.0 ns a call  (1056 calls), 0.16 MiB (1.89 ms, 84.1 MiB/s)
+load-inst-sync            15005.0 ns a call  (133283 calls), instantiate + init (0.02 ms)
+--- round 2 before (load 0.89 0.59 1.18) ---
+headers                    5273.0 ns a call  (393215 calls), 8193 instructions, 0.64 ns an instruction
+pw-route                  20666.0 ns a call  (98303 calls), 31636 instructions, 0.65 ns an instruction
+pw-pass                   13343.0 ns a call  (163839 calls), 24672 instructions, 0.54 ns an instruction
+entry                        75.0 ns a call  (26640383 calls)
+loop                       5900.0 ns a call  (344063 calls), 12001 instructions, 0.49 ns an instruction
+host                      23234.0 ns a call  (98303 calls), 17.3 ns a host call (the loop's cost taken off)
+pool                      11883.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  6322.0 ns a call  (327679 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       39044776.0 ns a call  (52 calls), 4.35 MiB (39.04 ms, 111.5 MiB/s)
+load-inst-headers       3257551.0 ns a call  (614 calls), instantiate + init (3.26 ms)
+load-mod-routing       23519008.0 ns a call  (86 calls), 2.76 MiB (23.52 ms, 117.4 MiB/s)
+load-inst-routing       1638761.0 ns a call  (1221 calls), instantiate + init (1.64 ms)
+load-mod-sync           1777618.0 ns a call  (1126 calls), 0.16 MiB (1.78 ms, 89.7 MiB/s)
+load-inst-sync            15357.0 ns a call  (130231 calls), instantiate + init (0.02 ms)
+=== round 3 / 5 (load 1.04 0.66 1.18) ===
+--- round 3 before (load 1.04 0.66 1.18) ---
+headers                    5182.0 ns a call  (393215 calls), 8815 instructions, 0.59 ns an instruction
+pw-route                  20147.0 ns a call  (114687 calls), 31636 instructions, 0.64 ns an instruction
+pw-pass                   12834.0 ns a call  (163839 calls), 24269 instructions, 0.53 ns an instruction
+entry                        74.0 ns a call  (26673151 calls)
+loop                       6527.0 ns a call  (311295 calls), 12001 instructions, 0.54 ns an instruction
+host                      23434.0 ns a call  (98303 calls), 16.9 ns a host call (the loop's cost taken off)
+pool                      11675.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  6134.0 ns a call  (327679 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       38727749.0 ns a call  (52 calls), 4.35 MiB (38.73 ms, 112.4 MiB/s)
+load-inst-headers       3243189.0 ns a call  (617 calls), instantiate + init (3.24 ms)
+load-mod-routing       23295715.0 ns a call  (86 calls), 2.76 MiB (23.30 ms, 118.5 MiB/s)
+load-inst-routing       1623220.0 ns a call  (1233 calls), instantiate + init (1.62 ms)
+load-mod-sync           1767296.0 ns a call  (1132 calls), 0.16 MiB (1.77 ms, 90.2 MiB/s)
+load-inst-sync            15268.0 ns a call  (130987 calls), instantiate + init (0.02 ms)
+--- round 3 after (load 1.02 0.69 1.18) ---
+headers                    4654.0 ns a call  (442367 calls), 8815 instructions, 0.53 ns an instruction
+pw-route                  17193.0 ns a call  (131071 calls), 31636 instructions, 0.54 ns an instruction
+pw-pass                   10420.0 ns a call  (196607 calls), 24269 instructions, 0.43 ns an instruction
+entry                        75.0 ns a call  (26345471 calls)
+loop                       5626.0 ns a call  (360447 calls), 12001 instructions, 0.46 ns an instruction
+host                      22371.0 ns a call  (98303 calls), 16.7 ns a host call (the loop's cost taken off)
+pool                      11156.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  5710.0 ns a call  (360447 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       42132285.0 ns a call  (48 calls), 4.35 MiB (42.13 ms, 103.3 MiB/s)
+load-inst-headers       3091521.0 ns a call  (647 calls), instantiate + init (3.09 ms)
+load-mod-routing       25355962.0 ns a call  (79 calls), 2.76 MiB (25.36 ms, 108.9 MiB/s)
+load-inst-routing       1446215.0 ns a call  (1383 calls), instantiate + init (1.45 ms)
+load-mod-sync           1880618.0 ns a call  (1064 calls), 0.16 MiB (1.88 ms, 84.8 MiB/s)
+load-inst-sync            15004.0 ns a call  (133294 calls), instantiate + init (0.02 ms)
+=== round 4 / 5 (load 1.01 0.72 1.17) ===
+--- round 4 after (load 1.01 0.72 1.17) ---
+headers                    4824.0 ns a call  (425983 calls), 10366 instructions, 0.47 ns an instruction
+pw-route                  17365.0 ns a call  (131071 calls), 31636 instructions, 0.55 ns an instruction
+pw-pass                   10799.0 ns a call  (196607 calls), 24269 instructions, 0.44 ns an instruction
+entry                        77.0 ns a call  (25690111 calls)
+loop                       5828.0 ns a call  (344063 calls), 12001 instructions, 0.48 ns an instruction
+host                      22967.0 ns a call  (98303 calls), 17.1 ns a host call (the loop's cost taken off)
+pool                      11321.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  5780.0 ns a call  (360447 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       42000067.0 ns a call  (48 calls), 4.35 MiB (42.00 ms, 103.6 MiB/s)
+load-inst-headers       3036764.0 ns a call  (659 calls), instantiate + init (3.04 ms)
+load-mod-routing       25479195.0 ns a call  (79 calls), 2.76 MiB (25.48 ms, 108.4 MiB/s)
+load-inst-routing       1434398.0 ns a call  (1395 calls), instantiate + init (1.43 ms)
+load-mod-sync           1885029.0 ns a call  (1061 calls), 0.16 MiB (1.89 ms, 84.6 MiB/s)
+load-inst-sync            15125.0 ns a call  (132231 calls), instantiate + init (0.02 ms)
+--- round 4 before (load 1.13 0.78 1.18) ---
+headers                    5141.0 ns a call  (393215 calls), 8815 instructions, 0.58 ns an instruction
+pw-route                  20311.0 ns a call  (114687 calls), 31636 instructions, 0.64 ns an instruction
+pw-pass                   12610.0 ns a call  (163839 calls), 24269 instructions, 0.52 ns an instruction
+entry                        77.0 ns a call  (25935871 calls)
+loop                       6070.0 ns a call  (344063 calls), 12001 instructions, 0.50 ns an instruction
+host                      23331.0 ns a call  (98303 calls), 17.3 ns a host call (the loop's cost taken off)
+pool                      12007.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  6169.0 ns a call  (327679 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       38794781.0 ns a call  (52 calls), 4.35 MiB (38.79 ms, 112.2 MiB/s)
+load-inst-headers       3198507.0 ns a call  (626 calls), instantiate + init (3.20 ms)
+load-mod-routing       23319098.0 ns a call  (86 calls), 2.76 MiB (23.32 ms, 118.4 MiB/s)
+load-inst-routing       1580930.0 ns a call  (1266 calls), instantiate + init (1.58 ms)
+load-mod-sync           1778526.0 ns a call  (1125 calls), 0.16 MiB (1.78 ms, 89.6 MiB/s)
+load-inst-sync            15269.0 ns a call  (130979 calls), instantiate + init (0.02 ms)
+=== round 5 / 5 (load 1.08 0.81 1.17) ===
+--- round 5 before (load 1.08 0.81 1.17) ---
+headers                    5186.0 ns a call  (393215 calls), 8815 instructions, 0.59 ns an instruction
+pw-route                  20353.0 ns a call  (114687 calls), 31636 instructions, 0.64 ns an instruction
+pw-pass                   12989.0 ns a call  (163839 calls), 24269 instructions, 0.54 ns an instruction
+entry                        75.0 ns a call  (26378239 calls)
+loop                       6692.0 ns a call  (311295 calls), 12001 instructions, 0.55 ns an instruction
+host                      23231.0 ns a call  (98303 calls), 16.5 ns a host call (the loop's cost taken off)
+pool                      11791.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  6220.0 ns a call  (327679 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       38716854.0 ns a call  (52 calls), 4.35 MiB (38.72 ms, 112.4 MiB/s)
+load-inst-headers       3239916.0 ns a call  (618 calls), instantiate + init (3.24 ms)
+load-mod-routing       23313573.0 ns a call  (86 calls), 2.76 MiB (23.31 ms, 118.5 MiB/s)
+load-inst-routing       1645549.0 ns a call  (1216 calls), instantiate + init (1.65 ms)
+load-mod-sync           1771313.0 ns a call  (1130 calls), 0.16 MiB (1.77 ms, 90.0 MiB/s)
+load-inst-sync            15150.0 ns a call  (132013 calls), instantiate + init (0.02 ms)
+--- round 5 after (load 1.04 0.83 1.16) ---
+headers                    4667.0 ns a call  (442367 calls), 8815 instructions, 0.53 ns an instruction
+pw-route                  16959.0 ns a call  (131071 calls), 31636 instructions, 0.54 ns an instruction
+pw-pass                   10444.0 ns a call  (196607 calls), 24269 instructions, 0.43 ns an instruction
+entry                        76.0 ns a call  (26312703 calls)
+loop                       5549.0 ns a call  (360447 calls), 12001 instructions, 0.46 ns an instruction
+host                      22498.0 ns a call  (98303 calls), 16.9 ns a host call (the loop's cost taken off)
+pool                      11300.0 ns a call  (180223 calls), submit to completion, one at a time
+pool-busy                  5688.0 ns a call  (360447 calls), 1 instance, 8 in flight (no idle wake-up)
+load-mod-headers       42118779.0 ns a call  (48 calls), 4.35 MiB (42.12 ms, 103.3 MiB/s)
+load-inst-headers       3054311.0 ns a call  (655 calls), instantiate + init (3.05 ms)
+load-mod-routing       25576117.0 ns a call  (79 calls), 2.76 MiB (25.58 ms, 108.0 MiB/s)
+load-inst-routing       1384397.0 ns a call  (1445 calls), instantiate + init (1.38 ms)
+load-mod-sync           1882320.0 ns a call  (1063 calls), 0.16 MiB (1.88 ms, 84.7 MiB/s)
+load-inst-sync            15464.0 ns a call  (129329 calls), instantiate + init (0.02 ms)
+# window done 2026-12-14T06:41:54Z: load 1.02 0.85 1.16
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane
