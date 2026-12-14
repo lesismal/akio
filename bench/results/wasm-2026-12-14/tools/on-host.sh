@@ -22,6 +22,7 @@ loadavg() { cut -d' ' -f1-3 /proc/loadavg; }
 
 cpu=$(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo | sed 's/^ *//')
 echo "# window $(date -u +%FT%TZ): $(hostname), $(uname -sr), $(nproc) CPUs, $cpu, cpus=$CPUS, load $(loadavg), base=$BASE_COMMIT head=$HEAD_COMMIT, rounds=$ROUNDS secs=$SECS"
+sha256sum "$BIN_BEFORE" "$BIN_AFTER"
 
 # Parse one `wasm-bench` run's output lines into TSV rows.
 record_group() {

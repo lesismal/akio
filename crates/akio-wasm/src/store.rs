@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     budget::{Budget, InstanceLimits, Meter},
-    exec::Exit,
+    exec::{Exit, HostCall},
     instr::Instr,
     module::{ConstExpr, Module, SegmentMode},
     trap::Trap,
@@ -220,6 +220,13 @@ impl fmt::Display for InstantiateError {
 
 impl std::error::Error for InstantiateError {}
 
+/// Read-only call-scoped references shared across `invoke`, `run`, `call_host`, and [`Caller`]
+/// as a single pointer, avoiding stack spills and `Arc` clones on host calls.
+struct CallCtx<'a, S> {
+    hosts: &'a [HostFn<S>],
+    interrupt: Option<&'a AtomicBool>,
+}
+
 /// The caller of a host function: the store's state, the calling instance's memory and exports,
 /// and the call's budget.
 ///
@@ -230,10 +237,9 @@ impl std::error::Error for InstantiateError {}
 /// result, for one, as Proxy-Wasm's hosts do.
 pub struct Caller<'a, S> {
     store: &'a mut StoreInner<S>,
-    hosts: &'a [HostFn<S>],
+    ctx: &'a CallCtx<'a, S>,
     instance: Option<u32>,
     meter: &'a mut Meter,
-    interrupt: Option<&'a AtomicBool>,
 }
 
 impl<S> fmt::Debug for Caller<'_, S> {
@@ -391,7 +397,9 @@ impl<S> Caller<'_, S> {
     /// stops waiting.
     #[must_use]
     pub fn is_interrupted(&self) -> bool {
-        self.interrupt.is_some_and(|f| f.load(Ordering::Relaxed))
+        self.ctx
+            .interrupt
+            .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     /// Charges the call `units` of fuel, as for that many WebAssembly instructions: what a host
@@ -404,7 +412,7 @@ impl<S> Caller<'_, S> {
     /// [`Trap::OutOfFuel`], [`Trap::Deadline`] or [`Trap::Interrupted`] if the budget does not
     /// allow it; the host function should return it, ending the call.
     pub fn consume_fuel(&mut self, units: u64) -> Result<(), Trap> {
-        self.meter.take(units, self.interrupt)
+        self.meter.take(units, self.ctx.interrupt)
     }
 
     /// Calls `f` (a function of the store: the calling instance's export, for one) from this
@@ -429,14 +437,9 @@ impl<S> Caller<'_, S> {
             return self.store.fail(Trap::CallStackExhausted);
         }
         self.store.reentry += 1;
-        let r = self.store.invoke(
-            self.hosts,
-            f.index,
-            args,
-            results,
-            self.meter,
-            self.interrupt,
-        );
+        let r = self
+            .store
+            .invoke(self.ctx, f.index, args, results, self.meter);
         self.store.reentry -= 1;
         match r {
             Err(t) if t.ends_store() => self.store.fail(t),
@@ -1036,14 +1039,11 @@ impl<S> Store<S> {
             let f = funcs[f as usize];
             self.inner.pending = None;
             let mut meter = Meter::new(budget);
-            let r = self.inner.invoke(
-                &self.hosts,
-                f,
-                &[],
-                &mut [],
-                &mut meter,
-                budget.interrupt_flag(),
-            );
+            let ctx = CallCtx {
+                hosts: &self.hosts,
+                interrupt: budget.interrupt_flag(),
+            };
+            let r = self.inner.invoke(&ctx, f, &[], &mut [], &mut meter);
             self.inner.fuel_used = meter.used();
             r?;
         }
@@ -1096,14 +1096,13 @@ impl<S> Store<S> {
         }
         self.inner.pending = None;
         let mut meter = Meter::new(budget);
-        let r = self.inner.invoke(
-            &self.hosts,
-            f.index,
-            args,
-            results,
-            &mut meter,
-            budget.interrupt_flag(),
-        );
+        let ctx = CallCtx {
+            hosts: &self.hosts,
+            interrupt: budget.interrupt_flag(),
+        };
+        let r = self
+            .inner
+            .invoke(&ctx, f.index, args, results, &mut meter);
         self.inner.fuel_used = meter.used();
         if let Err(t) = &r {
             self.inner.end_on(t);
@@ -1175,12 +1174,11 @@ impl<S> StoreInner<S> {
     /// it), under `meter`.
     fn invoke(
         &mut self,
-        hosts: &[HostFn<S>],
+        ctx: &CallCtx<'_, S>,
         f: u32,
         args: &[Value],
         results: &mut [Value],
         meter: &mut Meter,
-        interrupt: Option<&AtomicBool>,
     ) -> Result<(), Trap> {
         let fe = self.rt.funcs[f as usize];
         let ty = &self.rt.types[fe.ty as usize];
@@ -1200,12 +1198,11 @@ impl<S> StoreInner<S> {
                 let id = self.rt.id;
                 let mut caller = Caller {
                     store: self,
-                    hosts,
+                    ctx,
                     instance: None,
                     meter,
-                    interrupt,
                 };
-                let r = match &hosts[h as usize] {
+                let r = match &ctx.hosts[h as usize] {
                     HostFn::Values(f) => f(&mut caller, args, results),
                     HostFn::Slots(f) => {
                         let mut slots = [0u64; MAX_TYPED];
@@ -1262,7 +1259,7 @@ impl<S> StoreInner<S> {
                 self.rt.stack[base + params..base + locals].fill(0);
                 let pc = match entry_fuel {
                     Some(n) => {
-                        meter.take(n, interrupt)?;
+                        meter.take(n, ctx.interrupt)?;
                         1
                     }
                     None => 0,
@@ -1273,7 +1270,7 @@ impl<S> StoreInner<S> {
                     pc,
                     base: base as u32,
                 });
-                let r = self.run(hosts, meter, interrupt, floor);
+                let r = self.run(ctx, meter, floor);
                 self.rt.frames.truncate(floor);
                 r?;
                 let ty = &self.rt.types[fe.ty as usize];
@@ -1286,46 +1283,31 @@ impl<S> StoreInner<S> {
     }
 
     /// Runs the frames on the stack, calling host functions as they come.
-    fn run(
-        &mut self,
-        hosts: &[HostFn<S>],
-        meter: &mut Meter,
-        interrupt: Option<&AtomicBool>,
-        floor: usize,
-    ) -> Result<(), Trap> {
+    fn run(&mut self, ctx: &CallCtx<'_, S>, meter: &mut Meter, floor: usize) -> Result<(), Trap> {
         loop {
-            match self.rt.run(meter, interrupt, floor)? {
+            match self.rt.run(meter, ctx.interrupt, floor)? {
                 Exit::Done => return Ok(()),
-                Exit::Host {
-                    host,
-                    ty,
-                    base,
-                    inst,
-                } => self.call_host(hosts, host, ty, base as usize, inst, meter, interrupt)?,
+                Exit::Host(call) => self.call_host(ctx, meter, call)?,
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn call_host(
         &mut self,
-        hosts: &[HostFn<S>],
-        host: u32,
-        ty: u32,
-        base: usize,
-        inst: u32,
+        ctx: &CallCtx<'_, S>,
         meter: &mut Meter,
-        interrupt: Option<&AtomicBool>,
+        call: HostCall,
     ) -> Result<(), Trap> {
-        let f = match &hosts[host as usize] {
+        let f = match &ctx.hosts[call.host as usize] {
             HostFn::Slots(f) => f,
             HostFn::Values(f) => {
-                return self.call_host_values(hosts, f, ty, base, inst, meter, interrupt);
+                return self.call_host_values(ctx, f, meter, call);
             }
         };
         // A typed host function: its arguments' slots in, its results' slots out, no values.
+        let base = call.base as usize;
         let (np, nr) = {
-            let t = &self.rt.types[ty as usize];
+            let t = &self.rt.types[call.ty as usize];
             (t.params().len(), t.results().len())
         };
         let n = np.max(nr);
@@ -1338,10 +1320,9 @@ impl<S> StoreInner<S> {
         slots[..np].copy_from_slice(&self.rt.stack[base..base + np]);
         let mut caller = Caller {
             store: self,
-            hosts,
-            instance: Some(inst),
+            ctx,
+            instance: Some(call.inst),
             meter,
-            interrupt,
         };
         let r = f(&mut caller, &mut slots[..n]);
         if let Some(t) = self.pending.take() {
@@ -1353,23 +1334,20 @@ impl<S> StoreInner<S> {
     }
 
     /// `call_host` for a host function over values.
-    #[allow(clippy::too_many_arguments)]
     fn call_host_values(
         &mut self,
-        hosts: &[HostFn<S>],
+        ctx: &CallCtx<'_, S>,
         host: &ValuesFn<S>,
-        ty: u32,
-        base: usize,
-        inst: u32,
         meter: &mut Meter,
-        interrupt: Option<&AtomicBool>,
+        call: HostCall,
     ) -> Result<(), Trap> {
+        let base = call.base as usize;
         let mut args = std::mem::take(&mut self.args);
         let mut results = std::mem::take(&mut self.results);
         args.clear();
         results.clear();
         let id = self.rt.id;
-        let t = &self.rt.types[ty as usize];
+        let t = &self.rt.types[call.ty as usize];
         args.extend(
             t.params()
                 .iter()
@@ -1379,10 +1357,9 @@ impl<S> StoreInner<S> {
         results.extend(t.results().iter().map(|&t| Value::default_of(t)));
         let mut caller = Caller {
             store: self,
-            hosts,
-            instance: Some(inst),
+            ctx,
+            instance: Some(call.inst),
             meter,
-            interrupt,
         };
         let r = host(&mut caller, &args, &mut results);
         let r = match self.pending.take() {
@@ -1390,7 +1367,7 @@ impl<S> StoreInner<S> {
             None => r,
         };
         let r = r.and_then(|()| {
-            let ty = &self.rt.types[ty as usize];
+            let ty = &self.rt.types[call.ty as usize];
             for (k, (v, &t)) in results.iter().zip(ty.results()).enumerate() {
                 if v.ty() != t {
                     return Err(Trap::Host(

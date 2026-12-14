@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One command for the M15-T11 (akio-wasm) same-run before/after A/B benchmark suite on gpu51:
 # syncs this worktree (after) and base `main`'s `crates/akio-wasm/src` with the same
-# `examples/wasm-bench.rs` (before), builds both binaries into one shared target dir under
+# `examples/wasm-bench.rs` (before), builds both binaries in isolated target dirs under
 # `flock -s /root/bench.lock`, runs alternating rounds inside one `quiet.sh run` window on
 # CPUs 2-3, and fetches raw TSV rows, environment snapshot, and logs.
 #

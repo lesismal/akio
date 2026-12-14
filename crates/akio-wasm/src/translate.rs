@@ -144,6 +144,7 @@ pub(crate) struct Translator {
     /// Blocks opened in code that cannot be reached, being skipped.
     dead: u32,
     at: usize,
+    has_br_table: bool,
     opt: OptScratch,
 }
 
@@ -165,6 +166,7 @@ impl Translator {
         self.fixups.clear();
         self.last = None;
         self.dead = 0;
+        self.has_br_table = false;
         self.locals = locals;
         self.at = r.offset();
         if self.local_refs.len() < locals as usize {
@@ -206,7 +208,9 @@ impl Translator {
         if self.code.len() > 4 * bytes + 4 {
             return Err(invalid(self.at, "translated form too large"));
         }
-        optimize_code(&mut self.code, locals, &mut self.opt);
+        if self.fuel_at > 0 || self.has_br_table {
+            optimize_code(&mut self.code, locals, self.has_br_table, &mut self.opt);
+        }
         Ok(Compiled {
             code: self.code.as_slice().into(),
             params,
@@ -607,6 +611,7 @@ impl Translator {
         }
         self.flush_top(n);
         let src = self.len() - n;
+        self.has_br_table = true;
         self.emit(Instr::BrTable {
             s,
             n: (targets.len() - 1) as u32,

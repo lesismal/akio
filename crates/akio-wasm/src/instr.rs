@@ -703,13 +703,16 @@ impl Instr {
     }
 }
 
+const FLAG_TARGET: u8 = 1;
+const FLAG_BRCMP_TARGET: u8 = 2;
+const FLAG_DELETED: u8 = 4;
+
 /// Reusable scratch buffers for [`optimize_code`], kept on the translator across functions.
 #[derive(Debug, Default)]
 pub(crate) struct OptScratch {
-    /// Bit 0: targeted by any branch. Bit 1: targeted by a 16-bit-fuel `BrCmp*`.
-    targets: Vec<u8>,
-    deleted: Vec<bool>,
-    /// Next non-deleted index `>= i`, then reused as old-to-new PC remap.
+    /// Per-instruction flags: [`FLAG_TARGET`], [`FLAG_BRCMP_TARGET`], [`FLAG_DELETED`].
+    flags: Vec<u8>,
+    /// Old-to-new PC remap for `first_deleted..len` during compaction.
     remap: Vec<u32>,
     /// `(const_pc, br_pc, table_pc, slot)` for `Const32 + Br` redirected through a `BrTable`.
     redirected: Vec<(u32, u32, u32, u32)>,
@@ -721,19 +724,24 @@ pub(crate) struct OptScratch {
 ///    non-branching straight-line instructions into the preceding `Fuel` or `BrIf*` (and drops
 ///    unreachable `Fuel`s after terminators), threading every branch targeting a `Fuel` past it
 ///    so taken branches and fall-throughs pay zero extra `Fuel` dispatches.
-/// 2. Compacts out deleted `Fuel`s and remaps branch targets.
-/// 3. Threads Go's `Const32 { d: pc_b, v: k }; Br { t: br_table }` directly to case `k`'s target
+/// 2. Threads Go's `Const32 { d: pc_b, v: k }; Br { t: br_table }` directly to case `k`'s target
 ///    (combining both blocks' fuel), and removes the dead `Const32` when `pc_b` is a local read
 ///    only by that `BrTable` and overwritten on every remaining entry to it.
-pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScratch) {
+/// 3. Compacts out deleted instructions in a single pass and remaps branch targets.
+pub(crate) fn optimize_code(
+    code: &mut Vec<Instr>,
+    locals: u32,
+    has_br_table: bool,
+    s: &mut OptScratch,
+) {
     let len = code.len();
     if len <= 1 {
         return;
     }
 
-    // 1. Mark branch targets (`1`: any branch, `2`: 16-bit-fuel BrCmp*).
-    s.targets.clear();
-    s.targets.resize(len, 0);
+    // 1. Mark branch targets in a single flags buffer.
+    s.flags.clear();
+    s.flags.resize(len, 0);
     for &ins in code.iter() {
         if let Some(t) = ins.target() {
             let ti = t as usize;
@@ -745,36 +753,29 @@ pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScrat
                         | Instr::BrCmp64 { .. }
                         | Instr::BrCmp64I { .. }
                 ) {
-                    3
+                    FLAG_TARGET | FLAG_BRCMP_TARGET
                 } else {
-                    1
+                    FLAG_TARGET
                 };
-                s.targets[ti] |= flag;
+                s.flags[ti] |= flag;
             }
         }
     }
 
-    // 2. Walk back-to-front absorbing fall-through `Fuel`s (keeping `code[0]` as entry fuel)
-    //    and simultaneously computing `next_kept[i]` in `s.remap`.
-    s.deleted.clear();
-    s.deleted.resize(len, false);
-    s.remap.clear();
-    s.remap.resize(len, 0);
-    let mut any_deleted = false;
-    let mut next = (len - 1) as u32;
-    s.remap[len - 1] = next;
+    // 2. Walk back-to-front absorbing fall-through `Fuel`s (keeping `code[0]` as entry fuel).
+    let mut first_deleted = len;
     for k in (1..len - 1).rev() {
         if let Instr::Fuel { n: f_b } = code[k] {
             // If a BrCmp* targets `k`, it can only absorb `f_b` if `f_b` fits u16.
-            if (s.targets[k] & 2) == 0 || u16::try_from(f_b).is_ok() {
+            if (s.flags[k] & FLAG_BRCMP_TARGET) == 0 || u16::try_from(f_b).is_ok() {
                 let mut j = k - 1;
                 loop {
                     match code[j] {
                         Instr::Fuel { n: f_a } => {
                             if let Some(sum) = f_a.checked_add(f_b) {
                                 code[j] = Instr::Fuel { n: sum };
-                                s.deleted[k] = true;
-                                any_deleted = true;
+                                s.flags[k] |= FLAG_DELETED;
+                                first_deleted = k;
                             }
                             break;
                         }
@@ -786,17 +787,20 @@ pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScrat
                                     }
                                     _ => {}
                                 }
-                                s.deleted[k] = true;
-                                any_deleted = true;
+                                s.flags[k] |= FLAG_DELETED;
+                                first_deleted = k;
                             }
                             break;
                         }
                         ins if ins.is_terminator() => {
-                            s.deleted[k] = true;
-                            any_deleted = true;
+                            s.flags[k] |= FLAG_DELETED;
+                            first_deleted = k;
                             break;
                         }
-                        ins if s.targets[j] == 0 && ins.is_pure_for_fuel_hoist() && j > 0 => {
+                        ins if (s.flags[j] & FLAG_TARGET) == 0
+                            && ins.is_pure_for_fuel_hoist()
+                            && j > 0 =>
+                        {
                             j -= 1;
                         }
                         _ => break,
@@ -804,25 +808,22 @@ pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScrat
                 }
             }
         }
-        if !s.deleted[k] {
-            next = k as u32;
-        }
-        s.remap[k] = next;
     }
-    s.remap[0] = 0;
 
-    // 3. Single forward pass: thread branches past `Fuel`s, and thread
+    // 3. Single forward pass: thread branches past `Fuel`s, and (when present) thread
     //    `Const32 { d: s, v: k }; Br { t: br_table }` directly to case `k`'s target.
-    s.redirected.clear();
+    if has_br_table {
+        s.redirected.clear();
+    }
     for k in 0..len {
-        if s.deleted[k] {
+        if (s.flags[k] & FLAG_DELETED) != 0 {
             continue;
         }
         match code[k] {
             Instr::Br { t, n: 0 }
             | Instr::BrIfNz { t, n: 0, .. }
             | Instr::BrIfZ { t, n: 0, .. } => {
-                if let Some((to, fuel)) = resolve_fuel_target(code, &s.remap, t) {
+                if let Some((to, fuel)) = resolve_fuel_target(code, &s.flags, t) {
                     match &mut code[k] {
                         Instr::Br { t, n }
                         | Instr::BrIfNz { t, n, .. }
@@ -837,7 +838,7 @@ pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScrat
             | Instr::BrCmp32I { t, n: 0, .. }
             | Instr::BrCmp64 { t, n: 0, .. }
             | Instr::BrCmp64I { t, n: 0, .. } => {
-                if let Some((to, fuel)) = resolve_fuel_target(code, &s.remap, t) {
+                if let Some((to, fuel)) = resolve_fuel_target(code, &s.flags, t) {
                     if let Ok(f) = u16::try_from(fuel) {
                         match &mut code[k] {
                             Instr::BrCmp32 { t, n, .. }
@@ -855,9 +856,9 @@ pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScrat
         }
 
         // Check `Const32 { d: s, v: val }; Br { t: br_table, n: n_br }`.
-        // Since `code[k - 1]` is `Const32` (not `Fuel` and not deleted), `s.targets[k] == 0`
+        // Since `code[k - 1]` is `Const32` (not `Fuel` and not deleted), `FLAG_TARGET == 0`
         // guarantees no branch lands at `k` even after fuel threading.
-        if k > 0 && s.targets[k] == 0 {
+        if has_br_table && k > 0 && (s.flags[k] & FLAG_TARGET) == 0 {
             if let (Instr::Const32 { d, v: val }, Instr::Br { t, n: n_br }) = (code[k - 1], code[k])
             {
                 if let Some(&Instr::BrTable {
@@ -874,7 +875,7 @@ pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScrat
                         {
                             if n_k == 0 {
                                 if let Some((to, fuel)) =
-                                    resolve_fuel_target(code, &s.remap, target_k)
+                                    resolve_fuel_target(code, &s.flags, target_k)
                                 {
                                     target_k = to;
                                     n_k = fuel;
@@ -897,58 +898,69 @@ pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScrat
     }
 
     // 4. Dead `Const32` elimination for redirected `BrTable` jumps (typical single resume table).
-    if let Some(&(_, _, table_pc, slot)) = s.redirected.first() {
-        if slot < locals
-            && s.redirected
-                .iter()
-                .all(|&(_, _, tp, sl)| tp == table_pc && sl == slot)
-            && is_br_table_slot_dead(code, &s.deleted, &s.targets, table_pc, slot)
-        {
-            for &(const_pc, br_pc, _, _) in &s.redirected {
-                code[const_pc as usize] = code[br_pc as usize];
-                s.deleted[br_pc as usize] = true;
-                any_deleted = true;
+    if has_br_table {
+        if let Some(&(_, _, table_pc, slot)) = s.redirected.first() {
+            if slot < locals
+                && s.redirected
+                    .iter()
+                    .all(|&(_, _, tp, sl)| tp == table_pc && sl == slot)
+                && is_br_table_slot_dead(code, &s.flags, table_pc, slot)
+            {
+                for &(const_pc, br_pc, _, _) in &s.redirected {
+                    code[const_pc as usize] = code[br_pc as usize];
+                    s.flags[br_pc as usize] |= FLAG_DELETED;
+                    first_deleted = first_deleted.min(br_pc as usize);
+                }
             }
         }
     }
 
     // 5. Single compaction pass removing all deleted `Fuel`s and dead `Br`s.
-    if any_deleted {
-        compact_code(code, &s.deleted, &mut s.remap);
+    if first_deleted < len {
+        compact_code(code, &s.flags, first_deleted, &mut s.remap);
     }
 }
 
-/// If `code[t]` is a `Fuel { n }` with a following instruction, returns `(next_kept[t + 1], n)`.
+/// If `code[t]` is a `Fuel { n }` with a following kept instruction, returns `(next_kept, n)`.
 #[inline]
-fn resolve_fuel_target(code: &[Instr], next_kept: &[u32], t: u32) -> Option<(u32, u32)> {
+fn resolve_fuel_target(code: &[Instr], flags: &[u8], t: u32) -> Option<(u32, u32)> {
     let ti = t as usize;
     let &Instr::Fuel { n } = code.get(ti)? else {
         return None;
     };
-    if ti + 1 >= code.len() {
+    let mut to = ti + 1;
+    if to >= code.len() {
         return None;
     }
-    Some((next_kept[ti + 1], n))
+    while (flags[to] & FLAG_DELETED) != 0 {
+        to += 1;
+    }
+    Some((to as u32, n))
 }
 
-/// Removes instructions marked in `deleted` and remaps all branch targets.
-fn compact_code(code: &mut Vec<Instr>, deleted: &[bool], remap: &mut Vec<u32>) {
+/// Removes instructions marked [`FLAG_DELETED`] from `first_deleted..` and remaps branch targets.
+fn compact_code(code: &mut Vec<Instr>, flags: &[u8], first_deleted: usize, remap: &mut Vec<u32>) {
     let len = code.len();
     remap.clear();
-    remap.resize(len, 0);
-    let mut out = 0u32;
-    for i in 0..len {
-        remap[i] = out;
-        if !deleted[i] {
-            code[out as usize] = code[i];
+    remap.resize(len - first_deleted, 0);
+    let mut out = first_deleted as u32;
+    for i in first_deleted..len {
+        remap[i - first_deleted] = out;
+        if (flags[i] & FLAG_DELETED) == 0 {
+            if out as usize != i {
+                code[out as usize] = code[i];
+            }
             out += 1;
         }
     }
     code.truncate(out as usize);
+    let fd = first_deleted as u32;
     for ins in code.iter_mut() {
         if let Some(t) = ins.target() {
-            debug_assert!(!deleted[t as usize]);
-            ins.set_target(remap[t as usize]);
+            if t >= fd {
+                debug_assert!((flags[t as usize] & FLAG_DELETED) == 0);
+                ins.set_target(remap[(t - fd) as usize]);
+            }
         }
     }
 }
@@ -957,16 +969,10 @@ fn compact_code(code: &mut Vec<Instr>, deleted: &[bool], remap: &mut Vec<u32>) {
 /// `table_pc` (so fall-through into `table_pc` happens only once on entry), and every remaining
 /// branch to `table_pc` is an unconditional `Br` immediately preceded by a live instruction that
 /// writes `slot`.
-fn is_br_table_slot_dead(
-    code: &[Instr],
-    deleted: &[bool],
-    targets: &[u8],
-    table_pc: u32,
-    slot: u32,
-) -> bool {
+fn is_br_table_slot_dead(code: &[Instr], flags: &[u8], table_pc: u32, slot: u32) -> bool {
     let tp = table_pc as usize;
     for (i, &ins) in code.iter().enumerate() {
-        if deleted[i] {
+        if (flags[i] & FLAG_DELETED) != 0 {
             continue;
         }
         if i != tp && ins.reads_slot(slot) {
@@ -979,8 +985,8 @@ fn is_br_table_slot_dead(
             if tgt == table_pc
                 && (!matches!(ins, Instr::Br { .. })
                     || i == 0
-                    || deleted[i - 1]
-                    || targets[i] != 0
+                    || (flags[i - 1] & FLAG_DELETED) != 0
+                    || (flags[i] & FLAG_TARGET) != 0
                     || !code[i - 1].writes_slot(slot))
             {
                 return false;

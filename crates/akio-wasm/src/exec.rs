@@ -10,6 +10,15 @@ use crate::{
     trap::Trap,
 };
 
+/// Descriptor of a pending host function call returned by [`Runtime::run`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HostCall {
+    pub(crate) host: u32,
+    pub(crate) ty: u32,
+    pub(crate) base: u32,
+    pub(crate) inst: u32,
+}
+
 /// Why the interpreter loop stopped without a trap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
@@ -17,12 +26,7 @@ pub(crate) enum Exit {
     Done,
     /// A host function must be called: its arguments in slots `base..`, results to go there;
     /// the frames resume after it.
-    Host {
-        host: u32,
-        ty: u32,
-        base: u32,
-        inst: u32,
-    },
+    Host(HostCall),
 }
 
 /// A value read from, or written to, a slot.
@@ -367,12 +371,12 @@ impl Runtime {
                     }
                     match fe.kind {
                         FuncKind::Host(host) => {
-                            return Ok(Exit::Host {
+                            return Ok(Exit::Host(HostCall {
                                 host,
                                 ty: fe.ty,
                                 base: at as u32,
                                 inst: fr.inst,
-                            });
+                            }));
                         }
                         FuncKind::Wasm { inst: ci, def } => {
                             if frames.len() >= max_depth {
