@@ -192,9 +192,16 @@ fn bulk(mb: usize) {
 
 /// `QB_H3_QPACK=N` (versions with a QPACK dynamic table): both encoders use an N-byte table;
 /// `QB_H3_DTABLE=N`: both decoders allow an N-byte table (4096 by default).
+/// `QB_H3_ON_GONE=1`: register a no-op `Context::on_gone` callback on every request (ADR-108 A/B).
 fn h3(secs: u64, conc: usize) {
     let (certs, key) = certs();
-    let app = Router::new().get("/", |ctx: &mut Context| ctx.text(200, "hello h3"));
+    let on_gone = std::env::var("QB_H3_ON_GONE").as_deref() == Ok("1");
+    let app = Router::new().get("/", move |ctx: &mut Context| {
+        if on_gone {
+            ctx.on_gone(|| {});
+        }
+        ctx.text(200, "hello h3");
+    });
     let quic = akio_h3::server_config(certs, key).expect("config");
     let mut h3cfg = akio_h3::H3Config::default();
     if let Some(n) = std::env::var("QB_H3_QPACK")

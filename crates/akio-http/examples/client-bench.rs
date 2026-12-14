@@ -14,6 +14,13 @@
 //! A `url` drives that URL instead and serves nothing: this is how `tools/bench/client-ref.sh`
 //! puts akio's client, hyper's and reqwest's against one server (HTTP/1.1 only, so `url` with
 //! `h2` is refused).
+//!
+//! Optional ADR-108 A/B environment variables (all off by default):
+//! * `AKIO_CLIENT_HEADER_TIMEOUT_MS`: sets [`ClientRequest::response_header_timeout`].
+//! * `AKIO_CLIENT_IDLE_TIMEOUT_MS`: sets [`ClientRequest::response_idle_timeout`].
+//! * `AKIO_CLIENT_CANCEL=1`: attaches a fresh [`CancelToken`] to every request (`cancel_with`).
+//! * `AKIO_CLIENT_BODY_BYTES`: if > 0, the in-process server serves a body of that many bytes
+//!   instead of `"Hello, World!"`, exercising multiple body reads per response.
 
 use std::{
     sync::{
@@ -26,7 +33,7 @@ use std::{
 use akio::{Backend, Engine, Listener};
 use akio_http::{
     Context, Router,
-    client::{Client, ClientError, ClientRequest, ClientResponse},
+    client::{CancelToken, Client, ClientError, ClientRequest, ClientResponse},
     h2client::{H2Client, H2Options},
     serve,
 };
@@ -57,6 +64,9 @@ struct Loop {
     driver: Driver,
     url: Arc<str>,
     timeout: Option<Duration>,
+    header_timeout: Option<Duration>,
+    idle_timeout: Option<Duration>,
+    cancel: bool,
     done: Arc<AtomicU64>,
     failed: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
@@ -66,6 +76,16 @@ fn run(l: Arc<Loop>) {
     let mut req = ClientRequest::get(&l.url);
     if let Some(t) = l.timeout {
         req = req.timeout(t);
+    }
+    if let Some(t) = l.header_timeout {
+        req = req.response_header_timeout(t);
+    }
+    if let Some(t) = l.idle_timeout {
+        req = req.response_idle_timeout(t);
+    }
+    if l.cancel {
+        let tok = CancelToken::new();
+        req = req.cancel_with(&tok);
     }
     let l2 = l.clone();
     l.driver.send(req, move |r| {
@@ -111,6 +131,20 @@ fn main() {
         0 => None,
         ms => Some(Duration::from_millis(ms)),
     };
+    let env_ms = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+            .map(Duration::from_millis)
+    };
+    let header_timeout = env_ms("AKIO_CLIENT_HEADER_TIMEOUT_MS");
+    let idle_timeout = env_ms("AKIO_CLIENT_IDLE_TIMEOUT_MS");
+    let cancel = std::env::var("AKIO_CLIENT_CANCEL").as_deref() == Ok("1");
+    let body_bytes: usize = std::env::var("AKIO_CLIENT_BODY_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
     let external = args.next();
     if h2 && external.is_some() {
         eprintln!("client-bench: an external url drives h1 only");
@@ -124,9 +158,16 @@ fn main() {
         }
     };
     let server = if external.is_none() {
-        let router = Router::new().get("/plaintext", |ctx: &mut Context| {
-            ctx.text(200, "Hello, World!");
-        });
+        let router = if body_bytes > 0 {
+            let payload: Arc<Vec<u8>> = Arc::new(vec![b'a'; body_bytes]);
+            Router::new().get("/plaintext", move |ctx: &mut Context| {
+                ctx.bytes(200, "application/octet-stream", (*payload).clone());
+            })
+        } else {
+            Router::new().get("/plaintext", |ctx: &mut Context| {
+                ctx.text(200, "Hello, World!");
+            })
+        };
         let server = Engine::builder()
             .listen(
                 Listener::tcp("127.0.0.1:0".parse().expect("addr"))
@@ -192,6 +233,9 @@ fn main() {
             driver: driver.clone(),
             url: url.clone(),
             timeout,
+            header_timeout,
+            idle_timeout,
+            cancel,
             done: done.clone(),
             failed: failed.clone(),
             stop: stop.clone(),
