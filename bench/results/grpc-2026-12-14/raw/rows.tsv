@@ -1,0 +1,160 @@
+gRPC unary (calls/s)	pb 64B	akio-epoll	1	788696
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	1	4108
+gRPC unary (calls/s)	pb 64B	akio-uring	1	787325
+gRPC server CPU (ns/call)	pb 64B	akio-uring	1	4264
+gRPC unary (calls/s)	pb 64B	tonic	1	590569
+gRPC server CPU (ns/call)	pb 64B	tonic	1	6570
+gRPC unary (calls/s)	pb 64B	grpc-go	1	342735
+gRPC server CPU (ns/call)	pb 64B	grpc-go	1	10146
+gRPC unary (calls/s)	raw 64B	akio-epoll	1	787896
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	1	3941
+gRPC unary (calls/s)	raw 64B	akio-uring	1	779832
+gRPC server CPU (ns/call)	raw 64B	akio-uring	1	4366
+gRPC unary (calls/s)	raw 64B	tonic	1	588878
+gRPC server CPU (ns/call)	raw 64B	tonic	1	6525
+gRPC unary (calls/s)	raw 64B	grpc-go	1	366005
+gRPC server CPU (ns/call)	raw 64B	grpc-go	1	9610
+gRPC unary (calls/s)	pb 4096B	akio-epoll	1	384281
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	1	7345
+gRPC unary (calls/s)	pb 4096B	akio-uring	1	379942
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	1	7396
+gRPC unary (calls/s)	pb 4096B	tonic	1	298373
+gRPC server CPU (ns/call)	pb 4096B	tonic	1	13247
+gRPC unary (calls/s)	pb 4096B	grpc-go	1	257015
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	1	13871
+gRPC unary (calls/s)	raw 4096B	akio-epoll	1	383435
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	1	7374
+gRPC unary (calls/s)	raw 4096B	akio-uring	1	378817
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	1	7484
+gRPC unary (calls/s)	raw 4096B	tonic	1	307058
+gRPC server CPU (ns/call)	raw 4096B	tonic	1	12896
+gRPC unary (calls/s)	raw 4096B	grpc-go	1	270877
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	1	13225
+gRPC unary (calls/s)	pb 64B	akio-uring	2	787134
+gRPC server CPU (ns/call)	pb 64B	akio-uring	2	4211
+gRPC unary (calls/s)	pb 64B	tonic	2	581176
+gRPC server CPU (ns/call)	pb 64B	tonic	2	6646
+gRPC unary (calls/s)	pb 64B	grpc-go	2	344735
+gRPC server CPU (ns/call)	pb 64B	grpc-go	2	10109
+gRPC unary (calls/s)	pb 64B	akio-epoll	2	786630
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	2	4236
+gRPC unary (calls/s)	raw 64B	akio-uring	2	781023
+gRPC server CPU (ns/call)	raw 64B	akio-uring	2	4071
+gRPC unary (calls/s)	raw 64B	tonic	2	594446
+gRPC server CPU (ns/call)	raw 64B	tonic	2	6485
+gRPC unary (calls/s)	raw 64B	grpc-go	2	366690
+gRPC server CPU (ns/call)	raw 64B	grpc-go	2	9571
+gRPC unary (calls/s)	raw 64B	akio-epoll	2	788915
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	2	3948
+gRPC unary (calls/s)	pb 4096B	akio-uring	2	381234
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	2	7259
+gRPC unary (calls/s)	pb 4096B	tonic	2	299342
+gRPC server CPU (ns/call)	pb 4096B	tonic	2	13229
+gRPC unary (calls/s)	pb 4096B	grpc-go	2	260223
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	2	13815
+gRPC unary (calls/s)	pb 4096B	akio-epoll	2	385621
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	2	7079
+gRPC unary (calls/s)	raw 4096B	akio-uring	2	380997
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	2	7067
+gRPC unary (calls/s)	raw 4096B	tonic	2	306806
+gRPC server CPU (ns/call)	raw 4096B	tonic	2	12907
+gRPC unary (calls/s)	raw 4096B	grpc-go	2	268744
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	2	13263
+gRPC unary (calls/s)	raw 4096B	akio-epoll	2	384765
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	2	7394
+gRPC unary (calls/s)	pb 64B	tonic	3	590972
+gRPC server CPU (ns/call)	pb 64B	tonic	3	6557
+gRPC unary (calls/s)	pb 64B	grpc-go	3	351520
+gRPC server CPU (ns/call)	pb 64B	grpc-go	3	10099
+gRPC unary (calls/s)	pb 64B	akio-epoll	3	787726
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	3	4078
+gRPC unary (calls/s)	pb 64B	akio-uring	3	785336
+gRPC server CPU (ns/call)	pb 64B	akio-uring	3	4075
+gRPC unary (calls/s)	raw 64B	tonic	3	603861
+gRPC server CPU (ns/call)	raw 64B	tonic	3	6413
+gRPC unary (calls/s)	raw 64B	grpc-go	3	362851
+gRPC server CPU (ns/call)	raw 64B	grpc-go	3	9609
+gRPC unary (calls/s)	raw 64B	akio-epoll	3	785590
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	3	4127
+gRPC unary (calls/s)	raw 64B	akio-uring	3	786371
+gRPC server CPU (ns/call)	raw 64B	akio-uring	3	4158
+gRPC unary (calls/s)	pb 4096B	tonic	3	282875
+gRPC server CPU (ns/call)	pb 4096B	tonic	3	13990
+gRPC unary (calls/s)	pb 4096B	grpc-go	3	213342
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	3	14425
+gRPC unary (calls/s)	pb 4096B	akio-epoll	3	383437
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	3	6481
+gRPC unary (calls/s)	pb 4096B	akio-uring	3	380534
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	3	7245
+gRPC unary (calls/s)	raw 4096B	tonic	3	294197
+gRPC server CPU (ns/call)	raw 4096B	tonic	3	13452
+gRPC unary (calls/s)	raw 4096B	grpc-go	3	267006
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	3	13258
+gRPC unary (calls/s)	raw 4096B	akio-epoll	3	385572
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	3	7145
+gRPC unary (calls/s)	raw 4096B	akio-uring	3	381850
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	3	6783
+gRPC unary (calls/s)	pb 64B	grpc-go	4	350986
+gRPC server CPU (ns/call)	pb 64B	grpc-go	4	10107
+gRPC unary (calls/s)	pb 64B	akio-epoll	4	786676
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	4	3963
+gRPC unary (calls/s)	pb 64B	akio-uring	4	786595
+gRPC server CPU (ns/call)	pb 64B	akio-uring	4	4043
+gRPC unary (calls/s)	pb 64B	tonic	4	584142
+gRPC server CPU (ns/call)	pb 64B	tonic	4	6621
+gRPC unary (calls/s)	raw 64B	grpc-go	4	363467
+gRPC server CPU (ns/call)	raw 64B	grpc-go	4	9616
+gRPC unary (calls/s)	raw 64B	akio-epoll	4	787241
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	4	3839
+gRPC unary (calls/s)	raw 64B	akio-uring	4	783727
+gRPC server CPU (ns/call)	raw 64B	akio-uring	4	4268
+gRPC unary (calls/s)	raw 64B	tonic	4	592982
+gRPC server CPU (ns/call)	raw 64B	tonic	4	6501
+gRPC unary (calls/s)	pb 4096B	grpc-go	4	256899
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	4	13848
+gRPC unary (calls/s)	pb 4096B	akio-epoll	4	387047
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	4	7086
+gRPC unary (calls/s)	pb 4096B	akio-uring	4	379467
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	4	7364
+gRPC unary (calls/s)	pb 4096B	tonic	4	298467
+gRPC server CPU (ns/call)	pb 4096B	tonic	4	13259
+gRPC unary (calls/s)	raw 4096B	grpc-go	4	265447
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	4	13260
+gRPC unary (calls/s)	raw 4096B	akio-epoll	4	384808
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	4	7328
+gRPC unary (calls/s)	raw 4096B	akio-uring	4	380220
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	4	6588
+gRPC unary (calls/s)	raw 4096B	tonic	4	307435
+gRPC server CPU (ns/call)	raw 4096B	tonic	4	12872
+gRPC unary (calls/s)	pb 64B	akio-epoll	5	785367
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	5	4170
+gRPC unary (calls/s)	pb 64B	akio-uring	5	791373
+gRPC server CPU (ns/call)	pb 64B	akio-uring	5	4337
+gRPC unary (calls/s)	pb 64B	tonic	5	584320
+gRPC server CPU (ns/call)	pb 64B	tonic	5	6619
+gRPC unary (calls/s)	pb 64B	grpc-go	5	346680
+gRPC server CPU (ns/call)	pb 64B	grpc-go	5	10117
+gRPC unary (calls/s)	raw 64B	akio-epoll	5	784361
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	5	4115
+gRPC unary (calls/s)	raw 64B	akio-uring	5	784609
+gRPC server CPU (ns/call)	raw 64B	akio-uring	5	4222
+gRPC unary (calls/s)	raw 64B	tonic	5	591785
+gRPC server CPU (ns/call)	raw 64B	tonic	5	6501
+gRPC unary (calls/s)	raw 64B	grpc-go	5	363140
+gRPC server CPU (ns/call)	raw 64B	grpc-go	5	9590
+gRPC unary (calls/s)	pb 4096B	akio-epoll	5	385783
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	5	7511
+gRPC unary (calls/s)	pb 4096B	akio-uring	5	378987
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	5	7487
+gRPC unary (calls/s)	pb 4096B	tonic	5	299170
+gRPC server CPU (ns/call)	pb 4096B	tonic	5	13236
+gRPC unary (calls/s)	pb 4096B	grpc-go	5	255301
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	5	13856
+gRPC unary (calls/s)	raw 4096B	akio-epoll	5	386668
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	5	6937
+gRPC unary (calls/s)	raw 4096B	akio-uring	5	378416
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	5	7604
+gRPC unary (calls/s)	raw 4096B	tonic	5	309238
+gRPC server CPU (ns/call)	raw 4096B	tonic	5	12805
+gRPC unary (calls/s)	raw 4096B	grpc-go	5	270800
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	5	13219

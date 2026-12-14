@@ -430,7 +430,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | QUIC | akio-quic（M5） | 是（“QUIC 与 HTTP/3”，`quic-bench`） | 是（pacer、GRO、每批一次 ACK、池化缓冲区；ADR-081 更新） | 除 quinn-proto 外没有参考实现（quic-go 未测）。 |
 | HTTP/3、QPACK | akio-h3（M5） | 是（`quic-bench h3`） | 是（429k → 839k req/s，每请求 8.6 次分配） | 开启 QPACK 编码器的情况没有单独优化过。 |
 | KCP | akio-kcp（M5） | 是（BENCHMARKS“较早的行”与“KCP：一个接收批次一起确认”：对比 kcp-go v5，fast3，大块传输不加密 5.3 倍、`aes` 1.24 倍、`aes` + FEC 10/3 0.65 倍；回显 1.3–1.8 倍，每消息 CPU 约减半） | 是（`82516a26`：一个接收批次用一个数据报确认，而不是每个分片一个；大块传输不加密 3.5 → 20.6 Gbit/s，`aes` 1.3 → 3.0） | 带 FEC 的大块传输每次 512 MB 运行仍在接收缓冲丢弃约 2 万个数据报（kcp-go 几乎为零）：下一步是套接字缓冲大小（kcptun 为 4 MiB）与 FEC 解码器每数据报的开销。 |
-| gRPC | akio-grpc（M4） | 部分（`33fb59ed8` 中的 `grpc-bench` A/B：318k calls/s） | 部分（每个 sink 一把锁、原地解帧） | 没有与参考实现对比（grpc-go、tonic）；protobuf 编解码未测。 |
+| gRPC | akio-grpc（M4） | 是（`bench/results/grpc-2026-12-14`，2026-12-14，单次安静窗口，5 轮，4 服务端线程，16 × 64 流：`pb 64B` akio-epoll 786,676 / akio-uring 787,134 次/秒，对比 tonic 584,320、grpc-go 346,680，服务端每调用 CPU 4,108 / 4,211 ns 对 6,619 / 10,109 ns；`pb 4096B` 385,621 / 379,942 对 298,467 / 256,899，每调用 CPU 7,086 / 7,364 ns 对 13,247 / 13,856 ns；`pb` 对比 `raw` 测得 `akio-protobuf` 编解码在 64 B 约 +160 ns/次、4096 B 在噪声内；此前有 `33fb59ed8` 的 `grpc-bench` A/B） | 是（每个 sink 一把锁、原地解帧；ADR-243 默认不带 `date` 头与 HPACK 字面值记忆；吞吐为 tonic 的 1.29–1.35×、grpc-go 的 1.50–2.27×，服务端每调用 CPU 为其 0.41–0.62×，已无热路径差距） | 这里未测 TLS 上的 gRPC、gzip 压缩、流式 RPC、超时（`grpc-timeout`）、客户端对比（`GrpcClient` 对 tonic/grpc-go 客户端）与延迟分位数；`akio` 的吞吐受 8 线程压测客户端限制（为服务端下界）。 |
 | Protobuf 运行时 | akio-protobuf | 是（BENCHMARKS“较早的行”：编码耗时为 prost 的 0.6–0.65；602 字节消息解码 0.83 倍，79 字节持平，2 个 varint 为 18 对 12 ns） | 否 | 不在 gRPC 路径上（pb-bench 只计编码/解码）。 |
 | arpc | akio-arpc（M4、ADR-023） | 部分（`arpc-bench` A/B：8.2M calls/s） | 部分（帧内联编码、原地解码） | 没有与 Go arpc 对比。 |
 | 协议嗅探 | akio-mux（M4） | 是（BENCHMARKS“较早的行”：一条规则 2.5–27 ns，六条路由的表 19–127 ns；经 mux 接受连接与普通监听器相差 1% 以内） | 不适用 | – |
@@ -510,8 +510,8 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 更小的 HTTP/1 热路径：请求头的分帧检查放进非泛型的 `framing`（`Connection` 的两个 token 一次扫描并移出内联），`parse_head` 不内联，逻辑池分派自己构造 `Context`，HTTP/1 请求就地从 `ReqCell` 取出（`Boxed(Option<Box<Request>>)`，去掉 `Gone`） | akio-http `session`、`parse`、`context`（M13-T17；DEV-PLAN HTTP/1 缓存未命中计划第 3 步） | 部分（`baseline`，epoll 事件循环） | 否 | 2026-12-08，与 M13-T16 一起在 `baseline` 上测过（[bench/results/t16-t17-2026-12-08](../bench/results/t16-t17-2026-12-08/report.md)，同次运行，3 轮，`547a80a8` 对 `d1565ea0`）：不用 PGO 时 req/s +0.6%（噪声内），每请求用户态周期 5,092 → 4,930，指令数和 L1i 未命中不变；PGO 下 −0.4%（噪声内），用户态周期 +130。行为不变。HttpArena 参赛程序，x86_64，fat LTO（`objdump`）：`Session::process` 从 7,776 字节降到 1,456，栈帧从 0x528 降到 0x88；`dispatch` 栈帧从 0x6e8 降到 0x388，每请求一次 0x358 字节的 `Context` 复制消失；`recycle_request` 栈帧从 0x190 降到 0x90，0x128 字节的复制消失；`framing` 3,856 字节，只编译一次。仍待测：`pipelined`（epoll 与 io_uring 事件循环）与 M13-T16 的提交（`2ab5b20f`）的同次 A/B，交替 3 轮以上并用 `quiet.sh`；每请求的用户态周期、指令数、L1i 与 L1d 未命中。剩下的：路由为确定 body 模式做的第二次查找。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
-（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；
-io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
+（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；arpc、DTLS、SRTP、SCTP、媒体和 BitTorrent 与参考实现的对比；
+io_uring 基于 ring 的发送；eBPF 调优；受硬件限制的行（网卡上的 DPDK、
 跨节点 NUMA、aarch64）。kqueue 不做基准测试（D204）。
 
 ## 5. 工程规范

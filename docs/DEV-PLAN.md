@@ -433,7 +433,7 @@ benchmark task updates the row when it has measured or optimized. Status as of 2
 | QUIC | akio-quic (M5) | yes ("QUIC and HTTP/3", `quic-bench`) | yes (pacer, GRO, per-batch ACKs, pooled buffers; ADR-081 update) | No reference server beyond quinn-proto (quic-go not measured). |
 | HTTP/3, QPACK | akio-h3 (M5) | yes (`quic-bench h3`) | yes (429k → 839k req/s, 8.6 allocations per request) | QPACK encoder on has no own pass. |
 | KCP | akio-kcp (M5) | yes (BENCHMARKS "Older rows" and "KCP: a receive batch acknowledged together": against kcp-go v5, fast3, bulk 5.3× plain and 1.24× with `aes`, 0.65× with `aes` + FEC 10/3; echo 1.3–1.8× at about half the CPU per message) | yes (`82516a26`: a receive batch acknowledged in one datagram, not one per segment; bulk 3.5 → 20.6 Gbit/s plain, 1.3 → 3.0 with `aes`) | Bulk with FEC still drops about 20,000 datagrams a 512 MB run at the receive buffer (kcp-go about none): socket buffer sizes (kcptun 4 MiB) and the FEC decoder's cost per datagram are next. |
-| gRPC | akio-grpc (M4) | partial (`grpc-bench` A/B in `33fb59ed8`: 318k calls/s) | partial (one lock per sink, in-place deframing) | No reference comparison (grpc-go, tonic); protobuf encode/decode not measured. |
+| gRPC | akio-grpc (M4) | yes (`bench/results/grpc-2026-12-14`, 2026-12-14, one quiet window, 5 rounds, 4 server threads, 16 × 64 streams: `pb 64B` akio-epoll 786,676 / akio-uring 787,134 calls/s vs tonic 584,320 and grpc-go 346,680 at 4,108 / 4,211 ns/call server CPU vs 6,619 / 10,109; `pb 4096B` 385,621 / 379,942 vs 298,467 / 256,899 at 7,086 / 7,364 ns/call vs 13,247 / 13,856; `pb` vs `raw` isolates `akio-protobuf` decode/encode cost at ~160 ns/call at 64 B and within noise at 4096 B; `grpc-bench` A/B `33fb59ed8` before) | yes (one lock per sink, in-place deframing; ADR-243 no `date` header + HPACK literal memo; leads tonic by 1.29–1.35× and grpc-go by 1.50–2.27× at 0.41–0.62× their server CPU/call, no hot-spot gap left) | gRPC over TLS, gzip compression, streaming RPCs, deadlines (`grpc-timeout`), client-side comparison (`GrpcClient` vs tonic/grpc-go clients) and latency percentiles are not measured here; `akio` throughput is client-bound by the 8-thread driver (lower bound). |
 | Protobuf runtime | akio-protobuf | yes (BENCHMARKS "Older rows": encode 0.6–0.65× of prost's time; decode 0.83× for a 602-byte message, equal at 79 bytes, 18 against 12 ns for 2 varints) | no | Not on the gRPC path itself (pb-bench times encode/decode alone). |
 | arpc | akio-arpc (M4, ADR-023) | partial (`arpc-bench` A/B: 8.2M calls/s) | partial (inline frame encoding, in-place decoding) | No comparison against Go arpc. |
 | Protocol sniffing | akio-mux (M4) | yes (BENCHMARKS "Older rows": a rule 2.5–27 ns, a six-route table 19–127 ns; accepts through a mux within 1% of a plain listener) | n/a | – |
@@ -514,9 +514,8 @@ benchmark task updates the row when it has measured or optimized. Status as of 2
 
 Open todos (rows not `yes` / `yes`), roughly by weight: KCP bulk with FEC against kcp-go (0.65×, 2026-11-30); the
 crypto primitives behind RustCrypto (AES-CTR, SHA-512, base64, MD5, PBKDF2, HMAC-SHA1, which feed
-KCP, SRTP and STUN); reference comparisons for gRPC,
-arpc, DTLS, SRTP, SCTP, the HTTP/1 client, media and BitTorrent; io_uring ring-based sends; eBPF tuning; the logical pool and akio-mux
-micro-benchmarks; the hardware-bound rows (DPDK on a NIC, NUMA across nodes, aarch64). kqueue is not benchmarked (D204).
+KCP, SRTP and STUN); reference comparisons for arpc, DTLS, SRTP, SCTP, media and BitTorrent;
+io_uring ring-based sends; eBPF tuning; the hardware-bound rows (DPDK on a NIC, NUMA across nodes, aarch64). kqueue is not benchmarked (D204).
 
 ## 5. Engineering rules
 - **Data-plane rules**: [docs/rules.md](rules.md) (never block an I/O thread, bounded bodies and queues, linked backpressure, timeouts and safe-default limits, build-time work on the hot path, verification sized to the change); defaults in ADR-009.
