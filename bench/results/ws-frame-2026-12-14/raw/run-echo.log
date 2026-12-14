@@ -1,0 +1,14 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+# window start 2026-12-14T06:09:04Z: before=f1438441 after=cbf0536e rounds=5 echo_secs=4 min_ms=150 load=3.33 3.49 2.74
+689058f4114cafe1498386f58fe7bd5b18709169d695c76041cc539584e17593  /root/t14/bin/ws-frame-bench-before
+74633b3d5e22307a7d753acf218f4c9cfce3da592ab8418b8841728878d1d4eb  /root/t14/bin/ws-frame-bench-after
+# Part B: end-to-end echo sanity (5 alternating rounds, 4s each)
+# echo round 1/5 done (2026-12-14T06:09:55Z)
+# echo round 2/5 done (2026-12-14T06:10:43Z)
+# echo round 3/5 done (2026-12-14T06:11:31Z)
+# echo round 4/5 done (2026-12-14T06:12:19Z)
+# echo round 5/5 done (2026-12-14T06:13:07Z)
+# window end 2026-12-14T06:13:07Z: load=6.64 5.13 3.59
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane

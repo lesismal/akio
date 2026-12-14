@@ -1,0 +1,152 @@
+   Compiling akio-buf v1.0.0-rc.1 (/root/t14/after/crates/akio-buf)
+   Compiling akio-sys v1.0.0-rc.1 (/root/t14/after/crates/akio-sys)
+   Compiling akio-core v1.0.0-rc.1 (/root/t14/after/crates/akio-core)
+   Compiling akio-crypto v1.0.0-rc.1 (/root/t14/after/crates/akio-crypto)
+   Compiling akio-ebpf v1.0.0-rc.1 (/root/t14/after/crates/akio-ebpf)
+   Compiling akio-epoll v1.0.0-rc.1 (/root/t14/after/crates/akio-epoll)
+   Compiling akio-uring v1.0.0-rc.1 (/root/t14/after/crates/akio-uring)
+   Compiling akio-mux v1.0.0-rc.1 (/root/t14/after/crates/akio-mux)
+   Compiling akio-deflate v1.0.0-rc.1 (/root/t14/after/crates/akio-deflate)
+   Compiling akio-x509 v1.0.0-rc.1 (/root/t14/after/crates/akio-x509)
+   Compiling akio-tls v1.0.0-rc.1 (/root/t14/after/crates/akio-tls)
+   Compiling akio v1.0.0-rc.1 (/root/t14/after/crates/akio)
+   Compiling akio-ws v1.0.0-rc.1 (/root/t14/after/crates/akio-ws)
+   Compiling akio-http v1.0.0-rc.1 (/root/t14/after/crates/akio-http)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.69s
+     Running unittests src/lib.rs (/root/t14/target-after/debug/build/akio-buf/2a65874858a52d23/out/akio_buf-2a65874858a52d23)
+
+running 22 tests
+test slab::tests::pool_is_bounded ... ok
+test scan::ws::tests::x86_ssse3_and_avx2_ascii_paths_directly ... ok
+test slab::tests::renew_reuses_the_same_slab_once_free ... ok
+test slab::tests::pool_reuses_only_free_slabs ... ok
+test slab::tests::split_freeze_and_disjoint_writes ... ok
+test slab::tests::handles_drop_on_other_threads ... ok
+test slab::tests::split_past_end_panics - should panic ... ok
+test tests::cache_is_bounded ... ok
+test tests::get_rounds_up_to_class_and_reuses ... ok
+test tests::shared_buf_clones_share_storage ... ok
+test scan::ws::tests::utf8_buf_incremental ... ok
+test text::tests::recognises_str_of_any_lifetime ... ok
+test tests::oversized_and_foreign_buffers_are_not_pooled ... ok
+test slab::tests::renew_after_a_remote_drop ... ok
+test tests::large_classes_are_bounded_across_threads ... ok
+test scan::ws::tests::utf8_differential_random_buffers ... ok
+test scan::tests::first_of_two ... ok
+test scan::ws::tests::fused_unmask_text_every_position ... ok
+test scan::ws::tests::unmask_all_lengths_alignments_and_positions ... ok
+test scan::tests::strings ... ok
+test scan::ws::tests::utf8_validation_matches_std_exhaustively ... ok
+test scan::tests::every_byte_every_position ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running unittests src/lib.rs (/root/t14/target-after/debug/build/akio-ws/f6f094e5d8563e1e/out/akio_ws-f6f094e5d8563e1e)
+
+running 59 tests
+test client::tests::url_parsing ... ok
+test deflate::tests::client_offer_and_response ... ok
+test deflate::tests::codec_state_is_not_inline ... ok
+test client::tests::request_has_the_handshake_fields ... ok
+test deflate::tests::negotiation ... ok
+test fuzzing::tests::write_fuzz_seeds ... ignored
+test gss::tests::passthrough_until_activated ... ok
+test gss::tests::messages_round_trip ... ok
+test gss::tests::protection_levels ... ok
+test http1::tests::request_errors ... ok
+test http1::tests::names_from_text_and_not ... ok
+test http1::tests::responses_and_trailers ... ok
+test http1::tests::request_heads ... ok
+test http1::tests::resumed_parsing_matches_one_shot ... ok
+test protocol::tests::close_frames ... ok
+test protocol::tests::decode_ref_borrows_and_stops_when_asked ... ok
+test protocol::tests::compressed_fragments_without_fin_are_bounded ... ok
+test protocol::tests::fragmentation_with_interleaved_control_frames ... ok
+test protocol::tests::encode_frame_sizes_and_close_payload_truncation ... ok
+test protocol::tests::protocol_violations ... ok
+test protocol::tests::rfc_example_masked_hello ... ok
+test protocol::tests::size_limit ... ok
+test protocol::tests::unmask_copy_matches_unmask_at_every_length ... ok
+test http1::tests::swar_scans_match_bytewise ... ok
+test protocol::tests::unmask_matches_the_naive_loop_at_every_offset ... ok
+test protocol::tests::utf8_split_across_fragments_is_fine_and_invalid_fails_fast ... ok
+test protocol::tests::whole_frame_errors_match_the_general_path ... ok
+test fuzzing::tests::seeds_run_clean ... ok
+test protocol::tests::whole_frames_in_one_read_match_the_byte_at_a_time_path ... ok
+test gss::tests::datagrams_share_the_connection_context ... ok
+test proxy::tests::environment ... ok
+test proxy::tests::no_proxy_rules ... ok
+test proxy::tests::proxy_urls ... ok
+test proxy::tests::socks_tunnel_holds_bytes_until_the_proxy_answers ... ok
+test session::tests::rfc_accept_key_example ... ok
+test session::tests::subprotocol_selection_follows_client_preference ... ok
+test proxy::tests::tunnel_holds_bytes_until_the_proxy_answers ... ok
+test socks::tests::addresses_round_trip ... ok
+test socks::tests::bind_has_two_replies_and_tunnel_bytes_follow ... ok
+test socks::tests::refusals_and_garbage ... ok
+test socks::tests::gssapi_failures ... ok
+test socks::tests::gssapi_with_each_protection ... ok
+test socks::tests::requests_that_cannot_be_expressed ... ok
+test socks::tests::socks4_and_4a_requests ... ok
+test socks::tests::socks5_with_authentication ... ok
+test protocol::tests::the_message_buffer_is_reused_and_bounded ... ok
+test url::tests::rfc3986_examples ... ok
+test protocol::tests::medium_frames_and_control_fast_paths_match_general_path ... ok
+test protocol::tests::masked_frames_decode_on_the_server_side ... ok
+test gss::tests::layer_wraps_and_unwraps_across_reads ... ok
+test deflate::tests::roundtrip_with_and_without_context_takeover ... ok
+test protocol::tests::short_masked_frames_decode_whole_split_and_back_to_back ... ok
+test deflate::tests::limits_and_corruption ... ok
+test timer::tests::a_panicking_job_does_not_stop_the_timer ... ok
+test protocol::tests::compressed_message_at_the_limit_decodes ... ok
+test protocol::tests::messages_survive_any_split_and_size_class ... ok
+test fuzzing::tests::replay_corpora ... ok
+test deflate::tests::roundtrip_incompressible_data_around_buffer_boundaries ... ok
+test deflate::tests::many_large_messages_with_context_takeover_and_small_windows ... ok
+
+test result: ok. 58 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.79s
+
+     Running tests/client.rs (/root/t14/target-after/debug/build/akio-ws/c0981b3480d13801/out/client-c0981b3480d13801)
+
+running 14 tests
+test interop_with_external_echo_server ... ok
+test engine_shutdown_closes_with_going_away ... ok
+test server_initiated_close_codes ... ok
+test subprotocols_origin_and_headers ... ok
+test plain_echo_ping_and_close_handshake ... ok
+test handshake_redirects ... ok
+test through_a_proxy_with_connect ... ok
+test many_concurrent_clients_on_client_threads ... ok
+test handshake_failures ... ok
+test compression_negotiation_variants ... ok
+test through_a_socks5_proxy ... ok
+test through_an_https_proxy ... ok
+test wss_with_sni_and_custom_roots ... ok
+test large_and_fragmented_messages_and_limits ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.57s
+
+     Running tests/http1_httparse.rs (/root/t14/target-after/debug/build/akio-ws/b128ff95aa705ddf/out/http1_httparse-b128ff95aa705ddf)
+
+running 2 tests
+test edge_cases ... ok
+test random_heads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.00s
+
+   Doc-tests akio_buf
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests akio_ws
+
+running 3 tests
+test crates/akio-ws/src/client.rs - client (line 14) - compile ... ok
+test crates/akio-ws/src/socks.rs - socks (line 10) ... ok
+test crates/akio-ws/src/proxy.rs - proxy (line 27) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.19s; merged doctests compilation took 0.18s

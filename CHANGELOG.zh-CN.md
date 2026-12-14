@@ -10,6 +10,19 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：WebSocket 帧解析、掩码与 UTF-8 校验（akio-buf、akio-ws）
+
+- **akio-buf、akio-ws**：在 `akio-buf::scan::ws` 新增面向 WebSocket 的 SIMD 内核（保持 `akio-ws`
+  `#![forbid(unsafe_code)]`，附带可移植 SWAR 回退与 x86_64 运行时特性检测）：AVX2（`>= 256` B）/
+  SSE2 掩码与直写 `Vec` 空闲容量的单趟去掩码、融合去掩码+ASCII 校验（掩码 ASCII 文本零额外扫描）、
+  Keiser-Lemire AVX2/SSSE3 多字节 UTF-8 校验（附带 128 B ASCII 快跳）、消除分片文本二次校验的单趟增量
+  `Utf8Buf`，以及 `akio-ws::protocol` 中的中等帧（126–65,535 B）与 Ping/Pong 控制帧快路径。`gpu51`
+  5 轮交替同轮 A/B（`crates/akio-ws/examples/ws-frame-bench.rs`，报告见
+  `bench/results/ws-frame-2026-12-14`）：掩码 ASCII 解码 1.30–2.70×（64 B 批量 1.50×），多字节 UTF-8
+  未掩码 8.4–9.95× / 掩码 7.7–8.9×（最高 22.5 GiB/s），分片文本 3.31–9.18×，`encode_frame_masked` 在
+  1–256 KiB 为 1.32–15.6×，Ping 控制帧 3.47×；端到端 4 KiB 多字节 UTF-8 回显吞吐 +68.5% / 服务端 CPU
+  −40.0%，4 KiB ASCII 回显 +4.6% / CPU −4.9%。DEV-PLAN WebSocket 行已更新为 是 / 是。
+
 ### 性能：HTTP/1 流式消息体零分配写入（akio-core、akio-http）
 
 - **akio-core、akio-http**：`BodyStream::write` 与分块 `RequestBody::write` 改为直接从借用切片与栈上

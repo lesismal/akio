@@ -424,7 +424,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 日志过滤正则 | akio-regex、akio-log（ADR-047） | 是（“编解码微基准”，`logregex`；`bench/results/log-regex-accel-2026-12-08`） | 是（M15-T13：加速的 DFA 状态跳过不可能开始匹配的字节；搜索耗时降为原来的 0.35–0.74，路由约束不变；8 个用例中 5 个快于或持平 `regex`） | 对比 `regex` 的 SIMD 字面量预过滤：无匹配的多选分支 42.5 对 15.6 ns，`\b\d+ms\b` 63.3 对 32.4 ns；编译更慢。不在热路径上（只用于过滤）。 |
 | HTTP/2 | akio-http（M4） | 是（测评 h2c、TLS 上的 h2；2026-11-26 内联与池上的 A/B） | 是（帧原地解析、扁平 HPACK；fib 的 1.22–1.34x；RFC 9113 §8.2.1 检查改用 HPACK 解码器给出的字节类别，内联 +10–14%，`610587da`） | 处于 h2load 的上限：是下界。处理函数默认内联（ADR-176）；池路径慢 9–13 倍（每个请求两次线程交接）。 |
 | 压缩中间件、流式响应 | akio-http `compress`（ADR-074） | 是（“压缩的流式响应”、brotli 流式各节） | 是（每次写入和每个流的固定开销） | – |
-| WebSocket（HTTP/1、HTTP/2、HTTP/3） | akio-ws（M3、ADR-060、ADR-011） | 是（测评 echo、内存，“HTTP/2 上的 WebSocket”） | 部分（内存；规则审计中 echo +7–11%） | 帧解析、掩码和 UTF-8 校验没有微基准，也没有优化过。 |
+| WebSocket（HTTP/1、HTTP/2、HTTP/3） | akio-ws（M3、ADR-060、ADR-011） | 是（测评 echo、内存，“HTTP/2 上的 WebSocket”；M15-T14 2026-12-14 `bench/results/ws-frame-2026-12-14`，`ws-frame-bench` 帧解析、掩码与 UTF-8 微基准及回环回显同轮 A/B，`gpu51` 5 轮交替） | 是（内存、规则审计 echo +7–11%、ADR-244；M15-T14 `cbf0536e`：在 `akio-buf::scan::ws` 与 `akio-ws::protocol` 实现 AVX2/SSE2 掩码与融合去掩码+ASCII 校验、Keiser-Lemire AVX2/SSSE3 UTF-8、单趟增量 `Utf8Buf` 以及中等帧与 Ping/Pong 快路径，保持 `akio-ws` `#![forbid(unsafe_code)]`；微基准：掩码 ASCII 文本 1.30–2.70× / 64 B 批量 1.50×，多字节 UTF-8 未掩码 8.4–9.95× / 掩码 7.7–8.9×，分片文本 3.31–9.18×，`encode_frame_masked` 在 1–256 KiB 为 1.32–15.6×，Ping 控制帧 3.47×；端到端 4 KiB UTF-8 回显 +68.5% / 服务端 CPU −40%，4 KiB ASCII 回显 +4.6% / CPU −4.9%，64 B 流水线噪声内持平） | aarch64 多字节 UTF-8 走 `std::str::from_utf8`（需要时可补 NEON Keiser-Lemire）；HTTP/2（RFC 8441）与 HTTP/3（RFC 9220）WebSocket 复用同一 `akio_ws::protocol` 编解码器。 |
 | permessage-deflate、deflate | akio-deflate | 是（“Deflate”，`pmd_echo`；gzip 对比 libdeflate，ADR-206） | 是（zlib-ng 策略、stored 块只拷贝一次；CRC-32 用 PCLMULQDQ / ARMv8 CRC32、重置不清表，ADR-206） | 编码部分仍是没有 SIMD 的安全 Rust。HTTP JSON 响应体上级别 1 的输出比 libdeflate 大 25–30%：不损失 req/s 的动态编码级别 1 尚未做（ADR-206）。 |
 | Brotli、Zstandard | akio-brotli、akio-zstd（ADR-041、ADR-069） | 是（`tools/codec-bench`，对比 libbrotli / libzstd） | 是（多轮，最近一轮 2026-11-23） | BMI2 路径等待 MSRV 的决定（“未排期的遗留项”）。 |
 | QUIC | akio-quic（M5） | 是（“QUIC 与 HTTP/3”，`quic-bench`） | 是（pacer、GRO、每批一次 ACK、池化缓冲区；ADR-081 更新） | 除 quinn-proto 外没有参考实现（quic-go 未测）。 |
@@ -510,8 +510,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 更小的 HTTP/1 热路径：请求头的分帧检查放进非泛型的 `framing`（`Connection` 的两个 token 一次扫描并移出内联），`parse_head` 不内联，逻辑池分派自己构造 `Context`，HTTP/1 请求就地从 `ReqCell` 取出（`Boxed(Option<Box<Request>>)`，去掉 `Gone`） | akio-http `session`、`parse`、`context`（M13-T17；DEV-PLAN HTTP/1 缓存未命中计划第 3 步） | 部分（`baseline`，epoll 事件循环） | 否 | 2026-12-08，与 M13-T16 一起在 `baseline` 上测过（[bench/results/t16-t17-2026-12-08](../bench/results/t16-t17-2026-12-08/report.md)，同次运行，3 轮，`547a80a8` 对 `d1565ea0`）：不用 PGO 时 req/s +0.6%（噪声内），每请求用户态周期 5,092 → 4,930，指令数和 L1i 未命中不变；PGO 下 −0.4%（噪声内），用户态周期 +130。行为不变。HttpArena 参赛程序，x86_64，fat LTO（`objdump`）：`Session::process` 从 7,776 字节降到 1,456，栈帧从 0x528 降到 0x88；`dispatch` 栈帧从 0x6e8 降到 0x388，每请求一次 0x358 字节的 `Context` 复制消失；`recycle_request` 栈帧从 0x190 降到 0x90，0x128 字节的复制消失；`framing` 3,856 字节，只编译一次。仍待测：`pipelined`（epoll 与 io_uring 事件循环）与 M13-T16 的提交（`2ab5b20f`）的同次 A/B，交替 3 轮以上并用 `quiet.sh`；每请求的用户态周期、指令数、L1i 与 L1d 未命中。剩下的：路由为确定 body 模式做的第二次查找。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
-（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；WebSocket 帧解析、掩码和
-UTF-8；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；
+（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；gRPC、arpc、DTLS、SRTP、SCTP、HTTP/1 客户端、媒体和 BitTorrent 与参考实现的对比；
 io_uring 基于 ring 的发送；eBPF 调优；逻辑池和 akio-mux 的微基准；受硬件限制的行（网卡上的 DPDK、
 跨节点 NUMA、aarch64）。kqueue 不做基准测试（D204）。
 

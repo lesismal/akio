@@ -1,0 +1,150 @@
+# echo round=1 variant=before case=echo_text_64b_p16_epoll backend=epoll load=3.33 3.49 2.74
+ready [127.0.0.1:25137]
+echo	text	64	64	16	10447826	637.68
+# echo round=1 variant=before case=echo_text_64b_p16_uring backend=uring load=3.07 3.43 2.73
+ready [127.0.0.1:25138]
+echo	text	64	64	16	11216657	684.61
+# echo round=1 variant=before case=echo_text_4k_p4_epoll backend=epoll load=3.46 3.51 2.75
+ready [127.0.0.1:25139]
+echo	text	4096	64	4	1964629	7674.33
+# echo round=1 variant=before case=echo_utf8_4k_p4_epoll backend=epoll load=3.58 3.53 2.77
+ready [127.0.0.1:25140]
+echo	utf8	4096	64	4	999112	3902.78
+# echo round=1 variant=before case=echo_bin_16k_p4_epoll backend=epoll load=3.78 3.57 2.78
+ready [127.0.0.1:25141]
+echo	binary	16384	64	4	633164	9893.18
+# echo round=1 variant=after case=echo_text_64b_p16_epoll backend=epoll load=4.12 3.65 2.81
+ready [127.0.0.1:25142]
+echo	text	64	64	16	9772470	596.46
+# echo round=1 variant=after case=echo_text_64b_p16_uring backend=uring load=4.43 3.72 2.84
+ready [127.0.0.1:25143]
+echo	text	64	64	16	10003321	610.55
+# echo round=1 variant=after case=echo_text_4k_p4_epoll backend=epoll load=4.55 3.76 2.86
+ready [127.0.0.1:25144]
+echo	text	4096	64	4	2054303	8024.62
+# echo round=1 variant=after case=echo_utf8_4k_p4_epoll backend=epoll load=4.83 3.83 2.89
+ready [127.0.0.1:25145]
+echo	utf8	4096	64	4	1843687	7201.90
+# echo round=1 variant=after case=echo_bin_16k_p4_epoll backend=epoll load=4.92 3.86 2.90
+ready [127.0.0.1:25146]
+echo	binary	16384	64	4	613978	9593.41
+# echo round=2 variant=after case=echo_text_64b_p16_epoll backend=epoll load=5.01 3.90 2.92
+ready [127.0.0.1:25152]
+echo	text	64	64	16	10618136	648.08
+# echo round=2 variant=after case=echo_text_64b_p16_uring backend=uring load=5.17 3.95 2.94
+ready [127.0.0.1:25153]
+echo	text	64	64	16	10234477	624.66
+# echo round=2 variant=after case=echo_text_4k_p4_epoll backend=epoll load=5.48 4.04 2.97
+ready [127.0.0.1:25154]
+echo	text	4096	64	4	2032843	7940.79
+# echo round=2 variant=after case=echo_utf8_4k_p4_epoll backend=epoll load=5.60 4.09 3.00
+ready [127.0.0.1:25155]
+echo	utf8	4096	64	4	1750375	6837.40
+# echo round=2 variant=after case=echo_bin_16k_p4_epoll backend=epoll load=5.63 4.12 3.01
+ready [127.0.0.1:25156]
+echo	binary	16384	64	4	642134	10033.35
+# echo round=2 variant=before case=echo_text_64b_p16_epoll backend=epoll load=5.66 4.15 3.03
+ready [127.0.0.1:25147]
+echo	text	64	64	16	10494457	640.53
+# echo round=2 variant=before case=echo_text_64b_p16_uring backend=uring load=5.77 4.20 3.05
+ready [127.0.0.1:25148]
+echo	text	64	64	16	11063686	675.27
+# echo round=2 variant=before case=echo_text_4k_p4_epoll backend=epoll load=5.63 4.19 3.06
+ready [127.0.0.1:25149]
+echo	text	4096	64	4	1941550	7584.18
+# echo round=2 variant=before case=echo_utf8_4k_p4_epoll backend=epoll load=5.58 4.21 3.07
+ready [127.0.0.1:25150]
+echo	utf8	4096	64	4	1042238	4071.24
+# echo round=2 variant=before case=echo_bin_16k_p4_epoll backend=epoll load=5.53 4.22 3.08
+ready [127.0.0.1:25151]
+echo	binary	16384	64	4	635414	9928.35
+# echo round=3 variant=before case=echo_text_64b_p16_epoll backend=epoll load=5.25 4.18 3.07
+ready [127.0.0.1:25157]
+echo	text	64	64	16	10580429	645.78
+# echo round=3 variant=before case=echo_text_64b_p16_uring backend=uring load=5.23 4.20 3.08
+ready [127.0.0.1:25158]
+echo	text	64	64	16	10894043	664.92
+# echo round=3 variant=before case=echo_text_4k_p4_epoll backend=epoll load=5.45 4.26 3.11
+ready [127.0.0.1:25159]
+echo	text	4096	64	4	1928623	7533.68
+# echo round=3 variant=before case=echo_utf8_4k_p4_epoll backend=epoll load=5.65 4.32 3.14
+ready [127.0.0.1:25160]
+echo	utf8	4096	64	4	1084461	4236.17
+# echo round=3 variant=before case=echo_bin_16k_p4_epoll backend=epoll load=5.52 4.32 3.14
+ready [127.0.0.1:25161]
+echo	binary	16384	64	4	642135	10033.35
+# echo round=3 variant=after case=echo_text_64b_p16_epoll backend=epoll load=5.40 4.31 3.15
+ready [127.0.0.1:25162]
+echo	text	64	64	16	10327143	630.32
+# echo round=3 variant=after case=echo_text_64b_p16_uring backend=uring load=5.40 4.31 3.15
+ready [127.0.0.1:25163]
+echo	text	64	64	16	10812488	659.94
+# echo round=3 variant=after case=echo_text_4k_p4_epoll backend=epoll load=4.97 4.24 3.13
+ready [127.0.0.1:25164]
+echo	text	4096	64	4	1994067	7789.32
+# echo round=3 variant=after case=echo_utf8_4k_p4_epoll backend=epoll load=4.97 4.25 3.14
+ready [127.0.0.1:25165]
+echo	utf8	4096	64	4	1827301	7137.89
+# echo round=3 variant=after case=echo_bin_16k_p4_epoll backend=epoll load=5.21 4.31 3.16
+ready [127.0.0.1:25166]
+echo	binary	16384	64	4	647541	10117.83
+# echo round=4 variant=after case=echo_text_64b_p16_epoll backend=epoll load=5.28 4.34 3.18
+ready [127.0.0.1:25172]
+echo	text	64	64	16	10621728	648.30
+# echo round=4 variant=after case=echo_text_64b_p16_uring backend=uring load=5.41 4.39 3.20
+ready [127.0.0.1:25173]
+echo	text	64	64	16	11046694	674.24
+# echo round=4 variant=after case=echo_text_4k_p4_epoll backend=epoll load=5.62 4.45 3.23
+ready [127.0.0.1:25174]
+echo	text	4096	64	4	2042533	7978.64
+# echo round=4 variant=after case=echo_utf8_4k_p4_epoll backend=epoll load=5.81 4.51 3.25
+ready [127.0.0.1:25175]
+echo	utf8	4096	64	4	1800822	7034.46
+# echo round=4 variant=after case=echo_bin_16k_p4_epoll backend=epoll load=5.99 4.56 3.28
+ready [127.0.0.1:25176]
+echo	binary	16384	64	4	664150	10377.34
+# echo round=4 variant=before case=echo_text_64b_p16_epoll backend=epoll load=6.07 4.61 3.30
+ready [127.0.0.1:25167]
+echo	text	64	64	16	10865312	663.17
+# echo round=4 variant=before case=echo_text_64b_p16_uring backend=uring load=6.22 4.66 3.32
+ready [127.0.0.1:25168]
+echo	text	64	64	16	10984860	670.46
+# echo round=4 variant=before case=echo_text_4k_p4_epoll backend=epoll load=6.37 4.72 3.35
+ready [127.0.0.1:25169]
+echo	text	4096	64	4	1844229	7204.02
+# echo round=4 variant=before case=echo_utf8_4k_p4_epoll backend=epoll load=6.50 4.77 3.38
+ready [127.0.0.1:25170]
+echo	utf8	4096	64	4	1086223	4243.06
+# echo round=4 variant=before case=echo_bin_16k_p4_epoll backend=epoll load=6.46 4.79 3.39
+ready [127.0.0.1:25171]
+echo	binary	16384	64	4	640711	10011.11
+# echo round=5 variant=before case=echo_text_64b_p16_epoll backend=epoll load=6.42 4.81 3.40
+ready [127.0.0.1:25177]
+echo	text	64	64	16	10677922	651.73
+# echo round=5 variant=before case=echo_text_64b_p16_uring backend=uring load=6.47 4.85 3.42
+ready [127.0.0.1:25178]
+echo	text	64	64	16	10924319	666.77
+# echo round=5 variant=before case=echo_text_4k_p4_epoll backend=epoll load=6.59 4.90 3.45
+ready [127.0.0.1:25179]
+echo	text	4096	64	4	1952784	7628.06
+# echo round=5 variant=before case=echo_utf8_4k_p4_epoll backend=epoll load=6.70 4.95 3.47
+ready [127.0.0.1:25180]
+echo	utf8	4096	64	4	1083167	4231.12
+# echo round=5 variant=before case=echo_bin_16k_p4_epoll backend=epoll load=6.65 4.97 3.49
+ready [127.0.0.1:25181]
+echo	binary	16384	64	4	593752	9277.37
+# echo round=5 variant=after case=echo_text_64b_p16_epoll backend=epoll load=6.59 4.99 3.50
+ready [127.0.0.1:25182]
+echo	text	64	64	16	10633578	649.02
+# echo round=5 variant=after case=echo_text_64b_p16_uring backend=uring load=6.63 5.02 3.52
+ready [127.0.0.1:25183]
+echo	text	64	64	16	11543765	704.58
+# echo round=5 variant=after case=echo_text_4k_p4_epoll backend=epoll load=6.66 5.06 3.54
+ready [127.0.0.1:25184]
+echo	text	4096	64	4	2041859	7976.01
+# echo round=5 variant=after case=echo_utf8_4k_p4_epoll backend=epoll load=6.77 5.11 3.56
+ready [127.0.0.1:25185]
+echo	utf8	4096	64	4	1832068	7156.51
+# echo round=5 variant=after case=echo_bin_16k_p4_epoll backend=epoll load=6.78 5.14 3.58
+ready [127.0.0.1:25186]
+echo	binary	16384	64	4	654502	10226.59

@@ -10,6 +10,22 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: WebSocket frame parsing, masking and UTF-8 validation (akio-buf, akio-ws)
+
+- **akio-buf, akio-ws**: added SIMD WebSocket kernels in `akio-buf::scan::ws` (keeping `akio-ws`
+  `#![forbid(unsafe_code)]`, with portable SWAR fallback and runtime x86_64 feature detection):
+  AVX2 (`>= 256` B) / SSE2 masking and single-pass unmasking into `Vec` spare capacity, fused
+  unmask + ASCII validation (zero extra pass on masked ASCII text), Keiser-Lemire AVX2/SSSE3
+  multi-byte UTF-8 validation with 128 B ASCII fast-skip, `Utf8Buf` single-pass incremental UTF-8
+  assembly (removing double validation on fragmented text), and direct fast paths for medium
+  (126–65,535 B) and Ping/Pong control frames in `akio-ws::protocol`. Same-run 5-round A/B on
+  `gpu51` (`crates/akio-ws/examples/ws-frame-bench.rs`, report in
+  `bench/results/ws-frame-2026-12-14`): masked ASCII decode 1.30–2.70× (batched 64 B 1.50×),
+  multi-byte UTF-8 8.4–9.95× unmasked / 7.7–8.9× masked (up to 22.5 GiB/s), fragmented text
+  3.31–9.18×, `encode_frame_masked` 1.32–15.6× at 1–256 KiB, Ping control 3.47×; end-to-end
+  4 KiB multi-byte UTF-8 echo +68.5% throughput / −40.0% server CPU, 4 KiB ASCII echo +4.6% /
+  −4.9% CPU. DEV-PLAN WebSocket row updated to yes / yes.
+
 ### Performance: zero-allocation streamed HTTP/1 body writes (akio-core, akio-http)
 
 - **akio-core, akio-http**: `BodyStream::write` and chunked `RequestBody::write` now write
