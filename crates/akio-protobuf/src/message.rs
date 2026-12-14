@@ -26,6 +26,7 @@ pub trait Message: Default {
     ) -> Result<(), DecodeError>;
 
     /// Decodes fields until `r` is empty, merging them into `self`.
+    #[inline]
     fn merge_from(&mut self, r: &mut Reader<'_>) -> Result<(), DecodeError> {
         while !r.is_empty() {
             let (field, wire_type) = r.read_tag()?;
@@ -38,12 +39,14 @@ pub trait Message: Default {
     }
 
     /// Appends the encoding to `buf`.
+    #[inline]
     fn encode(&self, buf: &mut Vec<u8>) {
         buf.reserve(self.encoded_len());
         self.encode_raw(buf);
     }
 
     /// The encoding in a new vector.
+    #[inline]
     fn encode_to_vec(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(self.encoded_len());
         self.encode_raw(&mut v);
@@ -52,6 +55,7 @@ pub trait Message: Default {
 
     /// Appends the encoding prefixed with its length as a varint (the framing of
     /// `writeDelimitedTo` / `parseDelimitedFrom`).
+    #[inline]
     fn encode_length_delimited(&self, buf: &mut Vec<u8>) {
         let n = self.encoded_len();
         buf.reserve(n + encoding::varint_len(n as u64));
@@ -60,6 +64,7 @@ pub trait Message: Default {
     }
 
     /// Decodes a message.
+    #[inline]
     fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut m = Self::default();
         m.merge_from(&mut Reader::new(bytes))?;
@@ -68,6 +73,7 @@ pub trait Message: Default {
 
     /// Decodes a length-prefixed message (see
     /// [`encode_length_delimited`](Self::encode_length_delimited)); bytes after it are ignored.
+    #[inline]
     fn decode_length_delimited(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut r = Reader::new(bytes);
         let mut m = Self::default();
@@ -77,11 +83,13 @@ pub trait Message: Default {
 
     /// Decodes `bytes` and merges them into `self` (scalars replaced, messages merged, repeated
     /// fields appended).
+    #[inline]
     fn merge(&mut self, bytes: &[u8]) -> Result<(), DecodeError> {
         self.merge_from(&mut Reader::new(bytes))
     }
 
     /// Resets every field to its default.
+    #[inline]
     fn clear(&mut self) {
         *self = Self::default();
     }
@@ -123,26 +131,31 @@ pub struct UnknownFields {
 
 impl UnknownFields {
     /// None.
+    #[inline]
     pub const fn new() -> UnknownFields {
         UnknownFields { raw: Vec::new() }
     }
 
     /// Whether there are none.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.raw.is_empty()
     }
 
     /// The fields, encoded (tags included).
+    #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         &self.raw
     }
 
     /// Drops them.
+    #[inline]
     pub fn clear(&mut self) {
         self.raw.clear();
     }
 
     /// Reads the value of a field whose tag was just read and keeps it.
+    #[cold]
     pub fn merge_field(
         &mut self,
         field: u32,
@@ -174,11 +187,15 @@ impl UnknownFields {
     }
 
     /// Appends them, as read.
+    #[inline]
     pub fn encode(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.raw);
+        if !self.raw.is_empty() {
+            buf.extend_from_slice(&self.raw);
+        }
     }
 
     /// Their encoded length.
+    #[inline]
     pub fn encoded_len(&self) -> usize {
         self.raw.len()
     }

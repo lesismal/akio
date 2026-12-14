@@ -37,11 +37,13 @@ impl ProtoString {
     }
 
     /// The bytes.
+    #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
     /// The bytes, to change in place.
+    #[inline]
     pub fn as_mut_vec(&mut self) -> &mut Vec<u8> {
         &mut self.0
     }
@@ -72,11 +74,13 @@ impl ProtoString {
     }
 
     /// The length in bytes.
+    #[inline]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
     /// Whether there are no bytes.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

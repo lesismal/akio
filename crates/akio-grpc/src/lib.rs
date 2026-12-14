@@ -463,7 +463,29 @@ impl Sink {
 
     /// Encodes `msg` ([`codec::Message`]) and sends it. `false` once the call is over.
     pub fn send_message<M: codec::Message>(&self, msg: &M) -> bool {
-        self.send(&codec::encode(msg))
+        if self.0.gzip {
+            return self.send(&codec::encode(msg));
+        }
+        let mut g = self.0.state();
+        let st = &mut *g;
+        self.start(st);
+        let Out::Streaming(s) = &st.out else {
+            return false;
+        };
+        st.scratch.clear();
+        if st.scratch.capacity() == 0 {
+            st.scratch.reserve(128);
+        }
+        st.scratch.extend_from_slice(&[0; 5]);
+        msg.encode_to(&mut st.scratch);
+        let body_len = st.scratch.len() - 5;
+        st.scratch[1..5].copy_from_slice(&(body_len as u32).to_be_bytes());
+        let ok = s.write(&st.scratch).is_ok();
+        st.scratch.clear();
+        if st.scratch.capacity() > KEEP_BUF {
+            st.scratch = Vec::new();
+        }
+        ok
     }
 
     /// Ends the call with `status` (trailers carry it).
@@ -1105,7 +1127,15 @@ impl ClientSink {
 
     /// Encodes `msg` ([`codec::Message`]) and sends it.
     pub fn send_message<M: codec::Message>(&self, msg: &M) -> bool {
-        self.send(&codec::encode(msg))
+        if self.gzip {
+            return self.send(&codec::encode(msg));
+        }
+        let mut out = Vec::with_capacity(128);
+        out.extend_from_slice(&[0; 5]);
+        msg.encode_to(&mut out);
+        let body_len = out.len() - 5;
+        out[1..5].copy_from_slice(&(body_len as u32).to_be_bytes());
+        self.up.write(&out)
     }
 
     /// Ends the request side (half-close).
