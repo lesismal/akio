@@ -5168,3 +5168,47 @@ decode/encode. Server CPU per call is sampled from `/proc/<server_pid>/stat` ove
   hot-spot optimization was needed.
 - Not measured: gRPC over TLS, gzip compression, streaming RPCs, deadlines (`grpc-timeout`),
   client-side comparison (`GrpcClient` vs tonic/grpc-go clients), and latency percentiles.
+
+## Protobuf runtime optimization (M15-T16, same-run A/B, 2026-12-15)
+
+Measured 2026-12-15 on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7800X3D, Rust
+1.100.0) inside one `quiet.sh run` window (`main` `122bfb34` vs `162ff054`, 5 alternating rounds,
+zero `unsafe`, 0 failed calls / 0 `FAILED` rows across all 270 TSV rows; full report and raw data:
+[`bench/results/protobuf-2026-12-15/report.md`](../bench/results/protobuf-2026-12-15/report.md)).
+
+Changes in `akio-protobuf`, `akio-protobuf-build`, and `akio-grpc`: inline 1..8-byte branchless
+SWAR varint decoding in `Reader::read_varint`, 1/2-byte tag fast paths (`put_tag`, `read_tag`),
+`#[inline(always)]` `put_int32` / `Int32::encode` with single 10-byte negative write, single-pass
+`encode_packed` (`1..127` 1-byte placeholder, `128..16,383` 2-byte placeholder) and SWAR
+`count_varints` pre-sizing in `merge_repeated`, direct-allocation `StringCodec`/`BytesCodec` merge
+on empty destinations, canonical key-then-value fast path in `merge_map`, `#[inline]` + specialized
+`merge_from` for small generated messages (`<= 6` fields), and single-buffer gRPC protobuf framing
+in `Sink::send_message` / `ClientSink::send_message`.
+
+`pb-bench` on CPU 2 (ns/op, lower is better, median of 5 alternating rounds; `prost 0.13` timed in
+the same `after` process):
+
+| Shape | Size | Encode `before` | Encode `after` | Encode `a/b` | Encode `after/prost` | Decode `before` | Decode `after` | Decode `a/b` | Decode `after/prost` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `point` (2 varints) | 17 B | 11.58 | **6.89** | **0.595×** (−40.5%) | **0.351×** | 17.85 | **9.66** | **0.541×** (−45.9%) | **0.818×** |
+| `feature` (string + msg) | 79 B | 18.38 | **12.37** | **0.673×** (−32.7%) | **0.458×** | 45.38 | **34.13** | **0.752×** (−24.8%) | **0.734×** |
+| `all_types` (full mix) | 602 B | 309.33 | **265.93** | **0.860×** (−14.0%) | **0.514×** | 1,470.22 | **1,225.31** | **0.833×** (−16.7%) | **0.752×** |
+| `echo_64` (gRPC) | 64 B | 11.39 | **11.56** | 1.015× (+1.5%) | **0.662×** | 55.66 | **37.52** | **0.674×** (−32.6%) | **0.531×** |
+| `echo_4096` (gRPC) | 4096 B | 88.73 | **91.61** | 1.032× (+3.2%) | 1.735× ¹ | 157.08 | **127.65** | **0.813×** (−18.7%) | **0.134×** |
+| `packed_int32_256` | 1178 B | 873.82 | **542.36** | **0.621×** (−37.9%) | **0.358×** | 838.45 | **623.83** | **0.744×** (−25.6%) | **0.811×** |
+| `packed_double_64` | 515 B | 44.56 | **44.33** | 0.995× (−0.5%) | **0.990×** | 61.57 | **59.72** | **0.970×** (−3.0%) | **0.375×** |
+
+¹ On `echo_4096` encode (a 4,072-byte `Vec::extend_from_slice`), `prost` ranged from `51.37` to
+`192.06 ns` (`±133.3%`, median `52.79 ns`) due to 4 KiB heap alignment relative to `buf`, while
+`akio` stayed steady at `88.94–93.09 ns`.
+
+- **All 7/7 decode shapes beat `prost 0.13`** (`0.134–0.818×` of `prost`'s time), flipping both
+  previous trailing cases: `point` decode (`17.85 → 9.66 ns` vs `prost` `11.81 ns`) and
+  `packed_int32_256` decode (`838.45 → 623.83 ns` vs `prost` `768.84 ns`).
+- **gRPC protobuf path (`grpc-bench`, epoll, 4 srv / 8 cli, 16 × 64 streams, 5 rounds × 3 s)**:
+  throughput stays client-bound (`pb 64B` `784,660 → 785,052 calls/s`, `1.000×`; `pb 4096B`
+  `386,237 → 383,424 calls/s`, `0.993×`; `raw 64B` control `786,612 → 784,708 calls/s`), while
+  `pb 64B` server CPU drops `4,341 → 4,226 ns/call` (**0.974×**, −115 ns/call), down to the level
+  of `raw 64B` (`4,291 ns/call`). `pb 4096B` server CPU (`7,359 → 7,728 ns/call`, per-round
+  `0.896–1.148×`) is within `/proc` tick sampling spread.
+- Not measured: JSON/text codecs, dynamic reflection, and `akio-protobuf-build` code-generation time.

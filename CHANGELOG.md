@@ -10,6 +10,28 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: Protobuf runtime and gRPC protobuf framing (akio-protobuf, akio-protobuf-build, akio-grpc)
+
+- **akio-protobuf, akio-protobuf-build, akio-grpc**: optimized wire encoding/decoding in safe Rust
+  (`#![forbid(unsafe_code)]`): inlined 1..8-byte branchless SWAR varint decoding in
+  `Reader::read_varint`, 1/2-byte tag fast paths (`put_tag`, `read_tag`), `#[inline(always)]`
+  `put_int32` / `Int32::encode` with a single 10-byte write for negative `i32`, single-pass
+  `encode_packed` (`1..127` 1-byte and `128..16,383` 2-byte length placeholders) with SWAR
+  `count_varints` pre-sizing in `merge_repeated`, direct-allocation `StringCodec`/`BytesCodec`
+  decoding on empty destinations, canonical key-then-value fast path in `merge_map`, `#[inline]`
+  and specialized `merge_from` for small generated messages (`<= 6` fields), and single-buffer
+  uncompressed protobuf framing in `Sink::send_message` / `ClientSink::send_message`. In the
+  5-round same-run A/B on `gpu51` (`bench/results/protobuf-2026-12-15`): `point` encode
+  11.58 → 6.89 ns (**0.595×**, −40.5%) / decode 17.85 → 9.66 ns (**0.541×**, −45.9%; now 0.818×
+  `prost 0.13`), `feature` encode 18.38 → 12.37 ns (**0.673×**) / decode 45.38 → 34.13 ns
+  (**0.752×**), `all_types` encode 309.33 → 265.93 ns (**0.860×**) / decode 1,470.22 → 1,225.31 ns
+  (**0.833×**), `echo_64` decode 55.66 → 37.52 ns (**0.674×**), `echo_4096` decode
+  157.08 → 127.65 ns (**0.813×**, 0.134× `prost`), `packed_int32_256` encode 873.82 → 542.36 ns
+  (**0.621×**) / decode 838.45 → 623.83 ns (**0.744×**, now 0.811× `prost`), beating `prost 0.13`
+  on all 7/7 decode shapes (`0.134–0.818×`); on `grpc-bench`, `pb 64B` server CPU dropped
+  4,341 → 4,226 ns/call (−115 ns/call, **0.974×**). DEV-PLAN Protobuf runtime row updated to
+  yes / yes.
+
 ### Performance: WebAssembly interpreter and host-call dispatch (akio-wasm)
 
 - **akio-wasm**: eliminated per-host-call and per-entry `Arc` clones by splitting `Store<S>` into

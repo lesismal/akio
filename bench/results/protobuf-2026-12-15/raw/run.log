@@ -1,0 +1,130 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+# window 2026-12-14T18:33:45Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 1.16 1.87 5.35, base=122bfb34 head=162ff054, rounds=5 grpc_secs=3 pb_cpu=2 srv_cpus=0-3 cli_cpus=4-7,12-15
+8680a8c55a07e248d0054db9f799cd8a7c748ebca490d986ec1144c5ccee8ac0  /root/t16/bin/pb-bench-before
+642824e2dd8d8f631345c4eddfebb3afff474706418c6e50e4b50fbbd6b2fae7  /root/t16/bin/pb-bench-after
+331d7fa1401f66d1e8f4e900b2db3e91ab92758e23ac6eff0fded777d79c09c4  /root/t16/bin/grpc-bench-before
+6c827cdbfb5a56b3213f4ea524f206c2107f9b5d83c7306f5f482d95330f9274  /root/t16/bin/grpc-bench-after
+=== pb-bench round 1 / 5 (load 1.16 1.87 5.35) ===
+--- pb-bench round 1 before (load 1.16 1.87 5.35) ---
+point	17	11.56	19.11	17.94	12.26
+feature	79	18.90	27.18	44.34	45.49
+all_types	602	300.55	519.48	1470.22	1581.07
+echo_64	64	11.39	17.61	55.51	74.58
+echo_4096	4096	88.73	51.64	157.39	964.06
+packed_int32_256	1178	875.38	1560.79	838.45	835.15
+packed_double_64	515	44.40	44.77	61.41	166.00
+--- pb-bench round 1 after (load 1.09 1.79 5.21) ---
+point	17	7.07	29.02	9.62	11.81
+feature	79	12.26	26.88	34.06	46.51
+all_types	602	265.82	520.23	1224.41	1620.47
+echo_64	64	11.42	17.43	36.68	70.60
+echo_4096	4096	92.38	52.79	127.26	963.37
+packed_int32_256	1178	560.89	1515.15	630.14	767.84
+packed_double_64	515	44.18	44.77	59.27	168.18
+=== pb-bench round 2 / 5 (load 1.06 1.71 5.07) ===
+--- pb-bench round 2 after (load 1.06 1.71 5.07) ---
+point	17	6.75	19.75	9.57	11.78
+feature	79	12.17	27.00	34.27	46.66
+all_types	602	265.92	517.03	1225.31	1758.00
+echo_64	64	11.18	17.48	37.20	70.85
+echo_4096	4096	91.61	192.06	127.65	962.56
+packed_int32_256	1178	534.93	1595.26	623.57	766.34
+packed_double_64	515	44.18	44.78	59.72	159.07
+--- pb-bench round 2 before (load 1.11 1.67 4.97) ---
+point	17	11.29	18.66	17.85	12.27
+feature	79	18.33	27.17	45.44	45.56
+all_types	602	322.20	535.78	1456.93	1596.31
+echo_64	64	11.38	17.62	55.66	74.09
+echo_4096	4096	88.64	51.57	171.56	959.92
+packed_int32_256	1178	868.35	1495.35	807.34	818.60
+packed_double_64	515	44.66	44.76	61.41	163.96
+=== pb-bench round 3 / 5 (load 1.07 1.61 4.84) ===
+--- pb-bench round 3 before (load 1.07 1.61 4.84) ---
+point	17	11.58	18.71	17.85	12.26
+feature	79	18.38	27.16	45.38	45.59
+all_types	602	309.33	517.78	1616.45	1603.10
+echo_64	64	11.33	17.60	55.84	74.03
+echo_4096	4096	90.85	50.04	157.08	956.28
+packed_int32_256	1178	881.99	1492.66	834.33	835.30
+packed_double_64	515	44.57	44.66	62.07	180.78
+--- pb-bench round 3 after (load 1.04 1.55 4.72) ---
+point	17	6.93	19.62	9.66	11.79
+feature	79	12.37	27.03	34.21	46.52
+all_types	602	266.09	515.65	1373.03	1629.09
+echo_64	64	11.62	17.47	40.41	72.40
+echo_4096	4096	89.04	51.68	130.18	949.38
+packed_int32_256	1178	539.11	1562.35	623.83	770.88
+packed_double_64	515	44.33	44.73	59.29	158.75
+=== pb-bench round 4 / 5 (load 1.02 1.49 4.60) ===
+--- pb-bench round 4 after (load 1.02 1.49 4.60) ---
+point	17	6.89	19.62	9.75	11.85
+feature	79	12.46	27.04	34.13	46.47
+all_types	602	283.11	514.94	1377.81	1649.53
+echo_64	64	11.62	17.47	37.53	70.54
+echo_4096	4096	88.94	53.15	127.19	946.94
+packed_int32_256	1178	552.45	1513.72	629.10	768.84
+packed_double_64	515	44.33	44.73	60.65	172.59
+--- pb-bench round 4 before (load 1.01 1.44 4.48) ---
+point	17	11.68	19.11	18.07	12.02
+feature	79	18.69	27.20	45.93	46.81
+all_types	602	307.43	519.47	1624.58	1612.28
+echo_64	64	11.51	17.63	55.40	73.87
+echo_4096	4096	90.89	183.91	148.38	955.73
+packed_int32_256	1178	873.82	1489.44	844.79	835.27
+packed_double_64	515	44.49	44.60	61.57	168.04
+=== pb-bench round 5 / 5 (load 1.01 1.40 4.37) ===
+--- pb-bench round 5 before (load 1.01 1.40 4.37) ---
+point	17	11.64	19.27	17.84	12.05
+feature	79	18.18	27.19	45.34	45.67
+all_types	602	310.16	517.19	1451.44	1601.09
+echo_64	64	11.62	17.67	55.83	73.66
+echo_4096	4096	88.69	50.58	151.18	949.83
+packed_int32_256	1178	867.25	1486.42	843.03	835.23
+packed_double_64	515	44.56	44.76	62.05	182.66
+--- pb-bench round 5 after (load 1.00 1.36 4.26) ---
+point	17	6.83	19.61	9.76	11.82
+feature	79	12.39	27.00	34.07	46.70
+all_types	602	265.93	517.18	1208.62	1604.34
+echo_64	64	11.56	17.51	37.52	70.08
+echo_4096	4096	93.09	51.37	129.16	949.69
+packed_int32_256	1178	542.36	1510.20	622.52	773.09
+packed_double_64	515	50.09	50.54	60.42	158.79
+=== grpc-bench round 1 / 5 (load 1.00 1.33 4.17) ===
+# grpc round 1 pb 64B before (load 1.80 1.49 4.21): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 787357 calls/s (2362121 in 3.00 s, srv_cpu 10.240 s, 4335 ns/call, 0 failed)
+# grpc round 1 pb 64B after (load 2.54 1.65 4.25): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 786092 calls/s (2358320 in 3.00 s, srv_cpu 9.830 s, 4168 ns/call, 0 failed)
+# grpc round 1 pb 4096B before (load 3.14 1.79 4.28): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 386373 calls/s (1159141 in 3.00 s, srv_cpu 8.530 s, 7359 ns/call, 0 failed)
+# grpc round 1 pb 4096B after (load 3.14 1.79 4.28): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 384867 calls/s (1154624 in 3.00 s, srv_cpu 8.460 s, 7327 ns/call, 0 failed)
+# grpc round 1 raw 64B before (load 3.77 1.94 4.31): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 784858 calls/s (2354620 in 3.00 s, srv_cpu 9.680 s, 4111 ns/call, 0 failed)
+# grpc round 1 raw 64B after (load 4.35 2.09 4.35): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 788616 calls/s (2365896 in 3.00 s, srv_cpu 10.070 s, 4256 ns/call, 0 failed)
+=== grpc-bench round 2 / 5 (load 4.35 2.09 4.35) ===
+# grpc round 2 pb 64B after (load 5.12 2.29 4.40): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 696144 calls/s (2088473 in 3.00 s, srv_cpu 9.020 s, 4319 ns/call, 0 failed)
+# grpc round 2 pb 64B before (load 5.51 2.42 4.43): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 723330 calls/s (2170036 in 3.00 s, srv_cpu 9.870 s, 4548 ns/call, 0 failed)
+# grpc round 2 pb 4096B after (load 6.03 2.58 4.47): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 387085 calls/s (1161278 in 3.00 s, srv_cpu 8.010 s, 6898 ns/call, 0 failed)
+# grpc round 2 pb 4096B before (load 6.03 2.58 4.47): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 385103 calls/s (1155335 in 3.00 s, srv_cpu 8.890 s, 7695 ns/call, 0 failed)
+# grpc round 2 raw 64B after (load 6.59 2.75 4.52): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 788615 calls/s (2365894 in 3.00 s, srv_cpu 9.640 s, 4075 ns/call, 0 failed)
+# grpc round 2 raw 64B before (load 6.94 2.89 4.55): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 786937 calls/s (2360856 in 3.00 s, srv_cpu 9.530 s, 4037 ns/call, 0 failed)
+=== grpc-bench round 3 / 5 (load 6.94 2.89 4.55) ===
+# grpc round 3 pb 64B before (load 7.35 3.04 4.59): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 781611 calls/s (2344878 in 3.00 s, srv_cpu 10.330 s, 4405 ns/call, 0 failed)
+# grpc round 3 pb 64B after (load 7.72 3.19 4.63): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 785644 calls/s (2357186 in 3.00 s, srv_cpu 9.750 s, 4136 ns/call, 0 failed)
+# grpc round 3 pb 4096B before (load 7.90 3.30 4.66): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 386976 calls/s (1160953 in 3.00 s, srv_cpu 8.000 s, 6891 ns/call, 0 failed)
+# grpc round 3 pb 4096B after (load 7.90 3.30 4.66): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 382900 calls/s (1148722 in 3.00 s, srv_cpu 9.090 s, 7913 ns/call, 0 failed)
+# grpc round 3 raw 64B before (load 8.23 3.45 4.70): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 786612 calls/s (2359882 in 3.00 s, srv_cpu 9.390 s, 3979 ns/call, 0 failed)
+# grpc round 3 raw 64B after (load 8.53 3.59 4.74): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 782986 calls/s (2349002 in 3.00 s, srv_cpu 10.080 s, 4291 ns/call, 0 failed)
+=== grpc-bench round 4 / 5 (load 8.53 3.59 4.74) ===
+# grpc round 4 pb 64B after (load 8.65 3.69 4.77): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 785052 calls/s (2355201 in 3.00 s, srv_cpu 10.200 s, 4331 ns/call, 0 failed)
+# grpc round 4 pb 64B before (load 8.92 3.83 4.81): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 787322 calls/s (2362014 in 3.00 s, srv_cpu 9.980 s, 4225 ns/call, 0 failed)
+# grpc round 4 pb 4096B after (load 8.20 3.77 4.78): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 382470 calls/s (1147775 in 3.00 s, srv_cpu 9.000 s, 7841 ns/call, 0 failed)
+# grpc round 4 pb 4096B before (load 8.20 3.77 4.78): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 386237 calls/s (1158734 in 3.00 s, srv_cpu 8.300 s, 7163 ns/call, 0 failed)
+# grpc round 4 raw 64B after (load 8.43 3.89 4.82): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 784708 calls/s (2354173 in 3.00 s, srv_cpu 10.160 s, 4316 ns/call, 0 failed)
+# grpc round 4 raw 64B before (load 8.72 4.02 4.86): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 781190 calls/s (2343615 in 3.00 s, srv_cpu 10.020 s, 4275 ns/call, 0 failed)
+=== grpc-bench round 5 / 5 (load 8.72 4.02 4.86) ===
+# grpc round 5 pb 64B before (load 8.90 4.14 4.89): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 784660 calls/s (2354026 in 3.00 s, srv_cpu 10.220 s, 4341 ns/call, 0 failed)
+# grpc round 5 pb 64B after (load 9.07 4.25 4.92): grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 783322 calls/s (2350011 in 3.00 s, srv_cpu 9.930 s, 4226 ns/call, 0 failed)
+# grpc round 5 pb 4096B before (load 9.07 4.25 4.92): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 384655 calls/s (1153988 in 3.00 s, srv_cpu 8.510 s, 7374 ns/call, 0 failed)
+# grpc round 5 pb 4096B after (load 8.42 4.20 4.90): grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 383424 calls/s (1150294 in 3.00 s, srv_cpu 8.890 s, 7728 ns/call, 0 failed)
+# grpc round 5 raw 64B before (load 8.63 4.31 4.93): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 789704 calls/s (2369596 in 3.00 s, srv_cpu 9.530 s, 4022 ns/call, 0 failed)
+# grpc round 5 raw 64B after (load 8.74 4.41 4.96): grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 780591 calls/s (2341821 in 3.00 s, srv_cpu 10.090 s, 4309 ns/call, 0 failed)
+# window done 2026-12-14T18:40:38Z: load 8.74 4.41 4.96
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane

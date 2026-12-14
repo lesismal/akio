@@ -10,6 +10,25 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：Protobuf 运行时与 gRPC protobuf 成帧优化（akio-protobuf、akio-protobuf-build、akio-grpc）
+
+- **akio-protobuf、akio-protobuf-build、akio-grpc**：在安全 Rust（`#![forbid(unsafe_code)]`）中优化
+  线协议编解码：`Reader::read_varint` 内联 1–8 字节无分支 SWAR varint 解码；1/2 字节 tag 快路径
+  （`put_tag`、`read_tag`）；`#[inline(always)]` `put_int32` / `Int32::encode` 与负数 10 字节直写；
+  `encode_packed` 单遍编码（`1..127` 用 1 字节占位、`128..16,383` 用 2 字节占位）与 `merge_repeated`
+  的 SWAR `count_varints` 预分配；空目标上的 `StringCodec`/`BytesCodec` 直接分配解码；`merge_map`
+  规范键-值顺序快路径；小消息（`<= 6` 字段）生成代码添加 `#[inline]` 与特化 `merge_from`；
+  `Sink::send_message` / `ClientSink::send_message` 未压缩消息单缓冲成帧。`gpu51` 5 轮同轮 A/B
+  （`bench/results/protobuf-2026-12-15`）：`point` 编码 11.58 → 6.89 ns（**0.595×**，−40.5%）/
+  解码 17.85 → 9.66 ns（**0.541×**，−45.9%；现为 `prost 0.13` 的 0.818×），`feature` 编码
+  18.38 → 12.37 ns（**0.673×**）/ 解码 45.38 → 34.13 ns（**0.752×**），`all_types` 编码
+  309.33 → 265.93 ns（**0.860×**）/ 解码 1,470.22 → 1,225.31 ns（**0.833×**），`echo_64` 解码
+  55.66 → 37.52 ns（**0.674×**），`echo_4096` 解码 157.08 → 127.65 ns（**0.813×**，`prost` 的
+  0.134×），`packed_int32_256` 编码 873.82 → 542.36 ns（**0.621×**）/ 解码 838.45 → 623.83 ns
+  （**0.744×**，现为 `prost` 的 0.811×），全部 7/7 解码形状均领先 `prost 0.13`（0.134–0.818×）；
+  `grpc-bench` 上 `pb 64B` 服务端 CPU 由 4,341 降至 4,226 ns/次（−115 ns/次，**0.974×**）。
+  DEV-PLAN Protobuf 运行时行已更新为 是 / 是。
+
 ### 性能：WebAssembly 解释器与宿主调用分发优化（akio-wasm）
 
 - **akio-wasm**：将 `Store<S>` 拆分为 `StoreInner<S>` 与 `hosts`，以单指针 `CallCtx`（`hosts` 与借用的中断标志）
