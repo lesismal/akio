@@ -171,7 +171,8 @@ fn run_upstream(args: &[String]) {
     let threads: usize = args[1].parse().expect("threads");
     let backend = parse_backend(&args[2]);
 
-    let chunk_pool: Arc<Mutex<Option<(usize, Arc<Vec<u8>>)>>> = Arc::new(Mutex::new(None));
+    type ChunkSlot = Option<(usize, Arc<Vec<u8>>)>;
+    let chunk_pool: Arc<Mutex<ChunkSlot>> = Arc::new(Mutex::new(None));
     let get_chunk = move |sz: usize| -> Arc<Vec<u8>> {
         let mut g = chunk_pool.lock().unwrap();
         if let Some((n, ref buf)) = *g {
@@ -454,13 +455,13 @@ fn run_proxy(args: &[String]) {
     match mode {
         ProxyMode::Whole => {
             let c1 = client.clone();
-            let u1 = up_upload.clone();
+            let u1 = up_upload;
             router = router.post("/upload", move |ctx: &mut Context| {
                 let body = ctx.req().body.clone();
                 let Some(detached) = ctx.detach() else {
                     return;
                 };
-                let req = ClientRequest::post(&*u1, body);
+                let req = ClientRequest::post(&u1, body);
                 c1.request(req, move |res| match res {
                     Ok(r) => {
                         let mut out = Response::new(r.status);
@@ -471,8 +472,8 @@ fn run_proxy(args: &[String]) {
                 });
             });
 
-            let c2 = client.clone();
-            let u2 = up_download_base.clone();
+            let c2 = client;
+            let u2 = up_download_base;
             router = router.get("/download", move |ctx: &mut Context| {
                 let url = match ctx.req().query() {
                     Some(q) => format!("{u2}?{q}"),
@@ -495,7 +496,7 @@ fn run_proxy(args: &[String]) {
         ProxyMode::StreamLen | ProxyMode::StreamChunked => {
             let use_len = mode == ProxyMode::StreamLen;
             let c1 = client.clone();
-            let u1 = up_upload.clone();
+            let u1 = up_upload;
             router = router.post(
                 "/upload",
                 Streaming(move |ctx: &mut Context| {
@@ -557,7 +558,7 @@ fn run_proxy(args: &[String]) {
                     let Some(detached) = ctx.detach() else {
                         return;
                     };
-                    let req = ClientRequest::post(&*u1, Vec::new()).streamed(framing);
+                    let req = ClientRequest::post(&u1, Vec::new()).streamed(framing);
                     c1.request_with(
                         req,
                         UploadRespHandler {
@@ -570,8 +571,8 @@ fn run_proxy(args: &[String]) {
                 }),
             );
 
-            let c2 = client.clone();
-            let u2 = up_download_base.clone();
+            let c2 = client;
+            let u2 = up_download_base;
             router = router.get("/download", move |ctx: &mut Context| {
                 let url = match ctx.req().query() {
                     Some(q) => format!("{u2}?{q}"),
@@ -790,7 +791,7 @@ fn run_client(args: &[String]) {
             assert_eq!(st, 200);
             assert_eq!(String::from_utf8_lossy(&small).trim(), body_bytes.to_string());
         } else {
-            let sized = if kind == "download-sized" { 1 } else { 0 };
+            let sized = i32::from(kind == "download-sized");
             let head = format!(
                 "GET /download?bytes={body_bytes}&chunk={chunk_bytes}&sized={sized} HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n"
             );
@@ -846,7 +847,7 @@ fn run_client(args: &[String]) {
                     })();
                     res.unwrap_or(false)
                 } else {
-                    let sized = if kind == "download-sized" { 1 } else { 0 };
+                    let sized = i32::from(kind == "download-sized");
                     let head = format!(
                         "GET /download?bytes={body_bytes}&chunk={chunk_bytes}&sized={sized} HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n"
                     );

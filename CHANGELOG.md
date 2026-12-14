@@ -10,6 +10,18 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: zero-allocation streamed HTTP/1 body writes (akio-core, akio-http)
+
+- **akio-core, akio-http**: `BodyStream::write` and chunked `RequestBody::write` now write
+  straight from borrowed slices and stack-formatted chunk headers (`chunk_size_buf`) via
+  `write_vectored` (`ConnInner::send_slices`, `ResponseStream::write_slice`/`write_slices`,
+  pooled `akio_buf` fallback when queued or over TLS) instead of allocating a `Vec` per chunk.
+  In the 32-connection × 8 MiB proxy relay A/B on the quiet host (5 alternating rounds):
+  sized download relay 11,887 → 12,553 MiB/s (+5.6%, proxy CPU −4.9%, peak RSS 16.6 → 8.3 MiB),
+  chunked upload 12,116 → 12,650 MiB/s (+4.1%, CPU −4.0%), chunked download 10,994 → 11,492
+  MiB/s (+4.2%, CPU −4.3%). New benchmark `crates/akio-http/examples/stream-relay-bench.rs`;
+  report in `bench/results/stream-bodies-2026-12-14`, DEV-PLAN row yes / yes.
+
 ### Performance: the logical pool takes a batch when it is behind (akio-pool)
 
 - **akio-pool**: a thread that finds the backlog past 1,024 jobs takes up to 8 under one lock and

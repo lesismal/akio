@@ -10,6 +10,17 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：HTTP/1 流式消息体零分配写入（akio-core、akio-http）
+
+- **akio-core、akio-http**：`BodyStream::write` 与分块 `RequestBody::write` 改为直接从借用切片与栈上
+  分块头（`chunk_size_buf`）经 `write_vectored` 写出（`ConnInner::send_slices`、
+  `ResponseStream::write_slice`/`write_slices`，排队或 TLS 时回退至 `akio_buf` 缓冲池），消除逐块
+  `Vec` 分配与拷贝。安静主机 32 连接 × 8 MiB 代理中继 5 轮同轮 A/B：定长下载 11,887 → 12,553 MiB/s
+  （+5.6%，代理 CPU −4.9%，峰值 RSS 16.6 → 8.3 MiB），分块上传 12,116 → 12,650 MiB/s（+4.1%，
+  CPU −4.0%），分块下载 10,994 → 11,492 MiB/s（+4.2%，CPU −4.3%）。新增基准
+  `crates/akio-http/examples/stream-relay-bench.rs`；报告见 `bench/results/stream-bodies-2026-12-14`，
+  DEV-PLAN 行已更新为 是 / 是。
+
 ### 性能：逻辑池落后时成批取任务（akio-pool）
 
 - **akio-pool**：发现积压超过 1,024 个任务的线程在同一把锁下取至多 8 个、依次执行（`DRAIN` /

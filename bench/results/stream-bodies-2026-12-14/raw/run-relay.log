@@ -1,0 +1,121 @@
+upstream ready 127.0.0.1:19200
+# relay case=upload-8m-32c mode=whole round=1 load=5.66 4.07 2.31
+proxy ready 127.0.0.1:19211
+relay-bench: 4434.6 MiB/s (2796 reqs, 22368.0 MiB in 5.04 s, 32 conns, proxy_cpu 832.0 us/MiB, rss 652.1 MiB, hwm 675.7 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-len round=1 load=5.85 4.14 2.34
+proxy ready 127.0.0.1:19211
+relay-bench: 13300.7 MiB/s (8339 reqs, 66712.0 MiB in 5.02 s, 32 conns, proxy_cpu 300.5 us/MiB, rss 11.0 MiB, hwm 11.0 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-chunked round=1 load=5.95 4.22 2.39
+proxy ready 127.0.0.1:19211
+relay-bench: 12026.1 MiB/s (7539 reqs, 60312.0 MiB in 5.02 s, 32 conns, proxy_cpu 327.0 us/MiB, rss 7.1 MiB, hwm 7.4 MiB, 0 failed)
+# relay case=download-8m-32c mode=whole round=1 load=6.11 4.28 2.42
+proxy ready 127.0.0.1:19211
+relay-bench: 5898.1 MiB/s (3710 reqs, 29680.0 MiB in 5.03 s, 32 conns, proxy_cpu 667.3 us/MiB, rss 206.6 MiB, hwm 325.9 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-len round=1 load=6.10 4.31 2.44
+proxy ready 127.0.0.1:19211
+relay-bench: 11945.7 MiB/s (7488 reqs, 59904.0 MiB in 5.01 s, 32 conns, proxy_cpu 334.7 us/MiB, rss 16.7 MiB, hwm 16.7 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-chunked round=1 load=6.18 4.35 2.46
+proxy ready 127.0.0.1:19211
+relay-bench: 10983.8 MiB/s (6893 reqs, 55144.0 MiB in 5.02 s, 32 conns, proxy_cpu 363.7 us/MiB, rss 8.5 MiB, hwm 8.5 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=whole round=1 load=6.32 4.41 2.49
+proxy ready 127.0.0.1:19211
+relay-bench: 63.1 MiB/s (32 reqs, 256.0 MiB in 4.06 s, 32 conns, proxy_cpu 1018.2 us/MiB, rss 244.4 MiB, hwm 396.3 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=stream-len round=1 load=5.82 4.34 2.48
+proxy ready 127.0.0.1:19211
+relay-bench: 63.8 MiB/s (32 reqs, 256.0 MiB in 4.01 s, 32 conns, proxy_cpu 420.8 us/MiB, rss 23.2 MiB, hwm 26.4 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-len round=2 load=5.35 4.27 2.47
+proxy ready 127.0.0.1:19212
+relay-bench: 13216.3 MiB/s (8281 reqs, 66248.0 MiB in 5.01 s, 32 conns, proxy_cpu 302.6 us/MiB, rss 14.4 MiB, hwm 14.4 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-chunked round=2 load=5.72 4.36 2.51
+proxy ready 127.0.0.1:19212
+relay-bench: 11808.1 MiB/s (7401 reqs, 59208.0 MiB in 5.01 s, 32 conns, proxy_cpu 330.3 us/MiB, rss 7.9 MiB, hwm 8.2 MiB, 0 failed)
+# relay case=upload-8m-32c mode=whole round=2 load=5.83 4.41 2.53
+proxy ready 127.0.0.1:19212
+relay-bench: 4522.0 MiB/s (2851 reqs, 22808.0 MiB in 5.04 s, 32 conns, proxy_cpu 823.7 us/MiB, rss 644.5 MiB, hwm 683.1 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-len round=2 load=5.68 4.40 2.54
+proxy ready 127.0.0.1:19212
+relay-bench: 12011.3 MiB/s (7530 reqs, 60240.0 MiB in 5.02 s, 32 conns, proxy_cpu 332.8 us/MiB, rss 16.6 MiB, hwm 16.6 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-chunked round=2 load=5.78 4.44 2.56
+proxy ready 127.0.0.1:19212
+relay-bench: 11012.7 MiB/s (6906 reqs, 55248.0 MiB in 5.02 s, 32 conns, proxy_cpu 362.9 us/MiB, rss 8.7 MiB, hwm 8.7 MiB, 0 failed)
+# relay case=download-8m-32c mode=whole round=2 load=5.88 4.49 2.59
+proxy ready 127.0.0.1:19212
+relay-bench: 5931.9 MiB/s (3729 reqs, 29832.0 MiB in 5.03 s, 32 conns, proxy_cpu 672.2 us/MiB, rss 258.8 MiB, hwm 328.4 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=stream-len round=2 load=5.97 4.53 2.61
+proxy ready 127.0.0.1:19212
+relay-bench: 63.9 MiB/s (32 reqs, 256.0 MiB in 4.01 s, 32 conns, proxy_cpu 426.6 us/MiB, rss 24.7 MiB, hwm 26.4 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=whole round=2 load=5.49 4.45 2.60
+proxy ready 127.0.0.1:19212
+relay-bench: 63.1 MiB/s (32 reqs, 256.0 MiB in 4.06 s, 32 conns, proxy_cpu 1021.3 us/MiB, rss 240.8 MiB, hwm 392.4 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-chunked round=3 load=5.05 4.38 2.58
+proxy ready 127.0.0.1:19213
+relay-bench: 12201.6 MiB/s (7646 reqs, 61168.0 MiB in 5.01 s, 32 conns, proxy_cpu 327.7 us/MiB, rss 7.9 MiB, hwm 8.3 MiB, 0 failed)
+# relay case=upload-8m-32c mode=whole round=3 load=5.37 4.46 2.62
+proxy ready 127.0.0.1:19213
+relay-bench: 4581.6 MiB/s (2885 reqs, 23080.0 MiB in 5.04 s, 32 conns, proxy_cpu 804.6 us/MiB, rss 617.5 MiB, hwm 656.7 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-len round=3 load=5.50 4.50 2.64
+proxy ready 127.0.0.1:19213
+relay-bench: 13306.9 MiB/s (8341 reqs, 66728.0 MiB in 5.01 s, 32 conns, proxy_cpu 299.8 us/MiB, rss 12.3 MiB, hwm 12.3 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-chunked round=3 load=5.62 4.54 2.66
+proxy ready 127.0.0.1:19213
+relay-bench: 11110.2 MiB/s (6969 reqs, 55752.0 MiB in 5.02 s, 32 conns, proxy_cpu 359.9 us/MiB, rss 8.6 MiB, hwm 8.6 MiB, 0 failed)
+# relay case=download-8m-32c mode=whole round=3 load=5.97 4.63 2.70
+proxy ready 127.0.0.1:19213
+relay-bench: 6017.7 MiB/s (3785 reqs, 30280.0 MiB in 5.03 s, 32 conns, proxy_cpu 662.6 us/MiB, rss 200.6 MiB, hwm 311.0 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-len round=3 load=5.81 4.62 2.71
+proxy ready 127.0.0.1:19213
+relay-bench: 11913.3 MiB/s (7477 reqs, 59816.0 MiB in 5.02 s, 32 conns, proxy_cpu 335.2 us/MiB, rss 16.6 MiB, hwm 16.6 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=whole round=3 load=5.83 4.64 2.73
+proxy ready 127.0.0.1:19213
+relay-bench: 63.1 MiB/s (32 reqs, 256.0 MiB in 4.06 s, 32 conns, proxy_cpu 1018.8 us/MiB, rss 241.3 MiB, hwm 384.9 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=stream-len round=3 load=5.36 4.57 2.71
+proxy ready 127.0.0.1:19213
+relay-bench: 63.8 MiB/s (32 reqs, 256.0 MiB in 4.01 s, 32 conns, proxy_cpu 393.2 us/MiB, rss 24.5 MiB, hwm 26.2 MiB, 0 failed)
+# relay case=upload-8m-32c mode=whole round=4 load=4.93 4.49 2.70
+proxy ready 127.0.0.1:19214
+relay-bench: 4743.6 MiB/s (2984 reqs, 23872.0 MiB in 5.03 s, 32 conns, proxy_cpu 791.9 us/MiB, rss 645.7 MiB, hwm 701.8 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-len round=4 load=5.10 4.53 2.72
+proxy ready 127.0.0.1:19214
+relay-bench: 13233.7 MiB/s (8293 reqs, 66344.0 MiB in 5.01 s, 32 conns, proxy_cpu 299.7 us/MiB, rss 14.1 MiB, hwm 14.1 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-chunked round=4 load=5.17 4.56 2.74
+proxy ready 127.0.0.1:19214
+relay-bench: 12133.4 MiB/s (7606 reqs, 60848.0 MiB in 5.01 s, 32 conns, proxy_cpu 328.1 us/MiB, rss 7.2 MiB, hwm 7.7 MiB, 0 failed)
+# relay case=download-8m-32c mode=whole round=4 load=5.40 4.61 2.77
+proxy ready 127.0.0.1:19214
+relay-bench: 5798.4 MiB/s (3657 reqs, 29256.0 MiB in 5.05 s, 32 conns, proxy_cpu 683.0 us/MiB, rss 227.6 MiB, hwm 312.0 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-len round=4 load=5.37 4.62 2.78
+proxy ready 127.0.0.1:19214
+relay-bench: 11968.1 MiB/s (7502 reqs, 60016.0 MiB in 5.01 s, 32 conns, proxy_cpu 334.0 us/MiB, rss 16.8 MiB, hwm 16.8 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-chunked round=4 load=5.42 4.64 2.80
+proxy ready 127.0.0.1:19214
+relay-bench: 10866.9 MiB/s (6819 reqs, 54552.0 MiB in 5.02 s, 32 conns, proxy_cpu 367.6 us/MiB, rss 8.8 MiB, hwm 8.8 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=stream-len round=4 load=5.94 4.77 2.85
+proxy ready 127.0.0.1:19214
+relay-bench: 63.8 MiB/s (32 reqs, 256.0 MiB in 4.01 s, 32 conns, proxy_cpu 416.4 us/MiB, rss 24.0 MiB, hwm 26.2 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=whole round=4 load=5.63 4.72 2.84
+proxy ready 127.0.0.1:19214
+relay-bench: 63.1 MiB/s (32 reqs, 256.0 MiB in 4.06 s, 32 conns, proxy_cpu 1007.3 us/MiB, rss 240.7 MiB, hwm 384.5 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-len round=5 load=5.18 4.64 2.83
+proxy ready 127.0.0.1:19215
+relay-bench: 12546.1 MiB/s (7863 reqs, 62904.0 MiB in 5.01 s, 32 conns, proxy_cpu 307.3 us/MiB, rss 14.6 MiB, hwm 14.6 MiB, 0 failed)
+# relay case=upload-8m-32c mode=stream-chunked round=5 load=5.24 4.66 2.85
+proxy ready 127.0.0.1:19215
+relay-bench: 12043.6 MiB/s (7550 reqs, 60400.0 MiB in 5.02 s, 32 conns, proxy_cpu 332.0 us/MiB, rss 7.3 MiB, hwm 7.8 MiB, 0 failed)
+# relay case=upload-8m-32c mode=whole round=5 load=5.30 4.69 2.86
+proxy ready 127.0.0.1:19215
+relay-bench: 4378.2 MiB/s (2760 reqs, 22080.0 MiB in 5.04 s, 32 conns, proxy_cpu 837.6 us/MiB, rss 592.3 MiB, hwm 733.8 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-len round=5 load=5.36 4.71 2.88
+proxy ready 127.0.0.1:19215
+relay-bench: 11940.7 MiB/s (7492 reqs, 59936.0 MiB in 5.02 s, 32 conns, proxy_cpu 334.6 us/MiB, rss 16.7 MiB, hwm 16.7 MiB, 0 failed)
+# relay case=download-8m-32c mode=stream-chunked round=5 load=5.41 4.73 2.90
+proxy ready 127.0.0.1:19215
+relay-bench: 11082.2 MiB/s (6950 reqs, 55600.0 MiB in 5.02 s, 32 conns, proxy_cpu 359.6 us/MiB, rss 8.6 MiB, hwm 8.6 MiB, 0 failed)
+# relay case=download-8m-32c mode=whole round=5 load=5.62 4.79 2.93
+proxy ready 127.0.0.1:19215
+relay-bench: 5939.9 MiB/s (3733 reqs, 29864.0 MiB in 5.03 s, 32 conns, proxy_cpu 668.6 us/MiB, rss 260.5 MiB, hwm 349.9 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=whole round=5 load=5.57 4.79 2.94
+proxy ready 127.0.0.1:19215
+relay-bench: 63.0 MiB/s (32 reqs, 256.0 MiB in 4.06 s, 32 conns, proxy_cpu 1045.1 us/MiB, rss 246.7 MiB, hwm 406.2 MiB, 0 failed)
+# relay case=download-slow-8m-32c mode=stream-len round=5 load=5.60 4.81 2.95
+proxy ready 127.0.0.1:19215
+relay-bench: 63.9 MiB/s (32 reqs, 256.0 MiB in 4.01 s, 32 conns, proxy_cpu 423.7 us/MiB, rss 24.6 MiB, hwm 26.5 MiB, 0 failed)

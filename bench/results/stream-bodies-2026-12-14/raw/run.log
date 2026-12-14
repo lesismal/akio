@@ -1,0 +1,8 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+# window 2026-12-14T04:26:54Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 2.93 3.25 1.85, commit e6cb7e6f, srv=0-3 cli=4-7,12-15; fit-llm=inactive
+# Part A: ADR-101 regression A/B (5 rounds x 5s)
+# Part B: Proxy-style relay (5 rounds x 5s)
+# window done 2026-12-14T04:32:14Z: load 5.15 4.73 2.94
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane

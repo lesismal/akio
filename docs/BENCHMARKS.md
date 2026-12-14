@@ -4979,3 +4979,42 @@ producers, so the batch is gated on a real backlog. Admission contention is not 
 per-thread hand-off is not done. Not measured: h2c and coded file bodies through the pool, the
 pool at other thread counts, `DRAIN` / `DRAIN_BACKLOG` above and below 8 / 1,024, the stand-in
 threads of `akio::blocking`, the pressure watcher.
+
+
+### Streamed bodies with linked backpressure (M15-T08, ADR-101, 2026-12-14)
+
+Measured on the quiet benchmark host (`gpu51`, AMD Ryzen 7 7800X3D, Linux 7.0.0-44-generic) under
+`quiet.sh run` (`fit-llm` stopped during the windows), 5 alternating rounds × 5 s per case.
+Full report and raw data: [`bench/results/stream-bodies-2026-12-14/report.md`](../bench/results/stream-bodies-2026-12-14/report.md).
+
+**ADR-101 regression A/B (`60547435e^` vs `60547435e`):**
+- `client-bench` HTTP/1 whole-body (64 loops, 2 threads): 257,946 → 256,040 req/s (per-round median **0.991×**, 0.983–0.999×).
+- `h2c` 64 × 16 streams (4 threads, CPUs 0–3): 4,094,358 → 4,092,688 req/s (**0.998×**, 0.980–1.015×); server CPU 1,117 → 1,103 ns/req (**0.980×**). No measurable regression from the extra `ClientConn` fields or the HTTP/2 lock-release `waiters.is_empty()` check.
+
+**Proxy-style HTTP/1.1 relay (`stream-relay-bench`, 32 connections × 8 MiB, 64 KiB chunks, 4 proxy threads on CPUs 0–3, 256 KiB watermark):**
+
+| Workload | Mode | Throughput | Proxy CPU | Peak RSS (`VmHWM`) |
+|---|---|---:|---:|---:|
+| Upload (`POST /upload`) | `whole` | 4,522.0 MiB/s | 823.7 µs/MiB | 683.1 MiB |
+| | `stream-len` | **13,233.7 MiB/s** (2.93×) | **300.5 µs/MiB** (0.36×) | **14.1 MiB** (48× less) |
+| | `stream-chunked` | 12,043.6 MiB/s (2.66×) | 328.1 µs/MiB (0.40×) | **7.8 MiB** (88× less) |
+| Download (`GET /download`, sized) | `whole` | 5,931.9 MiB/s | 668.6 µs/MiB | 325.9 MiB |
+| | `stream-len` | **11,945.7 MiB/s** (2.01×) | **334.6 µs/MiB** (0.50×) | **16.7 MiB** (19.5× less) |
+| | `stream-chunked` | 11,012.7 MiB/s (1.86×) | 362.9 µs/MiB (0.54×) | **8.6 MiB** (37.9× less) |
+| Slow-consumer download (2 MiB/s/conn) | `whole` | 63.1 MiB/s | 1,018.8 µs/MiB | 392.4 MiB |
+| | `stream-len` | **63.8 MiB/s** | **420.8 µs/MiB** (0.41×) | **26.4 MiB** (14.9× less) |
+
+**Optimization (`1ada1fc7`, zero-allocation streamed writes):** `perf` on the streamed download
+proxy showed 8.9–9.1% of proxy cycles in `__memmove_avx512_unaligned_erms` and 6.9–7.6% in
+`kernel_init_pages` from per-chunk `Vec` allocations in `BodyStream::write` and
+`RequestBody::write` (`Chunked`). Added `ConnInner::send_slices` (`write_vectored` fast path,
+pooled `akio_buf` fallback), `ResponseStream::write_slice`/`write_slices`, and stack-formatted
+chunk headers (`chunk_size_buf`). Same-run A/B (`e6cb7e6f` before vs `1ada1fc7` after, 5 alternating
+rounds):
+
+| Case (32 conns × 8 MiB) | Throughput (before → after) | Ratio | Proxy CPU (before → after) | Peak RSS |
+|---|---:|---:|---:|---:|
+| `upload-stream-len` (control) | 13,058.5 → 13,270.8 MiB/s | 1.016× | 305.7 → 300.9 µs/MiB | 13.9 → 13.4 MiB |
+| `upload-stream-chunked` | 12,116.2 → **12,650.3 MiB/s** | **1.041×** | 329.3 → **315.6 µs/MiB** (0.960×) | 7.9 → 12.7 MiB |
+| `download-stream-len` | 11,887.0 → **12,553.0 MiB/s** | **1.056×** | 335.1 → **318.1 µs/MiB** (0.951×) | **16.6 → 8.3 MiB** |
+| `download-stream-chunked` | 10,994.3 → **11,491.9 MiB/s** | **1.042×** | 362.0 → **347.1 µs/MiB** (0.957×) | 8.6 → 8.3 MiB |
