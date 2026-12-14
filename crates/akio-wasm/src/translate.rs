@@ -16,7 +16,7 @@
 
 use crate::{
     error::{Result, invalid},
-    instr::{BinOp, Cmp, Instr, Mem, Un, thread_fuel},
+    instr::{BinOp, Cmp, Instr, Mem, OptScratch, Un, optimize_code},
     module::Module,
     ops::{BlockType, Decoder, Op},
     reader::Reader,
@@ -144,6 +144,7 @@ pub(crate) struct Translator {
     /// Blocks opened in code that cannot be reached, being skipped.
     dead: u32,
     at: usize,
+    opt: OptScratch,
 }
 
 impl Translator {
@@ -205,7 +206,7 @@ impl Translator {
         if self.code.len() > 4 * bytes + 4 {
             return Err(invalid(self.at, "translated form too large"));
         }
-        thread_fuel(&mut self.code);
+        optimize_code(&mut self.code, locals, &mut self.opt);
         Ok(Compiled {
             code: self.code.as_slice().into(),
             params,
@@ -1312,6 +1313,220 @@ mod tests {
                 continue;
             };
             assert!(!matches!(code[t as usize], Instr::Fuel { .. }), "{code:#?}");
+        }
+    }
+
+    #[test]
+    fn go_resume_br_table_and_fallthrough_fuel_are_eliminated() {
+        let mut b = Builder::default();
+        let sp = b.global_i32(1 << 16);
+        // (pc_b: i32) -> i32, locals: sp_local(i32), acc(i32)
+        // Mirrors Go's resume loop:
+        //   sp_local = global.get sp
+        //   loop $resume:
+        //     block $b2
+        //       block $b1
+        //         block $b0
+        //           local.get 0; br_table 0 1 2
+        //         end ($b0): acc = 10; pc_b = 1; br $resume
+        //       end ($b1): acc = acc + 20; pc_b = 2; br $resume
+        //     end ($b2): return acc + sp_local
+        let t = b.ty(&[I32], &[I32]);
+        let f = b.func(
+            t,
+            &[(2, I32)],
+            Code::default()
+                .op(&[0x23])
+                .idx(sp)
+                .set(1)
+                .op(&[0x03, 0x40]) // loop
+                .op(&[0x02, 0x40, 0x02, 0x40, 0x02, 0x40]) // 3 nested blocks
+                .get(0)
+                .op(&[0x0e, 2, 0, 1, 2]) // br_table 0 1 2
+                .end() // $b0
+                .i32c(10)
+                .set(2)
+                .i32c(1)
+                .set(0)
+                .op(&[0x0c, 2]) // br $resume (depth 2: past $b1, $b2 to loop)
+                .end() // $b1
+                .get(2)
+                .i32c(20)
+                .op(&[0x6a])
+                .set(2)
+                .i32c(2)
+                .set(0)
+                .op(&[0x0c, 1]) // br $resume (depth 1: past $b2 to loop)
+                .end() // $b2
+                .get(2)
+                .get(1)
+                .op(&[0x6a])
+                .op(&[0x0f]) // return
+                .end() // end loop
+                .i32c(0)
+                .end(),
+        );
+        let _ = f;
+        let m = Module::new(&b.build(), &ModuleLimits::default()).unwrap();
+        let code = &m.compiled[0].code;
+        // Only entry Fuel at code[0]: loop header and block-end Fuels were all absorbed/removed.
+        assert_eq!(
+            code.iter()
+                .filter(|i| matches!(i, Instr::Fuel { .. }))
+                .count(),
+            1,
+            "{code:#?}"
+        );
+        // No Const32 writing pc_b (local 0) remains: dead after threading through BrTable.
+        assert!(
+            !code
+                .iter()
+                .any(|i| matches!(i, Instr::Const32 { d: 0, .. })),
+            "{code:#?}"
+        );
+        // Neither block's Br jumps back to BrTable anymore.
+        let table_pc = code
+            .iter()
+            .position(|i| matches!(i, Instr::BrTable { .. }))
+            .unwrap() as u32;
+        assert!(
+            !code
+                .iter()
+                .any(|i| matches!(i, Instr::Br { t, .. } if *t == table_pc)),
+            "{code:#?}"
+        );
+    }
+
+    #[test]
+    fn br_table_const_kept_when_selector_read_elsewhere() {
+        let mut b = Builder::default();
+        // Selector local 0 is ALSO returned by block 1, so Const32 { d: 0, v: 1 } must stay,
+        // while Br still threads straight to block 1.
+        let t = b.ty(&[I32], &[I32]);
+        let _ = b.func(
+            t,
+            &[],
+            Code::default()
+                .op(&[0x03, 0x40]) // loop
+                .op(&[0x02, 0x40, 0x02, 0x40])
+                .get(0)
+                .op(&[0x0e, 1, 0, 1])
+                .end() // b0
+                .i32c(1)
+                .set(0)
+                .op(&[0x0c, 1]) // br loop
+                .end() // b1
+                .get(0)
+                .op(&[0x0f]) // return local 0 (reads slot 0!)
+                .end()
+                .i32c(0)
+                .end(),
+        );
+        let m = Module::new(&b.build(), &ModuleLimits::default()).unwrap();
+        let code = &m.compiled[0].code;
+        let table_pc = code
+            .iter()
+            .position(|i| matches!(i, Instr::BrTable { .. }))
+            .unwrap() as u32;
+        // Br is redirected past BrTable...
+        assert!(
+            !code
+                .iter()
+                .any(|i| matches!(i, Instr::Br { t, .. } if *t == table_pc)),
+            "{code:#?}"
+        );
+        // ...but Const32 { d: 0, v: 1 } is preserved because Return1 reads slot 0.
+        assert!(
+            code.iter()
+                .any(|i| matches!(i, Instr::Const32 { d: 0, v: 1 })),
+            "{code:#?}"
+        );
+    }
+
+    #[test]
+    fn br_table_const_kept_when_another_branch_reuses_selector() {
+        let mut b = Builder::default();
+        // Block 0 sets pc_b = 1 and jumps to loop. Block 1 checks param 1: if non-zero,
+        // decrements param 1 and branches back to loop WITHOUT rewriting pc_b (reusing 1!).
+        // Level 2 must keep Const32 { d: 0, v: 1 } so pc_b actually holds 1 when block 1 loops.
+        let t = b.ty(&[I32, I32], &[I32]);
+        let _ = b.func(
+            t,
+            &[],
+            Code::default()
+                .op(&[0x03, 0x40]) // loop
+                .op(&[0x02, 0x40, 0x02, 0x40])
+                .get(0)
+                .op(&[0x0e, 1, 0, 1])
+                .end() // b0
+                .i32c(1)
+                .set(0)
+                .op(&[0x0c, 1]) // br loop
+                .end() // b1
+                .get(1)
+                .i32c(1)
+                .op(&[0x6b])
+                .tee(1)
+                .op(&[0x0d, 0]) // br_if loop without rewriting local 0!
+                .get(1)
+                .op(&[0x0f])
+                .end()
+                .i32c(0)
+                .end(),
+        );
+        let m = Module::new(&b.build(), &ModuleLimits::default()).unwrap();
+        let code = &m.compiled[0].code;
+        assert!(
+            code.iter()
+                .any(|i| matches!(i, Instr::Const32 { d: 0, v: 1 })),
+            "{code:#?}"
+        );
+    }
+
+    #[test]
+    fn fallthrough_fuel_not_hoisted_past_side_effect_or_trap() {
+        let mut b = Builder::default();
+        let g = b.global_i32(0);
+        let t = b.ty(&[I32], &[I32]);
+        // global.set g (side effect) followed by loop: loop's Fuel must NOT be hoisted past it.
+        let _ = b.func(
+            t,
+            &[],
+            Code::default()
+                .get(0)
+                .op(&[0x24])
+                .idx(g)
+                .op(&[0x03, 0x40])
+                .get(0)
+                .op(&[0x0f])
+                .end()
+                .i32c(0)
+                .end(),
+        );
+        // i32.div_s (may trap) followed by loop: loop's Fuel must NOT be hoisted past it.
+        let _ = b.func(
+            t,
+            &[],
+            Code::default()
+                .i32c(10)
+                .get(0)
+                .op(&[0x6d])
+                .set(0)
+                .op(&[0x03, 0x40])
+                .get(0)
+                .op(&[0x0f])
+                .end()
+                .i32c(0)
+                .end(),
+        );
+        let m = Module::new(&b.build(), &ModuleLimits::default()).unwrap();
+        for idx in [0, 1] {
+            let fuels = m.compiled[idx]
+                .code
+                .iter()
+                .filter(|i| matches!(i, Instr::Fuel { .. }))
+                .count();
+            assert_eq!(fuels, 2, "func {idx}: {:#?}", m.compiled[idx].code);
         }
     }
 }

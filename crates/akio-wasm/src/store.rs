@@ -6,7 +6,7 @@ use std::{
     fmt,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -14,6 +14,7 @@ use std::{
 use crate::{
     budget::{Budget, InstanceLimits, Meter},
     exec::Exit,
+    instr::Instr,
     module::{ConstExpr, Module, SegmentMode},
     trap::Trap,
     types::{
@@ -228,9 +229,11 @@ impl std::error::Error for InstantiateError {}
 /// It may call back into the guest ([`call`](Self::call)), to have it allocate memory for a
 /// result, for one, as Proxy-Wasm's hosts do.
 pub struct Caller<'a, S> {
-    store: &'a mut Store<S>,
+    store: &'a mut StoreInner<S>,
+    hosts: &'a [HostFn<S>],
     instance: Option<u32>,
     meter: &'a mut Meter,
+    interrupt: Option<&'a AtomicBool>,
 }
 
 impl<S> fmt::Debug for Caller<'_, S> {
@@ -388,7 +391,7 @@ impl<S> Caller<'_, S> {
     /// stops waiting.
     #[must_use]
     pub fn is_interrupted(&self) -> bool {
-        self.meter.interrupted()
+        self.interrupt.is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     /// Charges the call `units` of fuel, as for that many WebAssembly instructions: what a host
@@ -401,7 +404,7 @@ impl<S> Caller<'_, S> {
     /// [`Trap::OutOfFuel`], [`Trap::Deadline`] or [`Trap::Interrupted`] if the budget does not
     /// allow it; the host function should return it, ending the call.
     pub fn consume_fuel(&mut self, units: u64) -> Result<(), Trap> {
-        self.meter.take(units)
+        self.meter.take(units, self.interrupt)
     }
 
     /// Calls `f` (a function of the store: the calling instance's export, for one) from this
@@ -426,7 +429,14 @@ impl<S> Caller<'_, S> {
             return self.store.fail(Trap::CallStackExhausted);
         }
         self.store.reentry += 1;
-        let r = self.store.invoke(f.index, args, results, self.meter);
+        let r = self.store.invoke(
+            self.hosts,
+            f.index,
+            args,
+            results,
+            self.meter,
+            self.interrupt,
+        );
         self.store.reentry -= 1;
         match r {
             Err(t) if t.ends_store() => self.store.fail(t),
@@ -447,23 +457,10 @@ fn range(ptr: u32, len: u32, size: usize) -> Result<(usize, usize), Trap> {
 
 static NEXT_STORE: AtomicU64 = AtomicU64::new(1);
 
-/// Where instances live: their memories, tables, globals and functions, the host's functions,
-/// and a state `S` for the host functions to use (ADR-125, section 3).
-///
-/// A store is `Send` (when `S` is), not `Sync`: one thread runs it at a time; a host function
-/// reaches it only through its [`Caller`], and calls back into the guest on top of the frames
-/// that called it ([`Caller::call`]). Several instances
-/// may live in one store and import from each other; a plugin's store usually holds one.
-///
-/// **A trap ends the store**: its memory may be half-updated, so later calls return
-/// [`Trap::Ended`]; drop it and make another (as fit does). [`Store::set_trap_ends`] turns this
-/// off, for tests that follow the specification, where a trap leaves the store as it was.
-///
-/// Handles ([`Func`], [`Memory`] ...) belong to the store that made them; the accessors below
-/// panic when given another store's handle, and calls refuse one with [`Trap::BadCall`].
-pub struct Store<S> {
+/// The mutable part of a [`Store`], split from its immutable-during-calls `hosts` table so
+/// host calls borrow `&[HostFn<S>]` across `Caller` without cloning an `Arc`.
+struct StoreInner<S> {
     rt: Runtime,
-    hosts: Vec<HostFn<S>>,
     state: S,
     ended: bool,
     /// The trap that ended the store.
@@ -479,15 +476,34 @@ pub struct Store<S> {
     results: Vec<Value>,
 }
 
+/// Where instances live: their memories, tables, globals and functions, the host's functions,
+/// and a state `S` for the host functions to use (ADR-125, section 3).
+///
+/// A store is `Send` (when `S` is), not `Sync`: one thread runs it at a time; a host function
+/// reaches it only through its [`Caller`], and calls back into the guest on top of the frames
+/// that called it ([`Caller::call`]). Several instances
+/// may live in one store and import from each other; a plugin's store usually holds one.
+///
+/// **A trap ends the store**: its memory may be half-updated, so later calls return
+/// [`Trap::Ended`]; drop it and make another (as fit does). [`Store::set_trap_ends`] turns this
+/// off, for tests that follow the specification, where a trap leaves the store as it was.
+///
+/// Handles ([`Func`], [`Memory`] ...) belong to the store that made them; the accessors below
+/// panic when given another store's handle, and calls refuse one with [`Trap::BadCall`].
+pub struct Store<S> {
+    inner: StoreInner<S>,
+    hosts: Vec<HostFn<S>>,
+}
+
 impl<S> fmt::Debug for Store<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Store")
-            .field("instances", &self.rt.instances.len())
-            .field("funcs", &self.rt.funcs.len())
-            .field("memories", &self.rt.memories.len())
-            .field("tables", &self.rt.tables.len())
-            .field("globals", &self.rt.globals.len())
-            .field("ended", &self.ended)
+            .field("instances", &self.inner.rt.instances.len())
+            .field("funcs", &self.inner.rt.funcs.len())
+            .field("memories", &self.inner.rt.memories.len())
+            .field("tables", &self.inner.rt.tables.len())
+            .field("globals", &self.inner.rt.globals.len())
+            .field("ended", &self.inner.ended)
             .finish_non_exhaustive()
     }
 }
@@ -510,85 +526,83 @@ impl<S> Store<S> {
     #[must_use]
     pub fn new(state: S, limits: InstanceLimits) -> Self {
         Self {
-            rt: Runtime {
-                id: NEXT_STORE.fetch_add(1, Ordering::Relaxed),
-                limits,
-                types: Vec::new(),
-                type_ids: HashMap::new(),
-                funcs: Vec::new(),
-                instances: Vec::new(),
-                segments: Vec::new(),
-                memories: Vec::new(),
-                tables: Vec::new(),
-                globals: Vec::new(),
-                stack: Vec::new(),
-                frames: Vec::new(),
+            inner: StoreInner {
+                rt: Runtime {
+                    id: NEXT_STORE.fetch_add(1, Ordering::Relaxed),
+                    limits,
+                    types: Vec::new(),
+                    type_ids: HashMap::new(),
+                    funcs: Vec::new(),
+                    instances: Vec::new(),
+                    segments: Vec::new(),
+                    memories: Vec::new(),
+                    tables: Vec::new(),
+                    globals: Vec::new(),
+                    stack: Vec::new(),
+                    frames: Vec::new(),
+                },
+                state,
+                ended: false,
+                ended_by: None,
+                trap_ends: true,
+                fuel_used: 0,
+                reentry: 0,
+                pending: None,
+                args: Vec::new(),
+                results: Vec::new(),
             },
             hosts: Vec::new(),
-            state,
-            ended: false,
-            ended_by: None,
-            trap_ends: true,
-            fuel_used: 0,
-            reentry: 0,
-            pending: None,
-            args: Vec::new(),
-            results: Vec::new(),
         }
     }
 
     /// The host's state.
     #[must_use]
     pub const fn state(&self) -> &S {
-        &self.state
+        &self.inner.state
     }
 
     /// The host's state, to change.
     pub fn state_mut(&mut self) -> &mut S {
-        &mut self.state
+        &mut self.inner.state
     }
 
     /// The host's state, the store dropped.
     #[must_use]
     pub fn into_state(self) -> S {
-        self.state
+        self.inner.state
     }
 
     /// The limits on running.
     #[must_use]
     pub const fn limits(&self) -> &InstanceLimits {
-        &self.rt.limits
+        &self.inner.rt.limits
     }
 
     /// Whether a trap ended the store.
     #[must_use]
     pub const fn ended(&self) -> bool {
-        self.ended
+        self.inner.ended
     }
 
     /// The trap that ended the store, if one did: what an owner that finds it
     /// [`ended`](Self::ended) counts or logs.
     #[must_use]
     pub const fn trap(&self) -> Option<&Trap> {
-        self.ended_by.as_ref()
+        self.inner.ended_by.as_ref()
     }
 
     /// Whether a trap ends the store (by default it does). Off, a trap leaves the store usable
     /// with whatever its memories, tables and globals then hold: the specification's semantics,
     /// for its tests.
     pub fn set_trap_ends(&mut self, ends: bool) {
-        self.trap_ends = ends;
+        self.inner.trap_ends = ends;
     }
 
     /// The fuel the last call took, finished or not: its WebAssembly instructions, and the bulk
     /// instructions' bytes (see [`Budget`]).
     #[must_use]
     pub const fn fuel_used(&self) -> u64 {
-        self.fuel_used
-    }
-
-    fn own(&self, store: u64) {
-        assert!(store == self.rt.id, "a handle of another store");
+        self.inner.fuel_used
     }
 
     /// A host function of type `ty`.
@@ -605,16 +619,16 @@ impl<S> Store<S> {
 
     /// A host function of type `ty`, shared (a [`Linker`](crate::Linker)'s).
     pub(crate) fn func_arc(&mut self, ty: &FuncType, f: HostFn<S>) -> Func {
-        let ty = self.rt.intern(ty);
+        let ty = self.inner.rt.intern(ty);
         let h = self.hosts.len() as u32;
         self.hosts.push(f);
-        let index = self.rt.funcs.len() as u32;
-        self.rt.funcs.push(FuncEntity {
+        let index = self.inner.rt.funcs.len() as u32;
+        self.inner.rt.funcs.push(FuncEntity {
             ty,
             kind: FuncKind::Host(h),
         });
         Func {
-            store: self.rt.id,
+            store: self.inner.rt.id,
             index,
         }
     }
@@ -629,12 +643,12 @@ impl<S> Store<S> {
             return Err(Trap::BadCall("value of the wrong type"));
         }
         let value = value
-            .to_slot(self.rt.id)
+            .to_slot(self.inner.rt.id)
             .ok_or(Trap::BadCall("a function of another store"))?;
-        let index = self.rt.globals.len() as u32;
-        self.rt.globals.push(GlobalEntity { value, ty });
+        let index = self.inner.rt.globals.len() as u32;
+        self.inner.rt.globals.push(GlobalEntity { value, ty });
         Ok(Global {
-            store: self.rt.id,
+            store: self.inner.rt.id,
             index,
         })
     }
@@ -649,31 +663,31 @@ impl<S> Store<S> {
         if init.ty() != ValType::from(ty.elem) {
             return Err(Trap::BadCall("value of the wrong type"));
         }
-        if ty.limits.min > self.rt.limits.max_table_elements {
+        if ty.limits.min > self.inner.rt.limits.max_table_elements {
             return Err(Trap::BadCall(
                 "table over InstanceLimits::max_table_elements",
             ));
         }
         let init = init
-            .to_slot(self.rt.id)
+            .to_slot(self.inner.rt.id)
             .ok_or(Trap::BadCall("a function of another store"))?;
         Ok(self.add_table(ty, init))
     }
 
     fn add_table(&mut self, ty: TableType, init: u64) -> Table {
-        let index = self.rt.tables.len() as u32;
-        self.rt.tables.push(TableEntity {
+        let index = self.inner.rt.tables.len() as u32;
+        self.inner.rt.tables.push(TableEntity {
             elems: vec![init; ty.limits.min as usize],
             max: ty
                 .limits
                 .max
                 .unwrap_or(u32::MAX)
-                .min(self.rt.limits.max_table_elements),
+                .min(self.inner.rt.limits.max_table_elements),
             declared_max: ty.limits.max,
             elem: ty.elem,
         });
         Table {
-            store: self.rt.id,
+            store: self.inner.rt.id,
             index,
         }
     }
@@ -684,22 +698,26 @@ impl<S> Store<S> {
     ///
     /// [`Trap::BadCall`] if its initial size is over [`InstanceLimits::max_memory`].
     pub fn memory_new(&mut self, ty: MemoryType) -> Result<Memory, Trap> {
-        if ty.limits.min > self.rt.max_pages() {
+        if ty.limits.min > self.inner.rt.max_pages() {
             return Err(Trap::BadCall("memory over InstanceLimits::max_memory"));
         }
         Ok(self.add_memory(ty))
     }
 
     fn add_memory(&mut self, ty: MemoryType) -> Memory {
-        let index = self.rt.memories.len() as u32;
-        let max_pages = ty.limits.max.unwrap_or(65_536).min(self.rt.max_pages());
-        self.rt.memories.push(MemoryEntity {
+        let index = self.inner.rt.memories.len() as u32;
+        let max_pages = ty
+            .limits
+            .max
+            .unwrap_or(65_536)
+            .min(self.inner.rt.max_pages());
+        self.inner.rt.memories.push(MemoryEntity {
             data: vec![0; ty.limits.min as usize * PAGE],
             max_pages,
             declared_max: ty.limits.max,
         });
         Memory {
-            store: self.rt.id,
+            store: self.inner.rt.id,
             index,
         }
     }
@@ -711,8 +729,7 @@ impl<S> Store<S> {
     /// If `f` belongs to another store.
     #[must_use]
     pub fn func_type(&self, f: Func) -> &FuncType {
-        self.own(f.store);
-        &self.rt.types[self.rt.funcs[f.index as usize].ty as usize]
+        self.inner.func_type(f)
     }
 
     /// A global's type.
@@ -722,8 +739,8 @@ impl<S> Store<S> {
     /// If `g` belongs to another store.
     #[must_use]
     pub fn global_type(&self, g: Global) -> GlobalType {
-        self.own(g.store);
-        self.rt.globals[g.index as usize].ty
+        self.inner.own(g.store);
+        self.inner.rt.globals[g.index as usize].ty
     }
 
     /// A global's value.
@@ -733,9 +750,9 @@ impl<S> Store<S> {
     /// If `g` belongs to another store.
     #[must_use]
     pub fn global_get(&self, g: Global) -> Value {
-        self.own(g.store);
-        let e = self.rt.globals[g.index as usize];
-        Value::from_slot(e.value, e.ty.val, self.rt.id)
+        self.inner.own(g.store);
+        let e = self.inner.rt.globals[g.index as usize];
+        Value::from_slot(e.value, e.ty.val, self.inner.rt.id)
     }
 
     /// Sets a mutable global.
@@ -748,9 +765,9 @@ impl<S> Store<S> {
     ///
     /// If `g` belongs to another store.
     pub fn global_set(&mut self, g: Global, value: Value) -> Result<(), Trap> {
-        self.own(g.store);
-        let id = self.rt.id;
-        let e = &mut self.rt.globals[g.index as usize];
+        self.inner.own(g.store);
+        let id = self.inner.rt.id;
+        let e = &mut self.inner.rt.globals[g.index as usize];
         if !e.ty.mutable {
             return Err(Trap::BadCall("global is immutable"));
         }
@@ -770,8 +787,8 @@ impl<S> Store<S> {
     /// If `m` belongs to another store.
     #[must_use]
     pub fn memory_data(&self, m: Memory) -> &[u8] {
-        self.own(m.store);
-        &self.rt.memories[m.index as usize].data
+        self.inner.own(m.store);
+        &self.inner.rt.memories[m.index as usize].data
     }
 
     /// A memory's bytes, to change.
@@ -780,8 +797,8 @@ impl<S> Store<S> {
     ///
     /// If `m` belongs to another store.
     pub fn memory_data_mut(&mut self, m: Memory) -> &mut [u8] {
-        self.own(m.store);
-        &mut self.rt.memories[m.index as usize].data
+        self.inner.own(m.store);
+        &mut self.inner.rt.memories[m.index as usize].data
     }
 
     /// A table's size, in elements.
@@ -791,8 +808,8 @@ impl<S> Store<S> {
     /// If `t` belongs to another store.
     #[must_use]
     pub fn table_size(&self, t: Table) -> u32 {
-        self.own(t.store);
-        self.rt.tables[t.index as usize].elems.len() as u32
+        self.inner.own(t.store);
+        self.inner.rt.tables[t.index as usize].elems.len() as u32
     }
 
     /// A table's element, `None` past its end.
@@ -802,10 +819,10 @@ impl<S> Store<S> {
     /// If `t` belongs to another store.
     #[must_use]
     pub fn table_get(&self, t: Table, i: u32) -> Option<Value> {
-        self.own(t.store);
-        let e = &self.rt.tables[t.index as usize];
+        self.inner.own(t.store);
+        let e = &self.inner.rt.tables[t.index as usize];
         let v = *e.elems.get(i as usize)?;
-        Some(Value::from_slot(v, e.elem.into(), self.rt.id))
+        Some(Value::from_slot(v, e.elem.into(), self.inner.rt.id))
     }
 
     /// The export `name` of an instance.
@@ -815,29 +832,7 @@ impl<S> Store<S> {
     /// If `inst` belongs to another store.
     #[must_use]
     pub fn export(&self, inst: Instance, name: &str) -> Option<Extern> {
-        self.own(inst.store);
-        let d = &self.rt.instances[inst.index as usize];
-        let e = d.module.export(name)?;
-        let store = self.rt.id;
-        let i = e.index as usize;
-        Some(match e.kind {
-            ExportKind::Func => Extern::Func(Func {
-                store,
-                index: d.funcs[i],
-            }),
-            ExportKind::Table => Extern::Table(Table {
-                store,
-                index: d.tables[i],
-            }),
-            ExportKind::Memory => Extern::Memory(Memory {
-                store,
-                index: d.memory?,
-            }),
-            ExportKind::Global => Extern::Global(Global {
-                store,
-                index: d.globals[i],
-            }),
-        })
+        self.inner.export(inst, name)
     }
 
     /// The exported function `name` of an instance.
@@ -857,15 +852,8 @@ impl<S> Store<S> {
     /// If `inst` belongs to another store.
     #[must_use]
     pub fn module(&self, inst: Instance) -> &Arc<Module> {
-        self.own(inst.store);
-        &self.rt.instances[inst.index as usize].module
-    }
-
-    fn end_on(&mut self, t: &Trap) {
-        if t.ends_store() && self.trap_ends && !self.ended {
-            self.ended = true;
-            self.ended_by = Some(t.clone());
-        }
+        self.inner.own(inst.store);
+        &self.inner.rt.instances[inst.index as usize].module
     }
 
     /// Instantiates `module` with `imports` (one for each of its imports, in order): allocates
@@ -882,7 +870,7 @@ impl<S> Store<S> {
         imports: &[Extern],
         budget: &Budget,
     ) -> Result<Instance, InstantiateError> {
-        if self.ended {
+        if self.inner.ended {
             return Err(InstantiateError::Trap(Trap::Ended));
         }
         let m = &**module;
@@ -892,7 +880,7 @@ impl<S> Store<S> {
                 message: "wrong number of imports",
             });
         }
-        let id = self.rt.id;
+        let id = self.inner.rt.id;
         let mut funcs = Vec::with_capacity(m.funcs.len());
         let mut tables = Vec::with_capacity(m.tables.len());
         let mut memory = None;
@@ -902,13 +890,14 @@ impl<S> Store<S> {
             let (store, fits) = match (&imp.ty, *ext) {
                 (ExternType::Func(ft), Extern::Func(f)) => {
                     let ok = f.store == id
-                        && self.rt.types[self.rt.funcs[f.index as usize].ty as usize] == *ft;
+                        && self.inner.rt.types[self.inner.rt.funcs[f.index as usize].ty as usize]
+                            == *ft;
                     funcs.push(f.index);
                     (f.store, ok)
                 }
                 (ExternType::Table(tt), Extern::Table(t)) => {
                     let ok = t.store == id && {
-                        let e = &self.rt.tables[t.index as usize];
+                        let e = &self.inner.rt.tables[t.index as usize];
                         e.elem == tt.elem
                             && limits_fit(e.elems.len() as u32, e.declared_max, tt.limits)
                     };
@@ -917,14 +906,14 @@ impl<S> Store<S> {
                 }
                 (ExternType::Memory(mt), Extern::Memory(mm)) => {
                     let ok = mm.store == id && {
-                        let e = &self.rt.memories[mm.index as usize];
+                        let e = &self.inner.rt.memories[mm.index as usize];
                         limits_fit((e.data.len() / PAGE) as u32, e.declared_max, mt.limits)
                     };
                     memory = Some(mm.index);
                     (mm.store, ok)
                 }
                 (ExternType::Global(gt), Extern::Global(g)) => {
-                    let ok = g.store == id && self.rt.globals[g.index as usize].ty == *gt;
+                    let ok = g.store == id && self.inner.rt.globals[g.index as usize].ty == *gt;
                     globals.push(g.index);
                     (g.store, ok)
                 }
@@ -939,20 +928,20 @@ impl<S> Store<S> {
         }
         // Over a limit is checked before anything is allocated.
         for t in &m.tables[m.imported_tables as usize..] {
-            if t.limits.min > self.rt.limits.max_table_elements {
+            if t.limits.min > self.inner.rt.limits.max_table_elements {
                 return Err(InstantiateError::Limit("max_table_elements"));
             }
         }
         if let (Some(mt), false) = (m.memory, m.memory_imported) {
-            if mt.limits.min > self.rt.max_pages() {
+            if mt.limits.min > self.inner.rt.max_pages() {
                 return Err(InstantiateError::Limit("max_memory"));
             }
         }
-        let inst = self.rt.instances.len() as u32;
-        let types: Box<[u32]> = m.types.iter().map(|t| self.rt.intern(t)).collect();
+        let inst = self.inner.rt.instances.len() as u32;
+        let types: Box<[u32]> = m.types.iter().map(|t| self.inner.rt.intern(t)).collect();
         for (def, &ty) in m.funcs[m.imported_funcs as usize..].iter().enumerate() {
-            funcs.push(self.rt.funcs.len() as u32);
-            self.rt.funcs.push(FuncEntity {
+            funcs.push(self.inner.rt.funcs.len() as u32);
+            self.inner.rt.funcs.push(FuncEntity {
                 ty: types[ty as usize],
                 kind: FuncKind::Wasm {
                     inst,
@@ -967,9 +956,9 @@ impl<S> Store<S> {
             memory = Some(self.add_memory(mt).index);
         }
         for (k, &ty) in m.globals[m.imported_globals as usize..].iter().enumerate() {
-            let value = self.rt.eval(&m.global_inits[k], &funcs, &globals);
-            globals.push(self.rt.globals.len() as u32);
-            self.rt.globals.push(GlobalEntity { value, ty });
+            let value = self.inner.rt.eval(&m.global_inits[k], &funcs, &globals);
+            globals.push(self.inner.rt.globals.len() as u32);
+            self.inner.rt.globals.push(GlobalEntity { value, ty });
         }
         let elems = m
             .elems
@@ -977,15 +966,15 @@ impl<S> Store<S> {
             .map(|e| {
                 e.items
                     .iter()
-                    .map(|x| self.rt.eval(x, &funcs, &globals))
+                    .map(|x| self.inner.rt.eval(x, &funcs, &globals))
                     .collect()
             })
             .collect();
-        self.rt.segments.push(Segments {
+        self.inner.rt.segments.push(Segments {
             elems,
             data_dropped: vec![false; m.datas.len()],
         });
-        self.rt.instances.push(InstanceData {
+        self.inner.rt.instances.push(InstanceData {
             module: Arc::clone(module),
             funcs: funcs.into(),
             tables: tables.into(),
@@ -994,7 +983,7 @@ impl<S> Store<S> {
             types,
         });
         if let Err(t) = self.init_segments(inst, budget) {
-            self.end_on(&t);
+            self.inner.end_on(&t);
             return Err(InstantiateError::Trap(t));
         }
         Ok(Instance {
@@ -1005,8 +994,8 @@ impl<S> Store<S> {
 
     /// The active segments, in order, then the start function.
     fn init_segments(&mut self, inst: u32, budget: &Budget) -> Result<(), Trap> {
-        let module = Arc::clone(&self.rt.instances[inst as usize].module);
-        let d = &self.rt.instances[inst as usize];
+        let module = Arc::clone(&self.inner.rt.instances[inst as usize].module);
+        let d = &self.inner.rt.instances[inst as usize];
         let (tables, memory) = (d.tables.clone(), d.memory);
         let globals = d.globals.clone();
         let funcs = d.funcs.clone();
@@ -1015,9 +1004,9 @@ impl<S> Store<S> {
                 SegmentMode::Passive => continue,
                 SegmentMode::Declared => {}
                 SegmentMode::Active { index, offset } => {
-                    let off = self.rt.eval(offset, &funcs, &globals) as u32 as usize;
-                    let items = &self.rt.segments[inst as usize].elems[k];
-                    let t = &mut self.rt.tables[tables[*index as usize] as usize];
+                    let off = self.inner.rt.eval(offset, &funcs, &globals) as u32 as usize;
+                    let items = &self.inner.rt.segments[inst as usize].elems[k];
+                    let t = &mut self.inner.rt.tables[tables[*index as usize] as usize];
                     let end = off
                         .checked_add(items.len())
                         .filter(|&e| e <= t.elems.len())
@@ -1025,15 +1014,15 @@ impl<S> Store<S> {
                     t.elems[off..end].copy_from_slice(items);
                 }
             }
-            self.rt.segments[inst as usize].elems[k] = Box::default();
+            self.inner.rt.segments[inst as usize].elems[k] = Box::default();
         }
         for (k, seg) in module.datas.iter().enumerate() {
             let SegmentMode::Active { offset, .. } = &seg.mode else {
                 continue;
             };
-            let off = self.rt.eval(offset, &funcs, &globals) as u32 as usize;
+            let off = self.inner.rt.eval(offset, &funcs, &globals) as u32 as usize;
             let mem = match memory {
-                Some(mm) => &mut self.rt.memories[mm as usize].data,
+                Some(mm) => &mut self.inner.rt.memories[mm as usize].data,
                 None => return Err(Trap::MemoryOutOfBounds),
             };
             let end = off
@@ -1041,14 +1030,21 @@ impl<S> Store<S> {
                 .filter(|&e| e <= mem.len())
                 .ok_or(Trap::MemoryOutOfBounds)?;
             mem[off..end].copy_from_slice(&seg.bytes);
-            self.rt.segments[inst as usize].data_dropped[k] = true;
+            self.inner.rt.segments[inst as usize].data_dropped[k] = true;
         }
         if let Some(f) = module.start {
             let f = funcs[f as usize];
-            self.pending = None;
+            self.inner.pending = None;
             let mut meter = Meter::new(budget);
-            let r = self.invoke(f, &[], &mut [], &mut meter);
-            self.fuel_used = meter.used();
+            let r = self.inner.invoke(
+                &self.hosts,
+                f,
+                &[],
+                &mut [],
+                &mut meter,
+                budget.interrupt_flag(),
+            );
+            self.inner.fuel_used = meter.used();
             r?;
         }
         Ok(())
@@ -1092,20 +1088,71 @@ impl<S> Store<S> {
         results: &mut [Value],
         budget: &Budget,
     ) -> Result<(), Trap> {
-        if self.ended {
+        if self.inner.ended {
             return Err(Trap::Ended);
         }
-        if f.store != self.rt.id {
+        if f.store != self.inner.rt.id {
             return Err(Trap::BadCall("a function of another store"));
         }
-        self.pending = None;
+        self.inner.pending = None;
         let mut meter = Meter::new(budget);
-        let r = self.invoke(f.index, args, results, &mut meter);
-        self.fuel_used = meter.used();
+        let r = self.inner.invoke(
+            &self.hosts,
+            f.index,
+            args,
+            results,
+            &mut meter,
+            budget.interrupt_flag(),
+        );
+        self.inner.fuel_used = meter.used();
         if let Err(t) = &r {
-            self.end_on(t);
+            self.inner.end_on(t);
         }
         r
+    }
+}
+
+impl<S> StoreInner<S> {
+    fn own(&self, store: u64) {
+        assert!(store == self.rt.id, "a handle of another store");
+    }
+
+    fn func_type(&self, f: Func) -> &FuncType {
+        self.own(f.store);
+        &self.rt.types[self.rt.funcs[f.index as usize].ty as usize]
+    }
+
+    fn export(&self, inst: Instance, name: &str) -> Option<Extern> {
+        self.own(inst.store);
+        let d = &self.rt.instances[inst.index as usize];
+        let e = d.module.export(name)?;
+        let store = self.rt.id;
+        let i = e.index as usize;
+        Some(match e.kind {
+            ExportKind::Func => Extern::Func(Func {
+                store,
+                index: d.funcs[i],
+            }),
+            ExportKind::Table => Extern::Table(Table {
+                store,
+                index: d.tables[i],
+            }),
+            ExportKind::Memory => Extern::Memory(Memory {
+                store,
+                index: d.memory?,
+            }),
+            ExportKind::Global => Extern::Global(Global {
+                store,
+                index: d.globals[i],
+            }),
+        })
+    }
+
+    fn end_on(&mut self, t: &Trap) {
+        if t.ends_store() && self.trap_ends && !self.ended {
+            self.ended = true;
+            self.ended_by = Some(t.clone());
+        }
     }
 
     /// Records `t`, a trap in a call a host function made, to end the outer call with.
@@ -1128,10 +1175,12 @@ impl<S> Store<S> {
     /// it), under `meter`.
     fn invoke(
         &mut self,
+        hosts: &[HostFn<S>],
         f: u32,
         args: &[Value],
         results: &mut [Value],
         meter: &mut Meter,
+        interrupt: Option<&AtomicBool>,
     ) -> Result<(), Trap> {
         let fe = self.rt.funcs[f as usize];
         let ty = &self.rt.types[fe.ty as usize];
@@ -1145,17 +1194,18 @@ impl<S> Store<S> {
         }
         match fe.kind {
             FuncKind::Host(h) => {
-                let host = self.hosts[h as usize].clone();
                 for (r, &t) in results.iter_mut().zip(ty.results()) {
                     *r = Value::default_of(t);
                 }
                 let id = self.rt.id;
                 let mut caller = Caller {
                     store: self,
+                    hosts,
                     instance: None,
                     meter,
+                    interrupt,
                 };
-                let r = match host {
+                let r = match &hosts[h as usize] {
                     HostFn::Values(f) => f(&mut caller, args, results),
                     HostFn::Slots(f) => {
                         let mut slots = [0u64; MAX_TYPED];
@@ -1197,6 +1247,10 @@ impl<S> Store<S> {
                 if floor >= self.rt.limits.max_call_depth as usize {
                     return Err(Trap::CallStackExhausted);
                 }
+                let entry_fuel = match c.code.first() {
+                    Some(&Instr::Fuel { n }) => Some(u64::from(n)),
+                    _ => None,
+                };
                 if self.rt.stack.len() < end {
                     self.rt.stack.resize(end, 0);
                 }
@@ -1206,13 +1260,20 @@ impl<S> Store<S> {
                         .ok_or(Trap::BadCall("a function of another store"))?;
                 }
                 self.rt.stack[base + params..base + locals].fill(0);
+                let pc = match entry_fuel {
+                    Some(n) => {
+                        meter.take(n, interrupt)?;
+                        1
+                    }
+                    None => 0,
+                };
                 self.rt.frames.push(Frame {
                     inst,
                     func: def,
-                    pc: 0,
+                    pc,
                     base: base as u32,
                 });
-                let r = self.run(meter, floor);
+                let r = self.run(hosts, meter, interrupt, floor);
                 self.rt.frames.truncate(floor);
                 r?;
                 let ty = &self.rt.types[fe.ty as usize];
@@ -1225,33 +1286,41 @@ impl<S> Store<S> {
     }
 
     /// Runs the frames on the stack, calling host functions as they come.
-    fn run(&mut self, meter: &mut Meter, floor: usize) -> Result<(), Trap> {
+    fn run(
+        &mut self,
+        hosts: &[HostFn<S>],
+        meter: &mut Meter,
+        interrupt: Option<&AtomicBool>,
+        floor: usize,
+    ) -> Result<(), Trap> {
         loop {
-            match self.rt.run(meter, floor)? {
+            match self.rt.run(meter, interrupt, floor)? {
                 Exit::Done => return Ok(()),
                 Exit::Host {
                     host,
                     ty,
                     base,
                     inst,
-                } => self.call_host(host, ty, base as usize, inst, meter)?,
+                } => self.call_host(hosts, host, ty, base as usize, inst, meter, interrupt)?,
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn call_host(
         &mut self,
+        hosts: &[HostFn<S>],
         host: u32,
         ty: u32,
         base: usize,
         inst: u32,
         meter: &mut Meter,
+        interrupt: Option<&AtomicBool>,
     ) -> Result<(), Trap> {
-        let f = match &self.hosts[host as usize] {
-            HostFn::Slots(f) => Arc::clone(f),
+        let f = match &hosts[host as usize] {
+            HostFn::Slots(f) => f,
             HostFn::Values(f) => {
-                let f = Arc::clone(f);
-                return self.call_host_values(&f, ty, base, inst, meter);
+                return self.call_host_values(hosts, f, ty, base, inst, meter, interrupt);
             }
         };
         // A typed host function: its arguments' slots in, its results' slots out, no values.
@@ -1269,8 +1338,10 @@ impl<S> Store<S> {
         slots[..np].copy_from_slice(&self.rt.stack[base..base + np]);
         let mut caller = Caller {
             store: self,
+            hosts,
             instance: Some(inst),
             meter,
+            interrupt,
         };
         let r = f(&mut caller, &mut slots[..n]);
         if let Some(t) = self.pending.take() {
@@ -1282,13 +1353,16 @@ impl<S> Store<S> {
     }
 
     /// `call_host` for a host function over values.
+    #[allow(clippy::too_many_arguments)]
     fn call_host_values(
         &mut self,
+        hosts: &[HostFn<S>],
         host: &ValuesFn<S>,
         ty: u32,
         base: usize,
         inst: u32,
         meter: &mut Meter,
+        interrupt: Option<&AtomicBool>,
     ) -> Result<(), Trap> {
         let mut args = std::mem::take(&mut self.args);
         let mut results = std::mem::take(&mut self.results);
@@ -1305,8 +1379,10 @@ impl<S> Store<S> {
         results.extend(t.results().iter().map(|&t| Value::default_of(t)));
         let mut caller = Caller {
             store: self,
+            hosts,
             instance: Some(inst),
             meter,
+            interrupt,
         };
         let r = host(&mut caller, &args, &mut results);
         let r = match self.pending.take() {

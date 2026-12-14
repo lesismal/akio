@@ -1,6 +1,8 @@
 //! The interpreter: a `match` loop over the register form, with explicit frames on a `Vec` (no
 //! native recursion), every memory and table access bounds-checked.
 
+use std::sync::atomic::AtomicBool;
+
 use crate::{
     budget::Meter,
     instr::{Bin, Instr, Mem, Un},
@@ -316,7 +318,12 @@ impl Runtime {
     /// are left (the frames of the calls a host function made this one from) or a host function
     /// must be called.
     #[allow(clippy::too_many_lines)]
-    pub(crate) fn run(&mut self, meter: &mut Meter, floor: usize) -> Result<Exit, Trap> {
+    pub(crate) fn run(
+        &mut self,
+        meter: &mut Meter,
+        interrupt: Option<&AtomicBool>,
+        floor: usize,
+    ) -> Result<Exit, Trap> {
         let Self {
             limits,
             funcs,
@@ -385,7 +392,7 @@ impl Runtime {
                             // skipped (the first instruction of every function).
                             let entry = match c.code.first() {
                                 Some(&Instr::Fuel { n }) => {
-                                    meter.take(u64::from(n))?;
+                                    meter.take(u64::from(n), interrupt)?;
                                     1
                                 }
                                 _ => 0,
@@ -414,51 +421,49 @@ impl Runtime {
                 let i = code[pc];
                 pc += 1;
                 match i {
-                    Instr::Fuel { n } => meter.take(u64::from(n))?,
+                    Instr::Fuel { n } => meter.take(u64::from(n), interrupt)?,
                     Instr::Unreachable => return Err(Trap::Unreachable),
                     Instr::Br { t, n } => {
-                        meter.take(u64::from(n))?;
+                        meter.take(u64::from(n), interrupt)?;
                         pc = t as usize;
                     }
                     Instr::BrIfNz { c, t, n, f } => {
                         if r[c as usize] as u32 != 0 {
-                            meter.take(u64::from(n))?;
+                            meter.take(u64::from(n), interrupt)?;
                             pc = t as usize;
                         } else if f != 0 {
-                            meter.take(u64::from(f - 1))?;
-                            pc += 1;
+                            meter.take(u64::from(f - 1), interrupt)?;
                         }
                     }
                     Instr::BrIfZ { c, t, n, f } => {
                         if r[c as usize] as u32 == 0 {
-                            meter.take(u64::from(n))?;
+                            meter.take(u64::from(n), interrupt)?;
                             pc = t as usize;
                         } else if f != 0 {
-                            meter.take(u64::from(f - 1))?;
-                            pc += 1;
+                            meter.take(u64::from(f - 1), interrupt)?;
                         }
                     }
                     Instr::BrCmp32 { op, n, a, b, t } => {
                         if op.i32(r[a as usize] as i32, r[b as usize] as i32) {
-                            meter.take(u64::from(n))?;
+                            meter.take(u64::from(n), interrupt)?;
                             pc = t as usize;
                         }
                     }
                     Instr::BrCmp32I { op, n, a, imm, t } => {
                         if op.i32(r[a as usize] as i32, imm) {
-                            meter.take(u64::from(n))?;
+                            meter.take(u64::from(n), interrupt)?;
                             pc = t as usize;
                         }
                     }
                     Instr::BrCmp64 { op, n, a, b, t } => {
                         if op.i64(r[a as usize] as i64, r[b as usize] as i64) {
-                            meter.take(u64::from(n))?;
+                            meter.take(u64::from(n), interrupt)?;
                             pc = t as usize;
                         }
                     }
                     Instr::BrCmp64I { op, n, a, imm, t } => {
                         if op.i64(r[a as usize] as i64, i64::from(imm)) {
-                            meter.take(u64::from(n))?;
+                            meter.take(u64::from(n), interrupt)?;
                             pc = t as usize;
                         }
                     }
@@ -467,7 +472,7 @@ impl Runtime {
                         let k = pc + (r[s as usize] as u32).min(n) as usize;
                         match code[k] {
                             Instr::Br { t, n } => {
-                                meter.take(u64::from(n))?;
+                                meter.take(u64::from(n), interrupt)?;
                                 pc = t as usize;
                             }
                             _ => pc = k,
@@ -565,7 +570,7 @@ impl Runtime {
                         {
                             u64::from(u32::MAX)
                         } else {
-                            meter.take(u64::from(n) >> 3)?;
+                            meter.take(u64::from(n) >> 3, interrupt)?;
                             t.elems.resize(new as usize, init);
                             old as u64
                         };
@@ -575,7 +580,7 @@ impl Runtime {
                         let t = &mut tables[inst.tables[t as usize] as usize];
                         let (i, v, n) = (r[s] as u32, r[s + 1], r[s + 2] as u32);
                         let span = range(i, n, t.elems.len(), Trap::TableOutOfBounds)?;
-                        meter.take(u64::from(n) >> 3)?;
+                        meter.take(u64::from(n) >> 3, interrupt)?;
                         t.elems[span].fill(v);
                     }
                     Instr::TableCopy { s, dst, src } => {
@@ -585,7 +590,7 @@ impl Runtime {
                         let ts = inst.tables[src as usize] as usize;
                         let dr = range(d, n, tables[td].elems.len(), Trap::TableOutOfBounds)?;
                         let sr = range(from, n, tables[ts].elems.len(), Trap::TableOutOfBounds)?;
-                        meter.take(u64::from(n) >> 3)?;
+                        meter.take(u64::from(n) >> 3, interrupt)?;
                         if td == ts {
                             tables[td].elems.copy_within(sr, dr.start);
                         } else if td < ts {
@@ -603,7 +608,7 @@ impl Runtime {
                         let t = &mut tables[inst.tables[table as usize] as usize];
                         let sr = range(from, n, seg.len(), Trap::TableOutOfBounds)?;
                         let dr = range(d, n, t.elems.len(), Trap::TableOutOfBounds)?;
-                        meter.take(u64::from(n) >> 3)?;
+                        meter.take(u64::from(n) >> 3, interrupt)?;
                         t.elems[dr].copy_from_slice(&seg[sr]);
                     }
                     Instr::ElemDrop { e } => {
@@ -620,7 +625,7 @@ impl Runtime {
                         {
                             u64::from(u32::MAX)
                         } else {
-                            meter.take(bytes as u64 >> 6)?;
+                            meter.take(bytes as u64 >> 6, interrupt)?;
                             mem.data.resize(new as usize * PAGE, 0);
                             old as u64
                         };
@@ -629,7 +634,7 @@ impl Runtime {
                         let s = s as usize;
                         let (d, v, n) = (r[s] as u32, r[s + 1] as u8, r[s + 2] as u32);
                         let dr = range(d, n, mem.data.len(), Trap::MemoryOutOfBounds)?;
-                        meter.take(u64::from(n) >> 6)?;
+                        meter.take(u64::from(n) >> 6, interrupt)?;
                         mem.data[dr].fill(v);
                     }
                     Instr::MemoryCopy { s } => {
@@ -638,7 +643,7 @@ impl Runtime {
                         let len = mem.data.len();
                         let dr = range(d, n, len, Trap::MemoryOutOfBounds)?;
                         let sr = range(from, n, len, Trap::MemoryOutOfBounds)?;
-                        meter.take(u64::from(n) >> 6)?;
+                        meter.take(u64::from(n) >> 6, interrupt)?;
                         mem.data.copy_within(sr, dr.start);
                     }
                     Instr::MemoryInit { s, seg } => {
@@ -652,7 +657,7 @@ impl Runtime {
                         };
                         let sr = range(from, n, bytes.len(), Trap::MemoryOutOfBounds)?;
                         let dr = range(d, n, mem.data.len(), Trap::MemoryOutOfBounds)?;
-                        meter.take(u64::from(n) >> 6)?;
+                        meter.take(u64::from(n) >> 6, interrupt)?;
                         mem.data[dr].copy_from_slice(&bytes[sr]);
                     }
                     Instr::DataDrop { seg } => {

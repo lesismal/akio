@@ -278,6 +278,119 @@ macro_rules! instrs {
                     _ => None,
                 }
             }
+
+            /// Whether executing this instruction may read `slot` (conservative only for
+            /// operand-stack ranges of calls, which are always `>= locals`).
+            pub(crate) const fn reads_slot(&self, slot: u32) -> bool {
+                match *self {
+                    $(Self::$un(x) => x.a == slot,)*
+                    $(Self::$bin(x) => x.a == slot || x.b == slot,)*
+                    $(Self::$load(x) => x.a == slot,)*
+                    $(Self::$store(x) => x.a == slot || x.x == slot,)*
+                    Self::Store8I(x)
+                    | Self::Store16I(x)
+                    | Self::Store32I(x)
+                    | Self::Store64I(x) => x.a == slot,
+                    Self::BrIfNz { c, .. } | Self::BrIfZ { c, .. } => c == slot,
+                    Self::BrCmp32 { a, b, .. } | Self::BrCmp64 { a, b, .. } => {
+                        a == slot || b == slot
+                    }
+                    Self::BrCmp32I { a, .. } | Self::BrCmp64I { a, .. } => a == slot,
+                    Self::BrTable { s, .. } => s == slot,
+                    Self::Copy { s, .. }
+                    | Self::Return1 { s }
+                    | Self::GlobalSet { s, .. } => s == slot,
+                    Self::CopyRange { s, n, .. } | Self::ReturnN { s, n } => {
+                        slot >= s && slot < s.saturating_add(n)
+                    }
+                    Self::I32BinI { a, .. }
+                    | Self::I64BinI { a, .. }
+                    | Self::I32AddGlobal { a, .. }
+                    | Self::TableGet { a, .. }
+                    | Self::MemoryGrow { a, .. } => a == slot,
+                    Self::Select { d, b, c } => d == slot || b == slot || c == slot,
+                    Self::TableSet { a, v, .. } => a == slot || v == slot,
+                    Self::Call { base, .. }
+                    | Self::CallC { base, .. }
+                    | Self::CallImport { base, .. }
+                    | Self::CallIndirect { base, .. } => slot >= base,
+                    Self::TableGrow { s, .. } => slot == s || slot == s.saturating_add(1),
+                    Self::TableFill { s, .. }
+                    | Self::TableCopy { s, .. }
+                    | Self::TableInit { s, .. }
+                    | Self::MemoryFill { s }
+                    | Self::MemoryCopy { s }
+                    | Self::MemoryInit { s, .. } => slot >= s && slot < s.saturating_add(3),
+                    Self::Unreachable
+                    | Self::Fuel { .. }
+                    | Self::Br { .. }
+                    | Self::Const32 { .. }
+                    | Self::Const64 { .. }
+                    | Self::Return0
+                    | Self::Return1C { .. }
+                    | Self::GlobalGet { .. }
+                    | Self::TableSize { .. }
+                    | Self::ElemDrop { .. }
+                    | Self::MemorySize { .. }
+                    | Self::DataDrop { .. }
+                    | Self::RefFunc { .. } => false,
+                }
+            }
+
+            /// Whether executing this instruction without trapping unconditionally writes `slot`.
+            pub(crate) const fn writes_slot(&self, slot: u32) -> bool {
+                match *self {
+                    $(Self::$un(x) => x.d == slot,)*
+                    $(Self::$bin(x) => x.d == slot,)*
+                    $(Self::$load(x) => x.x == slot,)*
+                    $(Self::$dname { d, .. } => d == slot,)*
+                    Self::I32AddGlobal { d, .. } => d == slot,
+                    _ => false,
+                }
+            }
+
+            /// Whether this instruction never branches, calls, traps, or mutates store state
+            /// outside the current frame: a downstream fall-through `Fuel` may be hoisted ahead
+            /// of it without changing any observable behavior (including on `OutOfFuel`).
+            pub(crate) const fn is_pure_for_fuel_hoist(&self) -> bool {
+                if matches!(
+                    self,
+                    Self::I32TruncF32S(_)
+                        | Self::I32TruncF32U(_)
+                        | Self::I32TruncF64S(_)
+                        | Self::I32TruncF64U(_)
+                        | Self::I64TruncF32S(_)
+                        | Self::I64TruncF32U(_)
+                        | Self::I64TruncF64S(_)
+                        | Self::I64TruncF64U(_)
+                        | Self::I32DivS(_)
+                        | Self::I32DivU(_)
+                        | Self::I32RemS(_)
+                        | Self::I32RemU(_)
+                        | Self::I64DivS(_)
+                        | Self::I64DivU(_)
+                        | Self::I64RemS(_)
+                        | Self::I64RemU(_)
+                ) {
+                    return false;
+                }
+                match *self {
+                    $(Self::$un(_) => true,)*
+                    $(Self::$bin(_) => true,)*
+                    Self::Copy { .. }
+                    | Self::CopyRange { .. }
+                    | Self::Const32 { .. }
+                    | Self::Const64 { .. }
+                    | Self::I32BinI { .. }
+                    | Self::I64BinI { .. }
+                    | Self::Select { .. }
+                    | Self::GlobalGet { .. }
+                    | Self::TableSize { .. }
+                    | Self::MemorySize { .. }
+                    | Self::RefFunc { .. } => true,
+                    _ => false,
+                }
+            }
         }
     };
 }
@@ -296,8 +409,8 @@ instrs! {
         Br { t: u32, n: u32 },
         /// Jumps to `t` if slot `c` (an `i32`) is not zero.
         ///
-        /// `f`, when not 0, is the fuel plus one of the `Fuel` that follows: not jumping, it
-        /// takes that fuel and goes on past it.
+        /// `f`, when not 0, is the fall-through fuel plus one absorbed from the deleted `Fuel`
+        /// that followed it: not jumping, it takes `f - 1` and continues at `pc`.
         BrIfNz { c: u32, t: u32, n: u32, f: u16 },
         /// Jumps to `t` if slot `c` (an `i32`) is zero; `f` as for `BrIfNz`.
         BrIfZ { c: u32, t: u32, n: u32, f: u16 },
@@ -561,53 +674,320 @@ impl Instr {
             _ => false,
         }
     }
+
+    /// The branch target of this instruction, if it is a branch.
+    pub(crate) const fn target(&self) -> Option<u32> {
+        match *self {
+            Self::Br { t, .. }
+            | Self::BrIfNz { t, .. }
+            | Self::BrIfZ { t, .. }
+            | Self::BrCmp32 { t, .. }
+            | Self::BrCmp32I { t, .. }
+            | Self::BrCmp64 { t, .. }
+            | Self::BrCmp64I { t, .. } => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Whether control never falls through from this instruction to `pc + 1`.
+    pub(crate) const fn is_terminator(&self) -> bool {
+        matches!(
+            self,
+            Self::Unreachable
+                | Self::Br { .. }
+                | Self::Return0
+                | Self::Return1 { .. }
+                | Self::Return1C { .. }
+                | Self::ReturnN { .. }
+        )
+    }
 }
 
-/// Threads branches through the `Fuel` that starts their target: a branch to `Fuel { n }` at `t`
-/// takes `n` itself and jumps to `t + 1`. The fuel taken, and where a call stops for want of it,
-/// are as before; a taken branch is one dispatch instead of two. A comparison's branch threads
-/// only fuel that fits its 16 bits. A `br_if` takes the fuel of a `Fuel` that follows it too
-/// when it does not jump, and goes on past it.
-pub(crate) fn thread_fuel(code: &mut [Instr]) {
-    for k in 0..code.len() {
-        if let (Instr::BrIfNz { f: 0, .. } | Instr::BrIfZ { f: 0, .. }, Some(&Instr::Fuel { n })) =
-            (code[k], code.get(k + 1))
-        {
-            if let Ok(next) = u16::try_from(u64::from(n) + 1) {
-                if let Instr::BrIfNz { f, .. } | Instr::BrIfZ { f, .. } = &mut code[k] {
-                    *f = next;
+/// Reusable scratch buffers for [`optimize_code`], kept on the translator across functions.
+#[derive(Debug, Default)]
+pub(crate) struct OptScratch {
+    /// Bit 0: targeted by any branch. Bit 1: targeted by a 16-bit-fuel `BrCmp*`.
+    targets: Vec<u8>,
+    deleted: Vec<bool>,
+    /// Next non-deleted index `>= i`, then reused as old-to-new PC remap.
+    remap: Vec<u32>,
+    /// `(const_pc, br_pc, table_pc, slot)` for `Const32 + Br` redirected through a `BrTable`.
+    redirected: Vec<(u32, u32, u32, u32)>,
+}
+
+/// Post-translation linear-time pass over a function's register instructions:
+///
+/// 1. Hoists fall-through `Fuel` instructions backwards across strictly pure, non-trapping,
+///    non-branching straight-line instructions into the preceding `Fuel` or `BrIf*` (and drops
+///    unreachable `Fuel`s after terminators), threading every branch targeting a `Fuel` past it
+///    so taken branches and fall-throughs pay zero extra `Fuel` dispatches.
+/// 2. Compacts out deleted `Fuel`s and remaps branch targets.
+/// 3. Threads Go's `Const32 { d: pc_b, v: k }; Br { t: br_table }` directly to case `k`'s target
+///    (combining both blocks' fuel), and removes the dead `Const32` when `pc_b` is a local read
+///    only by that `BrTable` and overwritten on every remaining entry to it.
+pub(crate) fn optimize_code(code: &mut Vec<Instr>, locals: u32, s: &mut OptScratch) {
+    let len = code.len();
+    if len <= 1 {
+        return;
+    }
+
+    // 1. Mark branch targets (`1`: any branch, `2`: 16-bit-fuel BrCmp*).
+    s.targets.clear();
+    s.targets.resize(len, 0);
+    for &ins in code.iter() {
+        if let Some(t) = ins.target() {
+            let ti = t as usize;
+            if ti < len {
+                let flag = if matches!(
+                    ins,
+                    Instr::BrCmp32 { .. }
+                        | Instr::BrCmp32I { .. }
+                        | Instr::BrCmp64 { .. }
+                        | Instr::BrCmp64I { .. }
+                ) {
+                    3
+                } else {
+                    1
+                };
+                s.targets[ti] |= flag;
+            }
+        }
+    }
+
+    // 2. Walk back-to-front absorbing fall-through `Fuel`s (keeping `code[0]` as entry fuel)
+    //    and simultaneously computing `next_kept[i]` in `s.remap`.
+    s.deleted.clear();
+    s.deleted.resize(len, false);
+    s.remap.clear();
+    s.remap.resize(len, 0);
+    let mut any_deleted = false;
+    let mut next = (len - 1) as u32;
+    s.remap[len - 1] = next;
+    for k in (1..len - 1).rev() {
+        if let Instr::Fuel { n: f_b } = code[k] {
+            // If a BrCmp* targets `k`, it can only absorb `f_b` if `f_b` fits u16.
+            if (s.targets[k] & 2) == 0 || u16::try_from(f_b).is_ok() {
+                let mut j = k - 1;
+                loop {
+                    match code[j] {
+                        Instr::Fuel { n: f_a } => {
+                            if let Some(sum) = f_a.checked_add(f_b) {
+                                code[j] = Instr::Fuel { n: sum };
+                                s.deleted[k] = true;
+                                any_deleted = true;
+                            }
+                            break;
+                        }
+                        Instr::BrIfNz { f: 0, .. } | Instr::BrIfZ { f: 0, .. } => {
+                            if let Ok(next_f) = u16::try_from(u64::from(f_b) + 1) {
+                                match &mut code[j] {
+                                    Instr::BrIfNz { f, .. } | Instr::BrIfZ { f, .. } => {
+                                        *f = next_f;
+                                    }
+                                    _ => {}
+                                }
+                                s.deleted[k] = true;
+                                any_deleted = true;
+                            }
+                            break;
+                        }
+                        ins if ins.is_terminator() => {
+                            s.deleted[k] = true;
+                            any_deleted = true;
+                            break;
+                        }
+                        ins if s.targets[j] == 0 && ins.is_pure_for_fuel_hoist() && j > 0 => {
+                            j -= 1;
+                        }
+                        _ => break,
+                    }
                 }
             }
         }
-        let (Instr::Br { t, n: 0 }
-        | Instr::BrIfNz { t, n: 0, .. }
-        | Instr::BrIfZ { t, n: 0, .. }
-        | Instr::BrCmp32 { t, n: 0, .. }
-        | Instr::BrCmp32I { t, n: 0, .. }
-        | Instr::BrCmp64 { t, n: 0, .. }
-        | Instr::BrCmp64I { t, n: 0, .. }) = code[k]
-        else {
+        if !s.deleted[k] {
+            next = k as u32;
+        }
+        s.remap[k] = next;
+    }
+    s.remap[0] = 0;
+
+    // 3. Single forward pass: thread branches past `Fuel`s, and thread
+    //    `Const32 { d: s, v: k }; Br { t: br_table }` directly to case `k`'s target.
+    s.redirected.clear();
+    for k in 0..len {
+        if s.deleted[k] {
             continue;
-        };
-        let Some(&Instr::Fuel { n: fuel }) = code.get(t as usize) else {
-            continue;
-        };
-        let to = t + 1;
-        match &mut code[k] {
-            Instr::Br { t, n } | Instr::BrIfNz { t, n, .. } | Instr::BrIfZ { t, n, .. } => {
-                (*t, *n) = (to, fuel);
+        }
+        match code[k] {
+            Instr::Br { t, n: 0 }
+            | Instr::BrIfNz { t, n: 0, .. }
+            | Instr::BrIfZ { t, n: 0, .. } => {
+                if let Some((to, fuel)) = resolve_fuel_target(code, &s.remap, t) {
+                    match &mut code[k] {
+                        Instr::Br { t, n }
+                        | Instr::BrIfNz { t, n, .. }
+                        | Instr::BrIfZ { t, n, .. } => {
+                            (*t, *n) = (to, fuel);
+                        }
+                        _ => {}
+                    }
+                }
             }
-            Instr::BrCmp32 { t, n, .. }
-            | Instr::BrCmp32I { t, n, .. }
-            | Instr::BrCmp64 { t, n, .. }
-            | Instr::BrCmp64I { t, n, .. } => {
-                if let Ok(f) = u16::try_from(fuel) {
-                    (*t, *n) = (to, f);
+            Instr::BrCmp32 { t, n: 0, .. }
+            | Instr::BrCmp32I { t, n: 0, .. }
+            | Instr::BrCmp64 { t, n: 0, .. }
+            | Instr::BrCmp64I { t, n: 0, .. } => {
+                if let Some((to, fuel)) = resolve_fuel_target(code, &s.remap, t) {
+                    if let Ok(f) = u16::try_from(fuel) {
+                        match &mut code[k] {
+                            Instr::BrCmp32 { t, n, .. }
+                            | Instr::BrCmp32I { t, n, .. }
+                            | Instr::BrCmp64 { t, n, .. }
+                            | Instr::BrCmp64I { t, n, .. } => {
+                                (*t, *n) = (to, f);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
             _ => {}
         }
+
+        // Check `Const32 { d: s, v: val }; Br { t: br_table, n: n_br }`.
+        // Since `code[k - 1]` is `Const32` (not `Fuel` and not deleted), `s.targets[k] == 0`
+        // guarantees no branch lands at `k` even after fuel threading.
+        if k > 0 && s.targets[k] == 0 {
+            if let (Instr::Const32 { d, v: val }, Instr::Br { t, n: n_br }) = (code[k - 1], code[k])
+            {
+                if let Some(&Instr::BrTable {
+                    s: slot,
+                    n: table_n,
+                }) = code.get(t as usize)
+                {
+                    if d == slot {
+                        let entry = t as usize + 1 + val.min(table_n) as usize;
+                        if let Some(&Instr::Br {
+                            t: mut target_k,
+                            n: mut n_k,
+                        }) = code.get(entry)
+                        {
+                            if n_k == 0 {
+                                if let Some((to, fuel)) =
+                                    resolve_fuel_target(code, &s.remap, target_k)
+                                {
+                                    target_k = to;
+                                    n_k = fuel;
+                                }
+                            }
+                            if let Some(total_n) = n_br.checked_add(n_k) {
+                                code[k] = Instr::Br {
+                                    t: target_k,
+                                    n: total_n,
+                                };
+                                if target_k != t {
+                                    s.redirected.push(((k - 1) as u32, k as u32, t, slot));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    // 4. Dead `Const32` elimination for redirected `BrTable` jumps (typical single resume table).
+    if let Some(&(_, _, table_pc, slot)) = s.redirected.first() {
+        if slot < locals
+            && s.redirected
+                .iter()
+                .all(|&(_, _, tp, sl)| tp == table_pc && sl == slot)
+            && is_br_table_slot_dead(code, &s.deleted, &s.targets, table_pc, slot)
+        {
+            for &(const_pc, br_pc, _, _) in &s.redirected {
+                code[const_pc as usize] = code[br_pc as usize];
+                s.deleted[br_pc as usize] = true;
+                any_deleted = true;
+            }
+        }
+    }
+
+    // 5. Single compaction pass removing all deleted `Fuel`s and dead `Br`s.
+    if any_deleted {
+        compact_code(code, &s.deleted, &mut s.remap);
+    }
+}
+
+/// If `code[t]` is a `Fuel { n }` with a following instruction, returns `(next_kept[t + 1], n)`.
+#[inline]
+fn resolve_fuel_target(code: &[Instr], next_kept: &[u32], t: u32) -> Option<(u32, u32)> {
+    let ti = t as usize;
+    let &Instr::Fuel { n } = code.get(ti)? else {
+        return None;
+    };
+    if ti + 1 >= code.len() {
+        return None;
+    }
+    Some((next_kept[ti + 1], n))
+}
+
+/// Removes instructions marked in `deleted` and remaps all branch targets.
+fn compact_code(code: &mut Vec<Instr>, deleted: &[bool], remap: &mut Vec<u32>) {
+    let len = code.len();
+    remap.clear();
+    remap.resize(len, 0);
+    let mut out = 0u32;
+    for i in 0..len {
+        remap[i] = out;
+        if !deleted[i] {
+            code[out as usize] = code[i];
+            out += 1;
+        }
+    }
+    code.truncate(out as usize);
+    for ins in code.iter_mut() {
+        if let Some(t) = ins.target() {
+            debug_assert!(!deleted[t as usize]);
+            ins.set_target(remap[t as usize]);
+        }
+    }
+}
+
+/// True when `slot` is read only by `code[table_pc]` (`BrTable`), no branch jumps before
+/// `table_pc` (so fall-through into `table_pc` happens only once on entry), and every remaining
+/// branch to `table_pc` is an unconditional `Br` immediately preceded by a live instruction that
+/// writes `slot`.
+fn is_br_table_slot_dead(
+    code: &[Instr],
+    deleted: &[bool],
+    targets: &[u8],
+    table_pc: u32,
+    slot: u32,
+) -> bool {
+    let tp = table_pc as usize;
+    for (i, &ins) in code.iter().enumerate() {
+        if deleted[i] {
+            continue;
+        }
+        if i != tp && ins.reads_slot(slot) {
+            return false;
+        }
+        if let Some(tgt) = ins.target() {
+            if tgt < table_pc {
+                return false;
+            }
+            if tgt == table_pc
+                && (!matches!(ins, Instr::Br { .. })
+                    || i == 0
+                    || deleted[i - 1]
+                    || targets[i] != 0
+                    || !code[i - 1].writes_slot(slot))
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
