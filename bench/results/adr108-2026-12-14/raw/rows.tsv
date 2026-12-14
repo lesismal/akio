@@ -1,0 +1,230 @@
+HTTP/1 client (ADR-108)	epoll 13B c=64	none	1	294803
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	none	1	12652
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle	1	294297
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle	1	12657
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle+cancel	1	288730
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle+cancel	1	12764
+HTTP/1 client (ADR-108)	uring 13B c=64	none	1	316318
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	none	1	11490
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle	1	313676
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle	1	11508
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle+cancel	1	300108
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle+cancel	1	11700
+HTTP/1 client (ADR-108)	epoll 65536B c=32	none	1	130647
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	none	1	30243
+HTTP/1 client (ADR-108)	epoll 65536B c=32	hdr+idle	1	130979
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	hdr+idle	1	30174
+HTTP/1 pipelined (ADR-108)	epoll 16x16	plain	1	3784692
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	plain	1	1111
+HTTP/1 pipelined (ADR-108)	epoll 16x16	on-gone	1	3239067
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	on-gone	1	1214
+HTTP/1 pipelined (ADR-108)	epoll 16x16	write-timeout	1	3735500
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	write-timeout	1	1129
+HTTP/1 pipelined (ADR-108)	uring 16x16	plain	1	4066404
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	plain	1	1085
+HTTP/1 pipelined (ADR-108)	uring 16x16	on-gone	1	3480785
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	on-gone	1	1199
+HTTP/1 pipelined (ADR-108)	uring 16x16	write-timeout	1	3789824
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	write-timeout	1	1167
+HTTP/1 streamed upload (ADR-108)	epoll 64B	buffered	1	231545
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	buffered	1	20104
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed	1	232049
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed	1	20087
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed-on-gone	1	231747
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed-on-gone	1	19976
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	buffered	1	155457
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	buffered	1	45954
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed	1	164479
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed	1	45145
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed-on-gone	1	170951
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed-on-gone	1	45060
+HTTP/2 h2c (ADR-108)	epoll c=64	plain	1	323415
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	plain	1	11502
+HTTP/2 h2c (ADR-108)	epoll c=64	on-gone	1	330840
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	on-gone	1	9051
+HTTP/3 (ADR-108)	c=64	plain	1	833869
+HTTP/3 (ADR-108)	c=64	on-gone	1	787925
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle	2	303676
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle	2	12624
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle+cancel	2	298884
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle+cancel	2	12749
+HTTP/1 client (ADR-108)	epoll 13B c=64	none	2	295347
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	none	2	12635
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle	2	312483
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle	2	11509
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle+cancel	2	299238
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle+cancel	2	11690
+HTTP/1 client (ADR-108)	uring 13B c=64	none	2	323553
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	none	2	11424
+HTTP/1 client (ADR-108)	epoll 65536B c=32	hdr+idle	2	130217
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	hdr+idle	2	30169
+HTTP/1 client (ADR-108)	epoll 65536B c=32	none	2	131384
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	none	2	30107
+HTTP/1 pipelined (ADR-108)	epoll 16x16	on-gone	2	3297148
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	on-gone	2	1190
+HTTP/1 pipelined (ADR-108)	epoll 16x16	write-timeout	2	3761628
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	write-timeout	2	1121
+HTTP/1 pipelined (ADR-108)	epoll 16x16	plain	2	3766418
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	plain	2	1120
+HTTP/1 pipelined (ADR-108)	uring 16x16	on-gone	2	3522511
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	on-gone	2	1184
+HTTP/1 pipelined (ADR-108)	uring 16x16	write-timeout	2	4055254
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	write-timeout	2	1091
+HTTP/1 pipelined (ADR-108)	uring 16x16	plain	2	4044170
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	plain	2	1091
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed	2	231335
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed	2	20115
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed-on-gone	2	229913
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed-on-gone	2	20207
+HTTP/1 streamed upload (ADR-108)	epoll 64B	buffered	2	236652
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	buffered	2	19777
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed	2	173237
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed	2	44874
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed-on-gone	2	171990
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed-on-gone	2	45140
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	buffered	2	153795
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	buffered	2	46070
+HTTP/2 h2c (ADR-108)	epoll c=64	on-gone	2	330161
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	on-gone	2	11269
+HTTP/2 h2c (ADR-108)	epoll c=64	plain	2	329900
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	plain	2	11265
+HTTP/3 (ADR-108)	c=64	on-gone	2	795402
+HTTP/3 (ADR-108)	c=64	plain	2	834048
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle+cancel	3	287817
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle+cancel	3	12802
+HTTP/1 client (ADR-108)	epoll 13B c=64	none	3	290501
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	none	3	12733
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle	3	291763
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle	3	12727
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle+cancel	3	323524
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle+cancel	3	11449
+HTTP/1 client (ADR-108)	uring 13B c=64	none	3	323180
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	none	3	11416
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle	3	305032
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle	3	11675
+HTTP/1 client (ADR-108)	epoll 65536B c=32	none	3	130152
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	none	3	30240
+HTTP/1 client (ADR-108)	epoll 65536B c=32	hdr+idle	3	131114
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	hdr+idle	3	30168
+HTTP/1 pipelined (ADR-108)	epoll 16x16	write-timeout	3	3794414
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	write-timeout	3	1121
+HTTP/1 pipelined (ADR-108)	epoll 16x16	plain	3	3745288
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	plain	3	1120
+HTTP/1 pipelined (ADR-108)	epoll 16x16	on-gone	3	3256154
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	on-gone	3	1205
+HTTP/1 pipelined (ADR-108)	uring 16x16	write-timeout	3	4007107
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	write-timeout	3	1126
+HTTP/1 pipelined (ADR-108)	uring 16x16	plain	3	3918245
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	plain	3	1134
+HTTP/1 pipelined (ADR-108)	uring 16x16	on-gone	3	3411366
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	on-gone	3	1215
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed-on-gone	3	226364
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed-on-gone	3	20231
+HTTP/1 streamed upload (ADR-108)	epoll 64B	buffered	3	231840
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	buffered	3	20098
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed	3	232032
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed	3	20059
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed-on-gone	3	167723
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed-on-gone	3	44752
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	buffered	3	153936
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	buffered	3	46216
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed	3	161496
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed	3	45430
+HTTP/2 h2c (ADR-108)	epoll c=64	plain	3	331471
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	plain	3	9036
+HTTP/2 h2c (ADR-108)	epoll c=64	on-gone	3	327808
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	on-gone	3	11361
+HTTP/3 (ADR-108)	c=64	plain	3	833302
+HTTP/3 (ADR-108)	c=64	on-gone	3	787085
+HTTP/1 client (ADR-108)	epoll 13B c=64	none	4	305771
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	none	4	12631
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle	4	295206
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle	4	12626
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle+cancel	4	286492
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle+cancel	4	12838
+HTTP/1 client (ADR-108)	uring 13B c=64	none	4	315909
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	none	4	11472
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle	4	307218
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle	4	11621
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle+cancel	4	345088
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle+cancel	4	11340
+HTTP/1 client (ADR-108)	epoll 65536B c=32	hdr+idle	4	130196
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	hdr+idle	4	30417
+HTTP/1 client (ADR-108)	epoll 65536B c=32	none	4	131395
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	none	4	30175
+HTTP/1 pipelined (ADR-108)	epoll 16x16	plain	4	3767261
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	plain	4	1120
+HTTP/1 pipelined (ADR-108)	epoll 16x16	on-gone	4	3145140
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	on-gone	4	1230
+HTTP/1 pipelined (ADR-108)	epoll 16x16	write-timeout	4	3758418
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	write-timeout	4	1126
+HTTP/1 pipelined (ADR-108)	uring 16x16	plain	4	4026166
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	plain	4	1116
+HTTP/1 pipelined (ADR-108)	uring 16x16	on-gone	4	3499055
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	on-gone	4	1197
+HTTP/1 pipelined (ADR-108)	uring 16x16	write-timeout	4	4060389
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	write-timeout	4	1090
+HTTP/1 streamed upload (ADR-108)	epoll 64B	buffered	4	236835
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	buffered	4	19990
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed	4	231949
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed	4	20010
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed-on-gone	4	231347
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed-on-gone	4	20027
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	buffered	4	154278
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	buffered	4	46079
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed	4	160641
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed	4	44913
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed-on-gone	4	170948
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed-on-gone	4	44094
+HTTP/2 h2c (ADR-108)	epoll c=64	on-gone	4	325201
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	on-gone	4	9208
+HTTP/2 h2c (ADR-108)	epoll c=64	plain	4	328871
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	plain	4	11315
+HTTP/3 (ADR-108)	c=64	on-gone	4	794866
+HTTP/3 (ADR-108)	c=64	plain	4	835918
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle	5	299513
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle	5	12642
+HTTP/1 client (ADR-108)	epoll 13B c=64	hdr+idle+cancel	5	294915
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	hdr+idle+cancel	5	12796
+HTTP/1 client (ADR-108)	epoll 13B c=64	none	5	301364
+HTTP/1 client (ADR-108) CPU	epoll 13B c=64	none	5	12639
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle	5	342534
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle	5	11197
+HTTP/1 client (ADR-108)	uring 13B c=64	hdr+idle+cancel	5	304790
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	hdr+idle+cancel	5	11601
+HTTP/1 client (ADR-108)	uring 13B c=64	none	5	313078
+HTTP/1 client (ADR-108) CPU	uring 13B c=64	none	5	11476
+HTTP/1 client (ADR-108)	epoll 65536B c=32	none	5	130495
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	none	5	30438
+HTTP/1 client (ADR-108)	epoll 65536B c=32	hdr+idle	5	130333
+HTTP/1 client (ADR-108) CPU	epoll 65536B c=32	hdr+idle	5	30448
+HTTP/1 pipelined (ADR-108)	epoll 16x16	on-gone	5	3240070
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	on-gone	5	1208
+HTTP/1 pipelined (ADR-108)	epoll 16x16	write-timeout	5	3733215
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	write-timeout	5	1116
+HTTP/1 pipelined (ADR-108)	epoll 16x16	plain	5	3774867
+HTTP/1 pipelined (ADR-108) CPU	epoll 16x16	plain	5	1108
+HTTP/1 pipelined (ADR-108)	uring 16x16	on-gone	5	3447202
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	on-gone	5	1207
+HTTP/1 pipelined (ADR-108)	uring 16x16	write-timeout	5	3978364
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	write-timeout	5	1120
+HTTP/1 pipelined (ADR-108)	uring 16x16	plain	5	3972253
+HTTP/1 pipelined (ADR-108) CPU	uring 16x16	plain	5	1120
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed	5	227718
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed	5	20638
+HTTP/1 streamed upload (ADR-108)	epoll 64B	streamed-on-gone	5	229410
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	streamed-on-gone	5	20333
+HTTP/1 streamed upload (ADR-108)	epoll 64B	buffered	5	233040
+HTTP/1 streamed upload (ADR-108) CPU	epoll 64B	buffered	5	20235
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed	5	159265
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed	5	45114
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	streamed-on-gone	5	170991
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	streamed-on-gone	5	44911
+HTTP/1 streamed upload (ADR-108)	epoll 65536B	buffered	5	148384
+HTTP/1 streamed upload (ADR-108) CPU	epoll 65536B	buffered	5	46362
+HTTP/2 h2c (ADR-108)	epoll c=64	plain	5	329936
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	plain	5	11279
+HTTP/2 h2c (ADR-108)	epoll c=64	on-gone	5	329641
+HTTP/2 h2c (ADR-108) CPU	epoll c=64	on-gone	5	11289
+HTTP/3 (ADR-108)	c=64	plain	5	836242
+HTTP/3 (ADR-108)	c=64	on-gone	5	794183
