@@ -5247,3 +5247,50 @@ sampled from `/proc/<server_pid>/stat` over the 4 s window.
   rather than coalescing, whereas `epoll` drains queued replies via `writev`.
 - Not measured: coders (`Gzip`, `Appender`), middleware, `handlers_on_logical_pool`, streams,
   broadcast, client-side comparison against Go `arpc` client, TLS, and latency percentiles.
+
+## SOCKS5 TCP & UDP ASSOCIATE userspace relay (M15-T18, 2026-12-14)
+
+Same-run A/B of the `akio-socks` userspace relay optimizations (`66b8b471` vs `main` `122bfb34`):
+single-lock `ConnInner::send_and_queued` in `Relay::forward`, cached `Relay` on `SocksSession` and
+HTTP/1.1 `Tunnel` (eliminating per-chunk `Slot` mutex + `Arc` clone/drop + `OnceLock` load),
+`up_fast` on H2/H3 `StreamSide`, zero-allocation SOCKS5 handshake/reply & single-IP dial, and a
+lock-free/zero-allocation UDP ASSOCIATE hot path (`OnceLock` client address, `AtomicBool` idle
+activity flag replacing per-datagram `clock_gettime`, generation-guarded per-peer destination/filter
+caches, pre-encoded reusable `tx_buf`, zero-allocation `DestRef`/`ResolvedCache`, and allocation-free
+fragmentation + client TX buffer reuse).
+
+Measured 2026-12-14 on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7800X3D, Rust
+1.100.0) inside one `/root/akio-bench/quiet.sh run` window (`socks-bench`, proxy pinned to CPUs
+`0–3` with siblings `8–11` idle, shared `akio` upstream + load driver on CPUs `4–7,12–15`, 5
+alternating rounds × 3 s after 0.5 s warm-up, 180/180 rows, 0 `FAILED`, 0 UDP drops; full report
+and raw data: [`bench/results/socks-2026-12-15/report.md`](../bench/results/socks-2026-12-15/report.md)):
+
+| Workload | Metric | `before` (`122bfb34`) | `after` (`66b8b471`) | `after / before` | Per-round range |
+|---|---|---:|---:|---:|---|
+| `tcp_bulk_64k_epoll` (8 conns, 64 KiB) | MiB/s | 14,178.7 (±1.1%) | **14,330.9** (±1.0%) | **1.011×** (+1.1%) | 0.992–1.020 |
+| | proxy CPU (µs/MiB) | 282.10 (±1.1%) | **278.88** (±1.0%) | **0.989×** (−1.1%) | 0.980–1.008 |
+| `tcp_bulk_64k_uring` (8 conns, 64 KiB) | MiB/s | 6,815.4 (±23.1%) | 6,680.1 (±16.2%) | 0.980× (−2.0%) | 0.911–1.316 |
+| | proxy CPU (µs/MiB) | 573.91 (±3.7%) | 598.77 (±13.9%) | 1.043× (+4.3%) | 0.899–1.098 |
+| `tcp_echo_64b_p1_epoll` (32 conns, 64 B `p1`) | msgs/s | 330,350 (±2.4%) | **331,050** (±3.9%) | **1.002×** (+0.2%) | 0.952–1.030 |
+| | proxy CPU (µs/msg) | 11.89 (±2.4%) | **11.86** (±3.4%) | **0.998×** (−0.2%) | 0.971–1.044 |
+| `tcp_echo_64b_p16_epoll` (32 conns, 64 B `p16`) | msgs/s | 1,223,493 (±9.9%) | 1,221,475 (±0.5%) | 0.998× (−0.2%) | 0.996–1.113 |
+| | proxy CPU (µs/msg) | 3.19 (±11.6%) | **3.19** (±0.4%) | **1.000×** | 0.892–1.003 |
+| `tcp_echo_1k_p8_epoll` (32 conns, 1 KiB `p8`) | msgs/s | 987,625 (±0.8%) | 985,393 (±0.5%) | 0.998× (−0.2%) | 0.994–1.011 |
+| | proxy CPU (µs/msg) | 4.02 (±0.8%) | 4.03 (±0.6%) | 1.003× (+0.3%) | 0.989–1.008 |
+| `tcp_echo_64b_p16_uring` (32 conns, 64 B `p16`) | msgs/s | 1,200,310 (±0.1%) | 1,199,058 (±0.4%) | 0.999× (−0.1%) | 0.997–1.002 |
+| | proxy CPU (µs/msg) | 3.08 (±0.7%) | 3.09 (±0.9%) | 1.002× (+0.2%) | 0.998–1.003 |
+| `udp_echo_64b_ip` (16 assocs, 64 B IPv4 `p1`) | rt/s | 341,740 (±0.9%) | **345,915** (±1.3%) | **1.012×** (+1.2%) | 0.999–1.024 |
+| | proxy CPU (µs/rt) | 11.63 (±0.3%) | **11.51** (±1.1%) | **0.989×** (−1.1%) | 0.978–0.999 |
+| `udp_echo_1k_ip` (16 assocs, 1 KiB IPv4 `p4`) | rt/s | 428,166 (±13.8%) | **441,027** (±24.1%) | **1.030×** (+3.0%) | 0.781–1.196 |
+| | proxy CPU (µs/rt) | 9.33 (±0.9%) | **9.05** (±1.4%) | **0.970×** (−3.0%) | 0.955–0.980 |
+| `udp_echo_64b_domain` (16 assocs, 64 B `ATYP=3`) | rt/s | 338,341 (±1.2%) | **344,962** (±1.5%) | **1.020×** (+2.0%) | 1.005–1.040 |
+| | proxy CPU (µs/rt) | 11.75 (±0.5%) | **11.47** (±0.9%) | **0.976×** (−2.4%) | 0.969–0.985 |
+
+- Every UDP ASSOCIATE case improved in all 5/5 rounds on proxy CPU (**−1.1% to −3.0%**, +1.2% to
+  +3.0% throughput, up to **441k round trips/s = 882k relayed datagrams/s** with 0 drops); the
+  remaining ~9.0–11.5 µs/rt is dominated by kernel loopback UDP and unbatched per-datagram
+  `UdpBinding::send_to` syscalls.
+- Userspace TCP bulk (`epoll`, 4 cores) reaches **14,331 MiB/s (120.2 Gbit/s)** at **278.88 µs/MiB**
+  (+1.1% throughput / −1.1% proxy CPU); TCP echo stays at the kernel syscall ceiling (**1.20–1.22M
+  msgs/s** at **3.09–3.19 µs/msg**, ~1.55–1.60 µs/hop). For higher bulk TCP throughput, `ProxyConfig::sockmap`
+  provides the 2× kernel splice fast path.
