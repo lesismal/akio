@@ -117,6 +117,13 @@ impl Destinations {
             Destinations::Custom(f) => f(addr),
         }
     }
+
+    /// Whether [`allows`](Self::allows) is pure (depends only on `addr`), so a positive
+    /// decision can be cached per peer on the UDP relay hot path.
+    #[inline]
+    pub(crate) fn is_deterministic(&self) -> bool {
+        matches!(self, Destinations::PublicOnly | Destinations::Any)
+    }
 }
 
 /// Whether `ip` is a globally routable unicast address ([`Destinations::PublicOnly`]).
@@ -281,8 +288,8 @@ struct Early {
 
 /// What became of bytes the client read ([`Slot::client_data`]).
 enum ClientData {
-    /// The upstream is open: forward them through the relay.
-    Up(Arc<ConnInner>),
+    /// The upstream is open: forward them through this relay (and cache it on the handler).
+    Up(Arc<Relay>),
     /// Kept for the upstream being dialed.
     Kept,
     /// Past [`HIGH_WATER`] while dialing: the client is cut off.
@@ -302,8 +309,11 @@ impl Slot {
     /// The client read `data`: forward it to the open upstream, or keep it while `dialing`.
     fn client_data(&self, splice: Option<&SpliceCtl>, data: &[u8], dialing: bool) -> ClientData {
         let g = self.conn.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(up) = g.as_ref() {
-            return ClientData::Up(up.clone());
+        if g.is_some() {
+            return match self.relay.get() {
+                Some(r) => ClientData::Up(r.clone()),
+                None => ClientData::Dropped,
+            };
         }
         if !dialing {
             return ClientData::Dropped;
@@ -382,14 +392,6 @@ impl std::ops::Deref for Slot {
     }
 }
 
-/// Forwards what the client read through the tunnel's relay (set before the upstream that the
-/// caller found in the slot).
-fn forward_up(slot: &Slot, data: &[u8]) {
-    if let Some(r) = slot.relay.get() {
-        r.forward(End::A, data);
-    }
-}
-
 /// How long a spliced side may make no forwarding progress after the other closed.
 fn stall(cfg: &ProxyConfig) -> Duration {
     cfg.idle_timeout.unwrap_or(DEFAULT_IDLE_TIMEOUT)
@@ -446,8 +448,10 @@ struct Upstream {
 
 impl Handler for Upstream {
     fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
-        if spliced_payload(self.splice.as_deref(), c.inner(), &self.client) {
-            return;
+        if let Some(s) = &self.splice {
+            if spliced_payload(Some(s), c.inner(), &self.client) {
+                return;
+            }
         }
         if let Some(w) = &self.watch {
             w.touch();
@@ -599,15 +603,41 @@ fn time_connect(watch: Option<&Watch>, timeout: Option<Duration>, pending: &Arc<
     }
 }
 
+/// Addresses to dial in order without allocating a `Vec` + `Arc` for the single-IP case.
+#[derive(Clone)]
+enum DialAddrs {
+    One(SocketAddr),
+    Many(Arc<Vec<SocketAddr>>),
+}
+
+impl DialAddrs {
+    fn get(&self, i: usize) -> Option<SocketAddr> {
+        match self {
+            DialAddrs::One(a) => (i == 0).then_some(*a),
+            DialAddrs::Many(v) => v.get(i).copied(),
+        }
+    }
+}
+
+/// Dials a single address for `client` without heap-allocating an address list.
+fn dial_one(engine: &EngineRef, addr: SocketAddr, ctx: DialCtx, pending: Arc<Pending>) {
+    try_dial(engine.get(), DialAddrs::One(addr), 0, ctx, pending);
+}
+
 /// Dials the addresses in order for `client`; `pending` settles on the first that connects
 /// (and passes the check), or fails when none does.
 fn dial(engine: &EngineRef, addrs: Vec<SocketAddr>, ctx: DialCtx, pending: Arc<Pending>) {
-    try_dial(engine.get(), Arc::new(addrs), 0, ctx, pending);
+    let addrs = if addrs.len() == 1 {
+        DialAddrs::One(addrs[0])
+    } else {
+        DialAddrs::Many(Arc::new(addrs))
+    };
+    try_dial(engine.get(), addrs, 0, ctx, pending);
 }
 
 fn try_dial(
     engine: Option<Arc<akio::Engine>>,
-    addrs: Arc<Vec<SocketAddr>>,
+    addrs: DialAddrs,
     i: usize,
     ctx: DialCtx,
     pending: Arc<Pending>,
@@ -615,7 +645,7 @@ fn try_dial(
     if !ctx.client.is_open() {
         return; // the client gave up (or timed out) while we were dialling
     }
-    let (Some(e), Some(&addr)) = (engine, addrs.get(i)) else {
+    let (Some(e), Some(addr)) = (engine, addrs.get(i)) else {
         return pending.fail(Failure::Unreachable);
     };
     let acceptor = UpstreamAcceptor {
@@ -984,6 +1014,9 @@ pub struct SocksSession {
     user: Option<String>,
     st: St,
     buf: Vec<u8>,
+    /// Cached relay once the upstream is open: client `on_data` forwards directly without
+    /// locking `upstream.conn` or cloning `Arc<ConnInner>` per chunk.
+    relay: Option<Arc<Relay>>,
     upstream: UpstreamSlot,
     cfg: Arc<ProxyConfig>,
     watch: Option<Arc<Watch>>,
@@ -1026,6 +1059,7 @@ impl Acceptor for Socks {
             user: None,
             st: St::Greeting,
             buf: Vec::new(),
+            relay: None,
             upstream,
             cfg: self.cfg.clone(),
             watch,
@@ -1126,18 +1160,46 @@ fn bind_reply(v5: bool, addr: Option<SocketAddr>, denied: bool) -> Vec<u8> {
     }
 }
 
-fn socks5_reply(code: u8, bound: Option<SocketAddr>) -> Vec<u8> {
-    let mut r = vec![5, code, 0];
+/// Encodes a SOCKS5 reply onto the stack (10 bytes for IPv4/none, 22 for IPv6).
+fn encode_socks5_reply(code: u8, bound: Option<SocketAddr>) -> ([u8; 22], usize) {
+    let mut out = [0u8; 22];
+    out[0] = 5;
+    out[1] = code;
+    out[2] = 0;
     match bound {
-        Some(a) => push_addr(&mut r, a),
-        None => r.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0]),
+        Some(SocketAddr::V4(a)) => {
+            out[3] = 1;
+            out[4..8].copy_from_slice(&a.ip().octets());
+            out[8..10].copy_from_slice(&a.port().to_be_bytes());
+            (out, 10)
+        }
+        Some(SocketAddr::V6(a)) => {
+            out[3] = 4;
+            out[4..20].copy_from_slice(&a.ip().octets());
+            out[20..22].copy_from_slice(&a.port().to_be_bytes());
+            (out, 22)
+        }
+        None => {
+            out[3] = 1;
+            (out, 10)
+        }
     }
-    r
+}
+
+fn socks5_reply(code: u8, bound: Option<SocketAddr>) -> Vec<u8> {
+    let (buf, n) = encode_socks5_reply(code, bound);
+    buf[..n].to_vec()
 }
 
 impl SocksSession {
     fn fail(&mut self, c: &Conn<Self>, reply: Vec<u8>) {
         let _ = c.send_owned(reply);
+        c.close_after_send();
+        self.st = St::Relaying; // ignore anything else
+    }
+
+    fn fail_bytes(&mut self, c: &Conn<Self>, reply: &[u8]) {
+        let _ = c.send(reply);
         c.close_after_send();
         self.st = St::Relaying; // ignore anything else
     }
@@ -1156,16 +1218,13 @@ impl SocksSession {
     }
 
     fn connect(&mut self, c: &Conn<Self>, target: Dest, v5: bool) {
-        let denied = move || {
-            if v5 {
-                socks5_reply(REP_NOT_ALLOWED, None)
-            } else {
-                SOCKS4_FAIL.to_vec()
-            }
-        };
         if let Dest::Addr(a) = target {
             if !self.cfg.destinations.allows(a) {
-                return self.fail(c, denied());
+                if v5 {
+                    let (buf, n) = encode_socks5_reply(REP_NOT_ALLOWED, None);
+                    return self.fail_bytes(c, &buf[..n]);
+                }
+                return self.fail_bytes(c, &SOCKS4_FAIL);
             }
         }
         self.st = St::Connecting;
@@ -1178,6 +1237,8 @@ impl SocksSession {
             let _ = self
                 .upstream
                 .client_data(self.splice.as_deref(), &early, true);
+        } else if self.buf.capacity() > 0 {
+            self.buf = Vec::new();
         }
         let ctx = DialCtx {
             client: c.inner().clone(),
@@ -1194,32 +1255,41 @@ impl SocksSession {
         let client = c.inner().clone();
         let (splice, watch) = (self.splice.clone(), self.watch.clone());
         let ok_reply = move |up: &Arc<ConnInner>| {
-            let reply = if v5 {
-                socks5_reply(REP_OK, Some(up.local_addr()))
+            if v5 {
+                let (buf, n) = encode_socks5_reply(REP_OK, Some(up.local_addr()));
+                reply_and_splice(splice.as_deref(), watch.as_deref(), &client, up, &buf[..n]);
             } else {
-                vec![0, 0x5a, 0, 0, 0, 0, 0, 0]
-            };
-            reply_and_splice(splice.as_deref(), watch.as_deref(), &client, up, &reply);
+                const SOCKS4_OK: [u8; 8] = [0, 0x5a, 0, 0, 0, 0, 0, 0];
+                reply_and_splice(
+                    splice.as_deref(),
+                    watch.as_deref(),
+                    &client,
+                    up,
+                    &SOCKS4_OK,
+                );
+            }
             client.hold_reads(false);
         };
         let client2 = c.inner().clone();
         let fail = move |why: Failure| {
-            let reply = match (v5, why) {
-                (false, _) => SOCKS4_FAIL.to_vec(),
-                (true, Failure::Refused) => socks5_reply(REP_NOT_ALLOWED, None),
-                (true, Failure::Unresolved | Failure::TimedOut) => {
-                    socks5_reply(REP_UNREACHABLE, None)
-                }
-                (true, Failure::Busy) => socks5_reply(REP_FAILURE, None),
-                (true, Failure::Unreachable) => socks5_reply(REP_REFUSED, None),
-            };
-            let _ = client2.send_owned(reply);
+            if !v5 {
+                let _ = client2.send(&SOCKS4_FAIL);
+            } else {
+                let code = match why {
+                    Failure::Refused => REP_NOT_ALLOWED,
+                    Failure::Unresolved | Failure::TimedOut => REP_UNREACHABLE,
+                    Failure::Busy => REP_FAILURE,
+                    Failure::Unreachable => REP_REFUSED,
+                };
+                let (buf, n) = encode_socks5_reply(code, None);
+                let _ = client2.send(&buf[..n]);
+            }
             client2.close_after_send();
         };
         let pending = Pending::new(Box::new(ok_reply), Box::new(fail));
         time_connect(self.watch.as_deref(), self.cfg.connect_timeout, &pending);
         match target {
-            Dest::Addr(a) => dial(&engine, vec![a], ctx, pending),
+            Dest::Addr(a) => dial_one(&engine, a, ctx, pending),
             Dest::Name(host, port) => {
                 let p = pending.clone();
                 // Name resolution blocks: do it on the logical pool.
@@ -1402,9 +1472,16 @@ impl SocksSession {
                 }
                 self.assoc = Some(a);
                 self.st = St::Associated;
-                let _ = c.send_owned(socks5_reply(REP_OK, Some(bound)));
+                if self.buf.capacity() > 0 {
+                    self.buf = Vec::new();
+                }
+                let (buf, n) = encode_socks5_reply(REP_OK, Some(bound));
+                let _ = c.send(&buf[..n]);
             }
-            Err(_) => self.fail(c, socks5_reply(REP_FAILURE, None)),
+            Err(_) => {
+                let (buf, n) = encode_socks5_reply(REP_FAILURE, None);
+                self.fail_bytes(c, &buf[..n]);
+            }
         }
     }
 
@@ -1702,6 +1779,18 @@ impl SocksSession {
 
 impl Handler for SocksSession {
     fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
+        if let Some(relay) = &self.relay {
+            if let Some(s) = &self.splice {
+                if spliced_payload(Some(s), c.inner(), relay.conn(End::B)) {
+                    return;
+                }
+            }
+            if let Some(w) = &self.watch {
+                w.touch();
+            }
+            relay.forward(End::A, data);
+            return;
+        }
         if let St::Associated = self.st {
             // RFC 1928: the control connection carries nothing more; its close ends the
             // association.
@@ -1717,14 +1806,17 @@ impl Handler for SocksSession {
                 .upstream
                 .client_data(self.splice.as_deref(), data, dialing)
             {
-                ClientData::Up(up) => {
-                    if spliced_payload(self.splice.as_deref(), c.inner(), &up) {
-                        return;
+                ClientData::Up(relay) => {
+                    if let Some(s) = &self.splice {
+                        if spliced_payload(Some(s), c.inner(), relay.conn(End::B)) {
+                            return;
+                        }
                     }
                     if let Some(w) = &self.watch {
                         w.touch();
                     }
-                    forward_up(&self.upstream, data);
+                    relay.forward(End::A, data);
+                    self.relay = Some(relay);
                     self.st = St::Relaying;
                 }
                 ClientData::Overrun => {
@@ -1740,6 +1832,76 @@ impl Handler for SocksSession {
                 ClientData::Dropped => {}
             }
             return;
+        }
+        // Zero-allocation fast path for complete SOCKS5 greeting / request frames when `self.buf`
+        // is empty (the common case for well-behaved clients).
+        let mut data = data;
+        if self.buf.is_empty() {
+            loop {
+                match self.st {
+                    St::Greeting if data.len() >= 2 && data[0] == 5 => {
+                        let n = 2 + data[1] as usize;
+                        if data.len() < n {
+                            break;
+                        }
+                        let methods = &data[2..n];
+                        let want = [
+                            (self.gss.is_some(), 1),
+                            (self.auth.is_some(), 2),
+                            (self.gss.is_none() && self.auth.is_none(), 0),
+                        ]
+                        .into_iter()
+                        .find(|(on, m)| *on && methods.contains(m))
+                        .map(|(_, m)| m);
+                        let Some(want) = want else {
+                            return self.fail_bytes(c, &[5, 0xff]);
+                        };
+                        let _ = c.send(&[5, want]);
+                        data = &data[n..];
+                        self.st = match want {
+                            1 => St::GssAuth,
+                            2 => St::Auth,
+                            _ => St::Request,
+                        };
+                        if data.is_empty() {
+                            return;
+                        }
+                    }
+                    St::Request if data.len() >= 4 => {
+                        let (cmd, atyp) = (data[1], data[3]);
+                        if !matches!(atyp, 1 | 3 | 4) {
+                            let (buf, n) = encode_socks5_reply(REP_ATYP, None);
+                            return self.fail_bytes(c, &buf[..n]);
+                        }
+                        let Some((target, n)) = parse_addr(atyp, &data[4..]) else {
+                            break;
+                        };
+                        let command = match cmd {
+                            1 => Command::Connect,
+                            2 if self.bind => Command::Bind,
+                            3 if self.udp => Command::UdpAssociate,
+                            _ => {
+                                let (buf, n) = encode_socks5_reply(REP_CMD, None);
+                                return self.fail_bytes(c, &buf[..n]);
+                            }
+                        };
+                        let rest = &data[4 + n..];
+                        if !self.allowed(c, 5, command, &target) {
+                            let (buf, n) = encode_socks5_reply(REP_NOT_ALLOWED, None);
+                            return self.fail_bytes(c, &buf[..n]);
+                        }
+                        if !rest.is_empty() {
+                            self.buf.extend_from_slice(rest);
+                        }
+                        return match command {
+                            Command::Bind => self.bind(c, target, true),
+                            Command::UdpAssociate => self.associate(c, target),
+                            _ => self.connect(c, target, true),
+                        };
+                    }
+                    _ => break,
+                }
+            }
         }
         self.buf.extend_from_slice(data);
         self.step(c);
@@ -1770,6 +1932,16 @@ impl Handler for SocksSession {
     // handshake, a UDP association's control connection, a BIND that has no peer yet, or a
     // spliced tunnel, the client closes as before.
     fn on_eof(&mut self, c: &Conn<Self>) {
+        if let Some(relay) = &self.relay {
+            if self.cfg.half_close
+                && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced)
+            {
+                relay.eof(End::A);
+                return;
+            }
+            c.inner().close_after_responses();
+            return;
+        }
         let passed = matches!(self.st, St::Relaying | St::Connecting | St::Binding)
             && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced)
             && self
@@ -1781,6 +1953,7 @@ impl Handler for SocksSession {
     }
 
     fn on_close(&mut self, _c: &Conn<Self>, _err: Option<akio::Error>) {
+        self.relay = None;
         if let Some(cancel) = self.bind_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -1855,6 +2028,7 @@ pub fn connect_proxy_with(engine: EngineRef, cfg: ProxyConfig) -> impl Service {
         ctx.upgrade_raw(Tunnel {
             engine: engine.clone(),
             host: Some((host, port)),
+            relay: None,
             upstream: Slot::new(&cfg),
             splice: SpliceCtl::new(cfg.sockmap.as_ref()),
             cfg: cfg.clone(),
@@ -1877,6 +2051,9 @@ struct StreamSide {
     /// Holds the stream's reads while the upstream is behind (or not connected yet).
     reads: Option<BodyReads>,
     upstream: UpstreamSlot,
+    /// Set once [`connected`](Self::connected) has flushed any early bytes and `ended` under
+    /// `st`: subsequent `client_sent` calls forward without locking `st` or `upstream`.
+    up_fast: OnceLock<Arc<ConnInner>>,
     /// Before the answer: the right to answer, and what the client sent meanwhile. Never held
     /// while calling into akio-http (whose callbacks may come back here), only while sending to
     /// the upstream, which keeps the client's bytes in order.
@@ -1921,6 +2098,27 @@ impl StreamSide {
     fn client_sent(&self, ev: BodyEvent<'_>, watch: Option<&Watch>) {
         if !self.is_open() {
             return; // the tunnel is over: nowhere to go
+        }
+        if let Some(up) = self.up_fast.get() {
+            match ev {
+                BodyEvent::Chunk(b) => {
+                    if let Some(w) = watch {
+                        w.touch();
+                    }
+                    if up.send(b).is_err() {
+                        return self.abort(502, "upstream gone");
+                    }
+                    if up.queued_bytes() > HIGH_WATER {
+                        if let Some(r) = self.reads.clone() {
+                            r.hold(true);
+                            up.on_drain(Box::new(move || r.hold(false)));
+                        }
+                    }
+                }
+                BodyEvent::End(_) => up.shutdown_write_after_send(),
+                BodyEvent::TooLarge => self.abort(413, "too much sent"),
+            }
+            return;
         }
         let mut st = self.lock();
         let Some(up) = self.up() else {
@@ -1992,6 +2190,7 @@ impl StreamSide {
             if st.ended {
                 up.shutdown_write_after_send();
             }
+            let _ = self.up_fast.set(up.clone());
         }
         self.hold(false);
     }
@@ -2187,6 +2386,7 @@ fn stream_tunnel(
         open: AtomicBool::new(true),
         reads,
         upstream: UpstreamSlot::default(),
+        up_fast: OnceLock::new(),
         st: Mutex::new(StreamSt::default()),
         out: Mutex::new(None),
     });
@@ -2259,6 +2459,8 @@ fn stream_tunnel(
 struct Tunnel {
     engine: EngineRef,
     host: Option<(String, u16)>,
+    /// Cached relay once the upstream is open (zero mutex locks / Arc clones per client chunk).
+    relay: Option<Arc<Relay>>,
     upstream: UpstreamSlot,
     cfg: Arc<ProxyConfig>,
     watch: Option<Arc<Watch>>,
@@ -2290,9 +2492,10 @@ impl RawHandler for Tunnel {
         );
         let engine = self.engine.clone();
         self.client = Some(conn.inner().clone());
-        let dest = match host.parse::<IpAddr>() {
-            Ok(ip) => Dest::Addr(SocketAddr::new(ip, port)),
-            Err(_) => Dest::Name(host.clone(), port),
+        let literal = host.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, port));
+        let dest = match literal {
+            Some(a) => Dest::Addr(a),
+            None => Dest::Name(host.clone(), port),
         };
         let ctx = DialCtx {
             client: conn.inner().clone(),
@@ -2321,6 +2524,11 @@ impl RawHandler for Tunnel {
             }),
         );
         time_connect(self.watch.as_deref(), self.cfg.connect_timeout, &pending);
+        if let Some(addr) = literal {
+            // Policy was already checked in `connect_proxy_with`; dial directly without a
+            // resolver-thread round trip.
+            return dial_one(&engine, addr, ctx, pending);
+        }
         let p = pending.clone();
         // Resolution may block: it runs on the proxy's resolver threads (a raw connection has
         // no typed handle for the logical pool), never on the I/O thread.
@@ -2357,20 +2565,35 @@ impl RawHandler for Tunnel {
     }
 
     fn on_data(&mut self, conn: &RawConn, data: &[u8]) {
+        if let Some(relay) = &self.relay {
+            if let Some(s) = &self.splice {
+                if spliced_payload(Some(s), conn.inner(), relay.conn(End::B)) {
+                    return;
+                }
+            }
+            if let Some(w) = &self.watch {
+                w.touch();
+            }
+            relay.forward(End::A, data);
+            return;
+        }
         // Early data is kept in the slot, bounded like the SOCKS session's (after a failure the
         // client is closing and nothing is dialed: kept for nobody).
         match self
             .upstream
             .client_data(self.splice.as_deref(), data, true)
         {
-            ClientData::Up(up) => {
-                if spliced_payload(self.splice.as_deref(), conn.inner(), &up) {
-                    return;
+            ClientData::Up(relay) => {
+                if let Some(s) = &self.splice {
+                    if spliced_payload(Some(s), conn.inner(), relay.conn(End::B)) {
+                        return;
+                    }
                 }
                 if let Some(w) = &self.watch {
                     w.touch();
                 }
-                forward_up(&self.upstream, data);
+                relay.forward(End::A, data);
+                self.relay = Some(relay);
             }
             ClientData::Overrun => conn.close(),
             ClientData::Kept | ClientData::Dropped => {}
@@ -2381,6 +2604,16 @@ impl RawHandler for Tunnel {
     // until the upstream opens while it is dialed; its reply still comes back (ADR-191
     // phase 3, RFC 9110 §9.3.6). A spliced tunnel closes as before.
     fn on_eof(&mut self, conn: &RawConn) {
+        if let Some(relay) = &self.relay {
+            if self.cfg.half_close
+                && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced)
+            {
+                relay.eof(End::A);
+                return;
+            }
+            conn.inner().close_after_responses();
+            return;
+        }
         let spliced = self.splice.as_deref().is_some_and(SpliceCtl::is_spliced);
         if spliced || !self.upstream.client_eof(self.splice.as_deref(), true) {
             conn.inner().close_after_responses();
@@ -2388,6 +2621,7 @@ impl RawHandler for Tunnel {
     }
 
     fn on_close(&mut self) {
+        self.relay = None;
         let taken = self
             .upstream
             .lock()

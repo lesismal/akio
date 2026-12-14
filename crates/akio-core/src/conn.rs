@@ -2605,6 +2605,14 @@ impl ConnInner {
     }
 
     pub fn send(&self, data: &[u8]) -> Result<()> {
+        self.send_bounded(data, true, false).map(|_| ())
+    }
+
+    /// Crate-internal [`send`](Self::send) returning the post-send queued byte count from the
+    /// same lock acquisition (used by [`crate::relay::Relay::forward`] to avoid a second lock
+    /// on every relayed chunk).
+    #[inline]
+    pub(crate) fn send_and_queued(&self, data: &[u8]) -> Result<usize> {
         self.send_bounded(data, true, false)
     }
 
@@ -2614,7 +2622,7 @@ impl ConnInner {
     /// whose messages were refused or accepted against [`send_room`](Self::send_room) as they
     /// were sent; a transport's framing may take the queue a little past the bound.
     pub fn send_admitted(&self, data: &[u8]) -> Result<()> {
-        self.send_bounded(data, false, false)
+        self.send_bounded(data, false, false).map(|_| ())
     }
 
     /// [`send_admitted`](Self::send_admitted) for the last output of the loop's callback on this
@@ -2625,13 +2633,13 @@ impl ConnInner {
     /// callback. ADR-207.
     #[doc(hidden)]
     pub fn send_admitted_last(&self, data: &[u8]) -> Result<()> {
-        self.send_bounded(data, false, true)
+        self.send_bounded(data, false, true).map(|_| ())
     }
 
     #[inline]
-    fn send_bounded(&self, data: &[u8], bounded: bool, last: bool) -> Result<()> {
+    fn send_bounded(&self, data: &[u8], bounded: bool, last: bool) -> Result<usize> {
         if data.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         let mut w = self.lock();
         if bounded {
@@ -2648,7 +2656,7 @@ impl ConnInner {
         };
         let mut data = sealed.as_deref().unwrap_or(data);
         if data.is_empty() {
-            return Ok(()); // the transport is holding the bytes until it is ready
+            return Ok(w.queued + w.file_bytes as usize); // the transport is holding the bytes until it is ready
         }
         let was_empty = w.queue.is_empty();
         let corked = self.corked(&w);
@@ -2660,7 +2668,7 @@ impl ConnInner {
                 match self.raw_write(data) {
                     Ok(n) if n == data.len() => {
                         w.wrote(n);
-                        return Ok(());
+                        return Ok(0);
                     }
                     Ok(n) => {
                         w.wrote(n);
@@ -2676,12 +2684,13 @@ impl ConnInner {
             }
         }
         w.push_copy(data);
+        let queued = w.queued + w.file_bytes as usize;
         let need_wake = was_empty && !corked;
         drop(w);
         if need_wake {
             self.link.wake_conn(self.id);
         }
-        Ok(())
+        Ok(queued)
     }
 
     /// Sends `head` followed by `body` as one unit: nothing another thread sends lands between
@@ -2862,10 +2871,17 @@ impl ConnInner {
     }
 
     pub fn send_owned(&self, data: Vec<u8>) -> Result<()> {
+        self.send_owned_and_queued(data).map(|_| ())
+    }
+
+    /// Crate-internal [`send_owned`](Self::send_owned) returning the post-send queued byte count
+    /// from the same lock acquisition (used by [`crate::relay::Relay::forward_owned`]).
+    #[inline]
+    pub(crate) fn send_owned_and_queued(&self, data: Vec<u8>) -> Result<usize> {
         // A direct write is attempted first; only the unwritten tail is queued (copy-free for the
         // whole buffer when it does not fit and the queue is empty).
         if data.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         let mut w = self.lock();
         self.check_sendable(&w, data.len())?;
@@ -2882,7 +2898,7 @@ impl ConnInner {
             }
         };
         if data.is_empty() {
-            return Ok(());
+            return Ok(w.queued + w.file_bytes as usize);
         }
         let was_empty = w.queue.is_empty();
         let corked = self.corked(&w);
@@ -2896,7 +2912,7 @@ impl ConnInner {
                         if off == data.len() {
                             drop(w);
                             akio_buf::put(data); // pooled buffers go back, as when queued
-                            return Ok(());
+                            return Ok(0);
                         }
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -2910,7 +2926,7 @@ impl ConnInner {
         }
         let need_wake = was_empty && !corked;
         let batch = corked && !was_empty && !w.datagram;
-        if (w.ring || batch) && data.len() - off <= RING_COALESCE {
+        let queued = if (w.ring || batch) && data.len() - off <= RING_COALESCE {
             // Ring sends hold queued buffers until the send's completion, after the whole
             // batch: a small one is copied into the tail and goes back to the pool now (so a
             // batch of answers does not drain the pool), and the send has fewer pieces. Inside
@@ -2919,20 +2935,24 @@ impl ConnInner {
             // tail with the first, and each answer's buffer is back in the pool for the next
             // one. The first is queued as it is: a read with one request copies nothing.
             w.push_copy_tail(&data[off..], true);
+            let q = w.queued + w.file_bytes as usize;
             drop(w);
             akio_buf::put(data);
+            q
         } else {
             w.add_queued(data.len() - off);
             w.queue.push_back(Chunk {
                 bytes: Bytes::Owned(data),
                 off,
             });
+            let q = w.queued + w.file_bytes as usize;
             drop(w);
-        }
+            q
+        };
         if need_wake {
             self.link.wake_conn(self.id);
         }
-        Ok(())
+        Ok(queued)
     }
 
     pub fn send_shared(&self, data: SharedBuf) -> Result<()> {

@@ -728,6 +728,28 @@ fn send_datagram(
     }
 }
 
+thread_local! {
+    static UDP_TX_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Borrows a reusable thread-local transmit buffer for UDP datagram framing (zero allocations
+/// on the steady-state path; falls back to a fresh `Vec` if re-entered).
+fn with_udp_tx_buf<R>(cap: usize, f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
+    UDP_TX_BUF.with(|cell| {
+        if let Ok(mut buf) = cell.try_borrow_mut() {
+            buf.clear();
+            let r = f(&mut buf);
+            if buf.capacity() > 65_536 {
+                *buf = Vec::new();
+            }
+            r
+        } else {
+            let mut buf = Vec::with_capacity(cap);
+            f(&mut buf)
+        }
+    })
+}
+
 /// Appends the UDP request header for `to` (`RSV FRAG=0 ATYP DST.ADDR DST.PORT`).
 fn udp_header(out: &mut Vec<u8>, to: &Dest) -> io::Result<()> {
     udp_header_frag(out, to, 0)
@@ -741,28 +763,39 @@ fn send_fragments(
     max: usize,
     mut send: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
-    let parts = crate::frag::split(payload, max)?;
-    let mut d = Vec::with_capacity(max.min(payload.len()) + 262);
-    for (frag, piece) in parts {
-        d.clear();
-        udp_header_frag(&mut d, to, frag)?;
-        d.extend_from_slice(piece);
-        send(&d)?;
-    }
-    Ok(())
+    with_udp_tx_buf(max.min(payload.len()) + 262, |d| {
+        udp_header_frag(d, to, 0)?;
+        let hdr_len = d.len();
+        crate::frag::for_each_part(payload, max, |frag, piece| {
+            d.truncate(hdr_len);
+            d[2] = frag;
+            d.extend_from_slice(piece);
+            send(d)
+        })
+    })
 }
 
-/// The UDP request header with a `FRAG` value.
+/// The UDP request header with a `FRAG` value (writes directly without cloning `Dest::Name`).
 fn udp_header_frag(out: &mut Vec<u8>, to: &Dest, frag: u8) -> io::Result<()> {
-    if matches!(to, Dest::Name(h, _) if h.is_empty() || h.len() > 255) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "SOCKS5 host names are 1 to 255 bytes",
-        ));
+    match to {
+        Dest::Addr(a) => {
+            out.extend_from_slice(&[0, 0, frag]);
+            crate::push_addr(out, *a);
+            Ok(())
+        }
+        Dest::Name(h, port) => {
+            if h.is_empty() || h.len() > 255 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "SOCKS5 host names are 1 to 255 bytes",
+                ));
+            }
+            out.extend_from_slice(&[0, 0, frag, 3, h.len() as u8]);
+            out.extend_from_slice(h.as_bytes());
+            out.extend_from_slice(&port.to_be_bytes());
+            Ok(())
+        }
     }
-    out.extend_from_slice(&[0, 0, frag]);
-    akio_ws::socks::push_addr(out, &target(to));
-    Ok(())
 }
 
 impl UdpAssociation {
@@ -779,10 +812,11 @@ impl UdpAssociation {
         let relay = *self.0.relay.get().ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotConnected, "association not established")
         })?;
-        let mut d = Vec::with_capacity(payload.len() + 22);
-        udp_header(&mut d, to)?;
-        d.extend_from_slice(payload);
-        send_datagram(self.0.gss.get(), &d, |d| self.0.binding.send_to(d, relay))
+        with_udp_tx_buf(payload.len() + 22, |d| {
+            udp_header(d, to)?;
+            d.extend_from_slice(payload);
+            send_datagram(self.0.gss.get(), d, |d| self.0.binding.send_to(d, relay))
+        })
     }
 
     /// Sends `payload` to `to` in fragments of at most `max` bytes each (RFC 1928 `FRAG`
@@ -1054,9 +1088,10 @@ struct RelayIn {
 
 impl Acceptor for RelayIn {
     type Handler = RelayPeer;
-    fn on_open(&self, _c: &Conn<RelayPeer>) -> RelayPeer {
+    fn on_open(&self, c: &Conn<RelayPeer>) -> RelayPeer {
         RelayPeer {
             assoc: self.assoc.clone(),
+            peer: canon(c.peer_addr()),
             on_datagram: self.on_datagram.clone(),
             reasm: Reassembly::default(),
         }
@@ -1066,14 +1101,15 @@ impl Acceptor for RelayIn {
 /// One peer of the client's UDP socket: only the relay's datagrams are taken.
 struct RelayPeer {
     assoc: Arc<OnceLock<UdpAssociation>>,
+    peer: SocketAddr,
     on_datagram: OnDatagram,
     reasm: Reassembly,
 }
 
 impl Handler for RelayPeer {
-    fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
+    fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
         let Some(a) = self.assoc.get() else { return };
-        if a.0.relay.get() != Some(&canon(c.peer_addr())) || !a.is_open() {
+        if a.0.relay.get() != Some(&self.peer) || !a.is_open() {
             return;
         }
         let opened;
@@ -1250,11 +1286,12 @@ pub struct BlockingUdp {
 impl BlockingUdp {
     /// Sends `payload` to `to` through the relay (one datagram).
     pub fn send_to(&self, payload: &[u8], to: &Dest) -> io::Result<()> {
-        let mut d = Vec::with_capacity(payload.len() + 22);
-        udp_header(&mut d, to)?;
-        d.extend_from_slice(payload);
-        send_datagram(self.gss.as_ref(), &d, |d| {
-            self.sock.send_to(d, self.relay).map(|_| ())
+        with_udp_tx_buf(payload.len() + 22, |d| {
+            udp_header(d, to)?;
+            d.extend_from_slice(payload);
+            send_datagram(self.gss.as_ref(), d, |d| {
+                self.sock.send_to(d, self.relay).map(|_| ())
+            })
         })
     }
 
