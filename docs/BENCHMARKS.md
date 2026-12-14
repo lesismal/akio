@@ -5212,3 +5212,38 @@ the same `after` process):
   of `raw 64B` (`4,291 ns/call`). `pb 4096B` server CPU (`7,359 → 7,728 ns/call`, per-round
   `0.896–1.148×`) is within `/proc` tick sampling spread.
 - Not measured: JSON/text codecs, dynamic reflection, and `akio-protobuf-build` code-generation time.
+
+## arpc server against Go arpc (M15-T17, 2026-12-14)
+
+Measured 2026-12-14 on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7800X3D, Rust
+1.100.0, Go 1.27.4, commit `fd2c5c92`) inside one `quiet.sh run` window (server on CPUs `0–3` with
+4 threads / `GOMAXPROCS=4`, external `arpc-bench client` on CPUs `4–7,12–15` with 8 threads, CPUs
+`8–11` idle, 16 TCP connections, 1 s warm-up + 4 s timed, 5 rounds with rotated server order and
+fresh server per run, 0 failed calls across all 60 runs; full report and raw data:
+[`bench/results/arpc-2026-12-15/report.md`](../bench/results/arpc-2026-12-15/report.md)):
+
+All servers serve `/echo` on the identical arpc wire format: `akio-epoll` / `akio-uring`
+(`crates/akio-arpc/examples/arpc-bench.rs`, inline handler), `arpc-go`
+(`tools/bench-ref/arpc-go-ref`, `github.com/lesismal/arpc v1.2.18` tuned apples-to-apples with
+`SetAsyncResponse(false)`, `EnablePool(true)`, 64 KiB recv buffer, `SetAsyncWritev(true)`,
+`TCP_NODELAY`), and `arpc-go-default` (stock `arpc.NewServer()` defaults). Server CPU per call is
+sampled from `/proc/<server_pid>/stat` over the 4 s window.
+
+| Case | akio-epoll | akio-uring | arpc-go (tuned) | arpc-go-default | akio-epoll / arpc-go | akio-epoll / default |
+|---|---:|---:|---:|---:|---:|---:|
+| `64B d=64` (calls/s) | **17,220,598** (±1.2%) | 15,818,586 (±3.1%) | 8,816,333 (±4.1%) | 1,334,016 (±0.9%) | **1.95×** | **12.91×** |
+| `4096B d=64` (calls/s) | **3,150,128** (±0.9%) | 2,002,604 (±10.1%) | 2,132,299 (±8.3%) | 253,814 (±7.1%) | **1.48×** | **12.41×** |
+| `64B d=1` (calls/s) | 692,747 (±2.1%) | **715,484** (±1.9%) | 433,993 (±0.5%) | 418,422 (±1.0%) | **1.60×** (`uring`: **1.65×**) | **1.66×** (`uring`: **1.71×**) |
+| `64B d=64` server CPU (ns/call) | **228** (±0.7%) | 230 (±1.7%) | 412 (±1.9%) | 2,668 (±0.4%) | **0.55×** | **0.09×** |
+| `4096B d=64` server CPU (ns/call) | **1,269** (±0.9%) | 1,997 (±12.1%) | 1,577 (±0.2%) | 11,891 (±0.5%) | **0.80×** | **0.11×** |
+| `64B d=1` server CPU (ns/call) | 5,770 (±1.5%) | **5,465** (±1.1%) | 7,380 (±0.1%) | 7,685 (±0.9%) | **0.78×** (`uring`: **0.74×**) | **0.75×** (`uring`: **0.71×**) |
+
+- `akio-arpc` leads tuned `arpc-go` across every case: **1.95×** at `64B d=64` (17.22M vs 8.82M
+  calls/s, **0.55×** server CPU), **1.48×** at `4096B d=64` (3.15M vs 2.13M, **0.80×** CPU), and
+  **1.60–1.65×** on unpipelined `64B d=1` ping-pong (693k–715k vs 434k, **0.74–0.78×** CPU); on
+  pipelined load it is **12.4–12.9×** stock `arpc-go-default`.
+- On `4096B d=64`, `akio-uring` trails `akio-epoll` (2.00M vs 3.15M calls/s, 1,997 vs 1,269 ns/call)
+  because 4,117-byte frames exceed `RING_COALESCE` (1,024 B) and submit individually on the ring
+  rather than coalescing, whereas `epoll` drains queued replies via `writev`.
+- Not measured: coders (`Gzip`, `Appender`), middleware, `handlers_on_logical_pool`, streams,
+  broadcast, client-side comparison against Go `arpc` client, TLS, and latency percentiles.
