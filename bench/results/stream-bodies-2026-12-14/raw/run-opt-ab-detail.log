@@ -1,0 +1,121 @@
+upstream ready 127.0.0.1:19400
+# opt-ab case=upload-stream-len variant=before round=1 load=1.27 2.52 2.43
+proxy ready 127.0.0.1:19411
+relay-bench: 13302.7 MiB/s (8337 reqs, 66696.0 MiB in 5.01 s, 32 conns, proxy_cpu 299.9 us/MiB, rss 13.9 MiB, hwm 13.9 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=after round=1 load=1.81 2.61 2.46
+proxy ready 127.0.0.1:19411
+relay-bench: 13166.6 MiB/s (8250 reqs, 66000.0 MiB in 5.01 s, 32 conns, proxy_cpu 303.2 us/MiB, rss 14.1 MiB, hwm 14.1 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=before round=1 load=2.39 2.72 2.49
+proxy ready 127.0.0.1:19411
+relay-bench: 12167.6 MiB/s (7627 reqs, 61016.0 MiB in 5.01 s, 32 conns, proxy_cpu 327.6 us/MiB, rss 7.2 MiB, hwm 7.6 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=after round=1 load=2.92 2.83 2.53
+proxy ready 127.0.0.1:19411
+relay-bench: 12650.3 MiB/s (7936 reqs, 63488.0 MiB in 5.02 s, 32 conns, proxy_cpu 315.6 us/MiB, rss 12.7 MiB, hwm 12.7 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=before round=1 load=3.25 2.89 2.55
+proxy ready 127.0.0.1:19411
+relay-bench: 11833.5 MiB/s (7419 reqs, 59352.0 MiB in 5.02 s, 32 conns, proxy_cpu 335.6 us/MiB, rss 16.4 MiB, hwm 16.4 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=after round=1 load=3.55 2.96 2.57
+proxy ready 127.0.0.1:19411
+relay-bench: 12639.3 MiB/s (7925 reqs, 63400.0 MiB in 5.02 s, 32 conns, proxy_cpu 316.3 us/MiB, rss 8.3 MiB, hwm 8.3 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=before round=1 load=4.06 3.08 2.61
+proxy ready 127.0.0.1:19411
+relay-bench: 10859.8 MiB/s (6816 reqs, 54528.0 MiB in 5.02 s, 32 conns, proxy_cpu 368.0 us/MiB, rss 8.6 MiB, hwm 8.6 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=after round=1 load=4.94 3.28 2.68
+proxy ready 127.0.0.1:19411
+relay-bench: 10983.1 MiB/s (6887 reqs, 55096.0 MiB in 5.02 s, 32 conns, proxy_cpu 347.1 us/MiB, rss 8.2 MiB, hwm 8.2 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=after round=2 load=4.82 3.30 2.70
+proxy ready 127.0.0.1:19412
+relay-bench: 13459.4 MiB/s (8438 reqs, 67504.0 MiB in 5.02 s, 32 conns, proxy_cpu 296.5 us/MiB, rss 10.3 MiB, hwm 10.3 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=before round=2 load=5.08 3.38 2.72
+proxy ready 127.0.0.1:19412
+relay-bench: 12997.2 MiB/s (8149 reqs, 65192.0 MiB in 5.02 s, 32 conns, proxy_cpu 307.2 us/MiB, rss 14.9 MiB, hwm 14.9 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=after round=2 load=5.79 3.56 2.79
+proxy ready 127.0.0.1:19412
+relay-bench: 12709.7 MiB/s (7966 reqs, 63728.0 MiB in 5.01 s, 32 conns, proxy_cpu 313.1 us/MiB, rss 12.9 MiB, hwm 12.9 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=before round=2 load=5.89 3.62 2.81
+proxy ready 127.0.0.1:19412
+relay-bench: 12116.2 MiB/s (7600 reqs, 60800.0 MiB in 5.02 s, 32 conns, proxy_cpu 329.3 us/MiB, rss 7.6 MiB, hwm 8.1 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=after round=2 load=6.06 3.69 2.84
+proxy ready 127.0.0.1:19412
+relay-bench: 12365.2 MiB/s (7755 reqs, 62040.0 MiB in 5.02 s, 32 conns, proxy_cpu 319.6 us/MiB, rss 8.3 MiB, hwm 8.3 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=before round=2 load=6.05 3.73 2.85
+proxy ready 127.0.0.1:19412
+relay-bench: 11639.1 MiB/s (7299 reqs, 58392.0 MiB in 5.02 s, 32 conns, proxy_cpu 333.9 us/MiB, rss 16.7 MiB, hwm 16.7 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=after round=2 load=6.21 3.80 2.88
+proxy ready 127.0.0.1:19412
+relay-bench: 11517.6 MiB/s (7224 reqs, 57792.0 MiB in 5.02 s, 32 conns, proxy_cpu 347.0 us/MiB, rss 8.3 MiB, hwm 8.3 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=before round=2 load=6.19 3.84 2.90
+proxy ready 127.0.0.1:19412
+relay-bench: 11051.2 MiB/s (6928 reqs, 55424.0 MiB in 5.02 s, 32 conns, proxy_cpu 361.8 us/MiB, rss 8.4 MiB, hwm 8.4 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=before round=3 load=6.26 3.89 2.92
+proxy ready 127.0.0.1:19413
+relay-bench: 13125.6 MiB/s (8230 reqs, 65840.0 MiB in 5.02 s, 32 conns, proxy_cpu 303.7 us/MiB, rss 12.8 MiB, hwm 12.8 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=after round=3 load=6.56 3.99 2.96
+proxy ready 127.0.0.1:19413
+relay-bench: 13361.4 MiB/s (8378 reqs, 67024.0 MiB in 5.02 s, 32 conns, proxy_cpu 299.0 us/MiB, rss 12.8 MiB, hwm 12.8 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=before round=3 load=6.51 4.02 2.98
+proxy ready 127.0.0.1:19413
+relay-bench: 11976.2 MiB/s (7511 reqs, 60088.0 MiB in 5.02 s, 32 conns, proxy_cpu 333.5 us/MiB, rss 8.1 MiB, hwm 9.0 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=after round=3 load=6.39 4.04 2.99
+proxy ready 127.0.0.1:19413
+relay-bench: 12512.9 MiB/s (7841 reqs, 62728.0 MiB in 5.01 s, 32 conns, proxy_cpu 319.0 us/MiB, rss 13.1 MiB, hwm 13.1 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=before round=3 load=7.00 4.21 3.05
+proxy ready 127.0.0.1:19413
+relay-bench: 11914.4 MiB/s (7469 reqs, 59752.0 MiB in 5.02 s, 32 conns, proxy_cpu 335.5 us/MiB, rss 16.7 MiB, hwm 16.7 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=after round=3 load=6.84 4.22 3.06
+proxy ready 127.0.0.1:19413
+relay-bench: 12517.5 MiB/s (7852 reqs, 62816.0 MiB in 5.02 s, 32 conns, proxy_cpu 319.2 us/MiB, rss 8.1 MiB, hwm 8.1 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=before round=3 load=7.09 4.32 3.09
+proxy ready 127.0.0.1:19413
+relay-bench: 11106.6 MiB/s (6968 reqs, 55744.0 MiB in 5.02 s, 32 conns, proxy_cpu 359.9 us/MiB, rss 8.6 MiB, hwm 8.6 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=after round=3 load=6.72 4.32 3.11
+proxy ready 127.0.0.1:19413
+relay-bench: 10498.7 MiB/s (6588 reqs, 52704.0 MiB in 5.02 s, 32 conns, proxy_cpu 344.2 us/MiB, rss 8.5 MiB, hwm 8.5 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=after round=4 load=6.75 4.37 3.13
+proxy ready 127.0.0.1:19414
+relay-bench: 13094.7 MiB/s (8206 reqs, 65648.0 MiB in 5.01 s, 32 conns, proxy_cpu 301.0 us/MiB, rss 14.6 MiB, hwm 14.6 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=before round=4 load=6.69 4.39 3.15
+proxy ready 127.0.0.1:19414
+relay-bench: 13058.5 MiB/s (8183 reqs, 65464.0 MiB in 5.01 s, 32 conns, proxy_cpu 305.8 us/MiB, rss 13.7 MiB, hwm 13.7 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=after round=4 load=6.55 4.41 3.16
+proxy ready 127.0.0.1:19414
+relay-bench: 12492.4 MiB/s (7836 reqs, 62688.0 MiB in 5.02 s, 32 conns, proxy_cpu 319.0 us/MiB, rss 12.5 MiB, hwm 12.5 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=before round=4 load=6.67 4.47 3.18
+proxy ready 127.0.0.1:19414
+relay-bench: 12008.2 MiB/s (7526 reqs, 60208.0 MiB in 5.01 s, 32 conns, proxy_cpu 331.9 us/MiB, rss 7.2 MiB, hwm 7.9 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=after round=4 load=6.61 4.49 3.20
+proxy ready 127.0.0.1:19414
+relay-bench: 12587.8 MiB/s (7891 reqs, 63128.0 MiB in 5.02 s, 32 conns, proxy_cpu 317.5 us/MiB, rss 8.2 MiB, hwm 8.2 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=before round=4 load=6.64 4.53 3.22
+proxy ready 127.0.0.1:19414
+relay-bench: 11929.2 MiB/s (7479 reqs, 59832.0 MiB in 5.02 s, 32 conns, proxy_cpu 335.1 us/MiB, rss 16.5 MiB, hwm 16.5 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=after round=4 load=6.75 4.59 3.24
+proxy ready 127.0.0.1:19414
+relay-bench: 11491.9 MiB/s (7202 reqs, 57616.0 MiB in 5.01 s, 32 conns, proxy_cpu 347.9 us/MiB, rss 8.1 MiB, hwm 8.1 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=before round=4 load=7.09 4.70 3.29
+proxy ready 127.0.0.1:19414
+relay-bench: 10986.4 MiB/s (6889 reqs, 55112.0 MiB in 5.02 s, 32 conns, proxy_cpu 362.0 us/MiB, rss 8.7 MiB, hwm 8.7 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=before round=5 load=7.25 4.77 3.32
+proxy ready 127.0.0.1:19415
+relay-bench: 13058.0 MiB/s (8183 reqs, 65464.0 MiB in 5.01 s, 32 conns, proxy_cpu 305.7 us/MiB, rss 14.7 MiB, hwm 14.8 MiB, 0 failed)
+# opt-ab case=upload-stream-len variant=after round=5 load=7.31 4.82 3.34
+proxy ready 127.0.0.1:19415
+relay-bench: 13270.8 MiB/s (8317 reqs, 66536.0 MiB in 5.01 s, 32 conns, proxy_cpu 300.9 us/MiB, rss 13.4 MiB, hwm 13.4 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=before round=5 load=7.36 4.88 3.37
+proxy ready 127.0.0.1:19415
+relay-bench: 12278.3 MiB/s (7697 reqs, 61576.0 MiB in 5.02 s, 32 conns, proxy_cpu 325.3 us/MiB, rss 7.1 MiB, hwm 7.5 MiB, 0 failed)
+# opt-ab case=upload-stream-chunked variant=after round=5 load=7.17 4.88 3.38
+proxy ready 127.0.0.1:19415
+relay-bench: 12782.8 MiB/s (8008 reqs, 64064.0 MiB in 5.01 s, 32 conns, proxy_cpu 312.3 us/MiB, rss 9.9 MiB, hwm 9.9 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=before round=5 load=7.24 4.93 3.40
+proxy ready 127.0.0.1:19415
+relay-bench: 11887.0 MiB/s (7457 reqs, 59656.0 MiB in 5.02 s, 32 conns, proxy_cpu 334.6 us/MiB, rss 16.6 MiB, hwm 16.6 MiB, 0 failed)
+# opt-ab case=download-stream-len variant=after round=5 load=7.22 4.97 3.42
+proxy ready 127.0.0.1:19415
+relay-bench: 12553.0 MiB/s (7868 reqs, 62944.0 MiB in 5.01 s, 32 conns, proxy_cpu 318.1 us/MiB, rss 9.0 MiB, hwm 9.0 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=before round=5 load=6.83 4.95 3.43
+proxy ready 127.0.0.1:19415
+relay-bench: 10994.3 MiB/s (6898 reqs, 55184.0 MiB in 5.02 s, 32 conns, proxy_cpu 363.6 us/MiB, rss 9.9 MiB, hwm 9.9 MiB, 0 failed)
+# opt-ab case=download-stream-chunked variant=after round=5 load=6.92 5.00 3.46
+proxy ready 127.0.0.1:19415
+relay-bench: 11496.0 MiB/s (7211 reqs, 57688.0 MiB in 5.02 s, 32 conns, proxy_cpu 347.8 us/MiB, rss 8.7 MiB, hwm 8.7 MiB, 0 failed)

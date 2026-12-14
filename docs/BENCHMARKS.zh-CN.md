@@ -4252,3 +4252,40 @@ main（`b`）对改动（`n`），9 个交替轮次：
 供给的稳态在 4 个提交者时到 1.230，所以成批以真正的积压为条件。提交端的竞争没有处理，按线程交接没做。
 未测：经过线程池的 h2c 和编码文件响应体，其他线程数，8 / 1,024 上下方的 `DRAIN` / `DRAIN_BACKLOG`，
 `akio::blocking` 的顶替线程，压力监视线程。
+
+
+### 带联动背压的流式消息体（M15-T08，ADR-101，2026-12-14）
+
+在安静的基准主机（`gpu51`，AMD Ryzen 7 7800X3D，Linux 7.0.0-44-generic）上于 `quiet.sh run` 窗口内
+测量（窗口内停止 `fit-llm`），每项 5 轮交替 × 5 s。完整报告与原始数据见
+[`bench/results/stream-bodies-2026-12-14/report.md`](../bench/results/stream-bodies-2026-12-14/report.md)。
+
+**ADR-101 回退 A/B（`60547435e^` 对 `60547435e`）：**
+- `client-bench` HTTP/1 完整消息体（64 并发循环，2 线程）：257,946 → 256,040 req/s（逐轮比值中位数 **0.991×**，0.983–0.999×）。
+- `h2c` 64 × 16 流（4 线程，CPU 0–3）：4,094,358 → 4,092,688 req/s（**0.998×**，0.980–1.015×）；服务端每请求 CPU 1,117 → 1,103 ns（**0.980×**）。`ClientConn` 新增字段与 HTTP/2 锁释放时的 `waiters.is_empty()` 检查均无可见回退。
+
+**代理式 HTTP/1.1 中继（`stream-relay-bench`，32 连接 × 8 MiB，64 KiB 分块，代理 4 线程绑核 CPU 0–3，256 KiB 水位）：**
+
+| 场景 | 模式 | 吞吐 | 代理 CPU | 峰值 RSS（`VmHWM`） |
+|---|---|---:|---:|---:|
+| 上传（`POST /upload`） | `whole` | 4,522.0 MiB/s | 823.7 µs/MiB | 683.1 MiB |
+| | `stream-len` | **13,233.7 MiB/s**（2.93×） | **300.5 µs/MiB**（0.36×） | **14.1 MiB**（降 48×） |
+| | `stream-chunked` | 12,043.6 MiB/s（2.66×） | 328.1 µs/MiB（0.40×） | **7.8 MiB**（降 88×） |
+| 下载（`GET /download`，定长） | `whole` | 5,931.9 MiB/s | 668.6 µs/MiB | 325.9 MiB |
+| | `stream-len` | **11,945.7 MiB/s**（2.01×） | **334.6 µs/MiB**（0.50×） | **16.7 MiB**（降 19.5×） |
+| | `stream-chunked` | 11,012.7 MiB/s（1.86×） | 362.9 µs/MiB（0.54×） | **8.6 MiB**（降 37.9×） |
+| 慢消费者下载（2 MiB/s/连接） | `whole` | 63.1 MiB/s | 1,018.8 µs/MiB | 392.4 MiB |
+| | `stream-len` | **63.8 MiB/s** | **420.8 µs/MiB**（0.41×） | **26.4 MiB**（降 14.9×） |
+
+**优化（`1ada1fc7`，零分配流式写入）：** 对流式下载代理做 `perf` 采样，8.9–9.1% 的代理周期耗在
+`__memmove_avx512_unaligned_erms`，6.9–7.6% 耗在 `kernel_init_pages`，源于 `BodyStream::write` 与
+`RequestBody::write`（`Chunked`）逐块分配 `Vec`。新增基于 `write_vectored` 快速路径（缓冲池回退）的
+`ConnInner::send_slices`、`ResponseStream::write_slice`/`write_slices` 与栈上分块头格式化
+（`chunk_size_buf`）。同轮 A/B（`e6cb7e6f` 对 `1ada1fc7`，5 轮交替）：
+
+| 场景（32 连接 × 8 MiB） | 吞吐（优化前 → 优化后） | 比值 | 代理 CPU（优化前 → 优化后） | 峰值 RSS |
+|---|---:|---:|---:|---:|
+| `upload-stream-len`（对照） | 13,058.5 → 13,270.8 MiB/s | 1.016× | 305.7 → 300.9 µs/MiB | 13.9 → 13.4 MiB |
+| `upload-stream-chunked` | 12,116.2 → **12,650.3 MiB/s** | **1.041×** | 329.3 → **315.6 µs/MiB**（0.960×） | 7.9 → 12.7 MiB |
+| `download-stream-len` | 11,887.0 → **12,553.0 MiB/s** | **1.056×** | 335.1 → **318.1 µs/MiB**（0.951×） | **16.6 → 8.3 MiB** |
+| `download-stream-chunked` | 10,994.3 → **11,491.9 MiB/s** | **1.042×** | 362.0 → **347.1 µs/MiB**（0.957×） | 8.6 → 8.3 MiB |

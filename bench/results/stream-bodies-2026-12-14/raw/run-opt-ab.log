@@ -1,0 +1,6 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+# opt-ab window 2026-12-14T04:36:13Z: commit=1ada1fc7 load=1.27 2.52 2.43 fit-llm=inactive
+# opt-ab done 2026-12-14T04:39:47Z: load=6.85 5.02 3.47
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane

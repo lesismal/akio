@@ -3335,17 +3335,14 @@ impl Inner {
                             Err(cur) => l = cur,
                         }
                     }
-                    return stream.write(data.to_vec());
+                    return stream.write_slice(data);
                 }
-                let mut out = Vec::with_capacity(data.len() + 20);
                 if *chunked {
-                    push_chunk_size(&mut out, data.len());
-                    out.extend_from_slice(data);
-                    out.extend_from_slice(b"\r\n");
+                    let (hdr, len) = chunk_size_buf(data.len());
+                    stream.write_slices(&hdr[..len], data, b"\r\n")
                 } else {
-                    out.extend_from_slice(data);
+                    stream.write_slice(data)
                 }
-                stream.write(out)
             }
             Inner::H2(s) => s.write(data),
             Inner::Ext(s) => s.write(data),
@@ -3443,14 +3440,25 @@ fn forget_gone(conn: Option<&Arc<akio_core::ConnInner>>, gone: bool, seq: u64) {
     }
 }
 
-/// Appends a chunk-size line (`<hex>\r\n`) for `n` bytes.
-pub(crate) fn push_chunk_size(out: &mut Vec<u8>, n: usize) {
+/// Formats a chunk-size line (`<hex>\r\n`) for `n` bytes onto a stack buffer, returning the
+/// buffer and used length.
+pub(crate) fn chunk_size_buf(n: usize) -> ([u8; 18], usize) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut buf = [0u8; 18];
     let digits = ((usize::BITS - n.leading_zeros()).div_ceil(4)).max(1) as usize;
-    for i in (0..digits).rev() {
-        out.push(HEX[(n >> (i * 4)) & 15]);
+    for i in 0..digits {
+        buf[i] = HEX[(n >> ((digits - 1 - i) * 4)) & 15];
     }
-    out.extend_from_slice(b"\r\n");
+    buf[digits] = b'\r';
+    buf[digits + 1] = b'\n';
+    (buf, digits + 2)
+}
+
+/// Appends a chunk-size line (`<hex>\r\n`) for `n` bytes.
+#[cfg(test)]
+pub(crate) fn push_chunk_size(out: &mut Vec<u8>, n: usize) {
+    let (buf, len) = chunk_size_buf(n);
+    out.extend_from_slice(&buf[..len]);
 }
 
 #[cfg(test)]

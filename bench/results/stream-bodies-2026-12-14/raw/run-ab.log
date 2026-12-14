@@ -1,0 +1,60 @@
+# ab client-bench round=1 variant=base load=2.93 3.25 1.85
+client-bench: 261134 req/s (1313646 in 5.03 s, 64 loops)
+# ab client-bench round=1 variant=adr101 load=3.02 3.26 1.86
+client-bench: 256769 req/s (1290888 in 5.03 s, 64 loops)
+# ab h2c round=1 variant=base port=19102 load=3.10 3.27 1.88
+finished in 6.00s, 4090246.40 req/s, 136.53MB/s
+requests: 20451232 total, 20451232 started, 20451232 done, 20451232 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20451232 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab h2c round=1 variant=adr101 port=19103 load=3.49 3.35 1.91
+finished in 6.00s, 4083571.20 req/s, 136.31MB/s
+requests: 20417856 total, 20417856 started, 20417856 done, 20417856 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20417856 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab client-bench round=2 variant=adr101 load=3.59 3.37 1.93
+client-bench: 256040 req/s (1289582 in 5.04 s, 64 loops)
+# ab client-bench round=2 variant=base load=3.71 3.40 1.95
+client-bench: 258470 req/s (1299128 in 5.03 s, 64 loops)
+# ab h2c round=2 variant=adr101 port=19105 load=3.73 3.41 1.96
+finished in 6.00s, 4107049.60 req/s, 137.09MB/s
+requests: 20535248 total, 20535248 started, 20535248 done, 20535248 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20535248 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab h2c round=2 variant=base port=19104 load=4.07 3.49 1.99
+finished in 6.00s, 4162924.80 req/s, 138.95MB/s
+requests: 20814624 total, 20814624 started, 20814624 done, 20814624 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20814624 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab client-bench round=3 variant=base load=4.39 3.56 2.03
+client-bench: 257946 req/s (1295050 in 5.02 s, 64 loops)
+# ab client-bench round=3 variant=adr101 load=4.36 3.57 2.04
+client-bench: 256353 req/s (1291067 in 5.04 s, 64 loops)
+# ab h2c round=3 variant=base port=19106 load=4.33 3.58 2.05
+finished in 6.00s, 4089904.00 req/s, 136.52MB/s
+requests: 20449520 total, 20449520 started, 20449520 done, 20449520 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20449520 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab h2c round=3 variant=adr101 port=19107 load=4.30 3.59 2.07
+finished in 6.00s, 4092688.00 req/s, 136.61MB/s
+requests: 20463440 total, 20463440 started, 20463440 done, 20463440 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20463440 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab client-bench round=4 variant=adr101 load=4.60 3.66 2.10
+client-bench: 255119 req/s (1283200 in 5.03 s, 64 loops)
+# ab client-bench round=4 variant=base load=4.63 3.69 2.12
+client-bench: 257527 req/s (1296423 in 5.03 s, 64 loops)
+# ab h2c round=4 variant=adr101 port=19109 load=4.74 3.73 2.14
+finished in 6.00s, 4083529.60 req/s, 136.30MB/s
+requests: 20417648 total, 20417648 started, 20417648 done, 20417648 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20417648 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab h2c round=4 variant=base port=19108 load=5.00 3.80 2.17
+finished in 6.00s, 4168227.20 req/s, 139.13MB/s
+requests: 20841136 total, 20841136 started, 20841136 done, 20841136 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20841136 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab client-bench round=5 variant=base load=5.46 3.94 2.23
+client-bench: 256000 req/s (1288309 in 5.03 s, 64 loops)
+# ab client-bench round=5 variant=adr101 load=5.35 3.94 2.24
+client-bench: 255664 req/s (1287230 in 5.03 s, 64 loops)
+# ab h2c round=5 variant=base port=19110 load=5.24 3.94 2.25
+finished in 6.00s, 4094358.40 req/s, 136.67MB/s
+requests: 20471792 total, 20471792 started, 20471792 done, 20471792 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20471792 2xx, 0 3xx, 0 4xx, 0 5xx
+# ab h2c round=5 variant=adr101 port=19111 load=5.46 4.01 2.28
+finished in 6.00s, 4155702.40 req/s, 138.71MB/s
+requests: 20778512 total, 20778512 started, 20778512 done, 20778512 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 20778512 2xx, 0 3xx, 0 4xx, 0 5xx

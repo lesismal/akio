@@ -592,11 +592,8 @@ impl RequestBody {
                 c.send(data)?;
             }
             StreamedBody::Chunked => {
-                let mut out = Vec::with_capacity(data.len() + 20);
-                crate::context::push_chunk_size(&mut out, data.len());
-                out.extend_from_slice(data);
-                out.extend_from_slice(b"\r\n");
-                c.send_owned(out)?;
+                let (hdr, len) = crate::context::chunk_size_buf(data.len());
+                c.send_slices(&hdr[..len], data, b"\r\n")?;
             }
         }
         st.written += data.len() as u64;
