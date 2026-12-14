@@ -123,27 +123,43 @@ impl ExtensionSet {
     }
 
     /// Appends every field.
+    #[inline]
     pub fn encode(&self, buf: &mut Vec<u8>) {
+        if self.fields.is_empty() {
+            return;
+        }
         for v in self.fields.values() {
             buf.extend_from_slice(v);
         }
     }
 
     /// The length of [`encode`](Self::encode)'s output.
+    #[inline]
     pub fn encoded_len(&self) -> usize {
+        if self.fields.is_empty() {
+            return 0;
+        }
         self.fields.values().map(Vec::len).sum()
     }
 
     /// Appends the fields numbered `start ..= end` (generated code interleaves extension ranges
     /// with the declared fields, in field-number order, as protoc does).
+    #[inline]
     pub fn encode_range(&self, start: u32, end: u32, buf: &mut Vec<u8>) {
+        if self.fields.is_empty() {
+            return;
+        }
         for v in self.fields.range(start..=end).map(|(_, v)| v) {
             buf.extend_from_slice(v);
         }
     }
 
     /// The length of [`encode_range`](Self::encode_range)'s output.
+    #[inline]
     pub fn range_len(&self, start: u32, end: u32) -> usize {
+        if self.fields.is_empty() {
+            return 0;
+        }
         self.fields.range(start..=end).map(|(_, v)| v.len()).sum()
     }
 

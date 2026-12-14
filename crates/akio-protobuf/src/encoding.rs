@@ -64,6 +64,7 @@ pub enum WireType {
 
 impl WireType {
     /// The wire type with number `v`, if it is one.
+    #[inline]
     pub const fn from_u8(v: u8) -> Option<WireType> {
         Some(match v {
             0 => WireType::Varint,
@@ -77,6 +78,7 @@ impl WireType {
     }
 }
 
+#[inline]
 const fn err(kind: DecodeErrorKind) -> DecodeError {
     DecodeError::new(kind)
 }
@@ -85,12 +87,124 @@ const fn err(kind: DecodeErrorKind) -> DecodeError {
 
 /// Appends `v` as a varint.
 #[inline]
-pub fn put_varint(buf: &mut Vec<u8>, mut v: u64) {
-    while v >= 0x80 {
-        buf.push((v as u8) | 0x80);
+pub fn put_varint(buf: &mut Vec<u8>, v: u64) {
+    if v < 0x80 {
+        buf.push(v as u8);
+    } else {
+        put_varint_slow(buf, v);
+    }
+}
+
+fn put_varint_slow(buf: &mut Vec<u8>, mut v: u64) {
+    let mut tmp = [0u8; 10];
+    for (i, slot) in tmp.iter_mut().enumerate() {
+        if v < 0x80 {
+            *slot = v as u8;
+            buf.extend_from_slice(&tmp[..=i]);
+            return;
+        }
+        *slot = (v as u8) | 0x80;
         v >>= 7;
     }
-    buf.push(v as u8);
+}
+
+#[inline]
+fn put_varint_u32(buf: &mut Vec<u8>, v: u32) {
+    if v < 0x80 {
+        buf.push(v as u8);
+    } else {
+        put_varint_u32_slow(buf, v);
+    }
+}
+
+fn put_varint_u32_slow(buf: &mut Vec<u8>, mut v: u32) {
+    let mut tmp = [0u8; 5];
+    for (i, slot) in tmp.iter_mut().enumerate() {
+        if v < 0x80 {
+            *slot = v as u8;
+            buf.extend_from_slice(&tmp[..=i]);
+            return;
+        }
+        *slot = (v as u8) | 0x80;
+        v >>= 7;
+    }
+}
+
+/// Appends a signed 32-bit integer as a protobuf `int32` varint.
+#[inline]
+fn put_int32(buf: &mut Vec<u8>, v: i32) {
+    if (v as u32) < 0x80 {
+        buf.push(v as u8);
+    } else {
+        put_int32_slow(buf, v);
+    }
+}
+
+fn put_int32_slow(buf: &mut Vec<u8>, v: i32) {
+    if v >= 0 {
+        put_varint_u32_slow(buf, v as u32);
+    } else {
+        let u = v as u32;
+        buf.extend_from_slice(&[
+            (u as u8) | 0x80,
+            ((u >> 7) as u8) | 0x80,
+            ((u >> 14) as u8) | 0x80,
+            ((u >> 21) as u8) | 0x80,
+            ((u >> 28) as u8) | 0xf0,
+            0xff,
+            0xff,
+            0xff,
+            0xff,
+            0x01,
+        ]);
+    }
+}
+
+/// Packs 8 seven-bit lanes (each already masked with `0x7f`) into the low 56 bits of a `u64`.
+#[inline]
+const fn pack_u56(x: u64) -> u64 {
+    let x = (x & 0x007f_007f_007f_007f) | ((x & 0x7f00_7f00_7f00_7f00) >> 1);
+    let x = (x & 0x0000_3fff_0000_3fff) | ((x & 0x3fff_0000_3fff_0000) >> 2);
+    (x & 0x0fff_ffff) | ((x >> 32) << 28)
+}
+
+/// Counts bytes `< 0x80` in `b` using 8-byte SWAR chunks: the exact element count of a valid
+/// packed varint buffer (and bounded by `b.len()` even on malformed input).
+#[inline]
+fn count_varints(b: &[u8]) -> usize {
+    let mut chunks = b.chunks_exact(8);
+    let mut n = 0usize;
+    for chunk in &mut chunks {
+        let w = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        n += ((!w) & 0x8080_8080_8080_8080).count_ones() as usize;
+    }
+    for &byte in chunks.remainder() {
+        n += usize::from(byte < 0x80);
+    }
+    n
+}
+
+/// Patches a 1-byte length placeholder at `len_pos` when `n >= 0x80`.
+#[cold]
+fn patch_varint_len(buf: &mut Vec<u8>, len_pos: usize, n: usize) {
+    let vlen = varint_len(n as u64);
+    let extra = vlen - 1;
+    let start = len_pos + 1;
+    let end = buf.len();
+    buf.resize(end + extra, 0);
+    buf.copy_within(start..end, start + extra);
+    let mut v = n as u64;
+    for i in 0..vlen {
+        buf[len_pos + i] = if v >= 0x80 {
+            let b = (v as u8) | 0x80;
+            v >>= 7;
+            b
+        } else {
+            v as u8
+        };
+    }
 }
 
 /// The length of `v` as a varint (1 to 10).
@@ -103,7 +217,14 @@ pub const fn varint_len(v: u64) -> usize {
 /// Appends a tag (`field << 3 | wire_type`).
 #[inline]
 pub fn put_tag(buf: &mut Vec<u8>, field: u32, wire_type: WireType) {
-    put_varint(buf, (u64::from(field) << 3) | wire_type as u64);
+    let tag = (u64::from(field) << 3) | wire_type as u64;
+    if tag < 0x80 {
+        buf.push(tag as u8);
+    } else if tag < 0x4000 {
+        buf.extend_from_slice(&[(tag as u8) | 0x80, (tag >> 7) as u8]);
+    } else {
+        put_varint_slow(buf, tag);
+    }
 }
 
 /// The length of the tag of `field`.
@@ -152,21 +273,25 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     /// A reader over `buf` at depth 0.
+    #[inline]
     pub const fn new(buf: &'a [u8]) -> Reader<'a> {
         Reader { buf, depth: 0 }
     }
 
     /// The bytes not read yet.
+    #[inline]
     pub const fn remaining(&self) -> &'a [u8] {
         self.buf
     }
 
     /// Whether everything has been read.
+    #[inline]
     pub const fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
     /// The nesting depth (0 for the outermost message).
+    #[inline]
     pub const fn depth(&self) -> u32 {
         self.depth
     }
@@ -174,22 +299,50 @@ impl<'a> Reader<'a> {
     /// Reads a varint.
     #[inline]
     pub fn read_varint(&mut self) -> Result<u64, DecodeError> {
-        match self.buf.first() {
-            Some(&b) if b < 0x80 => {
-                self.buf = &self.buf[1..];
-                Ok(u64::from(b))
-            }
-            _ => self.read_varint_slow(),
+        let Some(&b0) = self.buf.first() else {
+            return Err(err(DecodeErrorKind::Truncated));
+        };
+        if b0 < 0x80 {
+            self.buf = &self.buf[1..];
+            return Ok(u64::from(b0));
         }
+        self.read_varint_wide()
     }
 
-    #[cold]
-    fn read_varint_slow(&mut self) -> Result<u64, DecodeError> {
-        let mut v: u64 = 0;
-        for i in 0..10 {
-            let Some(&b) = self.buf.get(i) else {
+    fn read_varint_wide(&mut self) -> Result<u64, DecodeError> {
+        if let Some(chunk) = self.buf.first_chunk::<8>() {
+            let w = u64::from_le_bytes(*chunk);
+            let term = (!w) & 0x8080_8080_8080_8080;
+            if term != 0 {
+                let n = (term.trailing_zeros() >> 3) + 1;
+                let mask = term ^ (term - 1);
+                let v = pack_u56(w & mask & 0x7f7f_7f7f_7f7f_7f7f);
+                self.buf = &self.buf[n as usize..];
+                return Ok(v);
+            }
+            let low56 = pack_u56(w & 0x7f7f_7f7f_7f7f_7f7f);
+            let Some(&b8) = self.buf.get(8) else {
                 return Err(err(DecodeErrorKind::Truncated));
             };
+            if b8 < 0x80 {
+                self.buf = &self.buf[9..];
+                return Ok(low56 | (u64::from(b8) << 56));
+            }
+            let Some(&b9) = self.buf.get(9) else {
+                return Err(err(DecodeErrorKind::Truncated));
+            };
+            if b9 <= 1 {
+                self.buf = &self.buf[10..];
+                return Ok(low56 | (u64::from(b8 & 0x7f) << 56) | (u64::from(b9) << 63));
+            }
+            return Err(err(DecodeErrorKind::VarintOverflow));
+        }
+        self.read_varint_tail()
+    }
+
+    fn read_varint_tail(&mut self) -> Result<u64, DecodeError> {
+        let mut v: u64 = 0;
+        for (i, &b) in self.buf.iter().enumerate() {
             if i == 9 && b > 1 {
                 return Err(err(DecodeErrorKind::VarintOverflow));
             }
@@ -199,7 +352,7 @@ impl<'a> Reader<'a> {
                 return Ok(v);
             }
         }
-        Err(err(DecodeErrorKind::VarintOverflow))
+        Err(err(DecodeErrorKind::Truncated))
     }
 
     /// Reads a little-endian 32-bit value.
@@ -239,6 +392,41 @@ impl<'a> Reader<'a> {
     /// Reads a tag: the field number (1 ..= [`MAX_FIELD_NUMBER`]) and the wire type.
     #[inline]
     pub fn read_tag(&mut self) -> Result<(u32, WireType), DecodeError> {
+        let Some(&b0) = self.buf.first() else {
+            return Err(err(DecodeErrorKind::Truncated));
+        };
+        if b0 < 0x80 {
+            self.buf = &self.buf[1..];
+            if b0 >= 8 {
+                if let Some(wt) = WireType::from_u8(b0 & 7) {
+                    return Ok((u32::from(b0 >> 3), wt));
+                }
+            }
+            return Err(err(DecodeErrorKind::InvalidTag));
+        }
+        self.read_tag_multi(b0)
+    }
+
+    #[inline]
+    fn read_tag_multi(&mut self, b0: u8) -> Result<(u32, WireType), DecodeError> {
+        if let Some(&b1) = self.buf.get(1) {
+            if b1 < 0x80 {
+                self.buf = &self.buf[2..];
+                let v = u32::from(b0 & 0x7f) | (u32::from(b1) << 7);
+                let field = v >> 3;
+                if field != 0 {
+                    if let Some(wt) = WireType::from_u8((v & 7) as u8) {
+                        return Ok((field, wt));
+                    }
+                }
+                return Err(err(DecodeErrorKind::InvalidTag));
+            }
+        }
+        self.read_tag_slow()
+    }
+
+    #[cold]
+    fn read_tag_slow(&mut self) -> Result<(u32, WireType), DecodeError> {
         let before = self.buf.len();
         let v = self.read_varint()?;
         // A tag is at most 5 bytes (32 bits), even when its value is small.
@@ -416,21 +604,117 @@ macro_rules! varint_codec {
     )*};
 }
 
+/// `int32` (negative values take 10 bytes, sign-extended).
+#[derive(Clone, Copy, Debug)]
+pub struct Int32;
+
+impl Codec for Int32 {
+    type Value = i32;
+    const WIRE_TYPE: WireType = WireType::Varint;
+    #[inline]
+    fn encode(v: &i32, buf: &mut Vec<u8>) {
+        put_int32(buf, *v);
+    }
+    #[inline]
+    fn len(v: &i32) -> usize {
+        varint_len(i64::from(*v) as u64)
+    }
+    #[inline]
+    fn merge(v: &mut i32, r: &mut Reader<'_>) -> Result<(), DecodeError> {
+        *v = r.read_varint()? as i32;
+        Ok(())
+    }
+    #[inline]
+    fn is_default(v: &i32) -> bool {
+        *v == 0
+    }
+}
+
+/// `uint32`.
+#[derive(Clone, Copy, Debug)]
+pub struct Uint32;
+
+impl Codec for Uint32 {
+    type Value = u32;
+    const WIRE_TYPE: WireType = WireType::Varint;
+    #[inline]
+    fn encode(v: &u32, buf: &mut Vec<u8>) {
+        put_varint_u32(buf, *v);
+    }
+    #[inline]
+    fn len(v: &u32) -> usize {
+        varint_len(u64::from(*v))
+    }
+    #[inline]
+    fn merge(v: &mut u32, r: &mut Reader<'_>) -> Result<(), DecodeError> {
+        *v = r.read_varint()? as u32;
+        Ok(())
+    }
+    #[inline]
+    fn is_default(v: &u32) -> bool {
+        *v == 0
+    }
+}
+
+/// `sint32` (ZigZag).
+#[derive(Clone, Copy, Debug)]
+pub struct Sint32;
+
+impl Codec for Sint32 {
+    type Value = i32;
+    const WIRE_TYPE: WireType = WireType::Varint;
+    #[inline]
+    fn encode(v: &i32, buf: &mut Vec<u8>) {
+        put_varint_u32(buf, zigzag32(*v));
+    }
+    #[inline]
+    fn len(v: &i32) -> usize {
+        varint_len(u64::from(zigzag32(*v)))
+    }
+    #[inline]
+    fn merge(v: &mut i32, r: &mut Reader<'_>) -> Result<(), DecodeError> {
+        *v = unzigzag32(r.read_varint()? as u32);
+        Ok(())
+    }
+    #[inline]
+    fn is_default(v: &i32) -> bool {
+        *v == 0
+    }
+}
+
+/// `bool`.
+#[derive(Clone, Copy, Debug)]
+pub struct Bool;
+
+impl Codec for Bool {
+    type Value = bool;
+    const WIRE_TYPE: WireType = WireType::Varint;
+    #[inline]
+    fn encode(v: &bool, buf: &mut Vec<u8>) {
+        buf.push(u8::from(*v));
+    }
+    #[inline]
+    fn len(_v: &bool) -> usize {
+        1
+    }
+    #[inline]
+    fn merge(v: &mut bool, r: &mut Reader<'_>) -> Result<(), DecodeError> {
+        *v = r.read_varint()? != 0;
+        Ok(())
+    }
+    #[inline]
+    fn is_default(v: &bool) -> bool {
+        !*v
+    }
+}
+
 varint_codec! {
-    /// `int32` (negative values take 10 bytes, sign-extended).
-    Int32: i32, |v| i64::from(v) as u64, |d| d as i32;
     /// `int64`.
     Int64: i64, |v| v as u64, |d| d as i64;
-    /// `uint32`.
-    Uint32: u32, |v| u64::from(v), |d| d as u32;
     /// `uint64`.
     Uint64: u64, |v| v, |d| d;
-    /// `sint32` (ZigZag).
-    Sint32: i32, |v| u64::from(zigzag32(v)), |d| unzigzag32(d as u32);
     /// `sint64` (ZigZag).
     Sint64: i64, |v| zigzag64(v), |d| unzigzag64(d);
-    /// `bool`.
-    Bool: bool, |v| u64::from(v), |d| d != 0;
 }
 
 macro_rules! fixed_codec {
@@ -499,8 +783,12 @@ impl Codec for StringCodec {
     fn merge(v: &mut String, r: &mut Reader<'_>) -> Result<(), DecodeError> {
         let b = r.read_bytes()?;
         let s = std::str::from_utf8(b).map_err(|_| err(DecodeErrorKind::InvalidUtf8))?;
-        v.clear();
-        v.push_str(s);
+        if v.capacity() == 0 {
+            *v = s.to_owned();
+        } else {
+            v.clear();
+            v.push_str(s);
+        }
         Ok(())
     }
     #[inline]
@@ -557,8 +845,12 @@ impl Codec for BytesCodec {
     #[inline]
     fn merge(v: &mut Vec<u8>, r: &mut Reader<'_>) -> Result<(), DecodeError> {
         let b = r.read_bytes()?;
-        v.clear();
-        v.extend_from_slice(b);
+        if v.capacity() == 0 {
+            *v = b.to_vec();
+        } else {
+            v.clear();
+            v.extend_from_slice(b);
+        }
         Ok(())
     }
     #[inline]
@@ -631,7 +923,7 @@ impl<E: Enumeration> Codec for EnumCodec<E> {
     const WIRE_TYPE: WireType = WireType::Varint;
     #[inline]
     fn encode(v: &E, buf: &mut Vec<u8>) {
-        put_varint(buf, i64::from(v.value()) as u64);
+        put_int32(buf, v.value());
     }
     #[inline]
     fn len(v: &E) -> usize {
@@ -717,9 +1009,40 @@ pub fn encode_packed<C: Codec>(field: u32, v: &[C::Value], buf: &mut Vec<u8>) {
         return;
     }
     put_tag(buf, field, WireType::Len);
-    put_varint(buf, packed_payload_len::<C>(v) as u64);
-    for x in v {
-        C::encode(x, buf);
+    match C::WIRE_TYPE {
+        WireType::Fixed32 => {
+            put_varint(buf, (4 * v.len()) as u64);
+            for x in v {
+                C::encode(x, buf);
+            }
+        }
+        WireType::Fixed64 => {
+            put_varint(buf, (8 * v.len()) as u64);
+            for x in v {
+                C::encode(x, buf);
+            }
+        }
+        _ => {
+            if v.len() <= 128 {
+                let len_pos = buf.len();
+                buf.push(0);
+                for x in v {
+                    C::encode(x, buf);
+                }
+                let n = buf.len() - len_pos - 1;
+                if n < 0x80 {
+                    buf[len_pos] = n as u8;
+                } else {
+                    patch_varint_len(buf, len_pos, n);
+                }
+            } else {
+                let n = packed_payload_len::<C>(v);
+                put_varint(buf, n as u64);
+                for x in v {
+                    C::encode(x, buf);
+                }
+            }
+        }
     }
 }
 
@@ -876,8 +1199,21 @@ where
     if wire_type == WireType::Len && packable(C::WIRE_TYPE) {
         let b = r.read_bytes().map_err(|e| e.in_field(field))?;
         match C::WIRE_TYPE {
-            WireType::Fixed32 => v.reserve(b.len() / 4),
-            WireType::Fixed64 => v.reserve(b.len() / 8),
+            WireType::Fixed32 => {
+                if (b.len() & 3) != 0 {
+                    return Err(err(DecodeErrorKind::Truncated).in_field(field));
+                }
+                v.reserve(b.len() / 4);
+            }
+            WireType::Fixed64 => {
+                if (b.len() & 7) != 0 {
+                    return Err(err(DecodeErrorKind::Truncated).in_field(field));
+                }
+                v.reserve(b.len() / 8);
+            }
+            WireType::Varint => {
+                v.reserve(count_varints(b));
+            }
             _ => {}
         }
         let mut sub = Reader::new(b);
@@ -916,6 +1252,20 @@ where
     let mut sub = r.nested().map_err(|e| e.in_field(field))?;
     let mut k = K::Value::default();
     let mut v = V::Value::default();
+    let key_tag = (1u8 << 3) | (K::WIRE_TYPE as u8);
+    let val_tag = (2u8 << 3) | (V::WIRE_TYPE as u8);
+    if sub.buf.first() == Some(&key_tag) {
+        sub.buf = &sub.buf[1..];
+        K::merge(&mut k, &mut sub).map_err(|e| e.in_field(1).in_field(field))?;
+        if sub.buf.first() == Some(&val_tag) {
+            sub.buf = &sub.buf[1..];
+            V::merge(&mut v, &mut sub).map_err(|e| e.in_field(2).in_field(field))?;
+            if sub.is_empty() {
+                map.extend(std::iter::once((k, v)));
+                return Ok(());
+            }
+        }
+    }
     let res: Result<(), DecodeError> = (|| {
         while !sub.is_empty() {
             let (f, wt) = sub.read_tag()?;
@@ -1236,5 +1586,204 @@ mod tests {
             }
         }
         assert_eq!(back.get(""), Some(&0));
+    }
+
+    #[test]
+    fn varint_swar_and_tail_boundaries() {
+        // Test every varint byte width 1..=10, both at exact buffer end (exercises tail + boundary)
+        // and followed by >= 10 bytes of both < 0x80 and >= 0x80 padding (exercises SWAR path).
+        let mut samples: Vec<u64> = vec![0, 1, 127, 128, 16_383, 16_384, u64::MAX, u64::MAX - 1];
+        for shift in 1..64 {
+            let v = 1u64 << shift;
+            samples.push(v - 1);
+            samples.push(v);
+            samples.push(v | 0x5555_5555_5555_5555 & ((v << 1).wrapping_sub(1)));
+        }
+        for v in samples {
+            let mut enc = Vec::new();
+            put_varint(&mut enc, v);
+            assert_eq!(enc.len(), varint_len(v), "varint_len mismatch for {v:#x}");
+            // Exact end of buffer (no trailing bytes).
+            let mut r = Reader::new(&enc);
+            assert_eq!(r.read_varint().unwrap(), v, "tail decode {v:#x}");
+            assert!(r.is_empty());
+            // Padded with low bytes (< 0x80): multiple zero-MSB bits in SWAR `term`.
+            for pad_byte in [0x00u8, 0x7f, 0x80, 0xff] {
+                let mut padded = enc.clone();
+                padded.extend_from_slice(&[pad_byte; 12]);
+                let mut r = Reader::new(&padded);
+                assert_eq!(
+                    r.read_varint().unwrap(),
+                    v,
+                    "swar decode {v:#x} pad={pad_byte:#x}"
+                );
+                assert_eq!(r.remaining().len(), 12);
+            }
+        }
+        // Truncated varints of every length 0..=9.
+        for len in 0..=9 {
+            let buf = vec![0x80u8; len];
+            assert_eq!(
+                Reader::new(&buf).read_varint().unwrap_err().kind(),
+                DecodeErrorKind::Truncated,
+                "len={len}"
+            );
+        }
+        // Overflow at byte 9, with and without trailing bytes.
+        for b9 in [2u8, 0x7f, 0x80, 0xff] {
+            let mut buf = vec![0x80; 9];
+            buf.push(b9);
+            assert_eq!(
+                Reader::new(&buf).read_varint().unwrap_err().kind(),
+                DecodeErrorKind::VarintOverflow
+            );
+            buf.extend_from_slice(&[0x00; 8]);
+            assert_eq!(
+                Reader::new(&buf).read_varint().unwrap_err().kind(),
+                DecodeErrorKind::VarintOverflow
+            );
+        }
+        // Non-minimal 10-byte varint with b9 == 0 or 1 succeeds.
+        let mut nm = [0x80u8; 10];
+        nm[0] = 0x85;
+        nm[9] = 0x00;
+        assert_eq!(Reader::new(&nm).read_varint().unwrap(), 5);
+        nm[9] = 0x01;
+        assert_eq!(Reader::new(&nm).read_varint().unwrap(), (1u64 << 63) | 5);
+    }
+
+    #[test]
+    fn int32_and_bool_fast_paths() {
+        for v in [
+            i32::MIN,
+            i32::MIN + 1,
+            -746_188_906,
+            -16_384,
+            -128,
+            -42,
+            -1,
+            0,
+            1,
+            127,
+            128,
+            16_383,
+            16_384,
+            409_146_138,
+            i32::MAX,
+        ] {
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            Int32::encode(&v, &mut a);
+            put_varint(&mut b, i64::from(v) as u64);
+            assert_eq!(a, b, "Int32::encode mismatch for {v}");
+            assert_eq!(Int32::len(&v), a.len());
+            let mut r = Reader::new(&a);
+            let mut out = 0i32;
+            Int32::merge(&mut out, &mut r).unwrap();
+            assert_eq!(out, v);
+            assert!(r.is_empty());
+        }
+        // Packed bools use constant 1 byte per element.
+        let bools = [true, false, true, true, false];
+        let mut buf = Vec::new();
+        encode_packed::<Bool>(1, &bools, &mut buf);
+        assert_eq!(packed_len::<Bool>(1, &bools), buf.len());
+        assert_eq!(buf, [0x0a, 5, 1, 0, 1, 1, 0]);
+    }
+
+    #[test]
+    fn multi_byte_tags_and_packed_edge_cases() {
+        // 1-byte (1..=15), 2-byte (16..=2047), 3..5-byte tags.
+        for field in [1u32, 15, 16, 65, 2047, 2048, 100_000, MAX_FIELD_NUMBER] {
+            for wt in [
+                WireType::Varint,
+                WireType::Fixed64,
+                WireType::Len,
+                WireType::Fixed32,
+            ] {
+                let mut b = Vec::new();
+                put_tag(&mut b, field, wt);
+                assert_eq!(b.len(), tag_len(field));
+                let mut r = Reader::new(&b);
+                assert_eq!(r.read_tag().unwrap(), (field, wt));
+                assert!(r.is_empty());
+            }
+        }
+        // Invalid 2-byte tags: field 0 ([0x80, 0x00]) and bad wire type 6 ([0x86, 0x01]).
+        assert_eq!(
+            Reader::new(&[0x80, 0x00]).read_tag().unwrap_err().kind(),
+            DecodeErrorKind::InvalidTag
+        );
+        assert_eq!(
+            Reader::new(&[0x86, 0x01]).read_tag().unwrap_err().kind(),
+            DecodeErrorKind::InvalidTag
+        );
+        // Packed varints triggering patch_varint_len (len <= 128, payload >= 128: 20 negatives = 200 B).
+        let negs: Vec<i32> = (-20..0).collect();
+        let mut b = Vec::new();
+        encode_packed::<Int32>(31, &negs, &mut b);
+        assert_eq!(b.len(), packed_len::<Int32>(31, &negs));
+        let mut r = Reader::new(&b);
+        let (f, wt) = r.read_tag().unwrap();
+        let mut back = Vec::new();
+        merge_repeated::<Int32>(f, wt, &mut r, &mut back).unwrap();
+        assert_eq!(back, negs);
+
+        // Packed varints with > 128 elements (uses packed_payload_len branch).
+        let many: Vec<i32> = (0..200).map(|i| i * 3 - 50).collect();
+        b.clear();
+        encode_packed::<Int32>(31, &many, &mut b);
+        assert_eq!(b.len(), packed_len::<Int32>(31, &many));
+        let mut r = Reader::new(&b);
+        let (f, wt) = r.read_tag().unwrap();
+        back.clear();
+        merge_repeated::<Int32>(f, wt, &mut r, &mut back).unwrap();
+        assert_eq!(back, many);
+
+        // count_varints on all-continuation bytes returns 0 (no over-allocation on hostile input).
+        assert_eq!(count_varints(&[0x80; 64]), 0);
+        assert_eq!(count_varints(&[0x01; 17]), 17);
+
+        // Truncated packed fixed32 / fixed64 rejected immediately before decoding.
+        let mut r = Reader::new(&[0x0a, 5, 1, 2, 3, 4, 5]);
+        let (f, wt) = r.read_tag().unwrap();
+        let mut f32s = Vec::<u32>::new();
+        assert_eq!(
+            merge_repeated::<Fixed32>(f, wt, &mut r, &mut f32s)
+                .unwrap_err()
+                .kind(),
+            DecodeErrorKind::Truncated
+        );
+        assert!(f32s.is_empty());
+
+        let mut r = Reader::new(&[0x0a, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let (f, wt) = r.read_tag().unwrap();
+        let mut f64s = Vec::<u64>::new();
+        assert_eq!(
+            merge_repeated::<Fixed64>(f, wt, &mut r, &mut f64s)
+                .unwrap_err()
+                .kind(),
+            DecodeErrorKind::Truncated
+        );
+        assert!(f64s.is_empty());
+    }
+
+    #[test]
+    fn map_fast_and_fallback_paths() {
+        // Fast path error reports inner field number (1 for key, 2 for value).
+        // Entry: tag 1 (len=1, invalid UTF-8 0xff), tag 2 (varint=1).
+        let bad_key = [0x1a, 0x05, 0x0a, 0x01, 0xff, 0x10, 0x01];
+        let mut r = Reader::new(&bad_key);
+        let (f, wt) = r.read_tag().unwrap();
+        let mut m = std::collections::BTreeMap::new();
+        let err = merge_map::<StringCodec, Int32>(f, wt, &mut r, &mut m).unwrap_err();
+        assert_eq!((err.kind(), err.field()), (DecodeErrorKind::InvalidUtf8, Some(1)));
+
+        // Trailing unknown field after valid (key, val) falls through and skips cleanly.
+        let trailing_unk = [0x1a, 0x07, 0x0a, 0x01, b'k', 0x10, 0x05, 0x18, 0x09];
+        let mut r = Reader::new(&trailing_unk);
+        let (f, wt) = r.read_tag().unwrap();
+        merge_map::<StringCodec, Int32>(f, wt, &mut r, &mut m).unwrap();
+        assert_eq!(m.get("k"), Some(&5));
     }
 }

@@ -36,6 +36,7 @@ impl DecodeError {
     }
 
     /// The same error, noting the field it happened in (the innermost field wins).
+    #[cold]
     #[must_use]
     pub fn in_field(mut self, field: u32) -> DecodeError {
         if self.field.is_none() {

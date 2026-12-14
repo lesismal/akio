@@ -10,18 +10,21 @@ pub struct Any {
 }
 
 impl ::akio_protobuf::Message for Any {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::StringCodec>(1, &self.type_url, buf);
         __pb::encode_implicit::<__pb::BytesCodec>(2, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::StringCodec>(1, &self.type_url)
             + __pb::implicit_len::<__pb::BytesCodec>(2, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -34,6 +37,26 @@ impl ::akio_protobuf::Message for Any {
             2 if __pb::accepts::<__pb::BytesCodec>(wire_type) => __pb::merge_value::<__pb::BytesCodec>(2, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -114,6 +137,25 @@ impl ::akio_protobuf::Message for Api {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Name for Api {
@@ -193,6 +235,25 @@ impl ::akio_protobuf::Message for Method {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Name for Method {
@@ -217,18 +278,21 @@ pub struct Mixin {
 }
 
 impl ::akio_protobuf::Message for Mixin {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::StringCodec>(1, &self.name, buf);
         __pb::encode_implicit::<__pb::StringCodec>(2, &self.root, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::StringCodec>(1, &self.name)
             + __pb::implicit_len::<__pb::StringCodec>(2, &self.root)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -241,6 +305,26 @@ impl ::akio_protobuf::Message for Mixin {
             2 if __pb::accepts::<__pb::StringCodec>(wire_type) => __pb::merge_value::<__pb::StringCodec>(2, wire_type, r, &mut self.root),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -266,18 +350,21 @@ pub struct FileDescriptorSet {
 }
 
 impl ::akio_protobuf::Message for FileDescriptorSet {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_repeated::<__pb::MessageCodec<FileDescriptorProto>>(1, &self.file, buf);
         self.extensions.encode_range(536000000, 536000000, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::repeated_len::<__pb::MessageCodec<FileDescriptorProto>>(1, &self.file)
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -290,6 +377,26 @@ impl ::akio_protobuf::Message for FileDescriptorSet {
             536000000..=536000000 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -433,6 +540,25 @@ impl ::akio_protobuf::Message for FileDescriptorProto {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Name for FileDescriptorProto {
@@ -543,6 +669,25 @@ impl ::akio_protobuf::Message for DescriptorProto {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Name for DescriptorProto {
@@ -582,6 +727,7 @@ pub mod descriptor_proto {
     }
 
     impl ::akio_protobuf::Message for ExtensionRange {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_optional::<__pb::Int32>(1, self.start.as_ref(), buf);
@@ -589,6 +735,7 @@ pub mod descriptor_proto {
             __pb::encode_optional::<__pb::MessageCodec<super::ExtensionRangeOptions>>(3, self.options.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::optional_len::<__pb::Int32>(1, self.start.as_ref())
@@ -596,6 +743,7 @@ pub mod descriptor_proto {
                 + __pb::optional_len::<__pb::MessageCodec<super::ExtensionRangeOptions>>(3, self.options.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -609,6 +757,26 @@ pub mod descriptor_proto {
                 3 if __pb::accepts::<__pb::MessageCodec<super::ExtensionRangeOptions>>(wire_type) => __pb::merge_optional::<__pb::MessageCodec<super::ExtensionRangeOptions>>(3, wire_type, r, &mut self.options),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -645,18 +813,21 @@ pub mod descriptor_proto {
     }
 
     impl ::akio_protobuf::Message for ReservedRange {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_optional::<__pb::Int32>(1, self.start.as_ref(), buf);
             __pb::encode_optional::<__pb::Int32>(2, self.end.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::optional_len::<__pb::Int32>(1, self.start.as_ref())
                 + __pb::optional_len::<__pb::Int32>(2, self.end.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -669,6 +840,26 @@ pub mod descriptor_proto {
                 2 if __pb::accepts::<__pb::Int32>(wire_type) => __pb::merge_optional::<__pb::Int32>(2, wire_type, r, &mut self.end),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -708,6 +899,7 @@ impl ExtensionRangeOptions {
 }
 
 impl ::akio_protobuf::Message for ExtensionRangeOptions {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_repeated::<__pb::MessageCodec<extension_range_options::Declaration>>(2, &self.declaration, buf);
@@ -718,6 +910,7 @@ impl ::akio_protobuf::Message for ExtensionRangeOptions {
         self.extensions.encode_range(1000, 536870911, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::repeated_len::<__pb::MessageCodec<UninterpretedOption>>(999, &self.uninterpreted_option)
@@ -727,6 +920,7 @@ impl ::akio_protobuf::Message for ExtensionRangeOptions {
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -748,6 +942,26 @@ impl ::akio_protobuf::Message for ExtensionRangeOptions {
             1000..=536870911 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -813,6 +1027,7 @@ pub mod extension_range_options {
     }
 
     impl ::akio_protobuf::Message for Declaration {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_optional::<__pb::Int32>(1, self.number.as_ref(), buf);
@@ -822,6 +1037,7 @@ pub mod extension_range_options {
             __pb::encode_optional::<__pb::Bool>(6, self.repeated.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::optional_len::<__pb::Int32>(1, self.number.as_ref())
@@ -831,6 +1047,7 @@ pub mod extension_range_options {
                 + __pb::optional_len::<__pb::Bool>(6, self.repeated.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -846,6 +1063,26 @@ pub mod extension_range_options {
                 6 if __pb::accepts::<__pb::Bool>(wire_type) => __pb::merge_optional::<__pb::Bool>(6, wire_type, r, &mut self.repeated),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -1057,6 +1294,25 @@ impl ::akio_protobuf::Message for FieldDescriptorProto {
             17 if __pb::accepts::<__pb::Bool>(wire_type) => __pb::merge_optional::<__pb::Bool>(17, wire_type, r, &mut self.proto3_optional),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -1286,18 +1542,21 @@ impl OneofDescriptorProto {
 }
 
 impl ::akio_protobuf::Message for OneofDescriptorProto {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::StringCodec>(1, self.name.as_ref(), buf);
         __pb::encode_optional::<__pb::MessageCodec<OneofOptions>>(2, self.options.as_ref(), buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::StringCodec>(1, self.name.as_ref())
             + __pb::optional_len::<__pb::MessageCodec<OneofOptions>>(2, self.options.as_ref())
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -1310,6 +1569,26 @@ impl ::akio_protobuf::Message for OneofDescriptorProto {
             2 if __pb::accepts::<__pb::MessageCodec<OneofOptions>>(wire_type) => __pb::merge_optional::<__pb::MessageCodec<OneofOptions>>(2, wire_type, r, &mut self.options),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -1354,6 +1633,7 @@ impl EnumDescriptorProto {
 }
 
 impl ::akio_protobuf::Message for EnumDescriptorProto {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::StringCodec>(1, self.name.as_ref(), buf);
@@ -1364,6 +1644,7 @@ impl ::akio_protobuf::Message for EnumDescriptorProto {
         __pb::encode_optional::<__pb::EnumCodec<SymbolVisibility>>(6, self.visibility.as_ref(), buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::StringCodec>(1, self.name.as_ref())
@@ -1374,6 +1655,7 @@ impl ::akio_protobuf::Message for EnumDescriptorProto {
             + __pb::optional_len::<__pb::EnumCodec<SymbolVisibility>>(6, self.visibility.as_ref())
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -1395,6 +1677,26 @@ impl ::akio_protobuf::Message for EnumDescriptorProto {
             },
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -1433,18 +1735,21 @@ pub mod enum_descriptor_proto {
     }
 
     impl ::akio_protobuf::Message for EnumReservedRange {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_optional::<__pb::Int32>(1, self.start.as_ref(), buf);
             __pb::encode_optional::<__pb::Int32>(2, self.end.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::optional_len::<__pb::Int32>(1, self.start.as_ref())
                 + __pb::optional_len::<__pb::Int32>(2, self.end.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -1457,6 +1762,26 @@ pub mod enum_descriptor_proto {
                 2 if __pb::accepts::<__pb::Int32>(wire_type) => __pb::merge_optional::<__pb::Int32>(2, wire_type, r, &mut self.end),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -1496,6 +1821,7 @@ impl EnumValueDescriptorProto {
 }
 
 impl ::akio_protobuf::Message for EnumValueDescriptorProto {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::StringCodec>(1, self.name.as_ref(), buf);
@@ -1503,6 +1829,7 @@ impl ::akio_protobuf::Message for EnumValueDescriptorProto {
         __pb::encode_optional::<__pb::MessageCodec<EnumValueOptions>>(3, self.options.as_ref(), buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::StringCodec>(1, self.name.as_ref())
@@ -1510,6 +1837,7 @@ impl ::akio_protobuf::Message for EnumValueDescriptorProto {
             + __pb::optional_len::<__pb::MessageCodec<EnumValueOptions>>(3, self.options.as_ref())
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -1523,6 +1851,26 @@ impl ::akio_protobuf::Message for EnumValueDescriptorProto {
             3 if __pb::accepts::<__pb::MessageCodec<EnumValueOptions>>(wire_type) => __pb::merge_optional::<__pb::MessageCodec<EnumValueOptions>>(3, wire_type, r, &mut self.options),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -1557,6 +1905,7 @@ impl ServiceDescriptorProto {
 }
 
 impl ::akio_protobuf::Message for ServiceDescriptorProto {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::StringCodec>(1, self.name.as_ref(), buf);
@@ -1564,6 +1913,7 @@ impl ::akio_protobuf::Message for ServiceDescriptorProto {
         __pb::encode_optional::<__pb::MessageCodec<ServiceOptions>>(3, self.options.as_ref(), buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::StringCodec>(1, self.name.as_ref())
@@ -1571,6 +1921,7 @@ impl ::akio_protobuf::Message for ServiceDescriptorProto {
             + __pb::optional_len::<__pb::MessageCodec<ServiceOptions>>(3, self.options.as_ref())
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -1584,6 +1935,26 @@ impl ::akio_protobuf::Message for ServiceDescriptorProto {
             3 if __pb::accepts::<__pb::MessageCodec<ServiceOptions>>(wire_type) => __pb::merge_optional::<__pb::MessageCodec<ServiceOptions>>(3, wire_type, r, &mut self.options),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -1640,6 +2011,7 @@ impl MethodDescriptorProto {
 }
 
 impl ::akio_protobuf::Message for MethodDescriptorProto {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::StringCodec>(1, self.name.as_ref(), buf);
@@ -1650,6 +2022,7 @@ impl ::akio_protobuf::Message for MethodDescriptorProto {
         __pb::encode_optional::<__pb::Bool>(6, self.server_streaming.as_ref(), buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::StringCodec>(1, self.name.as_ref())
@@ -1660,6 +2033,7 @@ impl ::akio_protobuf::Message for MethodDescriptorProto {
             + __pb::optional_len::<__pb::Bool>(6, self.server_streaming.as_ref())
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -1676,6 +2050,26 @@ impl ::akio_protobuf::Message for MethodDescriptorProto {
             6 if __pb::accepts::<__pb::Bool>(wire_type) => __pb::merge_optional::<__pb::Bool>(6, wire_type, r, &mut self.server_streaming),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -1912,6 +2306,25 @@ impl ::akio_protobuf::Message for FileOptions {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Extendable for FileOptions {
@@ -2095,6 +2508,25 @@ impl ::akio_protobuf::Message for MessageOptions {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Extendable for MessageOptions {
@@ -2274,6 +2706,25 @@ impl ::akio_protobuf::Message for FieldOptions {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Extendable for FieldOptions {
@@ -2320,18 +2771,21 @@ pub mod field_options {
     }
 
     impl ::akio_protobuf::Message for EditionDefault {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_optional::<__pb::StringCodec>(2, self.value.as_ref(), buf);
             __pb::encode_optional::<__pb::EnumCodec<super::Edition>>(3, self.edition.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::optional_len::<__pb::EnumCodec<super::Edition>>(3, self.edition.as_ref())
                 + __pb::optional_len::<__pb::StringCodec>(2, self.value.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -2349,6 +2803,26 @@ pub mod field_options {
                 },
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -2403,6 +2877,7 @@ pub mod field_options {
     }
 
     impl ::akio_protobuf::Message for FeatureSupport {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_optional::<__pb::EnumCodec<super::Edition>>(1, self.edition_introduced.as_ref(), buf);
@@ -2412,6 +2887,7 @@ pub mod field_options {
             __pb::encode_optional::<__pb::StringCodec>(5, self.removal_error.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::optional_len::<__pb::EnumCodec<super::Edition>>(1, self.edition_introduced.as_ref())
@@ -2421,6 +2897,7 @@ pub mod field_options {
                 + __pb::optional_len::<__pb::StringCodec>(5, self.removal_error.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -2451,6 +2928,26 @@ pub mod field_options {
                 5 if __pb::accepts::<__pb::StringCodec>(wire_type) => __pb::merge_optional::<__pb::StringCodec>(5, wire_type, r, &mut self.removal_error),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -2775,6 +3272,7 @@ pub struct OneofOptions {
 }
 
 impl ::akio_protobuf::Message for OneofOptions {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::MessageCodec<FeatureSet>>(1, self.features.as_ref(), buf);
@@ -2783,6 +3281,7 @@ impl ::akio_protobuf::Message for OneofOptions {
         self.extensions.encode_range(1000, 536870911, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::MessageCodec<FeatureSet>>(1, self.features.as_ref())
@@ -2790,6 +3289,7 @@ impl ::akio_protobuf::Message for OneofOptions {
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -2804,6 +3304,26 @@ impl ::akio_protobuf::Message for OneofOptions {
             1000..=536870911 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -2861,6 +3381,7 @@ impl EnumOptions {
 }
 
 impl ::akio_protobuf::Message for EnumOptions {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::Bool>(2, self.allow_alias.as_ref(), buf);
@@ -2872,6 +3393,7 @@ impl ::akio_protobuf::Message for EnumOptions {
         self.extensions.encode_range(1000, 536870911, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::Bool>(2, self.allow_alias.as_ref())
@@ -2882,6 +3404,7 @@ impl ::akio_protobuf::Message for EnumOptions {
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -2899,6 +3422,26 @@ impl ::akio_protobuf::Message for EnumOptions {
             1000..=536870911 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -2952,6 +3495,7 @@ impl EnumValueOptions {
 }
 
 impl ::akio_protobuf::Message for EnumValueOptions {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::Bool>(1, self.deprecated.as_ref(), buf);
@@ -2963,6 +3507,7 @@ impl ::akio_protobuf::Message for EnumValueOptions {
         self.extensions.encode_range(1000, 536870911, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::Bool>(1, self.deprecated.as_ref())
@@ -2973,6 +3518,7 @@ impl ::akio_protobuf::Message for EnumValueOptions {
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -2990,6 +3536,26 @@ impl ::akio_protobuf::Message for EnumValueOptions {
             1000..=536870911 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -3035,6 +3601,7 @@ impl ServiceOptions {
 }
 
 impl ::akio_protobuf::Message for ServiceOptions {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::Bool>(33, self.deprecated.as_ref(), buf);
@@ -3044,6 +3611,7 @@ impl ::akio_protobuf::Message for ServiceOptions {
         self.extensions.encode_range(1000, 536870911, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::MessageCodec<FeatureSet>>(34, self.features.as_ref())
@@ -3052,6 +3620,7 @@ impl ::akio_protobuf::Message for ServiceOptions {
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -3067,6 +3636,26 @@ impl ::akio_protobuf::Message for ServiceOptions {
             1000..=536870911 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -3118,6 +3707,7 @@ impl MethodOptions {
 }
 
 impl ::akio_protobuf::Message for MethodOptions {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_optional::<__pb::Bool>(33, self.deprecated.as_ref(), buf);
@@ -3128,6 +3718,7 @@ impl ::akio_protobuf::Message for MethodOptions {
         self.extensions.encode_range(1000, 536870911, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::optional_len::<__pb::Bool>(33, self.deprecated.as_ref())
@@ -3137,6 +3728,7 @@ impl ::akio_protobuf::Message for MethodOptions {
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -3158,6 +3750,26 @@ impl ::akio_protobuf::Message for MethodOptions {
             1000..=536870911 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -3339,6 +3951,25 @@ impl ::akio_protobuf::Message for UninterpretedOption {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Name for UninterpretedOption {
@@ -3365,18 +3996,21 @@ pub mod uninterpreted_option {
     }
 
     impl ::akio_protobuf::Message for NamePart {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_required::<__pb::StringCodec>(1, &self.name_part, buf);
             __pb::encode_required::<__pb::Bool>(2, &self.is_extension, buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::required_len::<__pb::StringCodec>(1, &self.name_part)
                 + __pb::required_len::<__pb::Bool>(2, &self.is_extension)
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -3389,6 +4023,26 @@ pub mod uninterpreted_option {
                 2 if __pb::accepts::<__pb::Bool>(wire_type) => __pb::merge_value::<__pb::Bool>(2, wire_type, r, &mut self.is_extension),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -3554,6 +4208,25 @@ impl ::akio_protobuf::Message for FeatureSet {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Extendable for FeatureSet {
@@ -3585,13 +4258,16 @@ pub mod feature_set {
     }
 
     impl ::akio_protobuf::Message for VisibilityFeature {
+        #[inline]
         fn encode_raw(&self, _buf: &mut ::std::vec::Vec<u8>) {
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             0
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -3599,6 +4275,26 @@ pub mod feature_set {
             r: &mut ::akio_protobuf::encoding::Reader<'_>,
         ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
             r.skip_field(field, wire_type).map(drop)
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -4193,6 +4889,7 @@ impl FeatureSetDefaults {
 }
 
 impl ::akio_protobuf::Message for FeatureSetDefaults {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_repeated::<__pb::MessageCodec<feature_set_defaults::FeatureSetEditionDefault>>(1, &self.defaults, buf);
@@ -4200,6 +4897,7 @@ impl ::akio_protobuf::Message for FeatureSetDefaults {
         __pb::encode_optional::<__pb::EnumCodec<Edition>>(5, self.maximum_edition.as_ref(), buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::repeated_len::<__pb::MessageCodec<feature_set_defaults::FeatureSetEditionDefault>>(1, &self.defaults)
@@ -4207,6 +4905,7 @@ impl ::akio_protobuf::Message for FeatureSetDefaults {
             + __pb::optional_len::<__pb::EnumCodec<Edition>>(5, self.maximum_edition.as_ref())
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -4230,6 +4929,26 @@ impl ::akio_protobuf::Message for FeatureSetDefaults {
             },
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -4266,6 +4985,7 @@ pub mod feature_set_defaults {
     }
 
     impl ::akio_protobuf::Message for FeatureSetEditionDefault {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_optional::<__pb::EnumCodec<super::Edition>>(3, self.edition.as_ref(), buf);
@@ -4273,6 +4993,7 @@ pub mod feature_set_defaults {
             __pb::encode_optional::<__pb::MessageCodec<super::FeatureSet>>(5, self.fixed_features.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::optional_len::<__pb::EnumCodec<super::Edition>>(3, self.edition.as_ref())
@@ -4280,6 +5001,7 @@ pub mod feature_set_defaults {
                 + __pb::optional_len::<__pb::MessageCodec<super::FeatureSet>>(5, self.fixed_features.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -4298,6 +5020,26 @@ pub mod feature_set_defaults {
                 5 if __pb::accepts::<__pb::MessageCodec<super::FeatureSet>>(wire_type) => __pb::merge_optional::<__pb::MessageCodec<super::FeatureSet>>(5, wire_type, r, &mut self.fixed_features),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -4324,18 +5066,21 @@ pub struct SourceCodeInfo {
 }
 
 impl ::akio_protobuf::Message for SourceCodeInfo {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_repeated::<__pb::MessageCodec<source_code_info::Location>>(1, &self.location, buf);
         self.extensions.encode_range(536000000, 536000000, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::repeated_len::<__pb::MessageCodec<source_code_info::Location>>(1, &self.location)
             + self.extensions.encoded_len()
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -4348,6 +5093,26 @@ impl ::akio_protobuf::Message for SourceCodeInfo {
             536000000..=536000000 => self.extensions.merge_field(field, wire_type, r),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -4401,6 +5166,7 @@ pub mod source_code_info {
     }
 
     impl ::akio_protobuf::Message for Location {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_packed::<__pb::Int32>(1, &self.path, buf);
@@ -4410,6 +5176,7 @@ pub mod source_code_info {
             __pb::encode_repeated::<__pb::StringCodec>(6, &self.leading_detached_comments, buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::packed_len::<__pb::Int32>(1, &self.path)
@@ -4419,6 +5186,7 @@ pub mod source_code_info {
                 + __pb::repeated_len::<__pb::StringCodec>(6, &self.leading_detached_comments)
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -4434,6 +5202,26 @@ pub mod source_code_info {
                 6 if __pb::accepts_repeated::<__pb::StringCodec>(wire_type) => __pb::merge_repeated::<__pb::StringCodec>(6, wire_type, r, &mut self.leading_detached_comments),
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -4458,16 +5246,19 @@ pub struct GeneratedCodeInfo {
 }
 
 impl ::akio_protobuf::Message for GeneratedCodeInfo {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_repeated::<__pb::MessageCodec<generated_code_info::Annotation>>(1, &self.annotation, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::repeated_len::<__pb::MessageCodec<generated_code_info::Annotation>>(1, &self.annotation)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -4479,6 +5270,26 @@ impl ::akio_protobuf::Message for GeneratedCodeInfo {
             1 if __pb::accepts_repeated::<__pb::MessageCodec<generated_code_info::Annotation>>(wire_type) => __pb::merge_repeated::<__pb::MessageCodec<generated_code_info::Annotation>>(1, wire_type, r, &mut self.annotation),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -4531,6 +5342,7 @@ pub mod generated_code_info {
     }
 
     impl ::akio_protobuf::Message for Annotation {
+        #[inline]
         fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
             use ::akio_protobuf::encoding as __pb;
             __pb::encode_packed::<__pb::Int32>(1, &self.path, buf);
@@ -4540,6 +5352,7 @@ pub mod generated_code_info {
             __pb::encode_optional::<__pb::EnumCodec<annotation::Semantic>>(5, self.semantic.as_ref(), buf);
         }
 
+        #[inline]
         fn encoded_len(&self) -> usize {
             use ::akio_protobuf::encoding as __pb;
             __pb::packed_len::<__pb::Int32>(1, &self.path)
@@ -4549,6 +5362,7 @@ pub mod generated_code_info {
                 + __pb::optional_len::<__pb::EnumCodec<annotation::Semantic>>(5, self.semantic.as_ref())
         }
 
+        #[inline]
         fn merge_field(
             &mut self,
             field: u32,
@@ -4569,6 +5383,26 @@ pub mod generated_code_info {
                 },
                 _ => r.skip_field(field, wire_type).map(drop),
             }
+        }
+
+        #[inline]
+        fn merge_from(
+            &mut self,
+            r: &mut ::akio_protobuf::encoding::Reader<'_>,
+        ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+            while !r.is_empty() {
+                let (field, wire_type) = r.read_tag()?;
+                if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                    return ::core::result::Result::Err(
+                        ::akio_protobuf::DecodeError::new(
+                            ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                        )
+                        .in_field(field),
+                    );
+                }
+                self.merge_field(field, wire_type, r)?;
+            }
+            ::core::result::Result::Ok(())
         }
     }
 
@@ -4844,18 +5678,21 @@ pub struct Duration {
 }
 
 impl ::akio_protobuf::Message for Duration {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Int64>(1, &self.seconds, buf);
         __pb::encode_implicit::<__pb::Int32>(2, &self.nanos, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Int64>(1, &self.seconds)
             + __pb::implicit_len::<__pb::Int32>(2, &self.nanos)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -4868,6 +5705,26 @@ impl ::akio_protobuf::Message for Duration {
             2 if __pb::accepts::<__pb::Int32>(wire_type) => __pb::merge_value::<__pb::Int32>(2, wire_type, r, &mut self.nanos),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -4889,13 +5746,16 @@ pub struct Empty {
 }
 
 impl ::akio_protobuf::Message for Empty {
+    #[inline]
     fn encode_raw(&self, _buf: &mut ::std::vec::Vec<u8>) {
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         0
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -4903,6 +5763,26 @@ impl ::akio_protobuf::Message for Empty {
         r: &mut ::akio_protobuf::encoding::Reader<'_>,
     ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
         r.skip_field(field, wire_type).map(drop)
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -4926,16 +5806,19 @@ pub struct FieldMask {
 }
 
 impl ::akio_protobuf::Message for FieldMask {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_repeated::<__pb::StringCodec>(1, &self.paths, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::repeated_len::<__pb::StringCodec>(1, &self.paths)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -4947,6 +5830,26 @@ impl ::akio_protobuf::Message for FieldMask {
             1 if __pb::accepts_repeated::<__pb::StringCodec>(wire_type) => __pb::merge_repeated::<__pb::StringCodec>(1, wire_type, r, &mut self.paths),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -4970,16 +5873,19 @@ pub struct SourceContext {
 }
 
 impl ::akio_protobuf::Message for SourceContext {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::StringCodec>(1, &self.file_name, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::StringCodec>(1, &self.file_name)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -4991,6 +5897,26 @@ impl ::akio_protobuf::Message for SourceContext {
             1 if __pb::accepts::<__pb::StringCodec>(wire_type) => __pb::merge_value::<__pb::StringCodec>(1, wire_type, r, &mut self.file_name),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5014,16 +5940,19 @@ pub struct Struct {
 }
 
 impl ::akio_protobuf::Message for Struct {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_map::<__pb::StringCodec, __pb::MessageCodec<Value>>(1, &self.fields, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::map_len::<__pb::StringCodec, __pb::MessageCodec<Value>>(1, &self.fields)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5035,6 +5964,26 @@ impl ::akio_protobuf::Message for Struct {
             1 if wire_type == __pb::WireType::Len => __pb::merge_map::<__pb::StringCodec, __pb::MessageCodec<Value>>(1, wire_type, r, &mut self.fields),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5058,6 +6007,7 @@ pub struct Value {
 }
 
 impl ::akio_protobuf::Message for Value {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         if let ::core::option::Option::Some(value::Kind::NullValue(v)) = &self.kind {
@@ -5080,6 +6030,7 @@ impl ::akio_protobuf::Message for Value {
         }
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         match &self.kind {
@@ -5093,6 +6044,7 @@ impl ::akio_protobuf::Message for Value {
         }
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5158,6 +6110,26 @@ impl ::akio_protobuf::Message for Value {
             _ => r.skip_field(field, wire_type).map(drop),
         }
     }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
+    }
 }
 
 impl ::akio_protobuf::Name for Value {
@@ -5201,16 +6173,19 @@ pub struct ListValue {
 }
 
 impl ::akio_protobuf::Message for ListValue {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_repeated::<__pb::MessageCodec<Value>>(1, &self.values, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::repeated_len::<__pb::MessageCodec<Value>>(1, &self.values)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5222,6 +6197,26 @@ impl ::akio_protobuf::Message for ListValue {
             1 if __pb::accepts_repeated::<__pb::MessageCodec<Value>>(wire_type) => __pb::merge_repeated::<__pb::MessageCodec<Value>>(1, wire_type, r, &mut self.values),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5307,18 +6302,21 @@ pub struct Timestamp {
 }
 
 impl ::akio_protobuf::Message for Timestamp {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Int64>(1, &self.seconds, buf);
         __pb::encode_implicit::<__pb::Int32>(2, &self.nanos, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Int64>(1, &self.seconds)
             + __pb::implicit_len::<__pb::Int32>(2, &self.nanos)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5331,6 +6329,26 @@ impl ::akio_protobuf::Message for Timestamp {
             2 if __pb::accepts::<__pb::Int32>(wire_type) => __pb::merge_value::<__pb::Int32>(2, wire_type, r, &mut self.nanos),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5405,6 +6423,25 @@ impl ::akio_protobuf::Message for Type {
             7 if __pb::accepts::<__pb::StringCodec>(wire_type) => __pb::merge_value::<__pb::StringCodec>(7, wire_type, r, &mut self.edition),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5494,6 +6531,25 @@ impl ::akio_protobuf::Message for Field {
             11 if __pb::accepts::<__pb::StringCodec>(wire_type) => __pb::merge_value::<__pb::StringCodec>(11, wire_type, r, &mut self.default_value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5732,6 +6788,7 @@ pub struct Enum {
 }
 
 impl ::akio_protobuf::Message for Enum {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::StringCodec>(1, &self.name, buf);
@@ -5742,6 +6799,7 @@ impl ::akio_protobuf::Message for Enum {
         __pb::encode_implicit::<__pb::StringCodec>(6, &self.edition, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::StringCodec>(1, &self.name)
@@ -5752,6 +6810,7 @@ impl ::akio_protobuf::Message for Enum {
             + __pb::implicit_len::<__pb::StringCodec>(6, &self.edition)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5768,6 +6827,26 @@ impl ::akio_protobuf::Message for Enum {
             6 if __pb::accepts::<__pb::StringCodec>(wire_type) => __pb::merge_value::<__pb::StringCodec>(6, wire_type, r, &mut self.edition),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5795,6 +6874,7 @@ pub struct EnumValue {
 }
 
 impl ::akio_protobuf::Message for EnumValue {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::StringCodec>(1, &self.name, buf);
@@ -5802,6 +6882,7 @@ impl ::akio_protobuf::Message for EnumValue {
         __pb::encode_repeated::<__pb::MessageCodec<Option>>(3, &self.options, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::StringCodec>(1, &self.name)
@@ -5809,6 +6890,7 @@ impl ::akio_protobuf::Message for EnumValue {
             + __pb::repeated_len::<__pb::MessageCodec<Option>>(3, &self.options)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5822,6 +6904,26 @@ impl ::akio_protobuf::Message for EnumValue {
             3 if __pb::accepts_repeated::<__pb::MessageCodec<Option>>(wire_type) => __pb::merge_repeated::<__pb::MessageCodec<Option>>(3, wire_type, r, &mut self.options),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5847,18 +6949,21 @@ pub struct Option {
 }
 
 impl ::akio_protobuf::Message for Option {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::StringCodec>(1, &self.name, buf);
         __pb::encode_optional::<__pb::MessageCodec<Any>>(2, self.value.as_ref(), buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::StringCodec>(1, &self.name)
             + __pb::optional_len::<__pb::MessageCodec<Any>>(2, self.value.as_ref())
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5871,6 +6976,26 @@ impl ::akio_protobuf::Message for Option {
             2 if __pb::accepts::<__pb::MessageCodec<Any>>(wire_type) => __pb::merge_optional::<__pb::MessageCodec<Any>>(2, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -5961,16 +7086,19 @@ pub struct DoubleValue {
 }
 
 impl ::akio_protobuf::Message for DoubleValue {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Double>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Double>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -5982,6 +7110,26 @@ impl ::akio_protobuf::Message for DoubleValue {
             1 if __pb::accepts::<__pb::Double>(wire_type) => __pb::merge_value::<__pb::Double>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6005,16 +7153,19 @@ pub struct FloatValue {
 }
 
 impl ::akio_protobuf::Message for FloatValue {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Float>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Float>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6026,6 +7177,26 @@ impl ::akio_protobuf::Message for FloatValue {
             1 if __pb::accepts::<__pb::Float>(wire_type) => __pb::merge_value::<__pb::Float>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6049,16 +7220,19 @@ pub struct Int64Value {
 }
 
 impl ::akio_protobuf::Message for Int64Value {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Int64>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Int64>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6070,6 +7244,26 @@ impl ::akio_protobuf::Message for Int64Value {
             1 if __pb::accepts::<__pb::Int64>(wire_type) => __pb::merge_value::<__pb::Int64>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6093,16 +7287,19 @@ pub struct UInt64Value {
 }
 
 impl ::akio_protobuf::Message for UInt64Value {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Uint64>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Uint64>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6114,6 +7311,26 @@ impl ::akio_protobuf::Message for UInt64Value {
             1 if __pb::accepts::<__pb::Uint64>(wire_type) => __pb::merge_value::<__pb::Uint64>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6137,16 +7354,19 @@ pub struct Int32Value {
 }
 
 impl ::akio_protobuf::Message for Int32Value {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Int32>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Int32>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6158,6 +7378,26 @@ impl ::akio_protobuf::Message for Int32Value {
             1 if __pb::accepts::<__pb::Int32>(wire_type) => __pb::merge_value::<__pb::Int32>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6181,16 +7421,19 @@ pub struct UInt32Value {
 }
 
 impl ::akio_protobuf::Message for UInt32Value {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Uint32>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Uint32>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6202,6 +7445,26 @@ impl ::akio_protobuf::Message for UInt32Value {
             1 if __pb::accepts::<__pb::Uint32>(wire_type) => __pb::merge_value::<__pb::Uint32>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6225,16 +7488,19 @@ pub struct BoolValue {
 }
 
 impl ::akio_protobuf::Message for BoolValue {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::Bool>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::Bool>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6246,6 +7512,26 @@ impl ::akio_protobuf::Message for BoolValue {
             1 if __pb::accepts::<__pb::Bool>(wire_type) => __pb::merge_value::<__pb::Bool>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6269,16 +7555,19 @@ pub struct StringValue {
 }
 
 impl ::akio_protobuf::Message for StringValue {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::StringCodec>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::StringCodec>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6290,6 +7579,26 @@ impl ::akio_protobuf::Message for StringValue {
             1 if __pb::accepts::<__pb::StringCodec>(wire_type) => __pb::merge_value::<__pb::StringCodec>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -6313,16 +7622,19 @@ pub struct BytesValue {
 }
 
 impl ::akio_protobuf::Message for BytesValue {
+    #[inline]
     fn encode_raw(&self, buf: &mut ::std::vec::Vec<u8>) {
         use ::akio_protobuf::encoding as __pb;
         __pb::encode_implicit::<__pb::BytesCodec>(1, &self.value, buf);
     }
 
+    #[inline]
     fn encoded_len(&self) -> usize {
         use ::akio_protobuf::encoding as __pb;
         __pb::implicit_len::<__pb::BytesCodec>(1, &self.value)
     }
 
+    #[inline]
     fn merge_field(
         &mut self,
         field: u32,
@@ -6334,6 +7646,26 @@ impl ::akio_protobuf::Message for BytesValue {
             1 if __pb::accepts::<__pb::BytesCodec>(wire_type) => __pb::merge_value::<__pb::BytesCodec>(1, wire_type, r, &mut self.value),
             _ => r.skip_field(field, wire_type).map(drop),
         }
+    }
+
+    #[inline]
+    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {
+        while !r.is_empty() {
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }
+            self.merge_field(field, wire_type, r)?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 

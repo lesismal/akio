@@ -1308,10 +1308,13 @@ impl Gen<'_> {
         let use_pb = "        use ::akio_protobuf::encoding as __pb;\n";
         let _ = writeln!(out, "impl ::akio_protobuf::Message for {name} {{");
 
+        let small = plans.len() <= 6;
+        let inline_attr = if small { "    #[inline]\n" } else { "" };
+
         // encode_raw
         let _ = writeln!(
             out,
-            "    fn encode_raw(&self, {}: &mut ::std::vec::Vec<u8>) {{",
+            "{inline_attr}    fn encode_raw(&self, {}: &mut ::std::vec::Vec<u8>) {{",
             if plans.is_empty() && !uf && !ext {
                 "_buf"
             } else {
@@ -1372,7 +1375,7 @@ impl Gen<'_> {
         out.push_str("    }\n\n");
 
         // encoded_len
-        out.push_str("    fn encoded_len(&self) -> usize {\n");
+        let _ = writeln!(out, "{inline_attr}    fn encoded_len(&self) -> usize {{");
         if !plans.is_empty() {
             out.push_str(use_pb);
         }
@@ -1437,13 +1440,14 @@ impl Gen<'_> {
         out.push_str("    }\n\n");
 
         // merge_field
-        out.push_str(
-            "    fn merge_field(
+        let _ = writeln!(
+            out,
+            "{inline_attr}    fn merge_field(
         &mut self,
         field: u32,
         wire_type: ::akio_protobuf::encoding::WireType,
         r: &mut ::akio_protobuf::encoding::Reader<'_>,
-    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {\n",
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {{"
         );
         let fallback = if uf {
             "self.unknown_fields.merge_field(field, wire_type, r)"
@@ -1542,7 +1546,29 @@ impl Gen<'_> {
             let _ = writeln!(out, "            _ => {fallback},");
             out.push_str("        }\n");
         }
-        out.push_str("    }\n}\n\n");
+        let _ = writeln!(
+            out,
+            "    }}\n\n{inline_attr}    fn merge_from(
+        &mut self,
+        r: &mut ::akio_protobuf::encoding::Reader<'_>,
+    ) -> ::core::result::Result<(), ::akio_protobuf::DecodeError> {{
+        while !r.is_empty() {{
+            let (field, wire_type) = r.read_tag()?;
+            if wire_type == ::akio_protobuf::encoding::WireType::EndGroup {{
+                return ::core::result::Result::Err(
+                    ::akio_protobuf::DecodeError::new(
+                        ::akio_protobuf::DecodeErrorKind::UnbalancedGroup,
+                    )
+                    .in_field(field),
+                );
+            }}
+            self.merge_field(field, wire_type, r)?;
+        }}
+        ::core::result::Result::Ok(())
+    }}
+}}
+"
+        );
     }
 
     /// The merge arm and its guard for a closed enum field.
