@@ -1021,3 +1021,205 @@ fn fuel_is_exact_across_branches_that_take_it() {
     let r = s.call("f", &[Value::I32(4)], &Budget::unlimited());
     assert_eq!(r, Ok(vec![Value::I32(17)]));
 }
+
+#[test]
+fn go_resume_br_table_executes_and_meters_exact_fuel() {
+    let mut b = Builder::default();
+    let sp = b.global_i32(100);
+    // 1. Dead selector pc_b (Go resume loop), including out-of-range constant clamped to default.
+    let t1 = b.ty(&[I32], &[I32]);
+    let f_dead = b.func(
+        t1,
+        &[(2, I32)],
+        Code::default()
+            .op(&[0x23])
+            .idx(sp)
+            .set(1)
+            .op(&[0x03, 0x40])
+            .op(&[0x02, 0x40, 0x02, 0x40, 0x02, 0x40])
+            .get(0)
+            .op(&[0x0e, 2, 0, 1, 2])
+            .end() // b0
+            .i32c(7)
+            .set(2)
+            .i32c(1)
+            .set(0)
+            .op(&[0x0c, 2])
+            .end() // b1
+            .get(2)
+            .i32c(11)
+            .op(&[0x6a])
+            .set(2)
+            .i32c(99) // > table_n (2): clamps to default (b2)
+            .set(0)
+            .op(&[0x0c, 1])
+            .end() // b2
+            .get(2)
+            .get(1)
+            .op(&[0x6a])
+            .op(&[0x0f])
+            .end()
+            .i32c(0)
+            .end(),
+    );
+    b.export("dead", f_dead);
+
+    // 2. Live selector read by target block.
+    let f_live = b.func(
+        t1,
+        &[],
+        Code::default()
+            .op(&[0x03, 0x40])
+            .op(&[0x02, 0x40, 0x02, 0x40])
+            .get(0)
+            .op(&[0x0e, 1, 0, 1])
+            .end() // b0
+            .i32c(1)
+            .set(0)
+            .op(&[0x0c, 1])
+            .end() // b1
+            .get(0)
+            .op(&[0x0f])
+            .end()
+            .i32c(0)
+            .end(),
+    );
+    b.export("live", f_live);
+
+    // 3. Selector reused by a second branch back to the loop without overwriting local 0.
+    let t2 = b.ty(&[I32, I32], &[I32]);
+    let f_reuse = b.func(
+        t2,
+        &[(1, I32)],
+        Code::default()
+            .op(&[0x03, 0x40])
+            .op(&[0x02, 0x40, 0x02, 0x40])
+            .get(0)
+            .op(&[0x0e, 1, 0, 1])
+            .end() // b0: sets local 0 = 1, jumps to b1
+            .i32c(1)
+            .set(0)
+            .op(&[0x0c, 1])
+            .end() // b1: increments acc (local 2) and loops back to loop WITHOUT changing local 0
+            .get(2)
+            .i32c(1)
+            .op(&[0x6a])
+            .set(2)
+            .get(1)
+            .i32c(1)
+            .op(&[0x6b])
+            .tee(1)
+            .op(&[0x0d, 0])
+            .get(2)
+            .op(&[0x0f])
+            .end()
+            .i32c(0)
+            .end(),
+    );
+    b.export("reuse", f_reuse);
+
+    let m = b.load();
+    for (name, args, want) in [
+        ("dead", vec![Value::I32(0)], 118),
+        ("dead", vec![Value::I32(1)], 111),
+        ("dead", vec![Value::I32(2)], 100),
+        ("live", vec![Value::I32(0)], 1),
+        ("reuse", vec![Value::I32(0), Value::I32(5)], 5),
+    ] {
+        let mut s = store(&m, InstanceLimits::default());
+        assert_eq!(
+            s.call(name, &args, &Budget::unlimited()),
+            Ok(vec![Value::I32(want)]),
+            "{name} {args:?}"
+        );
+        let need = s.s.fuel_used();
+        let mut s = store(&m, InstanceLimits::default());
+        assert_eq!(
+            s.call(name, &args, &Budget::fuel(need)),
+            Ok(vec![Value::I32(want)]),
+            "{name} exact fuel"
+        );
+        assert_eq!(s.s.fuel_used(), need);
+        let mut s = store(&m, InstanceLimits::default());
+        assert_eq!(
+            s.call(name, &args, &Budget::fuel(need - 1)),
+            Err(Trap::OutOfFuel),
+            "{name} need-1"
+        );
+    }
+}
+
+#[test]
+fn fallthrough_fuel_hoist_preserves_trap_order_and_large_blocks() {
+    let mut b = Builder::default();
+    let g = b.global_i32(0);
+    b.export_global("g", g);
+    let t1 = b.ty(&[I32], &[I32]);
+
+    // 1. global.set before loop: with set_trap_ends(false) and fuel enough for the entry block
+    //    but not the loop body, global.set must have run before OutOfFuel.
+    let f_side = b.func(
+        t1,
+        &[],
+        Code::default()
+            .get(0)
+            .op(&[0x24])
+            .idx(g)
+            .op(&[0x03, 0x40])
+            .i32c(1)
+            .i32c(2)
+            .op(&[0x6a])
+            .op(&[0x0f])
+            .end()
+            .i32c(0)
+            .end(),
+    );
+    b.export("side", f_side);
+
+    // 2. BrCmp* targeting a block with > u16::MAX (66,000) instructions: fuel must stay in place.
+    let mut big = Code::default()
+        .op(&[0x02, 0x40])
+        .get(0)
+        .i32c(0)
+        .op(&[0x46, 0x0d, 0]) // i32.eq; br_if 0
+        .i32c(1)
+        .op(&[0x0f])
+        .end();
+    for _ in 0..66_000 {
+        big = big.op(&[0x01]); // nop
+    }
+    big = big.i32c(2).end();
+    let f_big = b.func(t1, &[], big);
+    b.export("big", f_big);
+
+    let m = b.load();
+    // Side effect before loop runs before OutOfFuel when fuel covers entry block only.
+    let mut s = store(&m, InstanceLimits::default());
+    s.s.set_trap_ends(false);
+    // Entry block has 3 wasm ops (local.get, global.set, loop); loop has 4+ ops.
+    assert_eq!(
+        s.call("side", &[Value::I32(42)], &Budget::fuel(3)),
+        Err(Trap::OutOfFuel)
+    );
+    let gh = s.s.export(s.inst, "g").unwrap().global().unwrap();
+    assert_eq!(s.s.global_get(gh), Value::I32(42));
+
+    // Huge block targeted by BrCmp32I works and meters exact fuel.
+    let mut s = store(&m, InstanceLimits::default());
+    assert_eq!(
+        s.call("big", &[Value::I32(0)], &Budget::unlimited()),
+        Ok(vec![Value::I32(2)])
+    );
+    let need = s.s.fuel_used();
+    assert!(need > u64::from(u16::MAX));
+    let mut s = store(&m, InstanceLimits::default());
+    assert_eq!(
+        s.call("big", &[Value::I32(0)], &Budget::fuel(need)),
+        Ok(vec![Value::I32(2)])
+    );
+    let mut s = store(&m, InstanceLimits::default());
+    assert_eq!(
+        s.call("big", &[Value::I32(0)], &Budget::fuel(need - 1)),
+        Err(Trap::OutOfFuel)
+    );
+}

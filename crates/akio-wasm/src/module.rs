@@ -709,8 +709,13 @@ impl Load<'_> {
                 .runs()
                 .last()
                 .map_or(params.len() as u32, |&(end, _)| end);
-            let func_ty = m.types[ty as usize].clone();
-            compiled.push(t.translate(m, &mut code, &func_ty, locals, info.max_stack)?);
+            compiled.push(t.translate(
+                m,
+                &mut code,
+                &m.types[ty as usize],
+                locals,
+                info.max_stack,
+            )?);
             bodies.push(FuncBody {
                 locals: v.locals.runs().into(),
                 offset: start,

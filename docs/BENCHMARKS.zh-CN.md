@@ -4356,3 +4356,39 @@ AVX2（`>= 256` B）/ 内联 SSE2 掩码与直写 `Vec` 空闲容量的单趟去
 | `echo_text_4k_p4_epoll` | epoll | 1,941,550 | **2,041,859** | **1.046×** (1.034–1.108×) | 1.938 → **1.840 µs/msg** (0.951×) |
 | `echo_utf8_4k_p4_epoll` | epoll | 1,083,167 | **1,827,301** | **1.685×** (1.658–1.845×) | 3.439 → **2.063 µs/msg** (0.600×) |
 | `echo_bin_16k_p4_epoll` | epoll | 635,414 | 647,541 | 1.011× (0.970–1.102×) | 5.473 → 5.354 µs/msg (0.978×) |
+
+## WebAssembly 插件（M15-T11，ADR-125，同轮 A/B，2026-12-14）
+
+W5（2026-11-26）之后的补测与优化，覆盖 Proxy-Wasm Go SDK `http_routing` guest（含 `proxy_on_memory_allocate`
+重入的金丝雀路由与透传路径）、饱和 `InstancePool`（`pool-busy`，8 并发在途）、三个内置 guest 的模块
+解码/验证/翻译与实例化（`load-*`），以及 W5 遗留的三项解释器削减（`0de5cdd2` + `a8774b95`）：通过
+`StoreInner` + `CallCtx`/`HostCall` 消除每次宿主调用与入口的 `Arc` 克隆、落入 `Fuel` 前提与单遍压缩
+（`optimize_code`）、Go 恢复用 `br_table` 直接跳转与死 `Const32` 消除，以及单字节 LEB128 快速路径。
+
+于 `gpu51`（`Linux 7.0.0-44-generic`，16 核，AMD Ryzen 7 7800X3D，绑核 CPU 2–3）在 `quiet.sh run`
+窗口内实测，5 轮交替 × 2 s（`before`：`25616c01`，`after`：`a8774b95`，150/150 行零失败）。完整报告与
+原始数据见 [`bench/results/wasm-2026-12-14/report.md`](../bench/results/wasm-2026-12-14/report.md)。
+
+| 用例 | `before`（`25616c01`） | `after`（`a8774b95`） | `after / before` | 每轮范围 |
+|---|---:|---:|---:|---|
+| `headers`（fit Go guest，4.35 MiB） | 5,186 ns | **4,667 ns** | **0.900×**（−10.0%） | 0.874–0.938 |
+| `pw-route`（Proxy-Wasm `http_routing`，金丝雀） | 20,353 ns | **17,193 ns** | **0.845×**（−15.5%） | 0.824–0.865 |
+| `pw-pass`（Proxy-Wasm `http_routing`，透传） | 12,989 ns | **10,420 ns** | **0.802×**（−19.8%） | 0.765–0.856 |
+| `entry`（返回常量的导出函数） | 75.0 ns | **75.0 ns** | **1.000×** | 1.000–1.014 |
+| `loop`（12,001 条指令） | 6,070 ns | **5,549 ns** | **0.914×**（−8.6%） | 0.829–0.960 |
+| `host`（1,000 次类型化宿主调用 + 循环） | 23,234 ns | **22,371 ns** | **0.963×**（−3.7%） | 0.951–0.984 |
+| `host-per-call`（`(host − loop) / 1000`） | 17.2 ns | **16.8 ns** | **0.977×**（−2.3%） | 0.971–1.024 |
+| `pool`（`headers`，空闲唤醒） | 11,883 ns | **11,188 ns** | **0.942×**（−5.8%） | 0.934–0.958 |
+| `pool-busy`（`headers`，8 在途） | 6,220 ns | **5,688 ns** | **0.914×**（−8.6%） | 0.883–0.937 |
+| `load-mod-headers`（`Module::new`，4.35 MiB） | 38.79 ms（112.2 MiB/s） | 42.13 ms（103.3 MiB/s） | 1.086×（+8.6%） | 1.081–1.088 |
+| `load-inst-headers`（`instantiate` + `_initialize`） | 3.24 ms | **3.05 ms** | **0.943×**（−5.7%） | 0.939–0.955 |
+| `load-mod-routing`（`Module::new`，2.76 MiB） | 23.32 ms（118.4 MiB/s） | 25.48 ms（108.4 MiB/s） | 1.093×（+9.3%） | 1.084–1.097 |
+| `load-inst-routing`（`instantiate` + `_initialize`） | 1.62 ms | **1.41 ms** | **0.871×**（−12.9%） | 0.841–0.907 |
+| `load-mod-sync`（`Module::new`，0.16 MiB） | 1.77 ms（89.9 MiB/s） | 1.89 ms（84.6 MiB/s） | 1.063×（+6.3%） | 1.060–1.069 |
+| `load-inst-sync`（`instantiate` + `_initialize`） | 15.27 µs | **15.13 µs** | **0.991×**（−0.9%） | 0.977–1.021 |
+
+`headers` 现为 wazero 编译器（3,520 ns，W5）的 **1.33 倍**——较 W5 之前缩小了 **79.4%** 差距（9,089 →
+4,667 ns）——并比 wazero 解释器（41,700 ns）快 **8.9 倍**。Proxy-Wasm `http_routing` 每请求耗时下降
+**−15.5% 至 −19.8%**；饱和 `InstancePool` 的交接开销（`pool-busy − headers`）约 1.02 µs，空闲唤醒
+（`pool − headers`）约 6.52 µs。翻译后优化遍 `optimize_code` 使一次性 `Module::new` 增加 +6.3–9.3%
+（+0.11–3.34 ms），同时加速了每个实例的 `_initialize`（Go guest 降低 −5.7% 至 −12.9%）及全部热调用。

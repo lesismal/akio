@@ -62,12 +62,22 @@ impl<'a> Reader<'a> {
     }
 
     /// An unsigned LEB128 integer of at most `bits` bits.
+    #[inline]
     fn uleb(&mut self, bits: u32) -> Result<u64> {
-        let start = self.offset();
+        let b = self.u8()?;
+        if b & 0x80 == 0 {
+            return Ok(u64::from(b));
+        }
+        self.uleb_slow(bits, b)
+    }
+
+    #[cold]
+    fn uleb_slow(&mut self, bits: u32, first: u8) -> Result<u64> {
+        let start = self.offset() - 1;
         let max_bytes = bits.div_ceil(7);
-        let mut result = 0u64;
-        let mut shift = 0u32;
-        for i in 0..max_bytes {
+        let mut result = u64::from(first & 0x7f);
+        let mut shift = 7u32;
+        for i in 1..max_bytes {
             let b = self.u8()?;
             let low = u64::from(b & 0x7f);
             if i == max_bytes - 1 {
@@ -89,13 +99,23 @@ impl<'a> Reader<'a> {
         unreachable!("the last byte returns")
     }
 
-    /// A signed LEB128 integer of at most `bits` bits.
+    /// A signed LEB128 integer of at most `bits` bits (`bits >= 7`).
+    #[inline]
     fn sleb(&mut self, bits: u32) -> Result<i64> {
-        let start = self.offset();
+        let b = self.u8()?;
+        if b & 0x80 == 0 {
+            return Ok(i64::from(((b << 1) as i8) >> 1));
+        }
+        self.sleb_slow(bits, b)
+    }
+
+    #[cold]
+    fn sleb_slow(&mut self, bits: u32, first: u8) -> Result<i64> {
+        let start = self.offset() - 1;
         let max_bytes = bits.div_ceil(7);
-        let mut result = 0i64;
-        let mut shift = 0u32;
-        for i in 0..max_bytes {
+        let mut result = i64::from(first & 0x7f);
+        let mut shift = 7u32;
+        for i in 1..max_bytes {
             let b = self.u8()?;
             let low = i64::from(b & 0x7f);
             if i == max_bytes - 1 {

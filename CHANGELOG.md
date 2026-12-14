@@ -10,6 +10,24 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: WebAssembly interpreter and host-call dispatch (akio-wasm)
+
+- **akio-wasm**: eliminated per-host-call and per-entry `Arc` clones by splitting `Store<S>` into
+  `StoreInner<S>` + `hosts` and passing a single-pointer `CallCtx` (`hosts` + borrowed interrupt
+  flag) and register-passed `HostCall` into `invoke`/`call_host`/`Caller` (zero `lock` instructions
+  on the call path, eliminating cross-core `Arc` refcount contention across `InstancePool` threads);
+  added post-translation `optimize_code` hoisting fall-through `Instr::Fuel` across pure
+  instructions, threading Go's `Const32 + Br` resume `br_table` jumps directly to their target
+  cases, and dropping dead selector `Const32`s; added a single-byte LEB128 fast path in `Reader`.
+  In the 5-round same-run A/B on `gpu51` (`bench/results/wasm-2026-12-14`): fit Go `headers`
+  5,186 → 4,667 ns (**0.900×**, −10.0%; 1.33× wazero compiler, 8.9× faster than its interpreter),
+  Proxy-Wasm `http_routing` canary 20,353 → 17,193 ns (**0.845×**, −15.5%) and pass-through
+  12,989 → 10,420 ns (**0.802×**, −19.8%), saturated `InstancePool` (`pool-busy`) 6,220 → 5,688 ns
+  (**0.914×**), `host-per-call` 17.2 → 16.8 ns, and Go reactor instantiation `load-inst-routing`
+  1.62 → 1.41 ms (**0.871×**), trading +6.3–9.3% (+0.11–3.34 ms) on one-time `Module::new`
+  (~103–108 MiB/s). Extended `crates/akio-wasm/examples/wasm-bench.rs` with `http_routing`,
+  `pool-busy`, and `load`; DEV-PLAN row yes / yes.
+
 ### Performance: WebSocket frame parsing, masking and UTF-8 validation (akio-buf, akio-ws)
 
 - **akio-buf, akio-ws**: added SIMD WebSocket kernels in `akio-buf::scan::ws` (keeping `akio-ws`

@@ -142,6 +142,10 @@ impl Budget {
         self.interrupt = Some(handle.clone());
         self
     }
+
+    pub(crate) fn interrupt_flag(&self) -> Option<&AtomicBool> {
+        self.interrupt.as_ref().map(|h| &*h.0)
+    }
 }
 
 /// The interpreter's side of a [`Budget`].
@@ -154,40 +158,34 @@ pub(crate) struct Meter {
     /// All the fuel given to slices.
     given: u64,
     deadline: Option<Instant>,
-    interrupt: Option<Arc<AtomicBool>>,
 }
 
 impl Meter {
-    pub(crate) fn new(b: &Budget) -> Self {
+    pub(crate) const fn new(b: &Budget) -> Self {
         Self {
             // Empty: the first block checks the budget, so a call past its deadline does not start.
             counter: 0,
             reserve: b.fuel,
             given: 0,
             deadline: b.deadline,
-            interrupt: b.interrupt.as_ref().map(|h| Arc::clone(&h.0)),
         }
     }
 
     /// Takes `n` units.
     #[inline(always)]
-    pub(crate) fn take(&mut self, n: u64) -> Result<(), Trap> {
+    pub(crate) fn take(&mut self, n: u64, interrupt: Option<&AtomicBool>) -> Result<(), Trap> {
         if n <= self.counter {
             self.counter -= n;
             Ok(())
         } else {
-            self.refill(n)
+            self.refill(n, interrupt)
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn refill(&mut self, n: u64) -> Result<(), Trap> {
-        if self
-            .interrupt
-            .as_ref()
-            .is_some_and(|f| f.load(Ordering::Relaxed))
-        {
+    fn refill(&mut self, n: u64, interrupt: Option<&AtomicBool>) -> Result<(), Trap> {
+        if interrupt.is_some_and(|f| f.load(Ordering::Relaxed)) {
             return Err(Trap::Interrupted);
         }
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
@@ -224,13 +222,6 @@ impl Meter {
     pub(crate) const fn deadline(&self) -> Option<Instant> {
         self.deadline
     }
-
-    /// Whether the call's interrupt is raised.
-    pub(crate) fn interrupted(&self) -> bool {
-        self.interrupt
-            .as_ref()
-            .is_some_and(|f| f.load(Ordering::Relaxed))
-    }
 }
 
 #[cfg(test)]
@@ -239,45 +230,50 @@ mod tests {
 
     #[test]
     fn fuel_is_exact() {
-        let mut m = Meter::new(&Budget::fuel(25_000));
+        let b = Budget::fuel(25_000);
+        let mut m = Meter::new(&b);
         for _ in 0..25 {
-            m.take(1000).unwrap();
+            m.take(1000, b.interrupt_flag()).unwrap();
         }
         assert_eq!(m.used(), 25_000);
-        assert_eq!(m.take(1), Err(Trap::OutOfFuel));
+        assert_eq!(m.take(1, b.interrupt_flag()), Err(Trap::OutOfFuel));
         assert_eq!(m.used(), 25_000);
     }
 
     #[test]
     fn a_large_charge_needs_that_much_fuel() {
-        let mut m = Meter::new(&Budget::fuel(50_000));
-        m.take(40_000).unwrap();
-        assert_eq!(m.take(10_001), Err(Trap::OutOfFuel));
-        m.take(10_000).unwrap();
+        let b = Budget::fuel(50_000);
+        let mut m = Meter::new(&b);
+        m.take(40_000, b.interrupt_flag()).unwrap();
+        assert_eq!(m.take(10_001, b.interrupt_flag()), Err(Trap::OutOfFuel));
+        m.take(10_000, b.interrupt_flag()).unwrap();
         assert_eq!(m.used(), 50_000);
     }
 
     #[test]
     fn unlimited_counts_too() {
-        let mut m = Meter::new(&Budget::unlimited());
+        let b = Budget::unlimited();
+        let mut m = Meter::new(&b);
         for _ in 0..100 {
-            m.take(333).unwrap();
+            m.take(333, b.interrupt_flag()).unwrap();
         }
-        m.take(1_000_000).unwrap();
+        m.take(1_000_000, b.interrupt_flag()).unwrap();
         assert_eq!(m.used(), 1_033_300);
     }
 
     #[test]
     fn deadline_and_interrupt() {
-        let mut m = Meter::new(&Budget::deadline(Instant::now()));
-        assert_eq!(m.take(1), Err(Trap::Deadline));
+        let b = Budget::deadline(Instant::now());
+        let mut m = Meter::new(&b);
+        assert_eq!(m.take(1, b.interrupt_flag()), Err(Trap::Deadline));
         let h = InterruptHandle::new();
-        let mut m = Meter::new(&Budget::unlimited().with_interrupt(&h));
-        m.take(1).unwrap();
+        let b = Budget::unlimited().with_interrupt(&h);
+        let mut m = Meter::new(&b);
+        m.take(1, b.interrupt_flag()).unwrap();
         h.interrupt();
         // Seen at the next check, within a slice.
         let mut n = 0;
-        while m.take(1).is_ok() {
+        while m.take(1, b.interrupt_flag()).is_ok() {
             n += 1;
         }
         assert!(n < Budget::SLICE);

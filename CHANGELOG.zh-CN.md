@@ -10,6 +10,21 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：WebAssembly 解释器与宿主调用分发优化（akio-wasm）
+
+- **akio-wasm**：将 `Store<S>` 拆分为 `StoreInner<S>` 与 `hosts`，以单指针 `CallCtx`（`hosts` 与借用的中断标志）
+  和寄存器传递的 `HostCall` 贯穿 `invoke`/`call_host`/`Caller`，消除每次宿主调用与 guest 入口的 `Arc` 克隆
+  （调用热路径零 `lock` 指令，消除共享 `Linker` 的 `InstancePool` 多核引用计数争用）；新增翻译后优化遍
+  `optimize_code`，将落入 `Instr::Fuel` 沿纯指令前提并单遍压缩、把 Go 的 `Const32 + Br` 恢复 `br_table`
+  跳转直接导向目标分支并删除死选择器 `Const32`；在 `Reader` 中为单字节 LEB128 增加快速路径。`gpu51` 5 轮
+  同轮 A/B（`bench/results/wasm-2026-12-14`）：fit Go `headers` 5,186 → 4,667 ns（**0.900×**，−10.0%；
+  现为 wazero 编译器的 1.33 倍、比其解释器快 8.9 倍），Proxy-Wasm `http_routing` 金丝雀 20,353 →
+  17,193 ns（**0.845×**，−15.5%）、透传 12,989 → 10,420 ns（**0.802×**，−19.8%），饱和 `InstancePool`
+  （`pool-busy`）6,220 → 5,688 ns（**0.914×**），`host-per-call` 17.2 → 16.8 ns，Go reactor 实例化
+  `load-inst-routing` 1.62 → 1.41 ms（**0.871×**），以一次性 `Module::new` 增加 +6.3–9.3%
+  （+0.11–3.34 ms，约 103–108 MiB/s）换取全线调用加速。在 `crates/akio-wasm/examples/wasm-bench.rs`
+  中扩展了 `http_routing`、`pool-busy` 与 `load`；DEV-PLAN 行已更新为 是 / 是。
+
 ### 性能：WebSocket 帧解析、掩码与 UTF-8 校验（akio-buf、akio-ws）
 
 - **akio-buf、akio-ws**：在 `akio-buf::scan::ws` 新增面向 WebSocket 的 SIMD 内核（保持 `akio-ws`

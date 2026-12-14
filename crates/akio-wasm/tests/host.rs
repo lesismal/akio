@@ -8,8 +8,8 @@ use std::{
 };
 
 use akio_wasm::{
-    Budget, Caller, FuncType, InstanceLimits, InstantiateError, LinkError, Linker, Module, Store,
-    Trap, ValType, Value,
+    Budget, Caller, FuncType, InstanceLimits, InstantiateError, InterruptHandle, LinkError, Linker,
+    Module, Store, Trap, TypedFunc, ValType, Value,
 };
 
 mod common;
@@ -639,4 +639,87 @@ fn typed_host_functions_pass_every_type_by_its_bits() {
     )
     .unwrap();
     assert_eq!(out, [Value::I32(3), Value::I32(-7)]);
+}
+
+#[test]
+fn reentrant_host_calls_share_hosts_and_interrupt_handle() {
+    // Recursive guest -> typed host -> guest -> untyped host -> guest, checking interrupt visibility
+    // and fuel accounting across nested calls without cloning host Arcs.
+    let mut b = Builder::default();
+    let t = b.ty(&[I32], &[I32]);
+    let h_typed = b.import_func("host", "typed", t);
+    let h_vals = b.import_func("host", "vals", t);
+    // step(n): if n <= 0 { 0 } else if n & 1 == 1 { host.typed(n - 1) + 1 } else { host.vals(n - 1) + 1 }
+    let step = b.func(
+        t,
+        &[],
+        Code::default()
+            .get(0)
+            .i32c(0)
+            .op(&[0x4c, 0x04, 0x40]) // i32.le_s; if
+            .i32c(0)
+            .op(&[0x0f])
+            .end()
+            .get(0)
+            .i32c(1)
+            .op(&[0x71, 0x04, 0x7f]) // i32.and; if (result i32)
+            .get(0)
+            .i32c(1)
+            .op(&[0x6b])
+            .call(h_typed)
+            .i32c(1)
+            .op(&[0x6a])
+            .op(&[0x05]) // else
+            .get(0)
+            .i32c(1)
+            .op(&[0x6b])
+            .call(h_vals)
+            .i32c(1)
+            .op(&[0x6a])
+            .end()
+            .end(),
+    );
+    b.export("step", step);
+    let m = b.load();
+
+    let stop = InterruptHandle::new();
+    let stop_in_host = stop.clone();
+    let mut l = Linker::<u32>::new();
+    l.func_wrap("host", "typed", |c: &mut Caller<'_, u32>, n: i32| {
+        *c.state_mut() += 1;
+        c.consume_fuel(5)?;
+        let f = c.export("step").and_then(|e| e.func()).unwrap();
+        let mut out = [Value::I32(0)];
+        c.call(f, &[Value::I32(n)], &mut out)?;
+        Ok(out[0].i32().unwrap())
+    })
+    .unwrap();
+    l.func_new(
+        "host",
+        "vals",
+        FuncType::new(&[ValType::I32], &[ValType::I32]),
+        move |c, args, res| {
+            *c.state_mut() += 1;
+            if args[0].i32().unwrap() == 0 && c.is_interrupted() {
+                return Err(Trap::Interrupted);
+            }
+            if *c.state() == 100 {
+                stop_in_host.interrupt();
+            }
+            let f = c.export("step").and_then(|e| e.func()).unwrap();
+            c.call(f, args, res)
+        },
+    )
+    .unwrap();
+
+    let mut s = Store::new(0u32, InstanceLimits::default());
+    let inst = l.instantiate(&mut s, &m, &Budget::unlimited()).unwrap();
+    let step: TypedFunc<i32, i32> = s.typed_func(s.export_func(inst, "step").unwrap()).unwrap();
+    let budget = Budget::unlimited().with_interrupt(&stop);
+    assert_eq!(step.call(&mut s, 10, &budget), Ok(10));
+    assert_eq!(*s.state(), 10);
+
+    // Raising the interrupt handle is seen inside nested host calls without cloning.
+    stop.interrupt();
+    assert_eq!(step.call(&mut s, 2, &budget), Err(Trap::Interrupted));
 }
