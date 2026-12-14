@@ -1,6 +1,6 @@
 # ADR-108: Client header/idle timeouts & cancel, server `on_gone`, live write timeout (M15-T09)
 
-**Status: harness ready; awaiting quiet-host measurement window on `gpu51`.**
+**Status: measured 2026-12-14 on `gpu51` under `quiet.sh run`.** The figures, provenance and analysis are in [report.md](report.md) and summarized in [docs/BENCHMARKS.md](../../../docs/BENCHMARKS.md).
 
 ## What is measured
 

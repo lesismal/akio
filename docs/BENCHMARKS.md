@@ -5018,3 +5018,31 @@ rounds):
 | `upload-stream-chunked` | 12,116.2 → **12,650.3 MiB/s** | **1.041×** | 329.3 → **315.6 µs/MiB** (0.960×) | 7.9 → 12.7 MiB |
 | `download-stream-len` | 11,887.0 → **12,553.0 MiB/s** | **1.056×** | 335.1 → **318.1 µs/MiB** (0.951×) | **16.6 → 8.3 MiB** |
 | `download-stream-chunked` | 10,994.3 → **11,491.9 MiB/s** | **1.042×** | 362.0 → **347.1 µs/MiB** (0.957×) | 8.6 → 8.3 MiB |
+
+## Client header/idle timeouts & cancel, server `on_gone`, live write timeout (ADR-108)
+
+Measured 2026-12-14 on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7800X3D, commit
+`a06b07b4`) inside one `quiet.sh run` window, 5 alternating rounds × 3 s per variant, 0 failures
+([`bench/results/adr108-2026-12-14/report.md`](../bench/results/adr108-2026-12-14/report.md)):
+
+| Suite / case | Baseline | Variant | Ratio | Δ CPU / req |
+|---|---|---|---:|---:|
+| HTTP/1 client epoll 13 B (`c=64`) | `none`: 295,347 req/s | `hdr+idle`: 295,206 req/s | 1.000× | +3 ns |
+| HTTP/1 client epoll 13 B (`c=64`) | `none`: 295,347 req/s | `hdr+idle+cancel`: 288,730 req/s | 0.978× | +157 ns |
+| HTTP/1 client uring 13 B (`c=64`) | `none`: 316,318 req/s | `hdr+idle`: 312,483 req/s | 0.988× | +37 ns |
+| HTTP/1 client uring 13 B (`c=64`) | `none`: 316,318 req/s | `hdr+idle+cancel`: 304,790 req/s | 0.964× | +129 ns |
+| HTTP/1 client epoll 64 KiB (`c=32`) | `none`: 130,647 req/s | `hdr+idle`: 130,333 req/s | 0.998× | −66 ns |
+| HTTP/1 pipelined epoll (`16×16`) | `plain`: 3,767,261 req/s | `write-timeout`: 3,758,418 req/s | 0.998× | +1 ns |
+| HTTP/1 pipelined epoll (`16×16`) | `plain`: 3,767,261 req/s | `on-gone`: 3,240,070 req/s | 0.860× | +88 ns |
+| HTTP/1 pipelined uring (`16×16`) | `plain`: 4,026,166 req/s | `write-timeout`: 4,007,107 req/s | 0.995× | +4 ns |
+| HTTP/1 pipelined uring (`16×16`) | `plain`: 4,026,166 req/s | `on-gone`: 3,480,785 req/s | 0.865× | +83 ns |
+| HTTP/1 streamed upload epoll 64 B | `buffered`: 233,040 req/s | `streamed` / `+on-gone`: 231,949 / 229,913 | 0.995× / 0.987× | −11 / +109 ns |
+| HTTP/1 streamed upload epoll 64 KiB | `buffered`: 153,936 req/s | `streamed` / `+on-gone`: 161,496 / 170,951 | 1.049× / 1.111× | −965 / −1,168 ns |
+| HTTP/2 `h2c` epoll (`c=64`) | `plain`: 329,900 req/s | `on-gone`: 329,641 req/s | 0.999× | −10 ns |
+| HTTP/3 (`quic-bench h3`, `c=64`) | `plain`: 834,048 req/s | `on-gone`: 794,183 req/s | 0.952× | — |
+
+`response_header_timeout` + `response_idle_timeout` (`deadline::Watch` store) and
+`Live::set_write_timeout` (atomic load) have no measurable hot-path cost; `CancelToken` adds
+~129–157 ns/req and `ctx.on_gone` adds ~83–88 ns/req on HTTP/1 pipelined (~4.8% on HTTP/3 when
+enabled, avoided by the `Gones::any` atomic guard when unused). No hot-spot optimization was
+needed.
