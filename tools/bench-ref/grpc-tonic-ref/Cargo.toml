@@ -1,0 +1,24 @@
+[package]
+name = "grpc-tonic-ref"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Reference gRPC server (tonic + prost) for docs/BENCHMARKS.md (M15-T15): serves the exact same
+# `bench.Echo` service (`Unary` with prost decode/encode, `Raw` without protobuf) as
+# `crates/akio-grpc/examples/grpc-bench.rs` and `tools/bench-ref/grpc-go-ref`. Kept out of the
+# `akio` workspace on purpose.
+[workspace]
+
+[dependencies]
+bytes = "1"
+http = "1"
+prost = "0.14"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
+tonic = { version = "0.14", default-features = false, features = ["transport", "router", "codegen"] }
+tonic-prost = "0.14"
+tower-service = "0.3"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

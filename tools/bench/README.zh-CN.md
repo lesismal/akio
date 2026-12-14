@@ -11,6 +11,7 @@
 | `build.sh` | 以 release 模式把所有服务端和压测客户端编译到 `$CARGO_TARGET_DIR`（默认 `/tmp/t`）；fib-ref 需要 Go 和 fib 源码（`FIB_SRC`，默认 `/fib`） |
 | `http.sh [cases]` | HTTP/1.1 与 HTTP/2：`plaintext`、`pipelined`（每连接 16 个请求在途）、`json`、`h2`（h2c，64 连接 × 16 流）、`h2many`（h2c，16 × 128）、`h2tls`（TLS 1.3 + ALPN 上的 HTTP/2，64 × 16）、`ws`（WebSocket echo）、`wsz`（同上但启用 permessage-deflate，不在默认集合中） |
 | `client-ref.sh [secs] [conns] [threads]` | HTTP/1 客户端对比 hyper 与 reqwest（M15-T12）：`client-bench`（akio 的 `Client`）和 `http-client-ref`（hyper 的连接池客户端、reqwest 的默认客户端）用相同的请求循环、每次运行都新起一个 `http-bench` 服务端来压 `GET /plaintext`；输出请求/秒与每请求客户端 CPU，各轮轮换客户端顺序 |
+| `grpc-ref.sh [secs] [conns] [depth]` | 一元 gRPC 服务端对比 tonic（`prost`）与 grpc-go（`google.golang.org/protobuf`）（M15-T15）：`grpc-bench`（`akio-epoll`、`akio-uring`）、`grpc-tonic-ref` 与 `grpc-go-ref` 实现相同的 `bench.Echo` 服务（带真实 protobuf 编解码的 `Unary` 与不经 protobuf 的 `Raw`，64 B 和 4096 B），由 `grpc-bench client` 统一施压；输出调用/秒与来自 `/proc` 的每调用服务端 CPU，每次新起服务端并按轮轮换顺序 |
 | `echo.sh [cases]` | TCP / UDP / TLS echo，以及每秒 TLS 握手数；`connect`（不在默认集合中）：每秒新建 TCP 连接数；在回环上它受客户端从 TIME_WAIT 复用端口的限制（gpu51 上约 33k/秒），直到 TIME_WAIT 表溢出，所以只在各自单独的运行中比较服务端 |
 | `ktls.sh` | 内核 TLS 对比 akio-tls 自己的记录层（TLS 上的 HTTP/1.1，`ktls-bench` 示例，`ktls` feature；`VETH=1` 让客户端位于 veth 对的另一端） |
 | `ktls-engine.sh` | 引擎中的内核 TLS（ADR-067）：两个构建与不同 `AKIO_KTLS` 模式之间交错进行的 TLS 回显、握手与 HTTPS A/B，每次运行前等待主机空闲 |
