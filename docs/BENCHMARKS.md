@@ -5046,3 +5046,46 @@ Measured 2026-12-14 on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7
 ~129–157 ns/req and `ctx.on_gone` adds ~83–88 ns/req on HTTP/1 pipelined (~4.8% on HTTP/3 when
 enabled, avoided by the `Gones::any` atomic guard when unused). No hot-spot optimization was
 needed.
+
+### WebSocket frame parsing, masking and UTF-8 validation (M15-T14, 2026-12-14)
+
+Measured on `gpu51` (AMD Ryzen 7 7800X3D, Linux `7.0.0-44-generic`, AVX2/SSSE3/SSE2) under
+`quiet.sh run`, 5 alternating rounds (`before` `f1438441` vs `after` `cbf0536e`). Full report
+(48 micro-bench cases + 5 end-to-end echo cases) and raw TSVs:
+[`bench/results/ws-frame-2026-12-14/report.md`](../bench/results/ws-frame-2026-12-14/report.md).
+
+**Changes (`akio-buf::scan::ws` + `akio-ws::protocol`, keeping `akio-ws` `#![forbid(unsafe_code)]`):**
+AVX2 (`>= 256` B) / inline SSE2 masking & single-pass unmask into `Vec` spare capacity, fused
+unmask + ASCII high-bit check (zero extra pass on masked ASCII text), Keiser-Lemire AVX2/SSSE3
+multi-byte UTF-8 validation with 128 B ASCII fast-skip, `Utf8Buf` single-pass incremental UTF-8
+assembly for fragmented text, and direct fast paths for medium (126–65,535 B) and Ping/Pong
+control frames.
+
+**Micro-benchmark highlights (`ws-frame-bench micro`, CPU 2, median ns/op and median per-round speedup):**
+
+| Group | Case | `before` (ns/op) | `after` (ns/op) | Speedup | `after` (MiB/s) |
+|---|---|---:|---:|---:|---:|
+| Frame parse | `parse_srv_bin_1k` / `16k` | 21.20 / 234.49 | 13.30 / 173.49 | **1.59× / 1.40×** | 73,427 / 90,062 |
+| Frame parse | `parse_cli_bin_64` / `1k` | 5.51 / 5.75 | 3.66 / 4.02 | **1.50× / 1.43×** | 16,668 / 243,138 |
+| Frame parse | `parse_srv_frag_8x1k` | 385.25 | 275.18 | **1.40×** | 28,390 |
+| Frame parse | `parse_srv_ctrl_ping_16b` | 24.38 | 7.04 | **3.47×** | 2,168 |
+| Masking | `mask_enc_4k` / `64k` / `256k` | 146.2 / 2,263 / 60,462 | 45.5 / 938 / 3,875 | **3.21× / 2.41× / 15.61×** | 85,826 / 66,603 / 64,520 |
+| Masking | `mask_enc_unaligned_off1_4k` | 101.80 | 59.32 | **1.72×** | 65,847 |
+| Masking | `mask_dec_split_pos_4k` | 255.03 | 195.05 | **1.31×** | 20,027 |
+| UTF-8 (ASCII) | `utf8_cli_ascii_1k` / `16k` / `64k` | 26.27 / 249.0 / 1,011 | 12.96 / 93.38 / 440.1 | **2.03× / 2.66× / 2.30×** | 75,359 / 167,324 / 142,014 |
+| UTF-8 (ASCII) | `utf8_srv_ascii_batch64_64b` | 7.66 | 5.12 | **1.50×** | 11,923 |
+| UTF-8 (ASCII) | `utf8_srv_ascii_1k` / `16k` / `64k` | 37.99 / 452.8 / 2,040 | 14.12 / 173.7 / 889.1 | **2.70× / 2.64× / 2.29×** | 69,175 / 89,969 / 70,294 |
+| UTF-8 (multi) | `utf8_cli_multibyte_1k` / `16k` / `64k` | 440.2 / 6,939 / 26,857 | 52.39 / 695.6 / 2,781 | **8.39× / 9.95× / 9.71×** | 18,641 / 22,461 / 22,477 |
+| UTF-8 (multi) | `utf8_srv_multibyte_1k` / `16k` / `64k` | 475.3 / 7,324 / 29,326 | 61.98 / 825.6 / 3,633 | **7.72× / 8.87× / 8.08×** | 15,757 / 18,926 / 17,203 |
+| UTF-8 (mixed) | `utf8_cli_mixed_4k` | 688.39 | 169.26 | **4.06×** | 23,078 |
+| UTF-8 (frag) | `utf8_srv_frag_ascii_8x4k` / `multibyte_split` | 2,185 / 7,180 | 661.0 / 785.4 | **3.31× / 9.18×** | 47,276 / 9,947 |
+
+**End-to-end loopback WebSocket echo sanity (64 conns, 4 server threads CPUs 0–3, 4 client threads CPUs 4–7,12–15, 5 alternating rounds × 4 s):**
+
+| Case | Backend | `before` (msg/s) | `after` (msg/s) | Ratio (min–max) | Server CPU (before → after) |
+|---|---|---:|---:|---:|---:|
+| `echo_text_64b_p16_epoll` | epoll | 10,580,429 | 10,618,136 | 0.978× (0.935–1.012×) | 0.357 → 0.355 µs/msg (0.997×) |
+| `echo_text_64b_p16_uring` | io_uring | 10,984,860 | 10,812,488 | 0.993× (0.892–1.057×) | 0.338 → 0.338 µs/msg (0.990×) |
+| `echo_text_4k_p4_epoll` | epoll | 1,941,550 | **2,041,859** | **1.046×** (1.034–1.108×) | 1.938 → **1.840 µs/msg** (0.951×) |
+| `echo_utf8_4k_p4_epoll` | epoll | 1,083,167 | **1,827,301** | **1.685×** (1.658–1.845×) | 3.439 → **2.063 µs/msg** (0.600×) |
+| `echo_bin_16k_p4_epoll` | epoll | 635,414 | 647,541 | 1.011× (0.970–1.102×) | 5.473 → 5.354 µs/msg (0.978×) |

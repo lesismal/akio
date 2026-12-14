@@ -161,12 +161,34 @@ enum State {
 }
 
 /// A data message being reassembled.
-struct Partial {
-    text: bool,
-    compressed: bool,
-    buf: Vec<u8>,
-    /// For text: bytes of `buf` already checked to be valid UTF-8.
-    valid: usize,
+enum Partial {
+    /// Uncompressed text: incrementally validated as chunks arrive via `Utf8Buf`, so
+    /// `finish_frame` hands out `&str` without a second pass.
+    Text(akio_buf::scan::Utf8Buf),
+    /// Binary or compressed payload (compressed text is validated after inflating).
+    Raw {
+        text: bool,
+        compressed: bool,
+        buf: Vec<u8>,
+    },
+}
+
+impl Partial {
+    #[inline]
+    fn compressed(&self) -> bool {
+        match self {
+            Partial::Text(_) => false,
+            Partial::Raw { compressed, .. } => *compressed,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Partial::Text(u) => u.len(),
+            Partial::Raw { buf, .. } => buf.len(),
+        }
+    }
 }
 
 /// Incremental frame decoder and message assembler.
@@ -291,9 +313,9 @@ fn emit_data(
     f: &mut impl FnMut(EventRef<'_>) -> bool,
 ) -> Result<bool, ProtocolError> {
     if text {
-        match std::str::from_utf8(payload) {
-            Ok(t) => Ok(f(EventRef::Text(t))),
-            Err(_) => Err(err(close::INVALID_DATA, "invalid UTF-8")),
+        match akio_buf::scan::utf8_text(payload) {
+            Some(t) => Ok(f(EventRef::Text(t))),
+            None => Err(err(close::INVALID_DATA, "invalid UTF-8")),
         }
     } else {
         Ok(f(EventRef::Binary(payload)))
@@ -356,8 +378,29 @@ impl Decoder {
         while !input.is_empty() {
             match &mut self.state {
                 State::Header => {
-                    if self.hdr_len == 0 && self.partial.is_none() {
-                        if let Some((used, go)) = self.whole_message(input, &mut f)? {
+                    if self.hdr_len == 0 {
+                        if self.partial.is_none() {
+                            while !input.is_empty() {
+                                if let Some((used, go)) = self.whole_message(input, &mut f)? {
+                                    input = &input[used..];
+                                    if !go {
+                                        return Ok(());
+                                    }
+                                    continue;
+                                }
+                                if let Some((used, go)) = self.whole_control(input, &mut f) {
+                                    input = &input[used..];
+                                    if !go {
+                                        return Ok(());
+                                    }
+                                    continue;
+                                }
+                                break;
+                            }
+                            if input.is_empty() {
+                                return Ok(());
+                            }
+                        } else if let Some((used, go)) = self.whole_control(input, &mut f) {
                             input = &input[used..];
                             if !go {
                                 return Ok(());
@@ -412,6 +455,57 @@ impl Decoder {
         Ok(())
     }
 
+    /// Fast path for a complete Ping or Pong control frame (FIN, no RSV bits, payload <= 125
+    /// bytes, valid masking for `self.role`), unmasking into a stack buffer without touching
+    /// `self.hdr`, `self.state` or `self.control`. Valid even while a fragmented data message is
+    /// in progress (RFC 6455 §5.4).
+    #[inline]
+    fn whole_control(
+        &self,
+        input: &[u8],
+        f: &mut impl FnMut(EventRef<'_>) -> bool,
+    ) -> Option<(usize, bool)> {
+        if input.len() < 2 {
+            return None;
+        }
+        let (b0, b1) = (input[0], input[1]);
+        if b0 != 0x89 && b0 != 0x8a {
+            return None;
+        }
+        let is_ping = b0 == 0x89;
+        match self.role {
+            Role::Server => {
+                if b1.wrapping_sub(0x80) >= 126 {
+                    return None;
+                }
+                let len = usize::from(b1 & 0x7f);
+                let frame = input.get(..6 + len)?;
+                let mut stack = [0u8; 125];
+                let m = [frame[2], frame[3], frame[4], frame[5]];
+                akio_buf::scan::unmask_copy(&frame[6..], &mut stack[..len], m, 0);
+                let ev = if is_ping {
+                    EventRef::Ping(&stack[..len])
+                } else {
+                    EventRef::Pong(&stack[..len])
+                };
+                Some((6 + len, f(ev)))
+            }
+            Role::Client => {
+                if b1 >= 126 {
+                    return None;
+                }
+                let len = usize::from(b1);
+                let frame = input.get(..2 + len)?;
+                let ev = if is_ping {
+                    EventRef::Ping(&frame[2..])
+                } else {
+                    EventRef::Pong(&frame[2..])
+                };
+                Some((2 + len, f(ev)))
+            }
+        }
+    }
+
     /// The fast path, between messages: when `input` starts with a whole unfragmented,
     /// uncompressed data frame within the size limit, unmasks it into the reused message
     /// buffer (or borrows it from `input` when unmasked), checks it and hands it to `f`.
@@ -426,32 +520,55 @@ impl Decoder {
         if input.len() < 2 {
             return Ok(None);
         }
-        // The common frame to a server, checked from its first two bytes: FIN, no reserved
-        // bits, text or binary, masked, under 126 bytes. Everything else (and a frame over the
-        // size limit) takes the general path below.
         let (b0, b1) = (input[0], input[1]);
-        if self.role == Role::Server
-            && (b0 == 0x81 || b0 == 0x82)
-            && b1 & 0x80 != 0
-            && b1 & 0x7f < 126
-        {
-            let len = usize::from(b1 & 0x7f);
-            if len <= self.max_message {
-                let Some(frame) = input.get(..6 + len) else {
-                    return Ok(None);
-                };
-                let m = [frame[2], frame[3], frame[4], frame[5]];
-                let buf = &mut self.mbuf;
-                if buf.len() < len {
-                    buf.resize(len, 0);
+        if b0 == 0x81 || b0 == 0x82 {
+            let text = b0 == 0x81;
+            match self.role {
+                Role::Server => {
+                    // Short masked frame (< 126 bytes): 6-byte header.
+                    if b1.wrapping_sub(0x80) < 126 {
+                        let len = usize::from(b1 & 0x7f);
+                        if len <= self.max_message {
+                            let Some(frame) = input.get(..6 + len) else {
+                                return Ok(None);
+                            };
+                            let m = [frame[2], frame[3], frame[4], frame[5]];
+                            let go = self.emit_masked_short(text, &frame[6..], m, f)?;
+                            return Ok(Some((6 + len, go)));
+                        }
+                    } else if b1 == 0xfe && input.len() >= 8 {
+                        // Medium masked frame (126..=65535 bytes): 8-byte header.
+                        let len = usize::from(u16::from_be_bytes([input[2], input[3]]));
+                        if len >= 126 && len <= self.max_message && input.len() - 8 >= len {
+                            let m = [input[4], input[5], input[6], input[7]];
+                            let go = self.emit_masked(text, &input[8..8 + len], m, f)?;
+                            return Ok(Some((8 + len, go)));
+                        }
+                    }
                 }
-                let out = &mut buf[..len];
-                unmask_copy(&frame[6..], out, m);
-                let go = emit_data(b0 == 0x81, out, f)?;
-                return Ok(Some((6 + len, go)));
+                Role::Client => {
+                    // Short unmasked frame (< 126 bytes): 2-byte header, zero-copy borrow.
+                    if b1 < 126 {
+                        let len = usize::from(b1);
+                        if len <= self.max_message {
+                            let Some(frame) = input.get(..2 + len) else {
+                                return Ok(None);
+                            };
+                            let go = emit_data(text, &frame[2..], f)?;
+                            return Ok(Some((2 + len, go)));
+                        }
+                    } else if b1 == 126 && input.len() >= 4 {
+                        // Medium unmasked frame (126..=65535 bytes): 4-byte header, zero-copy.
+                        let len = usize::from(u16::from_be_bytes([input[2], input[3]]));
+                        if len >= 126 && len <= self.max_message && input.len() - 4 >= len {
+                            let go = emit_data(text, &input[4..4 + len], f)?;
+                            return Ok(Some((4 + len, go)));
+                        }
+                    }
+                }
             }
         }
-        let hl = header_len(input[1]);
+        let hl = header_len(b1);
         if input.len() < hl {
             return Ok(None);
         }
@@ -473,22 +590,56 @@ impl Decoder {
         let payload = &input[hl..hl + len];
         let go = match h.mask {
             None => emit_data(text, payload, f)?,
-            Some(m) => {
-                // Unmask while copying, one pass. The buffer keeps its length between
-                // messages, so it is only zero-filled when it grows.
-                let buf = &mut self.mbuf;
-                if buf.len() < len {
-                    buf.resize(len, 0);
-                }
-                unmask_copy(payload, &mut buf[..len], m);
-                let r = emit_data(text, &buf[..len], f);
-                if buf.capacity() > KEEP_BUF {
-                    *buf = Vec::new();
-                }
-                r?
-            }
+            Some(m) => self.emit_masked(text, payload, m, f)?,
         };
         Ok(Some((hl + len, go)))
+    }
+
+    /// Short-frame (`len < 126`) variant of [`emit_masked`]: `mbuf` never grows past `KEEP_BUF`,
+    /// so no post-callback capacity check is needed.
+    #[inline(always)]
+    fn emit_masked_short(
+        &mut self,
+        text: bool,
+        payload: &[u8],
+        mask: [u8; 4],
+        f: &mut impl FnMut(EventRef<'_>) -> bool,
+    ) -> Result<bool, ProtocolError> {
+        if text {
+            match akio_buf::scan::unmask_into_vec_text(&mut self.mbuf, payload, mask, KEEP_BUF) {
+                Some(s) => Ok(f(EventRef::Text(s))),
+                None => Err(err(close::INVALID_DATA, "invalid UTF-8")),
+            }
+        } else {
+            let out = akio_buf::scan::unmask_into_vec(&mut self.mbuf, payload, mask, KEEP_BUF);
+            Ok(f(EventRef::Binary(out)))
+        }
+    }
+
+    /// Unmasks `payload` into `self.mbuf` (in one fused pass with ASCII/UTF-8 validation when
+    /// `text` is true), hands the message to `f`, and frees `self.mbuf` if it grew past
+    /// `KEEP_BUF`.
+    #[inline(always)]
+    fn emit_masked(
+        &mut self,
+        text: bool,
+        payload: &[u8],
+        mask: [u8; 4],
+        f: &mut impl FnMut(EventRef<'_>) -> bool,
+    ) -> Result<bool, ProtocolError> {
+        let r = if text {
+            match akio_buf::scan::unmask_into_vec_text(&mut self.mbuf, payload, mask, KEEP_BUF) {
+                Some(s) => Ok(f(EventRef::Text(s))),
+                None => Err(err(close::INVALID_DATA, "invalid UTF-8")),
+            }
+        } else {
+            let out = akio_buf::scan::unmask_into_vec(&mut self.mbuf, payload, mask, KEEP_BUF);
+            Ok(f(EventRef::Binary(out)))
+        };
+        if self.mbuf.capacity() > KEEP_BUF {
+            self.mbuf = Vec::new();
+        }
+        r
     }
 
     /// Total header size for the bytes seen so far (2, then 4 or 10 with an extended length,
@@ -540,11 +691,14 @@ impl Decoder {
                     }
                     b
                 };
-                self.partial = Some(Partial {
-                    text: opcode == Opcode::Text,
-                    compressed,
-                    buf,
-                    valid: 0,
+                self.partial = Some(if opcode == Opcode::Text && !compressed {
+                    Partial::Text(akio_buf::scan::Utf8Buf::from_vec(buf))
+                } else {
+                    Partial::Raw {
+                        text: opcode == Opcode::Text,
+                        compressed,
+                        buf,
+                    }
                 });
             }
             Opcode::Continue => {
@@ -553,7 +707,7 @@ impl Decoder {
                 }
                 match &self.partial {
                     None => return Err(err(close::PROTOCOL, "continuation without a message")),
-                    Some(p) => compressed = p.compressed,
+                    Some(p) => compressed = p.compressed(),
                 }
             }
             _ => {}
@@ -565,7 +719,7 @@ impl Decoder {
         // Reject early what can never fit, before buffering it. Compressed messages are bounded
         // too (rule 6): their raw bytes by `max_compressed`, their output by the inflater.
         if !opcode.is_control() {
-            let have = self.partial.as_ref().map_or(0, |p| p.buf.len()) as u64;
+            let have = self.partial.as_ref().map_or(0, Partial::len) as u64;
             if have + len > self.raw_limit(compressed) as u64 {
                 return Err(err(close::TOO_BIG, "message too big"));
             }
@@ -589,31 +743,30 @@ impl Decoder {
         mask: Option<[u8; 4]>,
         mask_pos: usize,
     ) -> Result<(), ProtocolError> {
-        let dst: &mut Vec<u8> = if opcode.is_control() {
-            &mut self.control
-        } else {
-            &mut self.partial.as_mut().expect("partial message").buf
-        };
-        let start = dst.len();
-        dst.extend_from_slice(chunk);
-        if let Some(m) = mask {
-            unmask(&mut dst[start..], m, mask_pos);
-        }
-        if !opcode.is_control() {
-            let limit = self.raw_limit(self.partial.as_ref().is_some_and(|p| p.compressed));
-            let p = self.partial.as_mut().expect("partial message");
-            if p.buf.len() > limit {
-                return Err(err(close::TOO_BIG, "message too big"));
+        if opcode.is_control() {
+            match mask {
+                Some(m) => akio_buf::scan::unmask_extend(&mut self.control, chunk, m, mask_pos),
+                None => self.control.extend_from_slice(chunk),
             }
-            // Fail fast on invalid UTF-8, without waiting for the end of the message. Compressed
-            // text can only be checked after inflating.
-            if p.text && !p.compressed {
-                match std::str::from_utf8(&p.buf[p.valid..]) {
-                    Ok(_) => p.valid = p.buf.len(),
-                    Err(e) if e.error_len().is_none() => p.valid += e.valid_up_to(),
-                    Err(_) => return Err(err(close::INVALID_DATA, "invalid UTF-8")),
+            return Ok(());
+        }
+        let limit = self.raw_limit(self.partial.as_ref().is_some_and(Partial::compressed));
+        let p = self.partial.as_mut().expect("partial message");
+        if p.len().saturating_add(chunk.len()) > limit {
+            return Err(err(close::TOO_BIG, "message too big"));
+        }
+        match p {
+            Partial::Text(u) => {
+                // Fail fast on invalid UTF-8, without waiting for the end of the message, and
+                // unmask + validate in one pass when the chunk is ASCII.
+                if !u.push_chunk(chunk, mask.map(|m| (m, mask_pos))) {
+                    return Err(err(close::INVALID_DATA, "invalid UTF-8"));
                 }
             }
+            Partial::Raw { buf, .. } => match mask {
+                Some(m) => akio_buf::scan::unmask_extend(buf, chunk, m, mask_pos),
+                None => buf.extend_from_slice(chunk),
+            },
         }
         Ok(())
     }
@@ -637,58 +790,55 @@ impl Decoder {
         if !fin {
             return Ok(true);
         }
-        let mut p = self.partial.take().expect("partial message");
-        if compressed {
-            let inf = self.inflater.as_mut().expect("inflater");
-            let inflated = inf.inflate(&p.buf, self.max_message).map_err(|e| match e {
-                crate::deflate::InflateError::TooBig => err(close::TOO_BIG, "message too big"),
-                crate::deflate::InflateError::Corrupt => {
-                    err(close::INVALID_DATA, "corrupt compressed data")
+        match self.partial.take().expect("partial message") {
+            Partial::Text(u) => {
+                let r = match u.finish() {
+                    Some(s) => Ok(f(EventRef::Text(s))),
+                    None => Err(err(close::INVALID_DATA, "invalid UTF-8")),
+                };
+                self.keep(u.into_vec());
+                r
+            }
+            Partial::Raw {
+                text,
+                compressed: _,
+                mut buf,
+            } => {
+                if compressed {
+                    let inf = self.inflater.as_mut().expect("inflater");
+                    let inflated = inf.inflate(&buf, self.max_message).map_err(|e| match e {
+                        crate::deflate::InflateError::TooBig => {
+                            err(close::TOO_BIG, "message too big")
+                        }
+                        crate::deflate::InflateError::Corrupt => {
+                            err(close::INVALID_DATA, "corrupt compressed data")
+                        }
+                    })?;
+                    let mut raw = std::mem::replace(&mut buf, inflated);
+                    if raw.capacity() <= KEEP_BUF {
+                        raw.clear();
+                        self.zbuf = raw;
+                    }
                 }
-            })?;
-            let mut raw = std::mem::replace(&mut p.buf, inflated);
-            if raw.capacity() <= KEEP_BUF {
-                raw.clear();
-                self.zbuf = raw;
+                let r = emit_data(text, &buf, f);
+                self.keep(buf);
+                r
             }
         }
-        let r = emit_data(p.text, &p.buf, f);
-        self.keep(p.buf);
-        r
     }
 }
 
 /// Writes `src` XORed with the mask (from byte 0 of the payload) to `dst`, of the same length.
+#[cfg(test)]
 #[inline]
 fn unmask_copy(src: &[u8], dst: &mut [u8], mask: [u8; 4]) {
-    let m8 = u64::from_ne_bytes([
-        mask[0], mask[1], mask[2], mask[3], mask[0], mask[1], mask[2], mask[3],
-    ]);
-    let mut s = src.chunks_exact(8);
-    let mut d = dst.chunks_exact_mut(8);
-    for (a, b) in (&mut s).zip(&mut d) {
-        let v = u64::from_ne_bytes(a.try_into().expect("8-byte chunk")) ^ m8;
-        b.copy_from_slice(&v.to_ne_bytes());
-    }
-    for (i, (a, b)) in s.remainder().iter().zip(d.into_remainder()).enumerate() {
-        *b = a ^ mask[i % 4];
-    }
+    akio_buf::scan::unmask_copy(src, dst, mask, 0);
 }
 
 /// XORs `data` with the mask, where `data[0]` is byte `pos` of the payload.
+#[inline]
 pub(crate) fn unmask(data: &mut [u8], mask: [u8; 4], pos: usize) {
-    let mut m = mask;
-    m.rotate_left(pos % 4);
-    // Eight bytes at a time, then the tail.
-    let m8 = u64::from_ne_bytes([m[0], m[1], m[2], m[3], m[0], m[1], m[2], m[3]]);
-    let mut chunks = data.chunks_exact_mut(8);
-    for c in &mut chunks {
-        let v = u64::from_ne_bytes(c.try_into().expect("8-byte chunk")) ^ m8;
-        c.copy_from_slice(&v.to_ne_bytes());
-    }
-    for (i, b) in chunks.into_remainder().iter_mut().enumerate() {
-        *b ^= m[i % 4];
-    }
+    akio_buf::scan::unmask_in_place(data, mask, pos);
 }
 
 fn parse_close(payload: &[u8]) -> Result<EventRef<'_>, ProtocolError> {
@@ -704,8 +854,8 @@ fn parse_close(payload: &[u8]) -> Result<EventRef<'_>, ProtocolError> {
             if !valid {
                 return Err(err(close::PROTOCOL, "invalid close code"));
             }
-            let reason = std::str::from_utf8(&payload[2..])
-                .map_err(|_| err(close::INVALID_DATA, "close reason is not UTF-8"))?;
+            let reason = akio_buf::scan::utf8_text(&payload[2..])
+                .ok_or_else(|| err(close::INVALID_DATA, "close reason is not UTF-8"))?;
             Ok(EventRef::Close {
                 code: Some(code),
                 reason,
@@ -752,6 +902,7 @@ pub(crate) fn frame_header(
 /// Appends one unmasked (server → client) frame to `out`. `rsv1` marks a compressed message.
 pub fn encode_frame(opcode: Opcode, fin: bool, rsv1: bool, payload: &[u8], out: &mut Vec<u8>) {
     let (h, n) = frame_header(opcode, fin, rsv1, payload.len(), None);
+    out.reserve(n + payload.len());
     out.extend_from_slice(&h[..n]);
     out.extend_from_slice(payload);
 }
@@ -766,10 +917,9 @@ pub fn encode_frame_masked(
     out: &mut Vec<u8>,
 ) {
     let (h, n) = frame_header(opcode, fin, rsv1, payload.len(), Some(key));
+    out.reserve(n + payload.len());
     out.extend_from_slice(&h[..n]);
-    let start = out.len();
-    out.extend_from_slice(payload);
-    unmask(&mut out[start..], key, 0);
+    akio_buf::scan::unmask_extend(out, payload, key, 0);
 }
 
 /// Encodes a close frame body: status code and reason (truncated to fit a control frame).
@@ -1263,5 +1413,57 @@ mod tests {
         d.decode_ref(&client_frame(0x2, true, &vec![9; KEEP_BUF + 1]), |_| true)
             .unwrap();
         assert!(d.mbuf.capacity() <= KEEP_BUF);
+        // Growing from 40 KiB to 64 KiB stays clamped to KEEP_BUF and reuses the buffer.
+        d.decode_ref(&client_frame(0x2, true, &vec![5; 40_000]), |_| true)
+            .unwrap();
+        d.decode_ref(&client_frame(0x2, true, &vec![6; KEEP_BUF]), |_| true)
+            .unwrap();
+        assert_eq!(d.mbuf.capacity(), KEEP_BUF);
+    }
+
+    #[test]
+    fn medium_frames_and_control_fast_paths_match_general_path() {
+        // Medium frames (126..=65535), ASCII and multi-byte UTF-8, server & client, plus
+        // standalone and interleaved Ping/Pong control frames.
+        for len in [126usize, 127, 1024, 4096, 65_535] {
+            let ascii: Vec<u8> = (0..len).map(|i| b'a' + (i % 26) as u8).collect();
+            let mut wire = Vec::new();
+            encode_frame_masked(Opcode::Text, true, false, &ascii, [3, 1, 4, 1], &mut wire);
+            encode_frame_masked(Opcode::Ping, true, false, b"ping", [5, 9, 2, 6], &mut wire);
+            encode_frame_masked(Opcode::Pong, true, false, b"pong!", [2, 7, 1, 8], &mut wire);
+            let want = vec![
+                Event::Text(String::from_utf8(ascii.clone()).unwrap()),
+                Event::Ping(b"ping".to_vec()),
+                Event::Pong(b"pong!".to_vec()),
+            ];
+            assert_eq!(decode_split(&wire, wire.len()).unwrap(), want, "srv len {len}");
+            assert_eq!(decode_split(&wire, 17).unwrap(), want, "srv split len {len}");
+
+            // Client side (unmasked)
+            let mut cwire = Vec::new();
+            encode_frame(Opcode::Text, true, false, &ascii, &mut cwire);
+            encode_frame(Opcode::Ping, true, false, b"ping", &mut cwire);
+            encode_frame(Opcode::Pong, true, false, b"pong!", &mut cwire);
+            let mut cd = Decoder::new(Role::Client, 1 << 20, None);
+            let mut cout = Vec::new();
+            cd.decode(&cwire, &mut cout).unwrap();
+            assert_eq!(cout, want, "cli len {len}");
+        }
+        // Invalid UTF-8 in medium frame (masked & unmasked) still fails with 1007.
+        let mut bad = vec![b'a'; 300];
+        bad[290] = 0xff;
+        let mut swire = Vec::new();
+        encode_frame_masked(Opcode::Text, true, false, &bad, [1, 2, 3, 4], &mut swire);
+        assert_eq!(
+            decode_split(&swire, swire.len()).unwrap_err().code,
+            close::INVALID_DATA
+        );
+        let mut cwire = Vec::new();
+        encode_frame(Opcode::Text, true, false, &bad, &mut cwire);
+        let mut cd = Decoder::new(Role::Client, 1 << 20, None);
+        assert_eq!(
+            cd.decode(&cwire, &mut Vec::new()).unwrap_err().code,
+            close::INVALID_DATA
+        );
     }
 }

@@ -23,6 +23,13 @@
 //! `#[doc(hidden)]`: for `akio-ws`; outside the stability promise.
 #![allow(unsafe_code)]
 
+mod ws;
+
+pub use ws::{
+    Utf8Buf, unmask_copy, unmask_extend, unmask_extend_ascii, unmask_in_place, unmask_into_vec,
+    unmask_into_vec_text, utf8_text, utf8_valid_prefix,
+};
+
 /// The first index at or after `i` whose byte is not visible ASCII (`0x21..=0x7e`: a request
 /// target, RFC 9112 §3.2), or `b.len()`.
 #[inline]
@@ -243,12 +250,19 @@ mod simd {
         |y| _mm256_cmpeq_epi8(y, _mm256_set1_epi8(0x0a))
     );
 
-    /// `usize::MAX` when a byte of `b` at or above 0x80 was found in its whole 16-byte blocks
-    /// (so `b` is not ASCII), else the index after them (the caller checks the rest).
+    /// `usize::MAX` when a byte of `b` at or above 0x80 was found in its whole 16- or 32-byte
+    /// blocks (so `b` is not ASCII), else the index after them (the caller checks the rest).
     #[inline]
     pub(super) fn ascii_prefix(b: &[u8]) -> usize {
         let mut i = 0;
-        // Four blocks at a time, OR-ed, then one at a time.
+        if b.len() >= 128 && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 was just detected.
+            match unsafe { ascii_prefix_avx2(b) } {
+                Some(next) => i = next,
+                None => return usize::MAX,
+            }
+        }
+        // Four 16-byte blocks at a time, OR-ed, then one at a time.
         while i + 64 <= b.len() {
             // SAFETY: SSE2 is part of the x86_64 baseline; the loads read `b[i..i + 64]`, in
             // bounds by the loop condition (unaligned).
@@ -277,6 +291,41 @@ mod simd {
             i += 16;
         }
         i
+    }
+
+    /// AVX2 ASCII prefix check: 128 bytes (4 × 32) at a time. Returns `None` if any byte >= 0x80
+    /// was found, else `Some(next_index)`.
+    ///
+    /// # Safety
+    ///
+    /// The CPU must support AVX2.
+    #[target_feature(enable = "avx2")]
+    unsafe fn ascii_prefix_avx2(b: &[u8]) -> Option<usize> {
+        let mut i = 0;
+        let ptr = b.as_ptr();
+        while i + 128 <= b.len() {
+            // SAFETY: caller guarantees AVX2; `i + 128 <= b.len()` keeps all four 32-byte loads
+            // in bounds (unaligned).
+            let m = unsafe {
+                let p = ptr.add(i);
+                let x = _mm256_or_si256(
+                    _mm256_or_si256(
+                        _mm256_loadu_si256(p.cast()),
+                        _mm256_loadu_si256(p.add(32).cast()),
+                    ),
+                    _mm256_or_si256(
+                        _mm256_loadu_si256(p.add(64).cast()),
+                        _mm256_loadu_si256(p.add(96).cast()),
+                    ),
+                );
+                _mm256_movemask_epi8(x)
+            };
+            if m != 0 {
+                return None;
+            }
+            i += 128;
+        }
+        Some(i)
     }
 }
 
