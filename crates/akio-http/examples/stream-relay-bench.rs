@@ -423,7 +423,7 @@ fn run_proxy(args: &[String]) {
     };
 
     let mut cfg = Config::default();
-    cfg.max_queued_bytes = 8 << 20;
+    cfg.max_queued_bytes = 16 << 20;
     let client_engine = if matches!(backend, Backend::IoUring(_)) {
         Engine::builder().config(cfg.clone()).listen(
             Listener::tcp("127.0.0.1:0".parse().unwrap())

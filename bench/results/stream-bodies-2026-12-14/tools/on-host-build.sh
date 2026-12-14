@@ -1,30 +1,29 @@
 #!/usr/bin/env bash
 # Builds binaries on the benchmark host under /root/bench.lock shared:
 # - base (60547435e^) and adr101 (60547435e): client-bench + http-bench
-# - HEAD ($DIR/src): stream-relay-bench + client-bench + http-bench
+# - HEAD ($DIR/src): stream-relay-bench
 set -eu
 DIR=${DIR:-/root/t08}
 source /root/.cargo/env
 
 flock -s /root/bench.lock bash -c "
   set -eu
-  # Reuse a single target dir for HEAD, and one shared target dir for the base/adr101 pair
-  # (copying built binaries out after each build so disk usage stays minimal).
   mkdir -p $DIR/bin
 
   if [ ! -x $DIR/bin/client-bench-base ] || [ ! -x $DIR/bin/http-bench-base ]; then
     cd $DIR/base
-    CARGO_TARGET_DIR=$DIR/target-ab cargo build --release -p akio-http --example client-bench --example http-bench
-    cp $DIR/target-ab/release/examples/client-bench $DIR/bin/client-bench-base
-    cp $DIR/target-ab/release/examples/http-bench   $DIR/bin/http-bench-base
+    CARGO_TARGET_DIR=$DIR/target-base cargo build --release -p akio-http --example client-bench --example http-bench
+    cp $DIR/target-base/release/examples/client-bench $DIR/bin/client-bench-base
+    cp $DIR/target-base/release/examples/http-bench   $DIR/bin/http-bench-base
+    rm -rf $DIR/target-base
   fi
 
   if [ ! -x $DIR/bin/client-bench-adr101 ] || [ ! -x $DIR/bin/http-bench-adr101 ]; then
     cd $DIR/adr101
-    CARGO_TARGET_DIR=$DIR/target-ab cargo build --release -p akio-http --example client-bench --example http-bench
-    cp $DIR/target-ab/release/examples/client-bench $DIR/bin/client-bench-adr101
-    cp $DIR/target-ab/release/examples/http-bench   $DIR/bin/http-bench-adr101
-    rm -rf $DIR/target-ab
+    CARGO_TARGET_DIR=$DIR/target-adr101 cargo build --release -p akio-http --example client-bench --example http-bench
+    cp $DIR/target-adr101/release/examples/client-bench $DIR/bin/client-bench-adr101
+    cp $DIR/target-adr101/release/examples/http-bench   $DIR/bin/http-bench-adr101
+    rm -rf $DIR/target-adr101
   fi
 
   cd $DIR/src
@@ -33,4 +32,5 @@ flock -s /root/bench.lock bash -c "
 "
 
 ls -lh "$DIR/bin/"
+sha256sum "$DIR/bin/"*
 df -h / | tail -1
