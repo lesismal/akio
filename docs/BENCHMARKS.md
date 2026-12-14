@@ -5130,3 +5130,41 @@ Measured on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7800X3D, CPU
 post-translation `optimize_code` pass adds +6.3–9.3% (+0.11–3.34 ms) to one-time `Module::new`
 while speeding up every instance's `_initialize` (−5.7% to −12.9% on the Go guests) and every guest
 call.
+
+## gRPC server against tonic and grpc-go (M15-T15, 2026-12-14)
+
+Measured 2026-12-14 on `gpu51` (`Linux 7.0.0-44-generic`, 16 CPUs, AMD Ryzen 7 7800X3D, Rust
+1.100.0, Go 1.27.4, commit `6e2078ba`) inside one `quiet.sh run` window (server on CPUs `0–3` with
+4 threads / `GOMAXPROCS=4`, external `grpc-bench client` on CPUs `4–7,12–15` with 8 threads, CPUs
+`8–11` idle, 16 HTTP/2 connections × 64 concurrent unary streams, 1 s warm-up + 4 s timed, 5 rounds
+with rotated server order and fresh server per run, 0 failed calls across all 80 runs; full report
+and raw data: [`bench/results/grpc-2026-12-14/report.md`](../bench/results/grpc-2026-12-14/report.md)):
+
+All servers serve the identical `bench.Echo` service (`EchoMessage { uint64 id; int64 timestamp;
+string tag; bytes payload; }`, sized to exact `64 B` or `4096 B` protobuf wire length): `pb`
+(`/bench.Echo/Unary`) decodes the protobuf message, increments `id`, and encodes the reply
+(`akio-protobuf`, `tonic 0.14.10` + `prost 0.14.6`, or `google.golang.org/grpc v1.85.0` +
+`google.golang.org/protobuf v1.36.12`); `raw` (`/bench.Echo/Raw`) echoes raw bytes without protobuf
+decode/encode. Server CPU per call is sampled from `/proc/<server_pid>/stat` over the 4 s window.
+
+| Case | akio-epoll | akio-uring | tonic (prost) | grpc-go | akio-epoll / tonic | akio-epoll / grpc-go |
+|---|---:|---:|---:|---:|---:|---:|
+| `pb 64B` (calls/s) | **786,676** (±0.2%) | **787,134** (±0.4%) | 584,320 (±0.8%) | 346,680 (±1.3%) | **1.35×** | **2.27×** |
+| `raw 64B` (calls/s) | **787,241** (±0.3%) | **783,727** (±0.4%) | 592,982 (±1.3%) | 363,467 (±0.5%) | **1.33×** | **2.17×** |
+| `pb 4096B` (calls/s) | **385,621** (±0.5%) | **379,942** (±0.3%) | 298,467 (±2.8%) | 256,899 (±9.1%) | **1.29×** | **1.50×** |
+| `raw 4096B` (calls/s) | **384,808** (±0.4%) | **380,220** (±0.5%) | 307,058 (±2.5%) | 268,744 (±1.0%) | **1.25×** | **1.43×** |
+| `pb 64B` server CPU (ns/call) | **4,108** (±3.3%) | **4,211** (±3.5%) | 6,619 (±0.7%) | 10,109 (±0.2%) | **0.62×** | **0.41×** |
+| `raw 64B` server CPU (ns/call) | **3,948** (±3.7%) | **4,222** (±3.5%) | 6,501 (±0.9%) | 9,609 (±0.2%) | **0.61×** | **0.41×** |
+| `pb 4096B` server CPU (ns/call) | **7,086** (±7.3%) | **7,364** (±1.6%) | 13,247 (±2.9%) | 13,856 (±2.2%) | **0.53×** | **0.51×** |
+| `raw 4096B` server CPU (ns/call) | **7,328** (±3.1%) | **7,067** (±7.2%) | 12,896 (±2.5%) | 13,258 (±0.2%) | **0.57×** | **0.55×** |
+
+- `akio-grpc` leads both references in every case: **1.29–1.35× `tonic`** and **1.50–2.27× `grpc-go`**
+  on `pb` calls/s while spending only **0.53–0.62× `tonic`** and **0.41–0.51× `grpc-go`** server CPU
+  per call. `tonic` saturates all 4 server cores (3.85–3.96 CPU-s/s) while `akio` uses only
+  2.69–3.31 CPU-s/s (limited by the 8-thread client driver, so `akio` throughput is a lower bound).
+- On the full gRPC path, `akio-protobuf` decode+encode (`pb` vs `raw`) adds only ~160 ns/call at
+  64 B and is within round-to-round noise at 4096 B (compared with +118 / +351 ns/call for `prost`
+  in `tonic` and +500 / +598 ns/call for `google.golang.org/protobuf` in `grpc-go`). No crate
+  hot-spot optimization was needed.
+- Not measured: gRPC over TLS, gzip compression, streaming RPCs, deadlines (`grpc-timeout`),
+  client-side comparison (`GrpcClient` vs tonic/grpc-go clients), and latency percentiles.

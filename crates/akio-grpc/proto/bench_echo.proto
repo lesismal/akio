@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package bench;
+
+option go_package = "grpcref/echopb";
+
+// Benchmark message shared by akio-grpc (akio-protobuf), tonic (prost), and grpc-go
+// (google.golang.org/protobuf). Mixes varints, UTF-8 string, and bytes so protobuf encode/decode
+// exercises real wire types rather than a bare byte pass-through.
+message EchoMessage {
+  uint64 id = 1;
+  int64 timestamp = 2;
+  string tag = 3;
+  bytes payload = 4;
+}
+
+service Echo {
+  // Decodes EchoMessage, increments `id` by 1, and encodes the reply EchoMessage.
+  rpc Unary(EchoMessage) returns (EchoMessage);
+  // Echoes raw request bytes without protobuf decode/encode (isolates protobuf codec cost).
+  rpc Raw(EchoMessage) returns (EchoMessage);
+}

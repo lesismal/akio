@@ -1,0 +1,327 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+# window 2026-12-14T06:45:35Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 1.31 0.75 1.03, commit 6e2078ba, server on 0-3 (4 threads), client on 4-7,12-15 (8 threads), conns=16 depth=64, rounds=5 secs=4; fit-llm inactive
+# Linux 7.0.0-44-generic, 16 CPUs; server on 0-3 (4 threads), client on 4-7,12-15 (8 threads); 16 conns x 64 streams; 4s x 5 rounds; 6e2078ba
+# round 1 pb 64B akio-epoll: load 1.31, port 7401, pid 3947346
+gRPC unary (calls/s)	pb 64B	akio-epoll	1	788696
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	1	4108
+# round 1 pb 64B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 788696 calls/s (3154835 in 4.00 s, srv_cpu 12.960 s, 4108 ns/call, 0 failed)
+# round 1 pb 64B akio-uring: load 2.08, port 7402, pid 3947403
+gRPC unary (calls/s)	pb 64B	akio-uring	1	787325
+gRPC server CPU (ns/call)	pb 64B	akio-uring	1	4264
+# round 1 pb 64B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 787325 calls/s (3149343 in 4.00 s, srv_cpu 13.430 s, 4264 ns/call, 0 failed)
+# round 1 pb 64B tonic: load 2.57, port 7403, pid 3947466
+gRPC unary (calls/s)	pb 64B	tonic	1	590569
+gRPC server CPU (ns/call)	pb 64B	tonic	1	6570
+# round 1 pb 64B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 590569 calls/s (2362309 in 4.00 s, srv_cpu 15.520 s, 6570 ns/call, 0 failed)
+# round 1 pb 64B grpc-go: load 2.93, port 7404, pid 3947519
+gRPC unary (calls/s)	pb 64B	grpc-go	1	342735
+gRPC server CPU (ns/call)	pb 64B	grpc-go	1	10146
+# round 1 pb 64B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 342735 calls/s (1370958 in 4.00 s, srv_cpu 13.910 s, 10146 ns/call, 0 failed)
+# round 1 raw 64B akio-epoll: load 3.41, port 7405, pid 3947578
+gRPC unary (calls/s)	raw 64B	akio-epoll	1	787896
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	1	3941
+# round 1 raw 64B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 787896 calls/s (3151635 in 4.00 s, srv_cpu 12.420 s, 3941 ns/call, 0 failed)
+# round 1 raw 64B akio-uring: load 4.02, port 7406, pid 3947636
+gRPC unary (calls/s)	raw 64B	akio-uring	1	779832
+gRPC server CPU (ns/call)	raw 64B	akio-uring	1	4366
+# round 1 raw 64B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 779832 calls/s (3119378 in 4.00 s, srv_cpu 13.620 s, 4366 ns/call, 0 failed)
+# round 1 raw 64B tonic: load 4.21, port 7407, pid 3947696
+gRPC unary (calls/s)	raw 64B	tonic	1	588878
+gRPC server CPU (ns/call)	raw 64B	tonic	1	6525
+# round 1 raw 64B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 588878 calls/s (2355554 in 4.00 s, srv_cpu 15.370 s, 6525 ns/call, 0 failed)
+# round 1 raw 64B grpc-go: load 4.52, port 7408, pid 3947751
+gRPC unary (calls/s)	raw 64B	grpc-go	1	366005
+gRPC server CPU (ns/call)	raw 64B	grpc-go	1	9610
+# round 1 raw 64B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 366005 calls/s (1464043 in 4.00 s, srv_cpu 14.070 s, 9610 ns/call, 0 failed)
+# round 1 pb 4096B akio-epoll: load 4.96, port 7409, pid 3947809
+gRPC unary (calls/s)	pb 4096B	akio-epoll	1	384281
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	1	7345
+# round 1 pb 4096B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 384281 calls/s (1537147 in 4.00 s, srv_cpu 11.290 s, 7345 ns/call, 0 failed)
+# round 1 pb 4096B akio-uring: load 5.44, port 7410, pid 3947866
+gRPC unary (calls/s)	pb 4096B	akio-uring	1	379942
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	1	7396
+# round 1 pb 4096B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 379942 calls/s (1519781 in 4.00 s, srv_cpu 11.240 s, 7396 ns/call, 0 failed)
+# round 1 pb 4096B tonic: load 5.41, port 7411, pid 3947928
+gRPC unary (calls/s)	pb 4096B	tonic	1	298373
+gRPC server CPU (ns/call)	pb 4096B	tonic	1	13247
+# round 1 pb 4096B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 298373 calls/s (1193511 in 4.00 s, srv_cpu 15.810 s, 13247 ns/call, 0 failed)
+# round 1 pb 4096B grpc-go: load 5.62, port 7412, pid 3947981
+gRPC unary (calls/s)	pb 4096B	grpc-go	1	257015
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	1	13871
+# round 1 pb 4096B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 257015 calls/s (1028075 in 4.00 s, srv_cpu 14.260 s, 13871 ns/call, 0 failed)
+# round 1 raw 4096B akio-epoll: load 5.97, port 7413, pid 3948040
+gRPC unary (calls/s)	raw 4096B	akio-epoll	1	383435
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	1	7374
+# round 1 raw 4096B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 383435 calls/s (1533765 in 4.00 s, srv_cpu 11.310 s, 7374 ns/call, 0 failed)
+# round 1 raw 4096B akio-uring: load 6.30, port 7414, pid 3948097
+gRPC unary (calls/s)	raw 4096B	akio-uring	1	378817
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	1	7484
+# round 1 raw 4096B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 378817 calls/s (1515292 in 4.00 s, srv_cpu 11.340 s, 7484 ns/call, 0 failed)
+# round 1 raw 4096B tonic: load 6.14, port 7415, pid 3948157
+gRPC unary (calls/s)	raw 4096B	tonic	1	307058
+gRPC server CPU (ns/call)	raw 4096B	tonic	1	12896
+# round 1 raw 4096B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 307058 calls/s (1228250 in 4.00 s, srv_cpu 15.840 s, 12896 ns/call, 0 failed)
+# round 1 raw 4096B grpc-go: load 6.21, port 7416, pid 3948212
+gRPC unary (calls/s)	raw 4096B	grpc-go	1	270877
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	1	13225
+# round 1 raw 4096B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 270877 calls/s (1083526 in 4.00 s, srv_cpu 14.330 s, 13225 ns/call, 0 failed)
+# round 2 pb 64B akio-uring: load 6.35, port 7417, pid 3948272
+gRPC unary (calls/s)	pb 64B	akio-uring	2	787134
+gRPC server CPU (ns/call)	pb 64B	akio-uring	2	4211
+# round 2 pb 64B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 787134 calls/s (3148583 in 4.00 s, srv_cpu 13.260 s, 4211 ns/call, 0 failed)
+# round 2 pb 64B tonic: load 6.64, port 7418, pid 3948334
+gRPC unary (calls/s)	pb 64B	tonic	2	581176
+gRPC server CPU (ns/call)	pb 64B	tonic	2	6646
+# round 2 pb 64B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 581176 calls/s (2324740 in 4.00 s, srv_cpu 15.450 s, 6646 ns/call, 0 failed)
+# round 2 pb 64B grpc-go: load 6.51, port 7419, pid 3948389
+gRPC unary (calls/s)	pb 64B	grpc-go	2	344735
+gRPC server CPU (ns/call)	pb 64B	grpc-go	2	10109
+# round 2 pb 64B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 344735 calls/s (1378959 in 4.00 s, srv_cpu 13.940 s, 10109 ns/call, 0 failed)
+# round 2 pb 64B akio-epoll: load 6.87, port 7420, pid 3948446
+gRPC unary (calls/s)	pb 64B	akio-epoll	2	786630
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	2	4236
+# round 2 pb 64B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 786630 calls/s (3147004 in 4.00 s, srv_cpu 13.330 s, 4236 ns/call, 0 failed)
+# round 2 raw 64B akio-uring: load 7.20, port 7421, pid 3948503
+gRPC unary (calls/s)	raw 64B	akio-uring	2	781023
+gRPC server CPU (ns/call)	raw 64B	akio-uring	2	4071
+# round 2 raw 64B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 781023 calls/s (3124917 in 4.00 s, srv_cpu 12.720 s, 4071 ns/call, 0 failed)
+# round 2 raw 64B tonic: load 7.58, port 7422, pid 3948565
+gRPC unary (calls/s)	raw 64B	tonic	2	594446
+gRPC server CPU (ns/call)	raw 64B	tonic	2	6485
+# round 2 raw 64B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 594446 calls/s (2377816 in 4.00 s, srv_cpu 15.420 s, 6485 ns/call, 0 failed)
+# round 2 raw 64B grpc-go: load 7.01, port 7423, pid 3948618
+gRPC unary (calls/s)	raw 64B	grpc-go	2	366690
+gRPC server CPU (ns/call)	raw 64B	grpc-go	2	9571
+# round 2 raw 64B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 366690 calls/s (1466958 in 4.00 s, srv_cpu 14.040 s, 9571 ns/call, 0 failed)
+# round 2 raw 64B akio-epoll: load 7.09, port 7424, pid 3948677
+gRPC unary (calls/s)	raw 64B	akio-epoll	2	788915
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	2	3948
+# round 2 raw 64B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 788915 calls/s (3155705 in 4.00 s, srv_cpu 12.460 s, 3948 ns/call, 0 failed)
+# round 2 pb 4096B akio-uring: load 7.40, port 7425, pid 3948732
+gRPC unary (calls/s)	pb 4096B	akio-uring	2	381234
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	2	7259
+# round 2 pb 4096B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 381234 calls/s (1524958 in 4.00 s, srv_cpu 11.070 s, 7259 ns/call, 0 failed)
+# round 2 pb 4096B tonic: load 7.61, port 7426, pid 3948794
+gRPC unary (calls/s)	pb 4096B	tonic	2	299342
+gRPC server CPU (ns/call)	pb 4096B	tonic	2	13229
+# round 2 pb 4096B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 299342 calls/s (1197385 in 4.00 s, srv_cpu 15.840 s, 13229 ns/call, 0 failed)
+# round 2 pb 4096B grpc-go: load 7.10, port 7427, pid 3948849
+gRPC unary (calls/s)	pb 4096B	grpc-go	2	260223
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	2	13815
+# round 2 pb 4096B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 260223 calls/s (1040906 in 4.00 s, srv_cpu 14.380 s, 13815 ns/call, 0 failed)
+# round 2 pb 4096B akio-epoll: load 7.09, port 7428, pid 3948906
+gRPC unary (calls/s)	pb 4096B	akio-epoll	2	385621
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	2	7079
+# round 2 pb 4096B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 385621 calls/s (1542499 in 4.00 s, srv_cpu 10.920 s, 7079 ns/call, 0 failed)
+# round 2 raw 4096B akio-uring: load 7.49, port 7429, pid 3948963
+gRPC unary (calls/s)	raw 4096B	akio-uring	2	380997
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	2	7067
+# round 2 raw 4096B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 380997 calls/s (1524010 in 4.00 s, srv_cpu 10.770 s, 7067 ns/call, 0 failed)
+# round 2 raw 4096B tonic: load 7.77, port 7430, pid 3949023
+gRPC unary (calls/s)	raw 4096B	tonic	2	306806
+gRPC server CPU (ns/call)	raw 4096B	tonic	2	12907
+# round 2 raw 4096B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 306806 calls/s (1227241 in 4.00 s, srv_cpu 15.840 s, 12907 ns/call, 0 failed)
+# round 2 raw 4096B grpc-go: load 7.31, port 7431, pid 3949078
+gRPC unary (calls/s)	raw 4096B	grpc-go	2	268744
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	2	13263
+# round 2 raw 4096B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 268744 calls/s (1075145 in 4.00 s, srv_cpu 14.260 s, 13263 ns/call, 0 failed)
+# round 2 raw 4096B akio-epoll: load 7.69, port 7432, pid 3949137
+gRPC unary (calls/s)	raw 4096B	akio-epoll	2	384765
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	2	7394
+# round 2 raw 4096B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 384765 calls/s (1539081 in 4.00 s, srv_cpu 11.380 s, 7394 ns/call, 0 failed)
+# round 3 pb 64B tonic: load 7.95, port 7433, pid 3949195
+gRPC unary (calls/s)	pb 64B	tonic	3	590972
+gRPC server CPU (ns/call)	pb 64B	tonic	3	6557
+# round 3 pb 64B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 590972 calls/s (2363919 in 4.00 s, srv_cpu 15.500 s, 6557 ns/call, 0 failed)
+# round 3 pb 64B grpc-go: load 8.20, port 7435, pid 3949253
+gRPC unary (calls/s)	pb 64B	grpc-go	3	351520
+gRPC server CPU (ns/call)	pb 64B	grpc-go	3	10099
+# round 3 pb 64B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 351520 calls/s (1406099 in 4.00 s, srv_cpu 14.200 s, 10099 ns/call, 0 failed)
+# round 3 pb 64B akio-epoll: load 7.08, port 7436, pid 3949312
+gRPC unary (calls/s)	pb 64B	akio-epoll	3	787726
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	3	4078
+# round 3 pb 64B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 787726 calls/s (3150950 in 4.00 s, srv_cpu 12.850 s, 4078 ns/call, 0 failed)
+# round 3 pb 64B akio-uring: load 7.40, port 7437, pid 3949367
+gRPC unary (calls/s)	pb 64B	akio-uring	3	785336
+gRPC server CPU (ns/call)	pb 64B	akio-uring	3	4075
+# round 3 pb 64B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 785336 calls/s (3141393 in 4.00 s, srv_cpu 12.800 s, 4075 ns/call, 0 failed)
+# round 3 raw 64B tonic: load 7.60, port 7438, pid 3949429
+gRPC unary (calls/s)	raw 64B	tonic	3	603861
+gRPC server CPU (ns/call)	raw 64B	tonic	3	6413
+# round 3 raw 64B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 603861 calls/s (2415480 in 4.00 s, srv_cpu 15.490 s, 6413 ns/call, 0 failed)
+# round 3 raw 64B grpc-go: load 7.80, port 7439, pid 3949482
+gRPC unary (calls/s)	raw 64B	grpc-go	3	362851
+gRPC server CPU (ns/call)	raw 64B	grpc-go	3	9609
+# round 3 raw 64B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 362851 calls/s (1451759 in 4.00 s, srv_cpu 13.950 s, 9609 ns/call, 0 failed)
+# round 3 raw 64B akio-epoll: load 7.11, port 7440, pid 3949541
+gRPC unary (calls/s)	raw 64B	akio-epoll	3	785590
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	3	4127
+# round 3 raw 64B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 785590 calls/s (3142405 in 4.00 s, srv_cpu 12.970 s, 4127 ns/call, 0 failed)
+# round 3 raw 64B akio-uring: load 7.50, port 7441, pid 3949652
+gRPC unary (calls/s)	raw 64B	akio-uring	3	786371
+gRPC server CPU (ns/call)	raw 64B	akio-uring	3	4158
+# round 3 raw 64B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 786371 calls/s (3145528 in 4.00 s, srv_cpu 13.080 s, 4158 ns/call, 0 failed)
+# round 3 pb 4096B tonic: load 7.79, port 7442, pid 3949891
+gRPC unary (calls/s)	pb 4096B	tonic	3	282875
+gRPC server CPU (ns/call)	pb 4096B	tonic	3	13990
+# round 3 pb 4096B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 282875 calls/s (1131544 in 4.00 s, srv_cpu 15.830 s, 13990 ns/call, 0 failed)
+# round 3 pb 4096B grpc-go: load 8.04, port 7443, pid 3950174
+gRPC unary (calls/s)	pb 4096B	grpc-go	3	213342
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	3	14425
+# round 3 pb 4096B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 213342 calls/s (853381 in 4.00 s, srv_cpu 12.310 s, 14425 ns/call, 0 failed)
+# round 3 pb 4096B akio-epoll: load 7.55, port 7444, pid 3950444
+gRPC unary (calls/s)	pb 4096B	akio-epoll	3	383437
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	3	6481
+# round 3 pb 4096B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 383437 calls/s (1533769 in 4.00 s, srv_cpu 9.940 s, 6481 ns/call, 0 failed)
+# round 3 pb 4096B akio-uring: load 9.27, port 7445, pid 3955170
+gRPC unary (calls/s)	pb 4096B	akio-uring	3	380534
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	3	7245
+# round 3 pb 4096B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 380534 calls/s (1522420 in 4.00 s, srv_cpu 11.030 s, 7245 ns/call, 0 failed)
+# round 3 raw 4096B tonic: load 9.33, port 7446, pid 3955380
+gRPC unary (calls/s)	raw 4096B	tonic	3	294197
+gRPC server CPU (ns/call)	raw 4096B	tonic	3	13452
+# round 3 raw 4096B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 294197 calls/s (1176805 in 4.00 s, srv_cpu 15.830 s, 13452 ns/call, 0 failed)
+# round 3 raw 4096B grpc-go: load 9.46, port 7447, pid 3955543
+gRPC unary (calls/s)	raw 4096B	grpc-go	3	267006
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	3	13258
+# round 3 raw 4096B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 267006 calls/s (1068040 in 4.00 s, srv_cpu 14.160 s, 13258 ns/call, 0 failed)
+# round 3 raw 4096B akio-epoll: load 8.30, port 7448, pid 3955608
+gRPC unary (calls/s)	raw 4096B	akio-epoll	3	385572
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	3	7145
+# round 3 raw 4096B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 385572 calls/s (1542310 in 4.00 s, srv_cpu 11.020 s, 7145 ns/call, 0 failed)
+# round 3 raw 4096B akio-uring: load 8.60, port 7449, pid 3955665
+gRPC unary (calls/s)	raw 4096B	akio-uring	3	381850
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	3	6783
+# round 3 raw 4096B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 381850 calls/s (1527425 in 4.00 s, srv_cpu 10.360 s, 6783 ns/call, 0 failed)
+# round 4 pb 64B grpc-go: load 8.79, port 7450, pid 3955728
+gRPC unary (calls/s)	pb 64B	grpc-go	4	350986
+gRPC server CPU (ns/call)	pb 64B	grpc-go	4	10107
+# round 4 pb 64B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 350986 calls/s (1403966 in 4.00 s, srv_cpu 14.190 s, 10107 ns/call, 0 failed)
+# round 4 pb 64B akio-epoll: load 8.41, port 7451, pid 3955788
+gRPC unary (calls/s)	pb 64B	akio-epoll	4	786676
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	4	3963
+# round 4 pb 64B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 786676 calls/s (3146748 in 4.00 s, srv_cpu 12.470 s, 3963 ns/call, 0 failed)
+# round 4 pb 64B akio-uring: load 7.92, port 7452, pid 3955845
+gRPC unary (calls/s)	pb 64B	akio-uring	4	786595
+gRPC server CPU (ns/call)	pb 64B	akio-uring	4	4043
+# round 4 pb 64B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 786595 calls/s (3146424 in 4.00 s, srv_cpu 12.720 s, 4043 ns/call, 0 failed)
+# round 4 pb 64B tonic: load 8.17, port 7453, pid 3955905
+gRPC unary (calls/s)	pb 64B	tonic	4	584142
+gRPC server CPU (ns/call)	pb 64B	tonic	4	6621
+# round 4 pb 64B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 584142 calls/s (2336601 in 4.00 s, srv_cpu 15.470 s, 6621 ns/call, 0 failed)
+# round 4 raw 64B grpc-go: load 8.16, port 7454, pid 3955960
+gRPC unary (calls/s)	raw 64B	grpc-go	4	363467
+gRPC server CPU (ns/call)	raw 64B	grpc-go	4	9616
+# round 4 raw 64B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 363467 calls/s (1453887 in 4.00 s, srv_cpu 13.980 s, 9616 ns/call, 0 failed)
+# round 4 raw 64B akio-epoll: load 8.14, port 7455, pid 3956017
+gRPC unary (calls/s)	raw 64B	akio-epoll	4	787241
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	4	3839
+# round 4 raw 64B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 787241 calls/s (3149008 in 4.00 s, srv_cpu 12.090 s, 3839 ns/call, 0 failed)
+# round 4 raw 64B akio-uring: load 7.70, port 7456, pid 3956074
+gRPC unary (calls/s)	raw 64B	akio-uring	4	783727
+gRPC server CPU (ns/call)	raw 64B	akio-uring	4	4268
+# round 4 raw 64B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 783727 calls/s (3134957 in 4.00 s, srv_cpu 13.380 s, 4268 ns/call, 0 failed)
+# round 4 raw 64B tonic: load 7.97, port 7457, pid 3956137
+gRPC unary (calls/s)	raw 64B	tonic	4	592982
+gRPC server CPU (ns/call)	raw 64B	tonic	4	6501
+# round 4 raw 64B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 592982 calls/s (2371961 in 4.00 s, srv_cpu 15.420 s, 6501 ns/call, 0 failed)
+# round 4 pb 4096B grpc-go: load 8.05, port 7458, pid 3956190
+gRPC unary (calls/s)	pb 4096B	grpc-go	4	256899
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	4	13848
+# round 4 pb 4096B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 256899 calls/s (1027612 in 4.00 s, srv_cpu 14.230 s, 13848 ns/call, 0 failed)
+# round 4 pb 4096B akio-epoll: load 7.80, port 7459, pid 3956249
+gRPC unary (calls/s)	pb 4096B	akio-epoll	4	387047
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	4	7086
+# round 4 pb 4096B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 387047 calls/s (1548212 in 4.00 s, srv_cpu 10.970 s, 7086 ns/call, 0 failed)
+# round 4 pb 4096B akio-uring: load 7.34, port 7460, pid 3956306
+gRPC unary (calls/s)	pb 4096B	akio-uring	4	379467
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	4	7364
+# round 4 pb 4096B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 379467 calls/s (1518230 in 4.00 s, srv_cpu 11.180 s, 7364 ns/call, 0 failed)
+# round 4 pb 4096B tonic: load 7.55, port 7461, pid 3956366
+gRPC unary (calls/s)	pb 4096B	tonic	4	298467
+gRPC server CPU (ns/call)	pb 4096B	tonic	4	13259
+# round 4 pb 4096B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 298467 calls/s (1193885 in 4.00 s, srv_cpu 15.830 s, 13259 ns/call, 0 failed)
+# round 4 raw 4096B grpc-go: load 7.59, port 7462, pid 3956421
+gRPC unary (calls/s)	raw 4096B	grpc-go	4	265447
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	4	13260
+# round 4 raw 4096B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 265447 calls/s (1061802 in 4.00 s, srv_cpu 14.080 s, 13260 ns/call, 0 failed)
+# round 4 raw 4096B akio-epoll: load 7.62, port 7463, pid 3956478
+gRPC unary (calls/s)	raw 4096B	akio-epoll	4	384808
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	4	7328
+# round 4 raw 4096B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 384808 calls/s (1539253 in 4.00 s, srv_cpu 11.280 s, 7328 ns/call, 0 failed)
+# round 4 raw 4096B akio-uring: load 7.34, port 7464, pid 3956535
+gRPC unary (calls/s)	raw 4096B	akio-uring	4	380220
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	4	6588
+# round 4 raw 4096B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 380220 calls/s (1520902 in 4.00 s, srv_cpu 10.020 s, 6588 ns/call, 0 failed)
+# round 4 raw 4096B tonic: load 7.55, port 7465, pid 3956597
+gRPC unary (calls/s)	raw 4096B	tonic	4	307435
+gRPC server CPU (ns/call)	raw 4096B	tonic	4	12872
+# round 4 raw 4096B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 307435 calls/s (1229759 in 4.00 s, srv_cpu 15.830 s, 12872 ns/call, 0 failed)
+# round 5 pb 64B akio-epoll: load 7.91, port 7466, pid 3956653
+gRPC unary (calls/s)	pb 64B	akio-epoll	5	785367
+gRPC server CPU (ns/call)	pb 64B	akio-epoll	5	4170
+# round 5 pb 64B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 785367 calls/s (3141849 in 4.00 s, srv_cpu 13.100 s, 4170 ns/call, 0 failed)
+# round 5 pb 64B akio-uring: load 8.15, port 7467, pid 3956710
+gRPC unary (calls/s)	pb 64B	akio-uring	5	791373
+gRPC server CPU (ns/call)	pb 64B	akio-uring	5	4337
+# round 5 pb 64B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 791373 calls/s (3165536 in 4.00 s, srv_cpu 13.730 s, 4337 ns/call, 0 failed)
+# round 5 pb 64B tonic: load 7.71, port 7468, pid 3956772
+gRPC unary (calls/s)	pb 64B	tonic	5	584320
+gRPC server CPU (ns/call)	pb 64B	tonic	5	6619
+# round 5 pb 64B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 584320 calls/s (2337301 in 4.00 s, srv_cpu 15.470 s, 6619 ns/call, 0 failed)
+# round 5 pb 64B grpc-go: load 7.73, port 7469, pid 3956825
+gRPC unary (calls/s)	pb 64B	grpc-go	5	346680
+gRPC server CPU (ns/call)	pb 64B	grpc-go	5	10117
+# round 5 pb 64B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=64 threads=8: 346680 calls/s (1386741 in 4.00 s, srv_cpu 14.030 s, 10117 ns/call, 0 failed)
+# round 5 raw 64B akio-epoll: load 7.59, port 7470, pid 3956884
+gRPC unary (calls/s)	raw 64B	akio-epoll	5	784361
+gRPC server CPU (ns/call)	raw 64B	akio-epoll	5	4115
+# round 5 raw 64B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 784361 calls/s (3137493 in 4.00 s, srv_cpu 12.910 s, 4115 ns/call, 0 failed)
+# round 5 raw 64B akio-uring: load 7.87, port 7471, pid 3956939
+gRPC unary (calls/s)	raw 64B	akio-uring	5	784609
+gRPC server CPU (ns/call)	raw 64B	akio-uring	5	4222
+# round 5 raw 64B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 784609 calls/s (3138485 in 4.00 s, srv_cpu 13.250 s, 4222 ns/call, 0 failed)
+# round 5 raw 64B tonic: load 7.32, port 7472, pid 3957001
+gRPC unary (calls/s)	raw 64B	tonic	5	591785
+gRPC server CPU (ns/call)	raw 64B	tonic	5	6501
+# round 5 raw 64B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 591785 calls/s (2367174 in 4.00 s, srv_cpu 15.390 s, 6501 ns/call, 0 failed)
+# round 5 raw 64B grpc-go: load 7.13, port 7473, pid 3957056
+gRPC unary (calls/s)	raw 64B	grpc-go	5	363140
+gRPC server CPU (ns/call)	raw 64B	grpc-go	5	9590
+# round 5 raw 64B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=64 threads=8: 363140 calls/s (1452581 in 4.00 s, srv_cpu 13.930 s, 9590 ns/call, 0 failed)
+# round 5 pb 4096B akio-epoll: load 7.12, port 7474, pid 3957113
+gRPC unary (calls/s)	pb 4096B	akio-epoll	5	385783
+gRPC server CPU (ns/call)	pb 4096B	akio-epoll	5	7511
+# round 5 pb 4096B akio-epoll: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 385783 calls/s (1543157 in 4.00 s, srv_cpu 11.590 s, 7511 ns/call, 0 failed)
+# round 5 pb 4096B akio-uring: load 7.51, port 7475, pid 3957170
+gRPC unary (calls/s)	pb 4096B	akio-uring	5	378987
+gRPC server CPU (ns/call)	pb 4096B	akio-uring	5	7487
+# round 5 pb 4096B akio-uring: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 378987 calls/s (1515970 in 4.00 s, srv_cpu 11.350 s, 7487 ns/call, 0 failed)
+# round 5 pb 4096B tonic: load 7.17, port 7476, pid 3957296
+gRPC unary (calls/s)	pb 4096B	tonic	5	299170
+gRPC server CPU (ns/call)	pb 4096B	tonic	5	13236
+# round 5 pb 4096B tonic: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 299170 calls/s (1196699 in 4.00 s, srv_cpu 15.840 s, 13236 ns/call, 0 failed)
+# round 5 pb 4096B grpc-go: load 7.16, port 7477, pid 3957349
+gRPC unary (calls/s)	pb 4096B	grpc-go	5	255301
+gRPC server CPU (ns/call)	pb 4096B	grpc-go	5	13856
+# round 5 pb 4096B grpc-go: grpc-bench client mode=pb conns=16 depth=64 bytes=4096 threads=8: 255301 calls/s (1021217 in 4.00 s, srv_cpu 14.150 s, 13856 ns/call, 0 failed)
+# round 5 raw 4096B akio-epoll: load 7.54, port 7478, pid 3957408
+gRPC unary (calls/s)	raw 4096B	akio-epoll	5	386668
+gRPC server CPU (ns/call)	raw 4096B	akio-epoll	5	6937
+# round 5 raw 4096B akio-epoll: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 386668 calls/s (1546693 in 4.00 s, srv_cpu 10.730 s, 6937 ns/call, 0 failed)
+# round 5 raw 4096B akio-uring: load 7.74, port 7479, pid 3957462
+gRPC unary (calls/s)	raw 4096B	akio-uring	5	378416
+gRPC server CPU (ns/call)	raw 4096B	akio-uring	5	7604
+# round 5 raw 4096B akio-uring: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 378416 calls/s (1513710 in 4.00 s, srv_cpu 11.510 s, 7604 ns/call, 0 failed)
+# round 5 raw 4096B tonic: load 7.36, port 7480, pid 3957524
+gRPC unary (calls/s)	raw 4096B	tonic	5	309238
+gRPC server CPU (ns/call)	raw 4096B	tonic	5	12805
+# round 5 raw 4096B tonic: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 309238 calls/s (1236970 in 4.00 s, srv_cpu 15.840 s, 12805 ns/call, 0 failed)
+# round 5 raw 4096B grpc-go: load 7.65, port 7481, pid 3957579
+gRPC unary (calls/s)	raw 4096B	grpc-go	5	270800
+gRPC server CPU (ns/call)	raw 4096B	grpc-go	5	13219
+# window done 2026-12-14T06:53:54Z: load 7.68 6.50 3.89
+# round 5 raw 4096B grpc-go: grpc-bench client mode=raw conns=16 depth=64 bytes=4096 threads=8: 270800 calls/s (1083318 in 4.00 s, srv_cpu 14.320 s, 13219 ns/call, 0 failed)
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane
