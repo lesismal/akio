@@ -2713,6 +2713,107 @@ impl ConnInner {
         self.send_owned(v)
     }
 
+    /// Sends three slices (`a`, `b`, `c`) as one unit without allocating a joined buffer on the
+    /// plain-TCP fast path: writes straight to the socket with `write_vectored` when nothing is
+    /// queued and not corked, or appends into the pooled send queue. Used by HTTP/1 chunked
+    /// streaming (`BodyStream::write`, `RequestBody::write`) to frame `[size, payload, "\r\n"]`
+    /// without per-chunk heap allocation or copying.
+    #[doc(hidden)]
+    pub fn send_slices(&self, mut a: &[u8], mut b: &[u8], mut c: &[u8]) -> Result<()> {
+        let total = a.len() + b.len() + c.len();
+        if total == 0 {
+            return Ok(());
+        }
+        let mut w = self.lock();
+        self.check_sendable(&w, total)?;
+        #[cfg(target_os = "linux")]
+        let kernel_tx = w.kernel_tx;
+        #[cfg(not(target_os = "linux"))]
+        let kernel_tx = false;
+        if w.transport.is_none() && !kernel_tx {
+            let was_empty = w.queue.is_empty();
+            let corked = self.corked(&w);
+            if was_empty && !corked {
+                if let Sock::Tcp(s) = &self.sock {
+                    loop {
+                        let mut iovs = [IoSlice::new(&[]); 3];
+                        let mut count = 0;
+                        if !a.is_empty() {
+                            iovs[count] = IoSlice::new(a);
+                            count += 1;
+                        }
+                        if !b.is_empty() {
+                            iovs[count] = IoSlice::new(b);
+                            count += 1;
+                        }
+                        if !c.is_empty() {
+                            iovs[count] = IoSlice::new(c);
+                            count += 1;
+                        }
+                        if count == 0 {
+                            return Ok(());
+                        }
+                        match (&*s).write_vectored(&iovs[..count]) {
+                            Ok(n) => {
+                                w.wrote(n);
+                                let mut rem = n;
+                                if rem >= a.len() {
+                                    rem -= a.len();
+                                    a = &[];
+                                } else {
+                                    a = &a[rem..];
+                                    rem = 0;
+                                }
+                                if rem >= b.len() {
+                                    rem -= b.len();
+                                    b = &[];
+                                } else {
+                                    b = &b[rem..];
+                                    rem = 0;
+                                }
+                                if rem >= c.len() {
+                                    c = &[];
+                                } else {
+                                    c = &c[rem..];
+                                }
+                                if a.is_empty() && b.is_empty() && c.is_empty() {
+                                    return Ok(());
+                                }
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                            Err(e) => {
+                                drop(w);
+                                return Err(self.fail(e));
+                            }
+                        }
+                    }
+                }
+            }
+            if !a.is_empty() {
+                w.push_copy(a);
+            }
+            if !b.is_empty() {
+                w.push_copy(b);
+            }
+            if !c.is_empty() {
+                w.push_copy(c);
+            }
+            let need_wake = was_empty && !corked;
+            drop(w);
+            if need_wake {
+                self.link.wake_conn(self.id);
+            }
+            return Ok(());
+        }
+        drop(w);
+        let mut v = akio_buf::get(total);
+        v.extend_from_slice(a);
+        v.extend_from_slice(b);
+        v.extend_from_slice(c);
+        self.send_owned(v)
+    }
+
     /// Bytes the send queue takes before sends fail with `Overloaded` (0 once closed or closing).
     /// A caller that collects output on the loop thread and sends it in one piece checks against
     /// this first; nothing else adds to the queue while the loop is inside that connection's
@@ -3369,6 +3470,63 @@ impl ConnInner {
                 }
                 s.pending.extend_from_slice(&data);
                 o.held += data.len();
+                self.ordered_limit(o);
+                Ok(())
+            }
+            _ => Err(Error::Closed),
+        }
+    }
+
+    /// Like [`stream_write`](Self::stream_write) from a borrowed slice: avoids copying into a
+    /// heap `Vec` when this stream is live at the head of the ordered queue.
+    #[doc(hidden)]
+    pub fn stream_write_slice(&self, seq: u64, data: &[u8]) -> Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let mut g = self.ordered_lock();
+        let o: &mut Ordered = g.get_or_insert_with(Box::default);
+        let i = (seq - o.head) as usize;
+        match o.entries.get_mut(i) {
+            Some(Entry::Stream(s)) if !s.finished => {
+                if i == 0 && s.live {
+                    return self.send(data);
+                }
+                if s.pending.len() + data.len() > self.max_queued_bytes() {
+                    return Err(Error::Overloaded);
+                }
+                s.pending.extend_from_slice(data);
+                o.held += data.len();
+                self.ordered_limit(o);
+                Ok(())
+            }
+            _ => Err(Error::Closed),
+        }
+    }
+
+    /// Like [`stream_write`](Self::stream_write) for three slices (`a`, `b`, `c`): writes
+    /// directly via [`send_slices`](Self::send_slices) when live at the head of the queue.
+    #[doc(hidden)]
+    pub fn stream_write_slices(&self, seq: u64, a: &[u8], b: &[u8], c: &[u8]) -> Result<()> {
+        let total = a.len() + b.len() + c.len();
+        if total == 0 {
+            return Ok(());
+        }
+        let mut g = self.ordered_lock();
+        let o: &mut Ordered = g.get_or_insert_with(Box::default);
+        let i = (seq - o.head) as usize;
+        match o.entries.get_mut(i) {
+            Some(Entry::Stream(s)) if !s.finished => {
+                if i == 0 && s.live {
+                    return self.send_slices(a, b, c);
+                }
+                if s.pending.len() + total > self.max_queued_bytes() {
+                    return Err(Error::Overloaded);
+                }
+                s.pending.extend_from_slice(a);
+                s.pending.extend_from_slice(b);
+                s.pending.extend_from_slice(c);
+                o.held += total;
                 self.ordered_limit(o);
                 Ok(())
             }
@@ -4477,6 +4635,25 @@ impl ResponseStream {
         }
     }
 
+    /// Appends borrowed bytes without allocating when this stream is live at the head.
+    #[doc(hidden)]
+    pub fn write_slice(&self, data: &[u8]) -> Result<()> {
+        match &self.inner {
+            Some(i) => i.stream_write_slice(self.seq, data),
+            None => Err(Error::Closed),
+        }
+    }
+
+    /// Appends three slices as one unit (e.g. HTTP/1 chunk header, payload, CRLF) without
+    /// allocating when this stream is live at the head.
+    #[doc(hidden)]
+    pub fn write_slices(&self, a: &[u8], b: &[u8], c: &[u8]) -> Result<()> {
+        match &self.inner {
+            Some(i) => i.stream_write_slices(self.seq, a, b, c),
+            None => Err(Error::Closed),
+        }
+    }
+
     /// Bytes accepted but not yet written to the socket, for pacing the producer.
     pub fn queued_bytes(&self) -> usize {
         self.inner.as_ref().map_or(0, |i| i.queued_bytes())
@@ -4921,6 +5098,64 @@ mod coalesce_tests {
         let mut got = vec![0u8; RING_DIRECT - left];
         peer.read_exact(&mut got).unwrap();
         assert!(got.iter().all(|&b| b == b'L'));
+    }
+
+    /// `send_slices` writes `[a, b, c]` directly with `write_vectored` when uncorked and empty,
+    /// and coalesces into the pooled queue when corked or behind queued bytes.
+    #[test]
+    fn send_slices_direct_and_corked() {
+        let (c, mut peer) = conn();
+        // Direct fast path (uncorked, empty queue).
+        c.send_slices(b"5\r\n", b"hello", b"\r\n").unwrap();
+        assert!(c.lock().queue.is_empty());
+        let mut got = [0u8; 10];
+        peer.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"5\r\nhello\r\n");
+
+        // Empty slices are a no-op.
+        c.send_slices(b"", b"", b"").unwrap();
+        assert!(c.lock().queue.is_empty());
+
+        // Corked path queues all three slices in order.
+        c.set_corked(true);
+        c.send_slices(b"3\r\n", b"abc", b"\r\n").unwrap();
+        c.send_slices(b"2\r\n", b"de", b"\r\n").unwrap();
+        assert_eq!(c.queued_bytes(), 15);
+        assert_eq!(c.uncork_flush().unwrap(), 0);
+        let mut got2 = [0u8; 15];
+        peer.read_exact(&mut got2).unwrap();
+        assert_eq!(&got2, b"3\r\nabc\r\n2\r\nde\r\n");
+    }
+
+    /// `stream_write_slice` and `stream_write_slices` write straight to the socket when live at
+    /// the head of the ordered queue, and buffer in order behind an earlier pipelined slot.
+    #[test]
+    fn stream_write_slices_live_and_pipelined() {
+        let (c, mut peer) = conn();
+        let s0 = c.reserve();
+        let s1 = c.reserve();
+        c.stream_open(s1, b"H1:".to_vec());
+        // Slot 1 is behind slot 0: writes buffer in order.
+        c.stream_write_slice(s1, b"first-").unwrap();
+        c.stream_write_slices(s1, b"4\r\n", b"body", b"\r\n")
+            .unwrap();
+        c.stream_finish(s1, false);
+        // Completing slot 0 flushes slot 0 then slot 1 in order.
+        c.stream_open(s0, b"H0:".to_vec());
+        c.stream_finish(s0, false);
+        let mut got = [0u8; 21];
+        peer.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"H0:H1:first-4\r\nbody\r\n");
+
+        // Next slot is immediately live at the head: writes go straight to the socket.
+        let s2 = c.reserve();
+        c.stream_open(s2, b"H2:".to_vec());
+        c.stream_write_slice(s2, b"live-").unwrap();
+        c.stream_write_slices(s2, b"2\r\n", b"ok", b"\r\n").unwrap();
+        c.stream_finish(s2, false);
+        let mut got2 = [0u8; 15];
+        peer.read_exact(&mut got2).unwrap();
+        assert_eq!(&got2, b"H2:live-2\r\nok\r\n");
     }
 }
 
