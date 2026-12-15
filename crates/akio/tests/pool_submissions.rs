@@ -197,7 +197,7 @@ const SITES: &[Site] = &[
         "the CONNECT is answered with a general failure (Failure::Busy)"),
     site("crates/akio-socks/src/lib.rs", "SocksSession::gss_step", "c.spawn_blocking", New,
         "the session closes"),
-    site("crates/akio-socks/src/udp.rs", "Assoc::relay_to", "c.spawn_blocking", New,
+    site("crates/akio-socks/src/udp.rs", "RelayPeer::resolve_and_send", "c.spawn_blocking", New,
         "the datagram is dropped, as UDP may"),
     // Named `resume`, no pool: handshakes and encoders going on.
     site("crates/akio-tls/src/proto/conn.rs", "Machine::resume", "s.resume", NotPool,
