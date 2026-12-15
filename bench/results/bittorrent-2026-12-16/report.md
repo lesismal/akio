@@ -45,18 +45,21 @@ process, memory storage); it is **not comparable** with these numbers.
 
 ## Results
 
-MiB/s; medians and the min-max of the rounds. The last column is the 14-round median of the
-pair over the 14-round median of `lt-lt`, and (in parentheses) the median of the per-round
-ratio.
+MiB/s; medians and the min-max of the 14 rounds (window 1 and window 2 together). The last
+column's leading number is the ratio of the two 14-round medians (pair / `lt-lt`); in
+parentheses is the median and min-max of the **14 per-round ratios** (each round's pair
+divided by `lt-lt`'s same round and window) — a different estimator, which is why it is not
+the same number.
 
-| Pair | window 1 median (min-max) | window 2 median (min-max) | 14-round median (min-max) | / lt-lt |
+| Pair | window 1 median (min-max) | window 2 median (min-max) | 14-round median (min-max) | / lt-lt: medians; per-round median (min-max) |
 |---|---:|---:|---:|---:|
-| akio-akio | 1,755.7 (1,754.4-1,756.7) | 1,756.5 (1,697.1-1,757.4) | 1,756.2 (1,697.1-1,757.4) | **2.64** (1.97, 1.86-2.77) |
+| akio-akio | 1,755.7 (1,754.4-1,756.7) | 1,756.5 (1,697.1-1,757.4) | 1,756.2 (1,697.1-1,757.4) | **2.64**; 2.60 (1.86-2.97) |
 | lt-lt | 639.0 (591.7-916.9) | 890.4 (634.3-942.1) | 665.0 (591.7-942.1) | 1.00 |
-| akio-lt | 879.9 (749.0-952.4) | 863.1 (751.1-901.0) | 871.5 (749.0-952.4) | **1.31** (0.99, 0.80-1.42) |
-| lt-akio | 1,642.0 (1,108.4-1,818.4) | 1,414.2 (864.3-1,640.8) | 1,457.2 (864.3-1,818.4) | **2.19** (1.51, 1.00-2.44) |
+| akio-lt | 879.9 (749.0-952.4) | 863.1 (751.1-901.0) | 871.5 (749.0-952.4) | **1.31**; 1.22 (0.80-1.45) |
+| lt-akio | 1,642.0 (1,108.4-1,818.4) | 1,414.2 (864.3-1,640.8) | 1,457.2 (864.3-1,818.4) | **2.19**; 1.94 (1.00-2.87) |
 
-Per window, with the per-round ratio against `lt-lt` (as `tools/medians.py` prints it):
+Per window, with that window's per-round ratio against `lt-lt` (as `tools/medians.py` prints
+it); these are the 7-round per-window numbers, not the pooled ones above:
 
 | Pair | window 1 | window 2 |
 |---|---:|---:|
