@@ -10,6 +10,18 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: a peer's own configuration on an RtcServer (M15-T28)
+
+- **akio-webrtc**: measured on the quiet host in two windows, `RtcServer::accept_offer_with`
+  (the configuration from the argument) against the server's closure (`accept_offer` with
+  `RtcServer::config`), the same VP8/Opus configuration and the same full SDP offer, each
+  round a fresh process, paths alternating order, CPUs 2-9: accept 55.60 vs 55.50 µs per peer
+  (2,000 peers accepted and closed per path per round), the server's answer to both sides
+  connected 0.86 vs 0.87 ms, media 154.4 vs 154.2 MB/s, server I/O thread 3,631.3 vs 3,630.1
+  µs per MB — no measurable difference. The call already exists ("none needed"); the
+  benchmark is a new example, `peer-config-bench`, no production change. Report in
+  `bench/results/peer-config-2026-12-16`; DEV-PLAN row yes/yes.
+
 ### Benchmarks: media server against mediamtx (M15-T25)
 
 - **akio-media**: measured end to end on the quiet host against mediamtx v1.22.1 with the same

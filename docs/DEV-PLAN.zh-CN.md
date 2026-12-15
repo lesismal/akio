@@ -453,7 +453,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | TURN 中继端口范围、nonce 密钥与流消息上限 | akio-turn（ADR-186，akit A256） | 是（BENCHMARKS“ADR-184 至 190”：不设范围时分配速率不变，空闲范围 0.98 倍；2000 个端口中除 32 个外都被其他套接字占用时每秒 499 次；设置上限后 TURN over TCP 吞吐在离散范围内） | 是（`0c0aef02`：记住并跳过被其他套接字占用的端口，该范围下每秒 509 → 9,966 次） | – |
 | 面向 SFU 的 RTP 转发 | akio-webrtc、akio-rtp（ADR-187，akit A260） | 是（BENCHMARKS“ADR-184 至 190”：RTP 模式接收 0.997 倍；1–100 个观众时 `write_rtp` 每个转发包的服务端开销比帧权宜路径高 1–10%；向每个观众每十个 VP8 包丢一个时，全部被 NACK 并重传，每次重传约 5 µs 服务端 CPU） | 是（`f51493c3`：不再每包克隆 `CodecParams`，每个转发包的服务端 CPU 少 1.7–2.7%） | – |
 | 接收端码率上限以 REMB 告知；每个 peer 的 ICE consent 超时 | akio-webrtc（ADR-187，akit A261） | 是（BENCHMARKS"ADR-184 至 190"：有设了上限的接收端时发布者速率为无上限时的 1.0005 倍） | 不适用 | – |
-| `RtcServer` 上 peer 自己的配置 | akio-webrtc（akit A259） | 否 | 否 | 无需测量：只是用参数而不是服务器的闭包构建 peer 的配置。 |
+| `RtcServer` 上 peer 自己的配置 | akio-webrtc（akit A259） | 是（M15-T28，2026-12-16，`bench/results/peer-config-2026-12-16`，gpu51 同轮，带配置参数的 `accept_offer_with` 对比服务器的闭包，相同的 VP8/Opus 配置与相同的完整 SDP offer，CPU 2-9，7 轮 × 2 个窗口，每轮新进程：accept 55.60 对 55.50 µs/peer（with/closure 中位数比 1.00，逐轮 0.99-1.03），服务端应答到两侧连上 0.86 对 0.87 ms，媒体 154.4 对 154.2 MB/s，服务端 I/O 线程 3,631.3 对 3,630.1 µs/MB） | 是（无需优化：`RtcServer::accept_offer_with` / `create_offer_with`（以及 `Endpoint` 上的一对）已经用配置参数构建 peer；测量中它与服务器的闭包等价，没有可优化的） | 无需测量：只是用参数而不是服务器的闭包构建 peer 的配置。未测：同一服务器上多个 peer 各自不同的配置、其他编码、音频、数据通道、`create_offer_with`、真实网络、丢包、内存、并发接受、其他 CPU/系统、跨 peer 复用的预构建配置。 |
 | BitTorrent peer 过滤、连接与拨号上限、磁盘队列、就地修改限额 | akio-bittorrent（ADR-196，akit A284） | 否 | 否 | 无需测量吞吐：每次请求块多一次 relaxed 读（磁盘队列上限），每次拨号一次比较交换；过滤器每个连接或拨号只调用一次。 |
 | MD4 | akio-crypto（ADR-202，akit A331） | 否 | 否 | 无需测量：NTLM 每次登录只对一个密码求散列。 |
 | 基于调用方阻塞传输的 TLS 客户端 | akio-tls（ADR-201，akit A328） | 否 | 否 | 无需测量：握手和记录与 `Tls` 相同，在调用方线程上。 |

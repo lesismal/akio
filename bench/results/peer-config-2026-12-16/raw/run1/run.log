@@ -1,0 +1,17 @@
+# window 2026-12-15T19:36:08Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 2.53 6.95 5.58, commit f1293bc5, pinned to CPUs 2-9, fit-llm inactive, qwen4 active, df 49G free
+# peer-config-bench: one process per round; accept = accept and close of 2000 peers per path (us per peer), setup = server answer to both sides connected (ms), media = 8 kB VP8 stream over 2 s after 1 s warm (MB/s the server peer received), srv-cpu = the server I/O thread per media MB (us/MB, 0 off Linux); paths closure (server's config closure) and with (accept_offer_with), order alternating by round; 7 rounds, CPUs 2-9
+# round 1 load 2.53 6.95 5.58 fit-llm inactive qwen4 active
+# round 1 done load 2.29 6.75 5.53 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6232
+# round 2 load 2.29 6.75 5.53 fit-llm inactive qwen4 active
+# round 2 done load 2.27 6.67 5.51 fit-llm inactive qwen4 active strata-cpu-pct 0.16 wall-ms 6231
+# round 3 load 2.27 6.67 5.51 fit-llm inactive qwen4 active
+# round 3 done load 2.16 6.58 5.49 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6230
+# round 4 load 2.16 6.58 5.49 fit-llm inactive qwen4 active
+# round 4 done load 2.07 6.41 5.45 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6240
+# round 5 load 2.07 6.41 5.45 fit-llm inactive qwen4 active
+# round 5 done load 2.06 6.34 5.43 fit-llm inactive qwen4 active strata-cpu-pct 0.16 wall-ms 6232
+# round 6 load 2.06 6.34 5.43 fit-llm inactive qwen4 active
+# round 6 done load 1.82 6.14 5.37 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6230
+# round 7 load 1.82 6.14 5.37 fit-llm inactive qwen4 active
+# round 7 done load 1.67 6.04 5.35 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6231
+# window done 2026-12-15T19:36:56Z: load 1.67 6.04 5.35

@@ -5496,3 +5496,39 @@ and 890) — the reference ran its defaults. The earlier 2,180 MiB/s `bt-bench` 
 in-process in-memory and not comparable. Not measured: losing peers and multi-peer swarms,
 trackers/DHT, uTP, MSE/RC4, v2/hybrid torrents, web seeds, real disk, libtorrent 2.0.11 and a
 tuned reference.
+
+## A peer's own configuration on an RtcServer (M15-T28, 2026-12-16)
+
+The row's feature (ADR-187, akit A259): `RtcServer::accept_offer_with(config, offer, handler)`
+and `create_offer_with(config, handler, f)` (and the same on `Endpoint`) build the peer from
+`config` instead of the server's configuration closure (`RtcServer::config`); the ICE mode,
+candidates, peer limit and connect timeout stay the server's. Measured on the benchmark host
+(Ryzen 7 7800X3D, Linux 7.0.0-44) in two windows with
+`crates/akio-webrtc/examples/peer-config-bench.rs`: one `RtcServer` whose closure and whose
+argument are the same configuration (VP8 and Opus only) answering the same full SDP offer
+(audio and video, every codec) from an `Endpoint`; one fresh process per round, paths
+alternating order, the processes pinned to CPUs 2-9, `fit-llm` inactive every round, 7 rounds.
+`accept`: 2000 offers accepted and each peer closed; `setup`: the server's answer to both
+sides' `on_connected`; `media` and `srv-cpu`: one 8 kB VP8 stream, media MB/s the server peer
+received and the server I/O thread's CPU per MB. Medians and ranges in the report
+([report.md](../bench/results/peer-config-2026-12-16/report.md)).
+
+| Part | unit | closure | with (`accept_offer_with`) | with / closure |
+|---|---:|---:|---:|---:|
+| accept (2000 peers accepted and closed) | µs/peer | 55.50 | 55.60 | 1.00 |
+| setup, server answer to both connected | ms | 0.87 | 0.86 | 0.99 |
+| media, server peer received | MB/s | 154.20 | 154.40 | 1.00 |
+| server I/O thread | µs/MB | 3,630.14 | 3,631.34 | 1.00 |
+
+The configuration argument costs nothing measurable: both paths make the same peer from the
+same configuration, and the closure path's one extra step per peer (a lock, an `Arc` clone and
+the call) does not show on a ~55 µs accept that both paths pay for with a fresh DTLS identity,
+ICE agent and SDP answer — media 154.4 against 154.2 MB/s, server CPU 3,631 against 3,630
+µs/MB, setup 0.86 against 0.87 ms. The call exists and works (the crate's
+`a_peers_own_configuration_over_the_servers` test covers the per-peer codecs and the peer
+limit), so "none needed" stands. A first window ran before the untimed warm-up that now
+precedes the media part: the first call of a fresh process took ~1.6 ms to connect and the
+second ~0.8 ms, so its setup medians split by position, not by path (`raw/run1`). Not measured:
+per-peer configurations differing between peers at once, other codecs, audio, data channels,
+`create_offer_with`, a real network, loss, memory, concurrent accepts, other CPUs/OSes, a
+prebuilt configuration reused across peers.
