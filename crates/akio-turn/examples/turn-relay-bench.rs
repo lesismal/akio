@@ -5,6 +5,11 @@
 //!
 //! `cargo run --release -p akio-turn --example turn-relay-bench -- [PAIRS] [SECS] [THREADS]`
 //!
+//! The server threads' CPU per relayed datagram (the I/O threads and the TURN timer and sweep
+//! threads, from their `/proc/self/task/<tid>/schedstat` run time) is printed as
+//! `srv-cpu-us/dgram`; 0 off Linux. `TURN_BENCH_HOOK=none|relay|event|both` sets an `on_relay`
+//! hook (counting the payload bytes), an `on_event` hook (counting the events), both, or none.
+//!
 //! `TURN_BENCH_ECN=<1|2|3>` marks every datagram of both senders with that ECN codepoint
 //! (Linux and macOS), which the relay copies (RFC 8656 section 14, ADR-083).
 //! `TURN_BENCH_TOS=<0-255>` marks them with that whole traffic class byte instead (DSCP and
@@ -76,6 +81,37 @@ fn send(s: &UdpSocket, d: &[u8], to: SocketAddr, ecn: u8) {
     let _ = s.send_to(d, to);
 }
 
+/// The server's threads: every thread of the process but this one (the benchmark's sender and
+/// receiver threads are spawned after this is taken, so they are not in it).
+fn server_tids() -> Vec<String> {
+    let me = std::fs::read_link("/proc/thread-self")
+        .ok()
+        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let mut v: Vec<String> = std::fs::read_dir("/proc/self/task")
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|t| *t != me)
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Their CPU time, nanoseconds (0 off Linux or for a thread that is gone).
+fn server_ns(tids: &[String]) -> u64 {
+    tids.iter()
+        .map(|t| {
+            std::fs::read_to_string(format!("/proc/self/task/{t}/schedstat"))
+                .ok()
+                .and_then(|s| s.split(' ').next().and_then(|x| x.parse::<u64>().ok()))
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
 fn main() {
     let ecn: u8 = std::env::var("TURN_BENCH_TOS")
         .ok()
@@ -97,9 +133,25 @@ fn main() {
 
     let auth = static_auth("akio", [("bench", "secret")]);
     let copy_ttl = std::env::var("TURN_BENCH_COPY_TTL").map_or(true, |v| v != "0");
+    let hook = std::env::var("TURN_BENCH_HOOK").unwrap_or_else(|_| "none".into());
+    let hook_bytes = Arc::new(AtomicU64::new(0));
+    let hook_events = Arc::new(AtomicU64::new(0));
     let mut cfg = TurnConfig::new("akio", auth, "127.0.0.1".parse().expect("ip"))
         .allow_private_peers(true)
         .copy_ttl(copy_ttl);
+    if hook == "relay" || hook == "both" {
+        let b = hook_bytes.clone();
+        cfg = cfg.on_relay(move |_user, _to_peer, n| {
+            b.fetch_add(n as u64, Ordering::Relaxed);
+            true
+        });
+    }
+    if hook == "event" || hook == "both" {
+        let e = hook_events.clone();
+        cfg = cfg.on_event(move |_| {
+            e.fetch_add(1, Ordering::Relaxed);
+        });
+    }
     cfg.max_allocations_per_user = 100_000;
     let turn = TurnServer::new(cfg);
     let engine = Arc::new(
@@ -115,6 +167,7 @@ fn main() {
     turn.set_engine(&engine);
     engine.start().expect("start");
     let server = engine.local_addrs()[0];
+    let tids = server_tids();
 
     let stop = Arc::new(AtomicBool::new(false));
     let to_peer = Arc::new(AtomicU64::new(0));
@@ -198,6 +251,7 @@ fn main() {
         to_peer.load(Ordering::Relaxed),
         to_client.load(Ordering::Relaxed),
     );
+    let s0 = server_ns(&tids);
     let t0 = Instant::now();
     thread::sleep(Duration::from_secs(secs));
     let el = t0.elapsed().as_secs_f64();
@@ -205,15 +259,20 @@ fn main() {
         to_peer.load(Ordering::Relaxed),
         to_client.load(Ordering::Relaxed),
     );
+    let s1 = server_ns(&tids);
     stop.store(true, Ordering::Relaxed);
     for j in joins {
         let _ = j.join();
     }
     let tp = (p1 - p0) as f64 / el;
     let tc = (c1 - c0) as f64 / el;
+    let relayed = ((p1 - p0) + (c1 - c0)).max(1) as f64;
+    let srv_us = s1.saturating_sub(s0) as f64 / 1e3 / relayed;
     println!(
-        "pairs={pairs} threads={threads} ecn={ecn} to_peer={tp:.0}/s to_client={tc:.0}/s total={:.0}/s",
-        tp + tc
+        "pairs={pairs} threads={threads} ecn={ecn} hook={hook} to_peer={tp:.0}/s to_client={tc:.0}/s total={:.0}/s srv-cpu-us/dgram={srv_us:.3} hook-bytes={} hook-events={}",
+        tp + tc,
+        hook_bytes.load(Ordering::Relaxed),
+        hook_events.load(Ordering::Relaxed)
     );
     engine.shutdown();
     engine.wait();

@@ -21,6 +21,16 @@ All notable changes to `akio` are documented here. The format follows
   µs per MB — no measurable difference. The call already exists ("none needed"); the
   benchmark is a new example, `peer-config-bench`, no production change. Report in
   `bench/results/peer-config-2026-12-16`; DEV-PLAN row yes/yes.
+### Benchmarks: hooks for a server embedding akio-turn (M15-T27)
+
+- **akio-turn**: the relay benchmark now measures the server threads' CPU per relayed datagram
+  (`/proc/self/task/<tid>/schedstat`) and the hooks (`on_relay`, `on_event`): 9.010 µs per
+  datagram with no hook, `on_relay` 1.0014, `on_event` 0.9986, both 1.0026 of none (per-round
+  medians; rounds 2-7 within ±0.2%), at 87k datagrams/s on 8 pairs with one I/O thread. The
+  second allocation lookup per datagram measured 0.5-0.7% fewer µs when removed (trial/base
+  0.9947 none, 0.9933 both; below the +3% bar) and was not kept. Harness only (the example);
+  report in `bench/results/turn-hooks-2026-12-16`, DEV-PLAN row benchmarked yes, optimized n/a
+  (no cheap win).
 
 ### Benchmarks: media server against mediamtx (M15-T25)
 
