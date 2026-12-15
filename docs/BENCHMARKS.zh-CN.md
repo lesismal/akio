@@ -4585,30 +4585,31 @@ TCP 连接，预热 1 s + 计时 4 s，5 轮交替顺序、每次新起服务端
 ## DTLS 记录与握手：对比 OpenSSL 与 pion（M15-T21，2026-12-15）
 
 `akio-dtls` 在内存内对比 **OpenSSL 4.1.0**（tag `openssl-4.1.0`，在主机上从源码构建；发行版 3.0.13 没有
-`BIO_s_dgram_mem`）与 **pion/dtls v3.1.15**（Go 1.27.4）：单进程、单线程、不用 socket，7 轮，在基准主机
-（Ryzen 7 7800X3D，16 线程，Linux 7.0.0-44）上于 `quiet.sh` 下运行，akio `122bfb34`。akio 自己的
-`dtls-bench` / `dtls-hs-bench` 示例、[tools/openssl-bench.c](../bench/results/dtls-2026-12-15/tools/openssl-bench.c)
-（两个 SSL 对象挂在 `BIO_s_dgram_mem` BIO 对上）与 [tools/pion-bench](../bench/results/dtls-2026-12-15/tools/pion-bench)
-（数据报走 channel）；每轮轮换各工具的任务；报告里有中位数与范围
-（[report.md](../bench/results/dtls-2026-12-15/report.md)）。每行记录的 load average 为 1.75-2.24（窗口期间主机上有别人的
-容器；以同轮比值为准）。
+`BIO_s_dgram_mem`）与 **pion/dtls v3.1.15**（Go 1.27.4）：单进程、不用 socket、任一时刻一个 OS 线程（pion 的客户端与
+服务端是 `GOMAXPROCS(1)` 下的 goroutine）、三者都不发 HelloVerifyRequest，7 轮，在基准主机（Ryzen 7 7800X3D，16 线程，
+Linux 7.0.0-44）上于 `quiet.sh` 下运行，akio `122bfb34`。akio 自己的 `dtls-bench` / `dtls-hs-bench` 示例、
+[tools/openssl-bench.c](../bench/results/dtls-2026-12-15/tools/openssl-bench.c)（两个 SSL 对象挂在 `BIO_s_dgram_mem`
+BIO 对上）与 [tools/pion-bench](../bench/results/dtls-2026-12-15/tools/pion-bench)（数据报走 channel）；每轮轮换各工具的
+任务；报告里有中位数与范围（[report.md](../bench/results/dtls-2026-12-15/report.md)）。每行记录的 load average 为
+0.15-0.44（主机空闲）。
 
 | 每秒握手数 | akio | OpenSSL | pion | akio / OpenSSL | akio / pion |
 |---|---:|---:|---:|---:|---:|
-| DTLS 1.2 完整（ECDSA P-256、ECDHE） | 5,033 | 3,427 | 2,010 | **1.47** | **2.50** |
-| DTLS 1.3 完整 | 4,749 | 2,036 | – | **2.33** | – |
-| DTLS 1.3 恢复 | 8,737 | – | – | – | – |
+| DTLS 1.2 完整（ECDSA P-256、ECDHE） | 5,012 | 3,441 | 2,659 | **1.46** | **1.89** |
+| DTLS 1.3 完整 | 4,744 | 2,044 | – | **2.32** | – |
+| DTLS 1.3 恢复 | 8,735 | – | – | – | – |
 
 | 每秒记录数 | 负载 | akio | OpenSSL | pion | akio / OpenSSL | akio / pion |
 |---|---:|---:|---:|---:|---:|---:|
-| DTLS 1.2 AES-128-GCM | 1024 | 2,241,879 | 1,149,623 | 226,749 | **1.95** | **9.92** |
-| DTLS 1.2 ChaCha20-Poly1305 | 1024 | 1,067,887 | 791,406 | 189,280 | **1.35** | **5.61** |
-| DTLS 1.3 AES-128-GCM | 64 | 3,792,369 | 1,295,138 | – | **2.93** | – |
-| DTLS 1.3 AES-128-GCM | 1024 | 2,140,405 | 963,318 | – | **2.23** | – |
-| DTLS 1.3 ChaCha20-Poly1305 | 64 | 1,877,034 | – | – | – | – |
-| DTLS 1.3 ChaCha20-Poly1305 | 1024 | 901,026 | 569,043 | – | **1.58** | – |
+| DTLS 1.2 AES-128-GCM | 1024 | 2,287,405 | 1,164,489 | 298,636 | **1.99** | **7.66** |
+| DTLS 1.2 ChaCha20-Poly1305 | 1024 | 1,067,420 | 790,883 | 247,101 | **1.35** | **4.32** |
+| DTLS 1.3 AES-128-GCM | 64 | 3,706,240 | 1,297,924 | – | **2.89** | – |
+| DTLS 1.3 AES-128-GCM | 1024 | 2,117,728 | 967,588 | – | **2.19** | – |
+| DTLS 1.3 ChaCha20-Poly1305 | 64 | 1,883,834 | – | – | – | – |
+| DTLS 1.3 ChaCha20-Poly1305 | 1024 | 889,370 | 567,904 | – | **1.57** | – |
 
-每项测量里 akio 都领先两种参考实现：记录比 OpenSSL 快 1.35-2.93 倍、握手 1.47 / 2.33 倍，比 pion 的记录快
-5.6-9.9 倍、握手 2.5 倍。pion/dtls v3 没有 DTLS 1.3，所以 1.3 的行只有 akio 与 OpenSSL；OpenSSL 4.1 在 harness
-里从 `SSL_set_session` 没有恢复，所以恢复握手没有参考。未测：回环 UDP 路径（全部在内存内）、DTLS 1.2 64 B 记录、
-OpenSSL 的 DTLS 1.3 ChaCha20 64 B、其他握手形态（RSA/Ed25519、P-256/P-384 群、双向认证、PSK、CID、KeyUpdate）。
+每项测量里 akio 都领先两种参考实现：比 OpenSSL 的 DTLS 1.2 记录快 1.35-1.99 倍、DTLS 1.3 记录快 1.57-2.89 倍、
+握手 1.46 / 2.32 倍，比 pion 的记录快 4.3-7.7 倍、握手 1.89 倍。pion/dtls v3 没有 DTLS 1.3，所以 1.3 的行只有 akio 与
+OpenSSL；OpenSSL 4.1 在 harness 里从 `SSL_set_session` 没有恢复，所以恢复握手没有参考。未测：回环 UDP 路径（全部在内存
+内）、DTLS 1.2 64 B 记录、OpenSSL 的 DTLS 1.3 ChaCha20 64 B、其他握手形态（RSA/Ed25519、P-256/P-384 群、双向认证、PSK、
+CID、KeyUpdate）。

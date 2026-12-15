@@ -19,8 +19,8 @@ CARGO_TARGET_DIR="$W/t" ~/.cargo/bin/cargo build -q --release -p akio-dtls --exa
 gcc -O2 -o "$W/bin/openssl-bench" "$W/tools/openssl-bench.c" \
     -I"$W/opt/include" -L"$W/opt/lib" -lssl -lcrypto -Wl,-rpath,"$W/opt/lib"
 (cd "$W/tools/pion-bench" && go mod tidy && go build -o "$W/bin/pion-bench" .)
-LD_LIBRARY_PATH="$W/opt/lib" "$W/opt/bin/openssl" req -x509 -newkey ec \
-    -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$W/cert.key" -out "$W/cert.pem" \
-    -days 30 -subj /CN=dtls-bench 2>/dev/null
+# The cert only needs to be an ECDSA P-256 self-signed one; the distro openssl makes it.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$W/cert.key" -out "$W/cert.pem" -days 30 -subj /CN=dtls-bench 2>/dev/null
 LD_LIBRARY_PATH="$W/opt/lib" "$W/opt/bin/openssl" version
 echo "built: $(ls "$W"/bin)"

@@ -8,34 +8,37 @@ directory holds the three in-memory tools, the raw rows and the report.
 
 - `akio`: `crates/akio-dtls/examples/dtls-bench.rs` (DTLS 1.2 records) and `dtls-hs-bench.rs`
   (DTLS 1.2 / 1.3 full handshakes, DTLS 1.3 resumption, DTLS 1.3 records), unchanged, the same
-  examples the row's earlier A/Bs used.
+  examples the row's earlier A/Bs used. Its handshakes set `with_hello_verify(false)`.
 - `openssl`: [tools/openssl-bench.c](tools/openssl-bench.c) against **OpenSSL 4.1.0** (tag
   `openssl-4.1.0`, built from source on the host into `/root/m15t21/opt`; the host's OpenSSL
   3.0.13 has no `BIO_s_dgram_mem`, which the in-memory transport needs): two `SSL` objects on a
   pair of datagram memory BIOs, ECDSA P-256 self-signed, ECDHE, AES-128-GCM and
-  ChaCha20-Poly1305, DTLS 1.2 and 1.3.
+  ChaCha20-Poly1305, DTLS 1.2 and 1.3; both ends in sequence on one thread;
+  `SSL_OP_COOKIE_EXCHANGE` off (no HelloVerifyRequest).
 - `pion`: [tools/pion-bench](tools/pion-bench) against **pion/dtls v3.1.15**, Go 1.27.4: two pion
-  `Conn`s on in-memory `net.PacketConn`s (datagrams through channels). **pion v3 is DTLS 1.2
-  only**, so every DTLS 1.3 row is akio against OpenSSL.
+  `Conn`s on in-memory `net.PacketConn`s (datagrams through channels). Its client and server are
+  goroutines on **one OS thread** (`runtime.GOMAXPROCS(1)`; the Go runtime keeps its own
+  background threads), and its server sets `InsecureSkipVerifyHello` so it sends no
+  HelloVerifyRequest — the same handshake shape as the other two. **pion v3 is DTLS 1.2 only**,
+  so every DTLS 1.3 row is akio against OpenSSL.
 
-One process, one thread, no sockets; 7 rounds, 200,000 records per record measurement, 300
-handshakes per handshake measurement; the tools' jobs rotate every round, so the `akio`/reference
-ratios are same-run. Medians with min-max over the rounds are in the report.
+One process, no sockets, one OS thread at a time; 7 rounds, 200,000 records per record
+measurement, 300 handshakes per handshake measurement; the tools' jobs rotate every round, so the
+`akio`/reference ratios are same-run. Medians with min-max over the rounds are in the report.
 
 ## Host state during the window
 
 Under `/root/akio-bench/quiet.sh run` (`gnome-remote-desktop.service` and `fit-llm.service`
 stopped, power profile `performance`, all restored on exit; `fit-llm` restarted itself
-afterwards). The load average recorded with every row was **1.75-2.24**: a Docker container
-`infallible_wiles` (cwd `/app`, running `go mod download`, about 1-8% of one CPU, not this run)
-was on the host through the window. By `docs/rules.md` rule 17 the absolute rates are from a
-mildly loaded host — **the same-run ratios are the comparison**, the absolute numbers carry that
-caveat. A second 7-round run was taken when the container had left ([raw/contended](raw/contended)):
-it was busier still — `fit-llm`'s inference process (`strata-vision`, 8 threads) came back during
-it, the rows' load was 1.12-3.06 and one round of several measurements was pulled down — so the
-first run is the one published and the second is kept, not averaged with it. The host's disk was
-51G free before the window and 48G during it (the OpenSSL build and the Rust target);
-`/root/m15t21` was removed at close.
+afterwards). The load average recorded with every row was **0.15-0.44**: the host was otherwise
+idle — no container, no other bench or cargo build. Three earlier runs of this comparison were
+discarded and are kept under [raw/superseded](raw/superseded), not averaged with the published
+one: `a-container` (load 1.75-2.24, a foreign Docker container `infallible_wiles` running
+`go mod download`), `b-fit-llm` (load 1.12-3.06, `fit-llm`'s inference process came back during
+it) and `c-build-tail` (load 1.50-1.76, the tail of the build that had just finished); the first
+two also measured pion with a HelloVerifyRequest and more than one OS thread, before the
+`InsecureSkipVerifyHello` and `GOMAXPROCS(1)` settings of "What was compared". The host's disk
+was 50G free before the window and 50G at close; `/root/m15t21` was removed at close.
 
 ## Files
 
@@ -59,7 +62,9 @@ W=/root/m15t21 /root/akio-bench/quiet.sh run bash -c \
 ```
 
 `run.sh` refuses to start beside another DTLS bench by process name; `build.sh` builds each
-tool into `$W/bin` and the Rust examples with their own `CARGO_TARGET_DIR` (`$W/t`).
+tool into `$W/bin` and the Rust examples with their own `CARGO_TARGET_DIR` (`$W/t`). Let the
+load average settle after the build before starting the run (the `c-build-tail` run was taken
+right after a build and its rows' load was 1.50-1.76).
 
 ## Not measured
 

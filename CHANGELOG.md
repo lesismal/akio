@@ -20,14 +20,16 @@ All notable changes to `akio` are documented here. The format follows
   libsrtp's protect and 0.50–0.92 of its unprotect (geometric mean 0.68 / 0.72), faster in all 20
   cases: AEAD AES-GCM 0.44–0.60, AES-CM 0.61–0.86, NULL 0.68–0.92. New example `srtp_into_bench`
   and `tools/bench-ref/libsrtp-ref`; no API change. DEV-PLAN SRTP row updated to yes / yes.
+
 ### Benchmarks: DTLS records and handshakes against OpenSSL and pion (M15-T21)
 
 - **akio-dtls**: measured in memory on the quiet host against OpenSSL 4.1.0 and pion/dtls v3.1.15
-  (same-run, 7 rounds): records 1 KiB AES-128-GCM 2.24M/s against OpenSSL 1.15M/s (1.95×) and
-  pion 0.23M/s (9.92×), ChaCha20 1.07M against 0.79M (1.35×) and 0.19M (5.61×); DTLS 1.3 records
-  1 KiB 2.14M against 0.96M (2.23×), 64 B 3.79M against 1.30M (2.93×); full handshakes DTLS 1.2
-  5,033/s against 3,427 (1.47×) and 2,010 (2.50×), DTLS 1.3 4,749 against 2,036 (2.33×). No code
-  change; report in `bench/results/dtls-2026-12-15`, DEV-PLAN row yes / yes.
+  (same-run, 7 rounds, one OS thread at a time, no HelloVerifyRequest): records 1 KiB AES-128-GCM
+  2.29M/s against OpenSSL 1.16M/s (1.99×) and pion 0.30M/s (7.66×), ChaCha20 1.07M against 0.79M
+  (1.35×) and 0.25M (4.32×); DTLS 1.3 records 1 KiB 2.12M against 0.97M (2.19×), 64 B 3.71M
+  against 1.30M (2.89×); full handshakes DTLS 1.2 5,012/s against 3,441 (1.46×) and 2,659
+  (1.89×), DTLS 1.3 4,744 against 2,044 (2.32×). No code change; report in
+  `bench/results/dtls-2026-12-15`, DEV-PLAN row yes / yes.
 
 ### Performance: SOCKS5 TCP and UDP ASSOCIATE userspace relay (akio-core, akio-socks)
 
