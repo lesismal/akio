@@ -5400,3 +5400,30 @@ and CRC-32c per datagram). usrsctp: ~650 MB/s at 64 KiB and at four channels, 62
 default for WebRTC data channels is I-DATA, 1.1-1.3x over DATA (ADR-037). Not measured: the
 transport path (loopback UDP / DTLS), usrsctp with I-DATA, zero checksum, loss or partial
 reliability, other sizes and channel counts, CPU per byte.
+
+## Media server (RTMP, RTSP, HLS, hub) against mediamtx (M15-T25, 2026-12-16)
+
+`akio-media`'s server (`examples/media-bench-server.rs`: one hub with RTMP, RTSP over TCP and
+HTTP/HLS) against **mediamtx v1.22.1** (the native Go binary), the same ffmpeg 6.1.1 publisher
+(one 1920x1080 25 fps H.264 12 Mbit/s + AAC stream, `-c copy -re`, no transcoding) and the same
+ffmpeg readers, 5 alternating rounds on the benchmark host under `quiet.sh`, akio `acfc5001`.
+Server CPU from `/proc/<pid>/stat` (10 ms ticks) over 8 s, 3 s (5 s HLS) after the readers
+start; delivered bytes from the readers' files; a fresh server per scenario; the load average
+recorded with every row was 0.0-0.2.
+
+| Scenario | readers | akio CPU ms / 8 s | mediamtx CPU ms / 8 s | akio / mediamtx | akio µs/MB | mediamtx µs/MB |
+|---|---:|---:|---:|---:|---:|---:|
+| RTMP | 1 | 50 | 110 | **0.455** | 4,146 | 9,122 |
+| RTMP (hub fan-out) | 8 | 110 | 460 | **0.239** | 1,140 | 4,768 |
+| RTSP/TCP | 1 | 110 | 170 | **0.647** | 9,122 | 14,411 |
+| RTSP/TCP | 4 | 270 | 420 | **0.643** | 5,598 | 8,901 |
+| HLS | 1 | 70 | 140 | **0.467** | 5,805 | 11,363 |
+
+akio uses 0.24-0.65x mediamtx's server CPU for the same delivered bytes (1.506 MB/s per reader =
+12.05 Mbit/s; eight readers deliver 12.04 MB/s on both; the RTSP readers write the video track
+with the data muxer because akio's RTSP PLAY gives ffmpeg no PTS). The gap widens with the
+fan-out (one to eight readers: akio 50 to 110 ms, mediamtx 110 to 460 ms). Both servers were
+given HLS segments of 2 s and parts of 500 ms. Not measured: RTSP over UDP (TCP for both),
+latency and player startup, HLS segment counts, other publishers/codecs/bitrates, more than 8
+readers, SRT and WebRTC (not this row); SRS not used (mediamtx is the reference). Report:
+`bench/results/media-2026-12-16/report.md`.

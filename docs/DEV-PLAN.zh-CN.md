@@ -443,7 +443,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | WebRTC 媒体与数据通道 | akio-webrtc、akio-ice、akio-rtp | 是（`webrtc-bench`，每个 ADR 的 A/B） | 部分（`901bb712`、`f4f98330`） | 记录的每次运行都是回归检查；媒体路径本身没有优化过。 |
 | 抖动缓冲、视频播放缓冲 | akio-rtp（ADR-087、ADR-092） | 是（`jitter-bench`：每帧 47 ns） | 是（第二轮，ADR-092 更新） | – |
 | TURN 中继 | akio-turn（ADR-083、ADR-091） | 是（`turn-relay-bench`） | 是（按客户端分片分配，3.7x；`028d61d2`） | 没有与 coturn 的吞吐对比。 |
-| 媒体服务器（RTMP、RTSP、HLS、hub） | akio-media | 部分（`bench_segmenting`，各 ADR 的接入 A/B） | 部分（2026-11-21/22 的 `perf(media)`） | 没有与参考服务器对比（SRS、mediamtx）。 |
+| 媒体服务器（RTMP、RTSP、HLS、hub） | akio-media | 是（M15-T25，2026-12-16，gpu51 同轮对比 mediamtx v1.22.1，同样的 ffmpeg 6.1.1 发布端（12 Mbit/s H.264+AAC，`-c copy -re`）和读取端，5 轮，`bench/results/media-2026-12-16`：每已交付字节的服务器 CPU，akio/mediamtx：RTMP 单读取端 0.455、RTMP 8 读取端（hub）0.239、RTSP/TCP 单读取端 0.647、RTSP/TCP 4 读取端 0.643、HLS 单读取端 0.467，两边交付字节数一致；RTSP 读取端用 data muxer 写视频轨，因为 akio 的 RTSP PLAY 不给 ffmpeg PTS；此前还有 `bench_segmenting`/`perf(media)`/各 ADR 的接入 A/B） | 是（2026-11-21/22 的 `perf(media)` 和各接入 A/B；无需再优化，对比 mediamtx akio 只用其 0.24-0.65 倍 CPU） | 未测：RTSP over UDP（两边都用 TCP）、延迟、播放器启动与 HLS 分段数、其他发布端/编码/码率、超过 8 个读取端、SRT 与 WebRTC（不属本行）；SRS 未使用（参考服务器是 mediamtx）。ffmpeg 读 akio 的 RTSP 拿不到 PTS（FLV/TS 封装拒绝这些包；解码正常） |
 | BitTorrent | akio-bittorrent | 部分（`bt-bench` A/B：回环 2,180 MiB/s） | 部分（SHA-1 分片哈希） | 没有与其他客户端对比。 |
 | io_uring 上关闭时仍有未交付输入则重置对端 | akio-uring、akio-sys（ADR-188，akit A302） | 是（BENCHMARKS"ADR-184 至 190"：io_uring 短连接为此前提交的 0.987 倍，连接周转 0.989 倍；epoll 不变） | 不适用（约 1.3%：每次关闭仍有已就绪 recv 的连接多一个取消请求和一个表项） | – |
 | WebSocket 的迟到队列计入节流，并以连接的上限为界 | akio-ws、akio-core（ADR-189，akit A305） | 是（BENCHMARKS"ADR-184 至 190"：两种后端上回显与流水线回显 0.997–1.005 倍；epoll 上从其他线程向正在读取的会话广播 0.80 倍） | 是（`b6fe92e4`：在取迟到锁之前读取余量，相对 `main` 工作窃取 +16%、事件循环 +22%） | – |
@@ -510,7 +510,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 更小的 HTTP/1 热路径：请求头的分帧检查放进非泛型的 `framing`（`Connection` 的两个 token 一次扫描并移出内联），`parse_head` 不内联，逻辑池分派自己构造 `Context`，HTTP/1 请求就地从 `ReqCell` 取出（`Boxed(Option<Box<Request>>)`，去掉 `Gone`） | akio-http `session`、`parse`、`context`（M13-T17；DEV-PLAN HTTP/1 缓存未命中计划第 3 步） | 部分（`baseline`，epoll 事件循环） | 否 | 2026-12-08，与 M13-T16 一起在 `baseline` 上测过（[bench/results/t16-t17-2026-12-08](../bench/results/t16-t17-2026-12-08/report.md)，同次运行，3 轮，`547a80a8` 对 `d1565ea0`）：不用 PGO 时 req/s +0.6%（噪声内），每请求用户态周期 5,092 → 4,930，指令数和 L1i 未命中不变；PGO 下 −0.4%（噪声内），用户态周期 +130。行为不变。HttpArena 参赛程序，x86_64，fat LTO（`objdump`）：`Session::process` 从 7,776 字节降到 1,456，栈帧从 0x528 降到 0x88；`dispatch` 栈帧从 0x6e8 降到 0x388，每请求一次 0x358 字节的 `Context` 复制消失；`recycle_request` 栈帧从 0x190 降到 0x90，0x128 字节的复制消失；`framing` 3,856 字节，只编译一次。仍待测：`pipelined`（epoll 与 io_uring 事件循环）与 M13-T16 的提交（`2ab5b20f`）的同次 A/B，交替 3 轮以上并用 `quiet.sh`；每请求的用户态周期、指令数、L1i 与 L1d 未命中。剩下的：路由为确定 body 模式做的第二次查找。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
-（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；媒体和 BitTorrent 与参考实现的对比；
+（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；BitTorrent 与参考实现的对比；
 io_uring 基于 ring 的发送；eBPF 调优；受硬件限制的行（网卡上的 DPDK、
 跨节点 NUMA、aarch64）。kqueue 不做基准测试（D204）。
 

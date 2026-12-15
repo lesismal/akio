@@ -4637,3 +4637,26 @@ usrsctp 用 [tools/usrsctp-bench.c](../bench/results/sctp-2026-12-16/tools/usrsc
 620，1 KiB 516。akio 的 4 通道最慢（逐通道轮转）；它对 WebRTC 数据通道的默认是 I-DATA，比 DATA 快 1.1-1.3 倍
 （ADR-037）。未测：传输路径（回环 UDP / DTLS）、usrsctp 开 I-DATA、零校验和、丢包或部分可靠、其他大小与通道数、
 每字节 CPU。
+
+## 媒体服务器（RTMP、RTSP、HLS、hub）对比 mediamtx（M15-T25，2026-12-16）
+
+`akio-media` 的服务器（`examples/media-bench-server.rs`：一个 hub 加 RTMP、TCP 上的 RTSP 和 HTTP/HLS）对比
+**mediamtx v1.22.1**（原生 Go 二进制），同样的 ffmpeg 6.1.1 发布端（一路 1920x1080 25 fps H.264 12 Mbit/s +
+AAC 流，`-c copy -re`，不转码）和同样的 ffmpeg 读取端，在基准主机上于 `quiet.sh` 下 5 个交替轮次，akio
+`acfc5001`。服务器 CPU 取自 `/proc/<pid>/stat`（10 ms tick），8 s 窗口，从读取端启动后 3 s（HLS 5 s）开始；
+交付字节取自读取端输出文件；每个场景起一个全新服务器；每行记录的 load average 为 0.0-0.2。
+
+| 场景 | 读取端 | akio CPU ms / 8 s | mediamtx CPU ms / 8 s | akio / mediamtx | akio µs/MB | mediamtx µs/MB |
+|---|---:|---:|---:|---:|---:|---:|
+| RTMP | 1 | 50 | 110 | **0.455** | 4,146 | 9,122 |
+| RTMP（hub 扇出） | 8 | 110 | 460 | **0.239** | 1,140 | 4,768 |
+| RTSP/TCP | 1 | 110 | 170 | **0.647** | 9,122 | 14,411 |
+| RTSP/TCP | 4 | 270 | 420 | **0.643** | 5,598 | 8,901 |
+| HLS | 1 | 70 | 140 | **0.467** | 5,805 | 11,363 |
+
+同样的交付字节下，akio 只用 mediamtx 0.24-0.65 倍的服务器 CPU（每个读取端 1.506 MB/s = 12.05 Mbit/s；8 个读取端
+两边都交付 12.04 MB/s；RTSP 读取端用 data muxer 写视频轨，因为 akio 的 RTSP PLAY 不给 ffmpeg PTS）。差距随扇出
+变大（1 到 8 个读取端：akio 50 到 110 ms，mediamtx 110 到 460 ms）。两边 HLS 都设为 2 s 分段、500 ms 部分。
+未测：RTSP over UDP（两边都用 TCP）、延迟与播放器启动、HLS 分段数、其他发布端/编码/码率、超过 8 个读取端、
+SRT 与 WebRTC（不属本行）；SRS 未使用（参考服务器是 mediamtx）。报告在
+`bench/results/media-2026-12-16/report.md`。

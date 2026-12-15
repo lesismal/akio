@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: media server against mediamtx (M15-T25)
+
+- **akio-media**: measured end to end on the quiet host against mediamtx v1.22.1 with the same
+  ffmpeg 6.1.1 publisher (12 Mbit/s H.264+AAC, `-c copy -re`) and readers, 5 rounds: server CPU
+  per delivered byte, akio/mediamtx: RTMP 1 reader 0.455, RTMP 8 readers (hub) 0.239, RTSP/TCP 1
+  reader 0.647, RTSP/TCP 4 readers 0.643, HLS 1 reader 0.467; delivered bytes identical. No
+  production change (the benchmark server is a new example, `media-bench-server`); report in
+  `bench/results/media-2026-12-16`, DEV-PLAN row yes / yes.
+
 ### Benchmarks: SCTP data channels against usrsctp (M15-T23)
 
 - **akio-sctp**: measured in memory on the quiet host against usrsctp (`c8aebc9`, CMake Release,
