@@ -16,14 +16,24 @@
 //! `BT_BENCH_DISK_QUEUE=<bytes>` the disk queue bound; `BT_BENCH_INPLACE=1` the leecher's limits
 //! and filter are replaced every 10 ms while the round's transfer runs (`Client::set_limits`,
 //! `Client::set_filter`).
+//!
+//! The sequential download (ADR-199, akit A320) is measured the same way: `BT_BENCH_SEQUENTIAL=1`
+//! adds the leecher with `AddOptions::sequential` (in-order pick) instead of rarest first, and
+//! `BT_BENCH_FILES=<n>` makes the torrent `n` equal files (each file's bytes had are then
+//! reported: the round line adds how many files completed in index order, when the first one
+//! did, and what `Torrent::file_progress()` returns for the completed torrent and costs per
+//! call).
+use std::hint::black_box;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use akio_bittorrent::client::{AddOptions, Client, ClientConfig, MemoryStorage, PeerFilter};
-use akio_bittorrent::metainfo::Builder;
+use akio_bittorrent::client::{
+    AddOptions, Client, ClientConfig, EventFn, MemoryStorage, PeerFilter, TorrentEvent,
+};
+use akio_bittorrent::metainfo::{Builder, MetaInfo};
 use akio_bittorrent::mse::Policy;
 
 /// An accept-all filter that counts its calls: one per connection or dial.
@@ -32,6 +42,32 @@ fn accept_all(calls: Arc<AtomicU64>) -> PeerFilter {
         calls.fetch_add(1, Ordering::Relaxed);
         true
     })
+}
+
+/// When each file's bytes are all had (`BT_BENCH_FILES`): the pieces a file with data spans,
+/// how many of them are still unverified, the time its last one was verified and the
+/// transfer's start. Empty and padding files have no pieces and are not tracked here.
+struct Files {
+    ranges: Vec<(u32, u32)>,
+    remaining: Vec<u32>,
+    done: Vec<Option<Duration>>,
+    start: Instant,
+}
+
+/// The inclusive piece range of every file with data, in `Info::files` order.
+fn piece_ranges(mi: &MetaInfo) -> Vec<(u32, u32)> {
+    let pl = u64::from(mi.info.piece_length);
+    mi.info
+        .files
+        .iter()
+        .filter(|f| f.length > 0)
+        .map(|f| {
+            (
+                (f.offset / pl) as u32,
+                ((f.offset + f.length - 1) / pl) as u32,
+            )
+        })
+        .collect()
 }
 
 fn main() {
@@ -56,13 +92,40 @@ fn main() {
     let disk_queue: Option<u64> = std::env::var("BT_BENCH_DISK_QUEUE")
         .ok()
         .and_then(|v| v.parse().ok());
-    println!("filter={filter_on} bounds={bounds_on} inplace={inplace} disk_queue={disk_queue:?}");
+    let seq = env_on("BT_BENCH_SEQUENTIAL");
+    let files: usize = std::env::var("BT_BENCH_FILES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n > 1)
+        .unwrap_or(1);
+    println!(
+        "filter={filter_on} bounds={bounds_on} inplace={inplace} disk_queue={disk_queue:?} sequential={seq} files={files}"
+    );
     let filter_calls = Arc::new(AtomicU64::new(0));
-    let mi = Builder::new("bench.bin")
-        .piece_length(256 * 1024)
-        .build_bytes(&payload)
-        .expect("torrent");
-    let cfg = || {
+    let mi = if files > 1 {
+        let per = mib / files;
+        let mut v = Vec::with_capacity(files);
+        let mut off = 0usize;
+        for i in 0..files {
+            let n = if i + 1 == files {
+                (mib << 20) - off
+            } else {
+                per << 20
+            };
+            v.push((vec![format!("f{i}")], payload[off..off + n].to_vec()));
+            off += n;
+        }
+        Builder::new("bench")
+            .piece_length(256 * 1024)
+            .build_files(&v)
+            .expect("torrent")
+    } else {
+        Builder::new("bench.bin")
+            .piece_length(256 * 1024)
+            .build_bytes(&payload)
+            .expect("torrent")
+    };
+    let cfg = |events: Option<EventFn>| {
         let mut c = ClientConfig::default();
         c.listen = "127.0.0.1:0".parse().expect("addr");
         c.dht = false;
@@ -84,9 +147,10 @@ fn main() {
         if let Some(n) = disk_queue {
             c.disk_queue_bytes = n;
         }
+        c.on_event = events;
         c
     };
-    let seed = Client::new(cfg()).expect("seeder");
+    let seed = Client::new(cfg(None)).expect("seeder");
     {
         let l = seed.limits();
         println!(
@@ -100,11 +164,46 @@ fn main() {
     seed.add_torrent(mi.clone(), o).expect("seed torrent");
     let mut speeds = Vec::new();
     for r in 0..rounds {
-        let c = Client::new(cfg()).expect("leecher");
+        let files_state = if files > 1 {
+            let ranges = piece_ranges(&mi);
+            Some(Arc::new(Mutex::new(Files {
+                remaining: ranges
+                    .iter()
+                    .map(|&(lo, hi)| hi - lo + 1)
+                    .collect::<Vec<u32>>(),
+                done: vec![None; ranges.len()],
+                ranges,
+                start: Instant::now(),
+            })))
+        } else {
+            None
+        };
+        let ev: Option<EventFn> = files_state.as_ref().map(|fs| {
+            let fs = fs.clone();
+            Arc::new(move |_, e: &TorrentEvent| {
+                if let TorrentEvent::PieceVerified(p) = e {
+                    let p = *p;
+                    let mut f = fs.lock().unwrap();
+                    for i in 0..f.ranges.len() {
+                        if p >= f.ranges[i].0 && p <= f.ranges[i].1 && f.remaining[i] > 0 {
+                            f.remaining[i] -= 1;
+                            if f.remaining[i] == 0 {
+                                f.done[i] = Some(f.start.elapsed());
+                            }
+                        }
+                    }
+                }
+            }) as EventFn
+        });
+        let c = Client::new(cfg(ev)).expect("leecher");
         let store = Arc::new(MemoryStorage::new(mi.info.total_length));
         let mut o = AddOptions::default();
         o.storage = Some(store.clone());
         o.peers = vec![seed.listen_addr()];
+        o.sequential = seq;
+        if let Some(fs) = &files_state {
+            fs.lock().unwrap().start = Instant::now();
+        }
         let start = Instant::now();
         let t = c.add_torrent(mi.clone(), o).expect("leech torrent");
         let calls_before = filter_calls.load(Ordering::Relaxed);
@@ -137,10 +236,35 @@ fn main() {
         stop.store(true, Ordering::Relaxed);
         let changes = changes.map_or(0, |h| h.join().unwrap_or(0));
         assert!(store.snapshot() == payload);
+        let extra = files_state.as_ref().map_or_else(String::new, |fs| {
+            let f = fs.lock().unwrap();
+            let pct: Vec<f64> = f
+                .done
+                .iter()
+                .map(|d| d.map_or(100.0, |t| 100.0 * t.as_secs_f64() / secs))
+                .collect();
+            let in_order = if pct.is_empty() {
+                0
+            } else {
+                1 + pct[1..].iter().zip(pct.iter()).filter(|(a, b)| a > b).count()
+            };
+            let first = pct.first().copied().unwrap_or(0.0);
+            let lens: Vec<u64> = mi.info.files.iter().map(|x| x.length).collect();
+            let ok = t.file_progress() == lens;
+            let t0 = Instant::now();
+            for _ in 0..500 {
+                black_box(t.file_progress());
+            }
+            let us = t0.elapsed().as_secs_f64() * 1e6 / 500.0;
+            format!(
+                ", files in order {in_order}/{files}, first file at {first:.0}% of the time, file_progress {} {us:.1} us",
+                if ok { "ok" } else { "BAD" }
+            )
+        });
         let calls = filter_calls.load(Ordering::Relaxed) - calls_before;
         let s = mib as f64 / secs;
         println!(
-            "round {r}: {s:.1} MiB/s ({secs:.2} s, in-place changes {changes}, filter calls {calls})"
+            "round {r}: {s:.1} MiB/s ({secs:.2} s, in-place changes {changes}, filter calls {calls}{extra})"
         );
         speeds.push(s);
         c.close();
