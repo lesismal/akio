@@ -89,6 +89,11 @@ Per window, with the per-round ratio against `lt-lt` (as `tools/medians.py` prin
   (window 2) — the benchmark's own threads; `quiet.sh` stopped `gnome-remote-desktop`;
   `df -h /` 50G before and after; `/dev/shm` 31G with the 1 GiB seeder data and the leecher's
   copy transiently.
+- **For the next windows**: `quiet.sh` stops `fit-llm.service` and
+  `gnome-remote-desktop`; it does **not** stop `qwen4.service` (the LLM engine behind the
+  external campaign, whose `strata-host` stayed active) nor an unrelated Docker job on the host
+  (the `/root/ha-compare` container). Both, and the host's load, need to be checked before a
+  window is called quiet; two of the four attempts here failed that check.
 - **Two further windows were discarded**, not used, not in `raw/`: the 02:19:51-02:20:40 one
   overlapped an unrelated Docker container on the host (`/root/ha-compare`'s
   `resilience-oom-base-fib` run; its container deactivated at 02:20:43 with 3.5 s CPU) — akio's

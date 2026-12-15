@@ -69,4 +69,6 @@ the "2,180 MiB/s bt-bench is in-process in-memory, not comparable" note in its l
 Open-todos line "reference comparisons for media and BitTorrent" drops BitTorrent. Two later
 windows were discarded: one overlapped an unrelated Docker container on the host, one the
 external LLM campaign that `fit-llm.service`'s restore starts (`qwen4.service`'s engine;
-`quiet.sh` stops `fit-llm.service`, not `qwen4.service`).
+`quiet.sh` stops `fit-llm.service`, not `qwen4.service`). **A quiet window therefore needs
+`qwen4.service` and any unrelated container job on the host checked as well as `fit-llm`:**
+`quiet.sh` stops `fit-llm.service` and `gnome-remote-desktop` only.
