@@ -42,7 +42,8 @@ the first byte 897× earlier.** No production change was made.
 - **Rounds**: 7 rounds, the three binaries rotating their order every round (so each is first,
   second and third in turn), the process pinned to CPUs 2-9; `quiet.sh`; other processes
   0.0–26.9 ms/s, the qwen/strata engine 0.0–3.4 ms/s, no row over the 50 ms/s threshold (none
-  marked contended); load average 0.75–1.00 (the benchmark's own threads).
+  marked contended); load average 0.75–1.24 across the rows (the benchmark's own threads plus
+  the other processes reported above).
 
 ### (b) With a `Reader`: streaming one file at a paced seeder
 
@@ -64,7 +65,7 @@ the first byte 897× earlier.** No production change was made.
   not a like-for-like throughput claim between the two variants.
 - **Rounds**: 7 rounds, the two variants alternating order every round, CPUs 2-9 (`taskset -c
   2-9`); other processes 0.0–19.2 ms/s, the engine 0.0–4.8 ms/s, none contended; load average
-  0.82–1.00.
+  0.82–1.16 across the rows (the benchmark's own threads plus the other processes reported above).
 
 ## Results
 
