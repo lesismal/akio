@@ -1,4 +1,4 @@
-# Hooks for a server embedding akio-turn: the server thread's CPU per relayed datagram (M15-T27)
+# Hooks for a server embedding akio-turn: the server threads' CPU per relayed datagram (M15-T27)
 
 2026-12-16, the benchmark host (`gpu51`, `192.168.1.3`, AMD Ryzen 7 7800X3D, 8 cores / 16 threads,
 Linux 7.0.0-44-generic), akio `35ec158d`, one window under `/root/akio-bench/quiet.sh run`
@@ -8,7 +8,7 @@ hook cost of ADR-186 (`on_relay`, `on_event`) and the second allocation lookup p
 ADR-186 added to count bytes were both measured by throughput, whose spread is ±15%.
 
 **Answer: the server threads' CPU per relayed datagram is 9.01 µs at 8 pairs × 100-byte datagrams
-with one I/O thread (87k datagrams/s, the server thread at ~785 ms per second, 78% of a core), and
+with one I/O thread (87k datagrams/s, the server threads at ~785 ms per second, 78% of a core), and
 it resolves the hooks to within ±0.5%: `on_relay` 1.0014, `on_event` 0.9986, both 1.0026 of no hook
 (per-round medians over 7 rounds; rounds 2–7: 0.9998 / 0.9985 / 1.0018). A trial that removed the
 second allocation lookup per datagram (`pass` looking the client's allocation up again) measured
@@ -22,10 +22,14 @@ second allocation lookup per datagram (`pass` looking the client's allocation up
   - the server threads' CPU per relayed datagram: the server's threads are **every thread of the
     process but the benchmark's own**, taken right after `engine.start()` and before the
     benchmark's sender and receiver threads are spawned — that is the one I/O thread (with
-    `THREADS=1`), the TURN timer thread and the sweep thread; their `/proc/self/task/<tid>/schedstat`
+    `THREADS=1`) and the sweep thread; their `/proc/self/task/<tid>/schedstat`
     run-time nanoseconds are summed over the measured window and divided by the datagrams relayed
-    (both directions). The bytes relayed are measured by the benchmark's receivers, not by the
-    server's statistics; a bench thread's CPU is never in the number (it is not in the tid set).
+    (both directions). The TURN timer thread (`akio-turn-timer`) is not in the set: this
+    benchmark's raw `Client` uses the sweep thread, and the timer thread is only created by the
+    engine-driven TURN client (`crates/akio-turn/src/client/engine.rs`). The datagrams relayed
+    are counted by the benchmark's receivers (one per received datagram, both directions), not by
+    the server's statistics; the `hook-bytes` field is the payload bytes the `on_relay` hook saw.
+    A bench thread's CPU is never in the number (it is not in the tid set).
   - `TURN_BENCH_HOOK=none|relay|event|both`: an `on_relay` hook that counts the payload bytes (what
     an embedding server does), an `on_event` hook that counts the events, both, or neither.
 - **Load.** 8 pairs (each a client UDP socket, a peer UDP socket and an allocation with a channel),
@@ -35,8 +39,9 @@ second allocation lookup per datagram (`pass` looking the client's allocation up
   the load of the machine: the load average is not a contention signal here. Each row records the
   CPU of every *other* process on the host over the run (`/proc/<pid>/stat`, the benchmark's own
   pid excluded): 12–36 ms per second in the hook matrix, 2–14 ms in the A/B, the strata engine
-  idle (0.0); no row reached the 50 ms a second that marks it contended. `quiet.sh` stops
-  `fit-llm`; the qwen4/strata service stayed idle and is counted in "other".
+  idle up to 2 ms/s (0.0–2.0 in the hook matrix); no row reached the 50 ms a second that marks it
+  contended. `quiet.sh` stops `fit-llm`; the qwen4/strata service stayed idle and is counted in
+  "other".
 - **Rounds.** 7 rounds; the hook variants rotate their order every round (none, relay, event, both
   / relay, event, both, none / …); the A/B alternates base and trial order per round and runs both
   hooks (`none` and `both`). Medians per variant, and `variant/none` (or `trial/base`) as the
@@ -48,7 +53,7 @@ second allocation lookup per datagram (`pass` looking the client's allocation up
 
 ## Results
 
-Hook matrix (the server thread's CPU per relayed datagram, 8 pairs, 1 I/O thread):
+Hook matrix (the server threads' CPU per relayed datagram, 8 pairs, 1 I/O thread):
 
 | hook | µs per datagram, median (range) | datagrams/s, median | per-round ratio vs none, median (range) |
 |---|---:|---:|---:|
@@ -70,7 +75,7 @@ caller already holds instead of looking it up a second time; no API change):
 | both | 9.069 | 9.009 | **0.9933** (0.9885–0.9990) |
 
 Rounds 2–7: none 0.9946 (0.9890–1.0067), both 0.9936 (0.9885–0.9990). The second lookup costs
-0.5–0.7% of the server thread's CPU per datagram — real but below the +3% bar, so the trial was
+0.5–0.7% of the server threads' CPU per datagram — real but below the +3% bar, so the trial was
 **not kept** (the patch is in [tools/second-lookup-trial.patch](tools/second-lookup-trial.patch) for
 the record; the branch has no akio-turn library change).
 
