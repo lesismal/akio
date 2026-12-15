@@ -14,7 +14,8 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 - **akio-media**：在安静主机上端到端对比 mediamtx v1.22.1，同样的 ffmpeg 6.1.1 发布端（12 Mbit/s H.264+AAC，
   `-c copy -re`）和读取端，5 轮：每已交付字节的服务器 CPU，akio/mediamtx：RTMP 单读取端 0.455、RTMP 8 读取端
-  （hub）0.239、RTSP/TCP 单读取端 0.647、RTSP/TCP 4 读取端 0.643、HLS 单读取端 0.467；交付字节数一致。无生产代码
+  （hub）0.239、RTSP/TCP 单读取端 0.633（按 CPU-ms 是 0.647）、RTSP/TCP 4 读取端 0.629（0.643）、HLS 单读取端
+  0.477（0.467）；RTMP 两边交付字节相同，RTSP 与 HLS 相差最多约 2.2%。无生产代码
   改动（基准服务器是新示例 `media-bench-server`）；报告在 `bench/results/media-2026-12-16`，DEV-PLAN 行 yes / yes。
 
 ### 基准：SCTP 数据通道对比 usrsctp（M15-T23）

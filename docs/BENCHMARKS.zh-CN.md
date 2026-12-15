@@ -4646,17 +4646,20 @@ AAC 流，`-c copy -re`，不转码）和同样的 ffmpeg 读取端，在基准�
 `acfc5001`。服务器 CPU 取自 `/proc/<pid>/stat`（10 ms tick），8 s 窗口，从读取端启动后 3 s（HLS 5 s）开始；
 交付字节取自读取端输出文件；每个场景起一个全新服务器；每行记录的 load average 为 0.0-0.2。
 
-| 场景 | 读取端 | akio CPU ms / 8 s | mediamtx CPU ms / 8 s | akio / mediamtx | akio µs/MB | mediamtx µs/MB |
-|---|---:|---:|---:|---:|---:|---:|
-| RTMP | 1 | 50 | 110 | **0.455** | 4,146 | 9,122 |
-| RTMP（hub 扇出） | 8 | 110 | 460 | **0.239** | 1,140 | 4,768 |
-| RTSP/TCP | 1 | 110 | 170 | **0.647** | 9,122 | 14,411 |
-| RTSP/TCP | 4 | 270 | 420 | **0.643** | 5,598 | 8,901 |
-| HLS | 1 | 70 | 140 | **0.467** | 5,805 | 11,363 |
+| 场景 | 读取端 | akio CPU ms / 8 s | mediamtx CPU ms / 8 s | akio / mediamtx，按 CPU | akio / mediamtx，按字节 | akio µs/MB | mediamtx µs/MB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RTMP | 1 | 50 | 110 | 0.455 | **0.455** | 4,146 | 9,122 |
+| RTMP（hub 扇出） | 8 | 110 | 460 | 0.239 | **0.239** | 1,140 | 4,768 |
+| RTSP/TCP | 1 | 110 | 170 | 0.647 | **0.633** | 9,122 | 14,411 |
+| RTSP/TCP | 4 | 270 | 420 | 0.643 | **0.629** | 5,598 | 8,901 |
+| HLS | 1 | 70 | 140 | 0.467 | **0.477** | 5,805 | 11,363 |
 
-同样的交付字节下，akio 只用 mediamtx 0.24-0.65 倍的服务器 CPU（每个读取端 1.506 MB/s = 12.05 Mbit/s；8 个读取端
-两边都交付 12.04 MB/s；RTSP 读取端用 data muxer 写视频轨，因为 akio 的 RTSP PLAY 不给 ffmpeg PTS）。差距随扇出
-变大（1 到 8 个读取端：akio 50 到 110 ms，mediamtx 110 到 460 ms）。两边 HLS 都设为 2 s 分段、500 ms 部分。
+按已交付字节算，akio 只用 mediamtx 0.24-0.63 倍的服务器 CPU（只按 CPU-ms 是 0.24-0.65 倍；每个读取端
+1.506 MB/s = 12.05 Mbit/s；8 个读取端两边都交付 12.04 MB/s；RTSP 读取端用 data muxer 写视频轨，因为 akio 的
+RTSP PLAY 不给 ffmpeg PTS）。RTMP（1 个和 8 个读取端）两边交付字节相同，RTSP 与 HLS 相差最多约 2.2%
+（每个 RTSP 读取端 12,058,624 对 11,796,480、4 个读取端 48,234,496 对 47,185,920、HLS 12,058,624 对
+12,320,768），所以按 CPU-ms 与按字节的比值略有差别；表里两者都列出。差距随扇出变大（1 到 8 个读取端：
+akio 50 到 110 ms，mediamtx 110 到 460 ms）。两边 HLS 都设为 2 s 分段、500 ms 部分。
 未测：RTSP over UDP（两边都用 TCP）、延迟与播放器启动、HLS 分段数、其他发布端/编码/码率、超过 8 个读取端、
 SRT 与 WebRTC（不属本行）；SRS 未使用（参考服务器是 mediamtx）。报告在
 `bench/results/media-2026-12-16/report.md`。

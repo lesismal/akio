@@ -15,7 +15,8 @@ All notable changes to `akio` are documented here. The format follows
 - **akio-media**: measured end to end on the quiet host against mediamtx v1.22.1 with the same
   ffmpeg 6.1.1 publisher (12 Mbit/s H.264+AAC, `-c copy -re`) and readers, 5 rounds: server CPU
   per delivered byte, akio/mediamtx: RTMP 1 reader 0.455, RTMP 8 readers (hub) 0.239, RTSP/TCP 1
-  reader 0.647, RTSP/TCP 4 readers 0.643, HLS 1 reader 0.467; delivered bytes identical. No
+  reader 0.633 (0.647 on CPU-ms), RTSP/TCP 4 readers 0.629 (0.643), HLS 1 reader 0.477 (0.467);
+  RTMP delivers the same bytes on both, RTSP and HLS differ by up to ~2.2%. No
   production change (the benchmark server is a new example, `media-bench-server`); report in
   `bench/results/media-2026-12-16`, DEV-PLAN row yes / yes.
 

@@ -30,10 +30,14 @@ median per-round ratio. The load average recorded with every row was 0.0–0.2 (
 
 ## Result
 
-akio's server uses **0.24–0.65× mediamtx's server CPU per delivered byte**, with the same bytes
-delivered: RTMP 1 reader 50 vs 110 ms CPU per 8 s (0.455), RTMP 8 readers 110 vs 460 ms (0.239),
-RTSP/TCP 1 reader 110 vs 170 ms (0.647), RTSP/TCP 4 readers 270 vs 420 ms (0.643), HLS 1 reader 70
-vs 140 ms (0.467). Table, µs per MB, per-stream CPU and ranges are in [report.md](report.md).
+akio's server uses **0.24–0.63× mediamtx's server CPU per delivered byte** (0.24–0.65× on CPU-ms
+alone): RTMP 1 reader 50 vs 110 ms CPU per 8 s (0.455), RTMP 8 readers 110 vs 460 ms (0.239),
+RTSP/TCP 1 reader 110 vs 170 ms (0.647 CPU, 0.633 per byte), RTSP/TCP 4 readers 270 vs 420 ms
+(0.643 CPU, 0.629 per byte), HLS 1 reader 70 vs 140 ms (0.467 CPU, 0.477 per byte). The delivered
+bytes are the same for RTMP at one and eight readers; RTSP and HLS differ by up to ~2.2% between
+the servers (12,058,624 vs 11,796,480 per RTSP reader, 48,234,496 vs 47,185,920 for four,
+12,058,624 vs 12,320,768 for HLS). Table, µs per MB, per-stream CPU and ranges are in
+[report.md](report.md).
 
 ## Files
 
@@ -43,7 +47,7 @@ vs 140 ms (0.467). Table, µs per MB, per-stream CPU and ranges are in [report.m
   ffmpeg versions, akio commit; `raw/run.log`: the window's `quiet.sh` log and the driver's output.
   The log's "stream not ready for mediamtx-hls" lines are the HLS readiness check looking for
   `EXT-X-TARGETDURATION` in mediamtx's multivariant playlist; the HLS readers still received the
-  same bytes (the check now accepts any `EXTM3U`).
+  stream (the check now accepts any `EXTM3U`).
 
 ## Reproducing
 

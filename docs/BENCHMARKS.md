@@ -5411,18 +5411,22 @@ Server CPU from `/proc/<pid>/stat` (10 ms ticks) over 8 s, 3 s (5 s HLS) after t
 start; delivered bytes from the readers' files; a fresh server per scenario; the load average
 recorded with every row was 0.0-0.2.
 
-| Scenario | readers | akio CPU ms / 8 s | mediamtx CPU ms / 8 s | akio / mediamtx | akio µs/MB | mediamtx µs/MB |
-|---|---:|---:|---:|---:|---:|---:|
-| RTMP | 1 | 50 | 110 | **0.455** | 4,146 | 9,122 |
-| RTMP (hub fan-out) | 8 | 110 | 460 | **0.239** | 1,140 | 4,768 |
-| RTSP/TCP | 1 | 110 | 170 | **0.647** | 9,122 | 14,411 |
-| RTSP/TCP | 4 | 270 | 420 | **0.643** | 5,598 | 8,901 |
-| HLS | 1 | 70 | 140 | **0.467** | 5,805 | 11,363 |
+| Scenario | readers | akio CPU ms / 8 s | mediamtx CPU ms / 8 s | akio / mediamtx, CPU | akio / mediamtx, per byte | akio µs/MB | mediamtx µs/MB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RTMP | 1 | 50 | 110 | 0.455 | **0.455** | 4,146 | 9,122 |
+| RTMP (hub fan-out) | 8 | 110 | 460 | 0.239 | **0.239** | 1,140 | 4,768 |
+| RTSP/TCP | 1 | 110 | 170 | 0.647 | **0.633** | 9,122 | 14,411 |
+| RTSP/TCP | 4 | 270 | 420 | 0.643 | **0.629** | 5,598 | 8,901 |
+| HLS | 1 | 70 | 140 | 0.467 | **0.477** | 5,805 | 11,363 |
 
-akio uses 0.24-0.65x mediamtx's server CPU for the same delivered bytes (1.506 MB/s per reader =
-12.05 Mbit/s; eight readers deliver 12.04 MB/s on both; the RTSP readers write the video track
-with the data muxer because akio's RTSP PLAY gives ffmpeg no PTS). The gap widens with the
-fan-out (one to eight readers: akio 50 to 110 ms, mediamtx 110 to 460 ms). Both servers were
+akio uses 0.24-0.63x mediamtx's server CPU per delivered byte (0.24-0.65x on CPU-ms alone;
+1.506 MB/s per reader = 12.05 Mbit/s; eight readers deliver 12.04 MB/s on both; the RTSP readers
+write the video track with the data muxer because akio's RTSP PLAY gives ffmpeg no PTS). The
+delivered bytes are the same for RTMP at one and eight readers and differ by up to ~2.2% for
+RTSP and HLS (12,058,624 vs 11,796,480 per RTSP reader, 48,234,496 vs 47,185,920 for four,
+12,058,624 vs 12,320,768 for HLS), which is why the CPU-ms and per-byte ratios differ a little;
+the table lists both. The gap widens with the fan-out (one to eight readers: akio 50 to 110 ms,
+mediamtx 110 to 460 ms). Both servers were
 given HLS segments of 2 s and parts of 500 ms. Not measured: RTSP over UDP (TCP for both),
 latency and player startup, HLS segment counts, other publishers/codecs/bitrates, more than 8
 readers, SRT and WebRTC (not this row); SRS not used (mediamtx is the reference). Report:

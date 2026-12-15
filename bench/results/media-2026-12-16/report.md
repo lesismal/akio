@@ -6,12 +6,16 @@ Linux 7.0.0-44-generic), akio `acfc5001`, one window under `/root/akio-bench/qui
 exit). The question, from the DEV-PLAN row for the media server: there was no comparison against a
 reference server (SRS, mediamtx).
 
-**Answer: akio's media server uses 0.24–0.65× the server CPU of mediamtx v1.22.1 per delivered
-byte, at the same load and with the same readers: RTMP one reader 50 vs 110 ms of server CPU per
-8 s (0.455 of mediamtx's), RTMP eight readers (the hub's fan-out) 110 vs 460 ms (0.239), RTSP over
-TCP one reader 110 vs 170 ms (0.647), four RTSP readers 270 vs 420 ms (0.643), HLS one reader 70 vs
-140 ms (0.467). The bytes delivered are the same on both servers from the same ffmpeg publisher
-(12 Mbit/s H.264+AAC). Nothing in akio-media changed for this row.**
+**Answer: akio's media server uses 0.24–0.63× the server CPU of mediamtx v1.22.1 per delivered
+byte, at the same load and with the same readers and publisher: RTMP one reader 50 vs 110 ms of
+server CPU per 8 s (0.455 of mediamtx's CPU and 0.455 per delivered byte, the bytes are equal),
+RTMP eight readers (the hub's fan-out) 110 vs 460 ms (0.239), RTSP over TCP one reader 110 vs
+170 ms (0.647 of the CPU; 9,122 vs 14,411 µs/MB = 0.633 per byte), four RTSP readers 270 vs 420 ms
+(0.643 of the CPU; 0.629 per byte), HLS one reader 70 vs 140 ms (0.467 of the CPU; 5,805 vs
+11,363 µs/MB = 0.477 per byte). Both servers get the same ffmpeg publisher (12 Mbit/s H.264+AAC);
+in RTSP and HLS they deliver slightly different byte counts (within ~2.2% either way, see
+Reading), which is why the CPU-ms ratios and the per-delivered-byte ratios differ a little —
+both are listed. Nothing in akio-media changed for this row.**
 
 ## What is compared
 
@@ -65,13 +69,13 @@ Same publisher, same stream, same readers; the server differs.
 
 ## Results
 
-| scenario | readers | delivered MB/s akio / mediamtx | server CPU ms per 8 s, akio (range) | mediamtx (range) | akio / mediamtx |
-|---|---:|---:|---:|---:|---:|
-| RTMP, 1 reader | 1 | 1.506 / 1.506 | 50 (50–70) | 110 (110–130) | **0.455** (0.385–0.636) |
-| RTMP, 8 readers (hub) | 8 | 12.039 / 12.039 | 110 (110–110) | 460 (440–490) | **0.239** (0.224–0.250) |
-| RTSP/TCP, 1 reader | 1 | 1.506 / 1.474 | 110 (100–110) | 170 (160–180) | **0.647** (0.556–0.688) |
-| RTSP/TCP, 4 readers | 4 | 6.023 / 5.892 | 270 (260–270) | 420 (410–460) | **0.643** (0.587–0.659) |
-| HLS, 1 reader | 1 | 1.506 / 1.539 | 70 (60–70) | 140 (130–150) | **0.467** (0.429–0.538) |
+| scenario | readers | delivered MB/s akio / mediamtx | server CPU ms per 8 s, akio (range) | mediamtx (range) | akio / mediamtx, CPU | akio / mediamtx, per delivered byte |
+|---|---:|---:|---:|---:|---:|---:|
+| RTMP, 1 reader | 1 | 1.506 / 1.506 | 50 (50–70) | 110 (110–130) | 0.455 (0.385–0.636) | **0.455** (0.385–0.636) |
+| RTMP, 8 readers (hub) | 8 | 12.039 / 12.039 | 110 (110–110) | 460 (440–490) | 0.239 (0.224–0.250) | **0.239** (0.224–0.250) |
+| RTSP/TCP, 1 reader | 1 | 1.506 / 1.474 | 110 (100–110) | 170 (160–180) | 0.647 (0.556–0.688) | **0.633** (0.556–0.687) |
+| RTSP/TCP, 4 readers | 4 | 6.023 / 5.892 | 270 (260–270) | 420 (410–460) | 0.643 (0.587–0.659) | **0.629** (0.574–0.644) |
+| HLS, 1 reader | 1 | 1.506 / 1.539 | 70 (60–70) | 140 (130–150) | 0.467 (0.429–0.538) | **0.477** (0.438–0.550) |
 
 Per delivered MB (median over the rounds), µs of server CPU:
 
@@ -83,22 +87,29 @@ Per delivered MB (median over the rounds), µs of server CPU:
 | RTSP/TCP, 4 readers | 5,598 | 8,901 |
 | HLS, 1 reader | 5,805 | 11,363 |
 
-Per stream-second (one publisher's stream, CPU ms per second of wall time, i.e. % of one core):
-akio 6.25 (RTMP 1 reader), 13.7 (RTMP 8 readers), 13.7 (RTSP 1), 33.7 (RTSP 4), 8.7 (HLS);
-mediamtx 13.7, 57.4, 21.2, 52.5, 17.5.
+Per stream-second (one publisher's stream, CPU ms per second of the 8 s window, i.e. % of one
+core): akio 6.25 (RTMP 1 reader), 13.75 (RTMP 8 readers), 13.75 (RTSP 1), 33.75 (RTSP 4), 8.75
+(HLS); mediamtx 13.75, 57.5, 21.25, 52.5, 17.5.
 
 ## Reading
 
-- **akio uses 0.24–0.65× mediamtx's server CPU for the same delivered bytes**, i.e. mediamtx
-  costs 1.5–4.2× what akio costs in this workload: the widest gap is the hub's fan-out (eight
-  RTMP readers, 110 vs 460 ms per 8 s, 4.2×) and the narrowest RTSP (1.5×).
+- **akio uses 0.24–0.63× mediamtx's server CPU per delivered byte** (0.24–0.65× on CPU-ms
+  alone), i.e. mediamtx costs 1.6–4.2× what akio costs in this workload: the widest gap is the
+  hub's fan-out (eight RTMP readers, 110 vs 460 ms per 8 s at the same bytes, 4.2×) and the
+  narrowest RTSP (1.6× per byte).
 - **The fan-out is where the difference grows**: one reader to eight readers takes akio from 50 to
   110 ms (+60 ms) and mediamtx from 110 to 460 ms (+350 ms), for 8× the delivered bytes. akio's
   hub hands one parsed packet to all subscribers; mediamtx's relay runs a goroutine per reader
   and its own buffering.
-- **Same load on both**: per-reader delivery matches (1.506 MB/s = 12.05 Mbit/s; 12.039 MB/s for
-  eight readers), so the CPU difference is not a delivery difference. RTSP/TCP's bytes are the
-  video track only (the reader's `-map 0:v`), which is why they read 1.506 / 1.474 MB/s.
+- **The delivered bytes are not the same in every scenario.** RTMP and RTMP/8 deliver the same
+  bytes on both servers (1.506 MB/s per reader = 12.05 Mbit/s; 12.039 MB/s for eight readers).
+  RTSP/TCP delivers 12,058,624 bytes per reader per 8 s on akio against 11,796,480 on mediamtx
+  (some rounds 12,058,624), RTSP/TCP four readers 48,234,496 against 47,185,920, and HLS
+  12,058,624 against 12,320,768 — within ~2.2% either way. The CPU-ms ratios and the
+  per-delivered-byte ratios therefore differ a little (RTSP 0.647 vs 0.633, RTSP/4 0.643 vs
+  0.629, HLS 0.467 vs 0.477); the table gives both and the per-byte one is the cost comparison.
+  RTSP/TCP's bytes are the video track only (the reader's `-map 0:v`), which is also why they
+  read 1.506 / 1.474 MB/s.
 - **HLS** compares delivery throughput and CPU for one 12 Mbit/s stream: akio 70 ms vs mediamtx
   140 ms per 8 s. Player startup (first segment, first frame) and segment counts are not part of
   this; both servers were told the same 2 s segments and 500 ms parts.
@@ -127,7 +138,7 @@ mediamtx 13.7, 57.4, 21.2, 52.5, 17.5.
 `bench/results/media-2026-12-16/tools/prep.sh` makes the stream, `tools/run.sh` runs the 5 rounds
 under `quiet.sh` (its `wait_stream` waits for the stream before the readers; the run's log shows
 "stream not ready for mediamtx-hls" because the check looked for `EXT-X-TARGETDURATION` in
-mediamtx's multivariant playlist — the HLS readers still read the same bytes, the script now
+mediamtx's multivariant playlist — the HLS readers still received the stream, the script now
 accepts any `EXTM3U`); raw rows ([raw/rows.tsv](raw/rows.tsv): round, load average, server,
 scenario, readers, wall seconds, ticks, CPU ms, delivered bytes, MB/s, µs per MB), the environment
 ([raw/env.txt](raw/env.txt): host, kernel, CPUs, load, df, mediamtx version, ffmpeg version, akio
