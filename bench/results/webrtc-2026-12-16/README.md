@@ -1,8 +1,8 @@
 # WebRTC media path: same-run A/B (M15-T24)
 
-**Status: method and harness — waiting for the benchmark window.** The code changes are the
-`akio-rtp, akio-webrtc: fewer allocations per RTP packet` commit on team/TM1/M15-T24; this
-directory is the same-run A/B that decides whether they are kept.
+**Status: measured 2026-12-16 on the benchmark host in two quiet windows; the figures, the
+method as run and the decision (kept) are in [report.md](report.md).** This file is the method
+and the reproduction.
 
 ## What is compared
 
@@ -39,11 +39,14 @@ docs/BENCHMARKS.md and the DEV-PLAN row only from that host under `quiet.sh`, ne
 macOS or loaded host (docs/rules.md rule 17). Local smoke runs of the example are for
 correctness only.
 
-## What the row needs
+## Where the numbers went
 
-The DEV-PLAN section 4 row (WebRTC media and data channels) says **benchmarked: yes** and
+The DEV-PLAN section 4 row (WebRTC media and data channels) said **benchmarked: yes** and
 **optimized: partial** (`901bb712`, `f4f98330`), with "Every recorded run is a regression
-check; no pass on the media path itself" left. This pass is that pass: the A/B decides whether
-the per-packet allocation cuts clear the +3% bar (and no regression in the other modes); if they
-do, the row is yes/yes with the numbers cited, and if they do not the result is recorded as
-measured-not-adopted and the code changes are not landed.
+check; no pass on the media path itself" left. This pass is that pass: media +3.8% and +3.4% in
+two windows, audio and video CPU per frame about 3% lower, `dc` and video rate unchanged or
+better, no public API change; the row is now yes/yes with those numbers and the remaining
+cut candidates (the payload copies into the RTP packet, the retransmission history and the SRTP
+output; in-place SRTP protection and a batched UDP send, both API additions) in its left note.
+`audio`'s paced frames/s is 0.976 in both windows: ADR-087's note that the rate is paced and
+CPU per frame is the metric applies.

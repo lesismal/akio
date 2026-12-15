@@ -1,0 +1,112 @@
+# round 1 media base
+BENCH media 163.8
+# round 1 media new
+BENCH media 170.1
+# round 1 dc base
+BENCH dc 142.5
+# round 1 dc new
+BENCH dc 141.9
+# round 1 audio base
+BENCH audio 46.8 9.36
+# round 1 audio new
+BENCH audio 45.5 9.05
+# round 1 video base
+BENCH video 47.9 9.94
+# round 1 video new
+BENCH video 48.3 9.46
+# round 2 media new
+BENCH media 170.0
+# round 2 media base
+BENCH media 163.2
+# round 2 dc new
+BENCH dc 140.5
+# round 2 dc base
+BENCH dc 141.4
+# round 2 audio new
+BENCH audio 46.1 9.15
+# round 2 audio base
+BENCH audio 46.8 9.36
+# round 2 video new
+BENCH video 48.3 9.47
+# round 2 video base
+BENCH video 47.9 9.82
+# round 3 media base
+BENCH media 163.7
+# round 3 media new
+BENCH media 169.3
+# round 3 dc base
+BENCH dc 141.2
+# round 3 dc new
+BENCH dc 141.1
+# round 3 audio base
+BENCH audio 46.9 9.40
+# round 3 audio new
+BENCH audio 45.7 9.11
+# round 3 video base
+BENCH video 47.9 9.77
+# round 3 video new
+BENCH video 48.3 9.47
+# round 4 media new
+BENCH media 168.6
+# round 4 media base
+BENCH media 163.3
+# round 4 dc new
+BENCH dc 140.9
+# round 4 dc base
+BENCH dc 141.3
+# round 4 audio new
+BENCH audio 45.7 9.08
+# round 4 audio base
+BENCH audio 46.6 9.30
+# round 4 video new
+BENCH video 48.4 9.42
+# round 4 video base
+BENCH video 47.9 9.75
+# round 5 media base
+BENCH media 163.4
+# round 5 media new
+BENCH media 169.7
+# round 5 dc base
+BENCH dc 141.0
+# round 5 dc new
+BENCH dc 142.6
+# round 5 audio base
+BENCH audio 46.7 9.34
+# round 5 audio new
+BENCH audio 45.7 9.10
+# round 5 video base
+BENCH video 47.9 9.87
+# round 5 video new
+BENCH video 48.3 9.47
+# round 6 media new
+BENCH media 169.8
+# round 6 media base
+BENCH media 163.7
+# round 6 dc new
+BENCH dc 141.5
+# round 6 dc base
+BENCH dc 141.8
+# round 6 audio new
+BENCH audio 45.8 9.12
+# round 6 audio base
+BENCH audio 46.8 9.34
+# round 6 video new
+BENCH video 48.3 9.44
+# round 6 video base
+BENCH video 47.9 9.83
+# round 7 media base
+BENCH media 163.5
+# round 7 media new
+BENCH media 169.1
+# round 7 dc base
+BENCH dc 142.1
+# round 7 dc new
+BENCH dc 141.9
+# round 7 audio base
+BENCH audio 46.8 9.36
+# round 7 audio new
+BENCH audio 45.5 9.02
+# round 7 video base
+BENCH video 47.9 9.81
+# round 7 video new
+BENCH video 48.4 9.43

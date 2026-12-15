@@ -4780,6 +4780,44 @@ per-case ratios; the 20 cases are in the results report.
   RFC 6904 / 9335 header-extension encryption and cryptex, libsrtp's other crypto backends
   (NSS, internal), non-x86 hosts.
 
+### WebRTC media path: per-packet allocations (M15-T24, same-run A/B, 2026-12-16)
+
+The `webrtc-bench` A/B the earlier WebRTC rows use: base `main` at `d79ebdb7` against the branch
+`83a23412` (the code change `408837ac` plus its harness), each in its own target directory,
+default configuration (no estimator, no pacing),
+pinned to CPUs 2-9 under `quiet.sh`, 7 rounds of 5 s per side and mode, a fresh process per run,
+the order within a round reversed every other round, two quiet windows (16:37-16:43Z and
+16:44-16:50Z; `fit-llm` stopped and inactive in every round, `df` 50G before and after, load
+0.27 0.58 0.39 at the second window's start). Full table, changes and raw lines:
+[bench/results/webrtc-2026-12-16](../bench/results/webrtc-2026-12-16/report.md).
+
+| Mode | metric | window 1, base → new | new / base | window 2, base → new | new / base |
+|---|---|---:|---:|---:|---:|
+| media | MB/s | 163.5 → 169.7 | **1.038** | 163.7 → 169.3 | **1.034** |
+| dc | MB/s | 141.4 → 141.5 | 1.001 | 141.8 → 141.2 | 0.996 |
+| audio | thousand frames/s | 46.8 → 45.7 | 0.976 | 46.7 → 45.6 | 0.976 |
+| audio | CPU us/frame | 9.4 → 9.1 | **0.972** | 9.3 → 9.1 | **0.970** |
+| video | thousand frames/s | 47.9 → 48.3 | 1.008 | 47.9 → 48.3 | 1.008 |
+| video | CPU us/frame | 9.8 → 9.5 | **0.963** | 9.8 → 9.5 | **0.970** |
+
+- **The media path is faster**: +3.8% and +3.4% MB/s, faster in every round (per-round ratios
+  1.032-1.042 and 1.024-1.053). The pass removes per-packet allocations and copies on the
+  sender: `RtpHeader::write` walks the negotiated extension map once and writes each value from
+  a stack value (no `Vec` per extension value, no sort), a frame's extension values are built
+  once instead of per packet, the `CodecParams` clone per frame and per received packet is gone,
+  `SendStream`'s history keeps the `RtpHeader` it sent instead of a second ext clone, and the
+  transport-wide send log (a `BTreeMap` insert and prune per packet) is kept only when the
+  estimator is on and RFC 8888 is not (its results are discarded otherwise; the sequence numbers
+  still go out).
+- **CPU per frame** falls in the paced modes too: audio 9.4 → 9.1 / 9.3 → 9.1 us (about -3%),
+  video 9.8 → 9.5 us (about -3%), and video's paced frames/s is up 0.8%. Audio's paced
+  frames/s is 0.976 in both windows: ADR-087's note applies (the mode follows the wall clock; CPU
+  per frame is the metric).
+- **Data channels unchanged** (1.001, 0.996; ranges straddle 1): no SCTP or DTLS code changed.
+- Not measured: the estimator-on path (the send log is kept there), loss and RTX, FEC, TURN/TLS.
+  Left: the payload copies into the RTP packet, the retransmission history and the SRTP output;
+  in-place SRTP protection and a batched UDP send would each be a public API addition.
+
 ## Not measured
 
 - **DPDK** with a real NIC (none on the host); `akio-dpdk` only through its stack benchmark above.
