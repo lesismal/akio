@@ -1,0 +1,11 @@
+filter=false bounds=false inplace=false disk_queue=None sequential=true files=8
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2277.3 MiB/s (0.22 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 16% of the time, file_progress ok 2.8 us)
+round 1: 2314.4 MiB/s (0.22 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 16% of the time, file_progress ok 2.8 us)
+round 2: 2406.7 MiB/s (0.21 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 16% of the time, file_progress ok 2.8 us)
+round 3: 2329.7 MiB/s (0.22 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 16% of the time, file_progress ok 2.8 us)
+round 4: 2356.8 MiB/s (0.22 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 15% of the time, file_progress ok 2.8 us)
+round 5: 2384.1 MiB/s (0.21 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 16% of the time, file_progress ok 2.8 us)
+round 6: 2346.2 MiB/s (0.22 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 15% of the time, file_progress ok 2.8 us)
+round 7: 2411.5 MiB/s (0.21 s, in-place changes 0, filter calls 0, files in order 8/8, first file at 16% of the time, file_progress ok 2.8 us)
+median 2356.8 MiB/s (filter calls total 0)

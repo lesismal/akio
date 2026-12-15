@@ -1,7 +1,8 @@
 # A torrent's sequential download: in order against rarest first (M15-T32)
 
-**Status: method and harness — the timed window runs after impl-a's T31 window; the numbers
-are in [report.md](report.md) once it exists.**
+**Status: measured 2026-12-16 on the benchmark host in one quiet window; the numbers, the
+window hygiene and the decision are in [report.md](report.md).** This file is the method and
+the reproduction.
 
 ## What is compared
 
@@ -67,8 +68,12 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 
 ## What the row needs
 
-The row says **benchmarked: no**, **optimized: no**, with "None needed when off (one `bool` per
+The row said **benchmarked: no**, **optimized: no**, with "None needed when off (one `bool` per
 pick). On, `bt-bench` in order against rarest first with one seeder; the cost in the swarm is
 the caller's choice, as in fib." This run benchmarks the in-order pick against rarest first
-with one seeder, and each file's bytes had; what the cells become is decided by the numbers
-and stated in the report.
+with one seeder: MiB/s 2,327.2 against 2,248.7 (+3.5%, per-round 0.999-1.049 — no in-order
+cost, a small gain), files completed in index order 8/8 against 5/8, file 0's bytes all had
+at 16% against 100% of the transfer, `file_progress()` 2.8 µs per call and every file's
+length in all 56 transfers on each side. The row is yes/yes: benchmarked from this run,
+optimized "none needed" (when off, one `bool` per pick; the swarm cost is the caller's
+choice, not measured), with the not-measured list in its left.

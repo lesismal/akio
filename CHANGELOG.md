@@ -10,6 +10,19 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: sequential download (in order) against rarest first (M15-T32)
+
+- **akio-bittorrent**: measured on the quiet host in one window, `bt-bench` with one seeder
+  and the same 512 MiB torrent as 8 equal files (`BT_BENCH_FILES=8`), CPUs 2-9, 7 rounds, one
+  run per variant per round alternating: rarest first against in order
+  (`BT_BENCH_SEQUENTIAL=1`, `AddOptions::sequential`): MiB/s 2,248.7 against 2,327.2 (+3.5%;
+  per-round ratio 0.999-1.049, no in-order cost with one seeder), files completed in index
+  order 5/8 against 8/8, file 0's bytes all had at 100% against 16% of the transfer,
+  `file_progress()` 2.8 µs per call on the completed torrent and every file's length in all 56
+  transfers on each side. "None needed when off (one `bool` per pick)" stands; the cost in a
+  swarm is the caller's choice and is not measured. Report in
+  `bench/results/bittorrent-sequential-2026-12-16`; DEV-PLAN row yes/yes.
+
 ### Benchmarks: a TLS client over the caller's blocking transport (M15-T31)
 
 - **akio-tls**: `tls-client-bench` (new example in `akio`), `BlockingTls` over a blocking

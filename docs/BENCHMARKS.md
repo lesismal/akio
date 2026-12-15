@@ -5649,3 +5649,39 @@ production change. Not measured: TLS 1.2, kTLS, resumption/0-RTT, post-quantum k
 certificates, revocation, other suites and certificates; other record sizes and flows, other
 windows, the write/read split; a real network, other blocking transports, many connections, other
 work on the caller's thread. Report: `bench/results/tls-client-2026-12-16/report.md`.
+
+## Sequential download (in order) against rarest first (M15-T32, 2026-12-16)
+
+The row's sequential download, each file's bytes had (ADR-199, akit A320):
+`AddOptions::sequential` / `Torrent::set_sequential` and the in-order piece pick, beside
+`Torrent::file_progress()`. `bt-bench` (one seeder, one leecher per transfer, in memory,
+`threads=2`, TCP plain) with two environment switches added for this row —
+`BT_BENCH_SEQUENTIAL=1` (the in-order pick; unset is the rarest-first pick it had before, plus
+one `bool` read per pick) and `BT_BENCH_FILES=8` (the 512 MiB payload as 8 equal 64 MiB files,
+so each file's bytes had are reported: files completed in index order, file 0's completion
+percent, and `file_progress()` checked against the file lengths and timed per call on the
+completed torrent). One `bt-bench` run per variant per round (8 transfers each), variant order
+alternating by round, CPUs 2-9, one quiet window on the benchmark host (Ryzen 7 7800X3D, Linux
+7.0.0-44), 7 rounds. Medians and ranges in the report
+([report.md](../bench/results/bittorrent-sequential-2026-12-16/report.md)).
+
+| Metric | rarest first | in order (sequential) | in order / rarest first |
+|---|---:|---:|---:|
+| MiB/s, median of the 7 round medians (min-max) | 2,248.7 (2,223.5-2,319.1) | 2,327.2 (2,297.2-2,351.5) | **1.035** |
+| per-round ratio, median (min-max) | | | 1.026 (0.999-1.049) |
+| files completed in index order, median of 56 (min-max) | 5 (3-6) of 8 | **8 (8-8) of 8** | |
+| file 0's bytes all had, median % of the transfer | 100 (99-100) | **16 (15-17)** | |
+| `file_progress()` per call, µs, median | 2.8 (2.8-2.9) | 2.8 (2.8-2.9) | |
+| `file_progress()` returned every file's length | 56/56 | 56/56 | |
+
+With one seeder the in-order pick is not slower — +3.5% in its favour (the in-order reads), no
+in-order cost to report; the cost in a swarm, where in order spreads pieces less across peers,
+is the caller's choice, as in fib (ADR-199) and is not measured. In order completes the 8
+files in index order in every transfer and file 0's bytes are all had at 16% of the run;
+rarest first, picking randomly among equal-availability pieces with one seeder, completes
+files in order 5 of 8 on average and file 0 only at the end. `file_progress()` reads the
+piece state: 2.8 µs per call on the completed 8-file, 2048-piece torrent, every file's length
+in all 56 transfers on each side. Not measured: multi-seeder swarms, other piece orders, real
+disk, uTP/RC4, v2/hybrid torrents, files that are not a multiple of the piece length,
+empty/padding/shared pieces, `file_progress()` during a download, `pieces()` cost, CPU per
+byte, other CPUs/OSes.

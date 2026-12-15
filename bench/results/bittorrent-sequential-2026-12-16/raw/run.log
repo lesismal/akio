@@ -1,0 +1,46 @@
+# window 2026-12-15T22:35:10Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 1.43 0.57 0.25, commit 9dd59cbf, pinned to CPUs 2-9, fit-llm inactive, qwen4 active, df 49G free
+# bt-bench 512 8 tcp plain with BT_BENCH_FILES=8 (8 equal files): variant rarest (the default rarest-first pick) and sequence (BT_BENCH_SEQUENTIAL=1, the in-order pick), one seeder and one leecher in memory; one run per variant per round (8 transfers of 512 MiB each), variant order alternating by round; 7 rounds, CPUs 2-9
+# columns: MiB/s per transfer; files in order = files 0..7 whose bytes were all had in index order; file0_pct = when file 0's bytes were all had (% of the transfer); fp_us = Torrent::file_progress() per call on the completed torrent; fp_ok = it returned every file's length
+# round 1 rarest start load 1.43 0.57 0.25 fit-llm inactive qwen4 active
+# round 1 rarest done load 1.69 0.66 0.28 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6832
+# round 1 rarest median 2241.5 MiB/s (filter calls total 0)
+# round 1 sequence start load 1.69 0.66 0.28 fit-llm inactive qwen4 active
+# round 1 sequence done load 1.87 0.71 0.30 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6837
+# round 1 sequence median 2337.4 MiB/s (filter calls total 0)
+# round 2 sequence start load 1.87 0.71 0.30 fit-llm inactive qwen4 active
+# round 2 sequence done load 1.90 0.75 0.32 fit-llm inactive qwen4 active strata-cpu-pct 0.15 wall-ms 6830
+# round 2 sequence median 2356.8 MiB/s (filter calls total 0)
+# round 2 rarest start load 1.90 0.75 0.32 fit-llm inactive qwen4 active
+# round 2 rarest done load 2.07 0.81 0.34 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6832
+# round 2 rarest median 2304.4 MiB/s (filter calls total 0)
+# round 3 rarest start load 2.07 0.81 0.34 fit-llm inactive qwen4 active
+# round 3 rarest done load 2.22 0.88 0.37 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6842
+# round 3 rarest median 2224.4 MiB/s (filter calls total 0)
+# round 3 sequence start load 2.22 0.88 0.37 fit-llm inactive qwen4 active
+# round 3 sequence done load 2.53 0.97 0.40 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6836
+# round 3 sequence median 2298.3 MiB/s (filter calls total 0)
+# round 4 sequence start load 2.53 0.97 0.40 fit-llm inactive qwen4 active
+# round 4 sequence done load 2.61 1.04 0.43 fit-llm inactive qwen4 active strata-cpu-pct 0.15 wall-ms 6837
+# round 4 sequence median 2299.1 MiB/s (filter calls total 0)
+# round 4 rarest start load 2.61 1.04 0.43 fit-llm inactive qwen4 active
+# round 4 rarest done load 2.48 1.03 0.43 fit-llm inactive qwen4 active strata-cpu-pct 0.15 wall-ms 6817
+# round 4 rarest median 2324.8 MiB/s (filter calls total 0)
+# round 5 rarest start load 2.48 1.03 0.43 fit-llm inactive qwen4 active
+# round 5 rarest done load 2.57 1.10 0.46 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6835
+# round 5 rarest median 2312.8 MiB/s (filter calls total 0)
+# round 5 sequence start load 2.57 1.10 0.46 fit-llm inactive qwen4 active
+# round 5 sequence done load 2.45 1.10 0.46 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6837
+# round 5 sequence median 2334.4 MiB/s (filter calls total 0)
+# round 6 sequence start load 2.45 1.10 0.46 fit-llm inactive qwen4 active
+# round 6 sequence done load 2.71 1.19 0.50 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6832
+# round 6 sequence median 2329.3 MiB/s (filter calls total 0)
+# round 6 rarest start load 2.71 1.19 0.50 fit-llm inactive qwen4 active
+# round 6 rarest done load 2.73 1.22 0.51 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6839
+# round 6 rarest median 2254.9 MiB/s (filter calls total 0)
+# round 7 rarest start load 2.73 1.22 0.51 fit-llm inactive qwen4 active
+# round 7 rarest done load 2.78 1.28 0.54 fit-llm inactive qwen4 active strata-cpu-pct 0.29 wall-ms 6833
+# round 7 rarest median 2243.1 MiB/s (filter calls total 0)
+# round 7 sequence start load 2.78 1.28 0.54 fit-llm inactive qwen4 active
+# round 7 sequence done load 2.64 1.28 0.54 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 6839
+# round 7 sequence median 2347.1 MiB/s (filter calls total 0)
+# window done 2026-12-15T22:36:55Z: load 2.64 1.28 0.54
