@@ -1,0 +1,140 @@
+[1/base] round 0: 2458.1 MiB/s (0.10 s)
+round 1: 2543.7 MiB/s (0.10 s)
+round 2: 2545.6 MiB/s (0.10 s)
+round 3: 2549.6 MiB/s (0.10 s)
+round 4: 2538.8 MiB/s (0.10 s)
+median 2543.7 MiB/s
+[1/feat] round 0: 2527.4 MiB/s (0.10 s)
+round 1: 2556.0 MiB/s (0.10 s)
+round 2: 2570.7 MiB/s (0.10 s)
+round 3: 2541.8 MiB/s (0.10 s)
+round 4: 2611.9 MiB/s (0.10 s)
+median 2556.0 MiB/s
+[1/cur] filter=false bounds=false inplace=false disk_queue=None sequential=false files=1
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2398.0 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 1: 2448.2 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 2: 2527.6 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 3: 2496.3 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 4: 2504.9 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+median 2496.3 MiB/s (filter calls total 0)
+[2/feat] round 0: 2473.6 MiB/s (0.10 s)
+round 1: 2596.8 MiB/s (0.10 s)
+round 2: 2487.5 MiB/s (0.10 s)
+round 3: 2600.0 MiB/s (0.10 s)
+round 4: 2609.3 MiB/s (0.10 s)
+median 2596.8 MiB/s
+[2/cur] filter=false bounds=false inplace=false disk_queue=None sequential=false files=1
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2443.9 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 1: 2443.0 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 2: 2455.0 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 3: 2420.7 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 4: 2480.4 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+median 2443.9 MiB/s (filter calls total 0)
+[2/base] round 0: 2466.6 MiB/s (0.10 s)
+round 1: 2553.9 MiB/s (0.10 s)
+round 2: 2486.2 MiB/s (0.10 s)
+round 3: 2502.6 MiB/s (0.10 s)
+round 4: 2559.2 MiB/s (0.10 s)
+median 2502.6 MiB/s
+[3/cur] filter=false bounds=false inplace=false disk_queue=None sequential=false files=1
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2377.7 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 1: 2440.2 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 2: 2500.4 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 3: 2457.7 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 4: 2501.8 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+median 2457.7 MiB/s (filter calls total 0)
+[3/base] round 0: 2523.0 MiB/s (0.10 s)
+round 1: 2608.4 MiB/s (0.10 s)
+round 2: 2401.3 MiB/s (0.11 s)
+round 3: 2643.2 MiB/s (0.10 s)
+round 4: 2578.6 MiB/s (0.10 s)
+median 2578.6 MiB/s
+[3/feat] round 0: 2587.9 MiB/s (0.10 s)
+round 1: 2565.5 MiB/s (0.10 s)
+round 2: 2493.2 MiB/s (0.10 s)
+round 3: 2480.4 MiB/s (0.10 s)
+round 4: 2355.2 MiB/s (0.11 s)
+median 2493.2 MiB/s
+[4/base] round 0: 2364.0 MiB/s (0.11 s)
+round 1: 2449.5 MiB/s (0.10 s)
+round 2: 2604.1 MiB/s (0.10 s)
+round 3: 2547.7 MiB/s (0.10 s)
+round 4: 2541.0 MiB/s (0.10 s)
+median 2541.0 MiB/s
+[4/feat] round 0: 2518.4 MiB/s (0.10 s)
+round 1: 2484.8 MiB/s (0.10 s)
+round 2: 2568.2 MiB/s (0.10 s)
+round 3: 2600.8 MiB/s (0.10 s)
+round 4: 2560.2 MiB/s (0.10 s)
+median 2560.2 MiB/s
+[4/cur] filter=false bounds=false inplace=false disk_queue=None sequential=false files=1
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2427.3 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 1: 2503.3 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 2: 2542.7 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 3: 2482.9 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 4: 2520.8 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+median 2503.3 MiB/s (filter calls total 0)
+[5/feat] round 0: 2449.5 MiB/s (0.10 s)
+round 1: 2490.9 MiB/s (0.10 s)
+round 2: 2484.8 MiB/s (0.10 s)
+round 3: 2477.2 MiB/s (0.10 s)
+round 4: 2498.0 MiB/s (0.10 s)
+median 2484.8 MiB/s
+[5/cur] filter=false bounds=false inplace=false disk_queue=None sequential=false files=1
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2366.8 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 1: 2460.6 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 2: 2444.6 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 3: 2457.2 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 4: 2493.1 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+median 2457.2 MiB/s (filter calls total 0)
+[5/base] round 0: 2450.0 MiB/s (0.10 s)
+round 1: 2585.7 MiB/s (0.10 s)
+round 2: 2592.4 MiB/s (0.10 s)
+round 3: 2554.3 MiB/s (0.10 s)
+round 4: 2514.3 MiB/s (0.10 s)
+median 2554.3 MiB/s
+[6/cur] filter=false bounds=false inplace=false disk_queue=None sequential=false files=1
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2377.5 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 1: 2352.0 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 2: 2390.3 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+round 3: 2470.4 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 4: 2466.8 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+median 2390.3 MiB/s (filter calls total 0)
+[6/base] round 0: 2491.7 MiB/s (0.10 s)
+round 1: 2624.4 MiB/s (0.10 s)
+round 2: 2418.1 MiB/s (0.11 s)
+round 3: 2483.4 MiB/s (0.10 s)
+round 4: 2491.9 MiB/s (0.10 s)
+median 2491.7 MiB/s
+[6/feat] round 0: 2491.7 MiB/s (0.10 s)
+round 1: 2546.2 MiB/s (0.10 s)
+round 2: 2545.3 MiB/s (0.10 s)
+round 3: 2557.9 MiB/s (0.10 s)
+round 4: 2412.9 MiB/s (0.11 s)
+median 2545.3 MiB/s
+[7/base] round 0: 2511.9 MiB/s (0.10 s)
+round 1: 1860.6 MiB/s (0.14 s)
+round 2: 2532.6 MiB/s (0.10 s)
+round 3: 2581.6 MiB/s (0.10 s)
+round 4: 2478.9 MiB/s (0.10 s)
+median 2511.9 MiB/s
+[7/feat] round 0: 2462.8 MiB/s (0.10 s)
+round 1: 2368.2 MiB/s (0.11 s)
+round 2: 2583.1 MiB/s (0.10 s)
+round 3: 2518.3 MiB/s (0.10 s)
+round 4: 2516.0 MiB/s (0.10 s)
+median 2516.0 MiB/s
+[7/cur] filter=false bounds=false inplace=false disk_queue=None sequential=false files=1
+limits max_conns=200 max_half_open=32 max_peers_per_torrent=50 disk_queue_bytes=67108864
+round 0: 2443.2 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 1: 2461.8 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 2: 2462.4 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 3: 2457.2 MiB/s (0.10 s, in-place changes 0, filter calls 0)
+round 4: 2339.0 MiB/s (0.11 s, in-place changes 0, filter calls 0)
+median 2457.2 MiB/s (filter calls total 0)

@@ -5720,3 +5720,45 @@ MiB/s (the same `FileStorage` underneath). "None needed" stands: microseconds an
 per torrent, not per piece or block. Not measured: real disk, other storage kinds, the
 `storage` > opener > `dir` precedence, magnet links' info arrival, many concurrent torrents,
 memory, other CPUs/OSes.
+## A BitTorrent reader of a torrent's bytes, and file priorities (M15-T33, 2026-12-16)
+
+**(a) `bt-bench` A/B, no reader and no priorities.** The feature (ADR-196, akit A287) is already on
+main (`906253d36`), so the row's "against main" is the tree it was written against: the same
+`bt-bench.rs` file (`git diff 9772e107 906253d36 -- crates/akio-bittorrent/examples/bt-bench.rs` is
+empty) built from `9772e107` and from `906253d36`, release, `bt-bench 256 5 tcp plain` (no reader,
+no priorities, no sequential, no filter), 7 rotating rounds with a third binary `cur` (main
+`dcd01fce` + the harness), CPUs 2-9, `quiet.sh`.
+
+| binary | tree | median MiB/s | per-round ratio vs `9772e107`, median (range) |
+|---|---|---:|---:|
+| `tb` | `9772e107` (before the reader/priorities) | 2,541.0 | – |
+| `tf` | `906253d36` (the feature) | 2,545.3 | **1.0048** (0.9669-1.0376) |
+| `cur` | main `dcd01fce` + the harness | 2,457.2 | **0.9765** (0.9531-0.9852) |
+
+`cur` against `906253d36`: 0.9766 (0.9391-0.9889). The picker's extra map and `Vec` per candidate
+piece costs nothing measurable (1.0048); the current tree is 2.4% below the pre-feature tree from
+changes between the feature and main (A284's gate checks per block request, A320's pick, others),
+not from this feature — reported, not isolated.
+
+**(b) Streaming one file through `Reader` at a paced seeder** (`bt-reader-bench`, new example):
+one 32 MiB file, 64 KiB pieces, in memory; seeder paced at 16 MiB/s (`RateLimits`); leecher added
+paused, a `Reader` (default 4 MiB readahead), `resume()` starts the clock; a byte at 0 first, then
+the 4 MiB ranges in order, each issued after the previous answer; 7 alternating rounds against the
+same torrent with no reader (`wait_complete` — a whole-file time, not a first byte).
+
+| | median (range) |
+|---|---:|
+| time to the first byte | **2.1 ms** (2.0-2.3) |
+| ranges, cumulative ms | 77.9, 379.1, 579.5, 880.3, 1,081.5, 1,382.3, 1,583.5, **1,884.8** |
+| reader's total | 1,884.8 ms (1,881.7-1,886.3) |
+| no reader, whole file | 1,883.8 ms (1,881.9-1,884.8) |
+| ratio no-reader / reader total | 0.9995 (0.9981-1.0013) |
+
+The 16 MiB/s pace sets the total time whichever order the pieces come in, so the two totals are
+equal; the reader's evidence is the first byte (2.1 ms) and the per-range times against the
+whole-file 1,883.8 ms. Other processes 0.0-26.9 ms/s, the qwen/strata engine 0.0-4.8 ms/s, no row
+contended. Not measured: file priorities (`Skip`/`High`/`Normal`, shared pieces, changes
+mid-download), other torrent/reader shapes (multi-file, other piece/range sizes, out-of-order
+reads, several readers, other readahead), the picker under a large swarm, the source of the
+current tree's 2.4%, a real network, uTP/encryption, a slow disk, memory. Report:
+`bench/results/bittorrent-reader-2026-12-16/report.md`.
