@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：MD4 对比 OpenSSL（M15-T30）
+
+- **akio-crypto**：在安静主机上一个窗口测量，`Md4::digest` 对比 OpenSSL 3.0.13 通过其 legacy provider 的
+  MD4（一次性 `EVP_Digest`；头文件来自主机上 `libssl-dev` 的 deb，解包在 /root 下），CPU 2-9，7 轮，每个
+  测量一个新进程：16 KiB 的 MD4 646.6 对 1,753.1 MB/s（0.37 倍，OpenSSL 的 C 在批量数据上更快），一个
+  32 字节密码散列（一次 NTLM NT 散列）118.0 对 210.4 ns/次（0.56 倍，更快；OpenSSL 的一次性调用每次分配
+  上下文）。“无需优化：NTLM 每次登录只对一个密码求散列”成立；没有生产改动（基准是新示例 `md4-bench`）。
+  报告在 `bench/results/md4-2026-12-16`；DEV-PLAN 行 yes/yes。
+
 ### 基准：RtcServer 上 peer 自己的配置（M15-T28）
 
 - **akio-webrtc**：在安静主机上两个窗口测量，`RtcServer::accept_offer_with`（配置来自参数）对比服务器的闭包

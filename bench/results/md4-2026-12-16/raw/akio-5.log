@@ -1,0 +1,3 @@
+akio MD4("abc") = a448017aaf21d8525fc10ae87aa6729d
+BENCH 16384-MB/s 646.1
+BENCH 32-ns 118.0
