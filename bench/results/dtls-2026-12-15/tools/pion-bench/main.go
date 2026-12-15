@@ -7,7 +7,18 @@
 // One process, no sockets: the two pion connections sit on two PacketConns that pass datagrams
 // through channels, so the measurement is the record layer and the handshake only, as akio's
 // examples and openssl-bench measure them. pion/dtls v3 is DTLS 1.2 (ECDSA P-256 self-signed,
-// ECDHE, AES-128-GCM or ChaCha20-Poly1305). One measurement per invocation, printed as
+// ECDHE, AES-128-GCM or ChaCha20-Poly1305).
+//
+// Like the other two tools it runs one thread at a time: GOMAXPROCS(1) puts every goroutine of
+// the process on one OS thread (the Go runtime keeps its own background threads). The client
+// and the server are two goroutines that take turns on that thread, where akio and OpenSSL run
+// both ends in sequence on the one thread.
+//
+// The server does not ask for a HelloVerifyRequest (InsecureSkipVerifyHello), as akio's
+// dtls-hs-bench sets `with_hello_verify(false)` and openssl-bench leaves SSL_OP_COOKIE_EXCHANGE
+// off: the handshake measured is the same one-flight shape in all three.
+//
+// One measurement per invocation, printed as
 //   pion <op> dtls1.2 <suite> <payload> <rate> <MB/s>
 package main
 
@@ -23,6 +34,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -158,6 +170,8 @@ func connect(cert tls.Certificate, id dtls.CipherSuiteID) (*dtls.Conn, *dtls.Con
 	scfg := &dtls.Config{
 		Certificates: []tls.Certificate{cert},
 		CipherSuites: []dtls.CipherSuiteID{id},
+		// No HelloVerifyRequest: the handshake is the one-flight shape akio and OpenSSL run.
+		InsecureSkipVerifyHello: true,
 	}
 	var wg sync.WaitGroup
 	var client, server *dtls.Conn
@@ -201,6 +215,8 @@ func main() {
 	if len(os.Args) < 2 {
 		fail("usage", errors.New("pion-bench records <payload> <n> <aes128|chacha> | handshakes <n>"))
 	}
+	// One OS thread for the whole process, like the other two tools (see the package comment).
+	runtime.GOMAXPROCS(1)
 	cert := selfSigned()
 	switch os.Args[1] {
 	case "records":
