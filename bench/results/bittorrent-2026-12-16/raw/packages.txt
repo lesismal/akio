@@ -1,0 +1,6 @@
+# reference packages fetched with apt-get download and unpacked under /root/t26/lt
+libboost-python1.83.0_1.83.0-2.1ubuntu3.3_amd64.deb
+libboost-system1.83.0_1.83.0-2.1ubuntu3.3_amd64.deb
+libtorrent-rasterbar2.0t64_2.0.10-1.1build2_amd64.deb
+python3-libtorrent_2.0.10-1.1build2_amd64.deb
+# host python3: 3.12.3; libtorrent.__version__: 2.0.10.0

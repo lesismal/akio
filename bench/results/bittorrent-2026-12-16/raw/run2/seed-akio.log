@@ -1,0 +1,48 @@
+[31b3061d] MetadataReceived
+seed 31b3061db6a6112212ea06398997e6a884f52181 on 127.0.0.1:27100 as -ON0100-���M�hQĶ
+[31b3061d] Checked { pieces: 4096 }
+seeding
+peer 127.0.0.1:17738 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:17738)
+uploaded 1073741824 to 0 peers []
+peer 127.0.0.1:21385 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:21385)
+uploaded 2147483648 to 0 peers []
+uploaded 2147483648 to 0 peers []
+peer 127.0.0.1:15375 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:15375)
+uploaded 3221225472 to 0 peers []
+peer 127.0.0.1:4282 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:4282)
+uploaded 4294967296 to 0 peers []
+peer 127.0.0.1:12167 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:12167)
+uploaded 5368709120 to 0 peers []
+peer 127.0.0.1:4298 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:4298)
+uploaded 6442450944 to 0 peers []
+peer 127.0.0.1:4314 client None utp false encrypted false
+uploaded 7251935232 to 1 peers [(127.0.0.1:4314, false, false)]
+[31b3061d] PeerDisconnected(127.0.0.1:4314)
+uploaded 7516192768 to 0 peers []
+peer 127.0.0.1:11007 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:11007)
+peer 127.0.0.1:52004 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:52004)
+uploaded 9663676416 to 0 peers []
+peer 127.0.0.1:47573 client None utp false encrypted false
+uploaded 9689612288 to 1 peers [(127.0.0.1:47573, false, false)]
+[31b3061d] PeerDisconnected(127.0.0.1:47573)
+uploaded 10737418240 to 0 peers []
+peer 127.0.0.1:49345 client None utp false encrypted false
+uploaded 10813095936 to 1 peers [(127.0.0.1:49345, false, false)]
+[31b3061d] PeerDisconnected(127.0.0.1:49345)
+peer 127.0.0.1:52010 client None utp false encrypted false
+uploaded 12531515392 to 1 peers [(127.0.0.1:52010, false, false)]
+[31b3061d] PeerDisconnected(127.0.0.1:52010)
+peer 127.0.0.1:54749 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:54749)
+uploaded 13958643712 to 0 peers []
+peer 127.0.0.1:4484 client None utp false encrypted false
+[31b3061d] PeerDisconnected(127.0.0.1:4484)
+uploaded 15032385536 to 0 peers []

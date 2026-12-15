@@ -18,6 +18,16 @@ akio 的所有重要变更都记录在这里。格式遵循
   0.477（0.467）；RTMP 两边交付字节相同，RTSP 与 HLS 相差最多约 2.2%。无生产代码
   改动（基准服务器是新示例 `media-bench-server`）；报告在 `bench/results/media-2026-12-16`，DEV-PLAN 行 yes / yes。
 
+### 基准：BitTorrent 客户端对比 libtorrent（M15-T26）
+
+- **akio-bittorrent**：在安静主机上对比 libtorrent 2.0.10（Ubuntu 24.04 的 `python3-libtorrent`，
+  解包在 /root 下；`lt-bench.py`），同一个回环群体、同一个种子（1 GiB、v1、256 KiB 分片，数据在 tmpfs、
+  两个 seeder 目录硬链接），只用 TCP，无 uTP/加密/DHT/tracker，独立进程，7 轮 × 2 个安静窗口，四种
+  seeder->leecher 配对：akio-akio 1,756.2 MiB/s（1,697-1,757）对 lt-lt 665.0（592-942），2.64 倍；
+  akio 做种给 libtorrent leecher 871.5（同一个 leecher 的 1.31 倍），libtorrent 做种给 akio leecher
+  1,457.2（同一个 seeder 的 2.19 倍）。无代码改动；报告在 `bench/results/bittorrent-2026-12-16`；此前
+  2,180 MiB/s 的 `bt-bench` 数字是进程内内存存储，不可比；DEV-PLAN 行 yes/yes，待办项去掉 BitTorrent。
+
 ### 基准：SCTP 数据通道对比 usrsctp（M15-T23）
 
 - **akio-sctp**：在安静主机上以内存内方式对比 usrsctp（`c8aebc9`，CMake Release，`-Dsctp_build_programs=ON`），

@@ -20,6 +20,18 @@ All notable changes to `akio` are documented here. The format follows
   production change (the benchmark server is a new example, `media-bench-server`); report in
   `bench/results/media-2026-12-16`, DEV-PLAN row yes / yes.
 
+### Benchmarks: BitTorrent client against libtorrent (M15-T26)
+
+- **akio-bittorrent**: measured on the quiet host against libtorrent 2.0.10 (Ubuntu 24.04
+  `python3-libtorrent`, unpacked under /root; `lt-bench.py`), one loopback swarm, same torrent
+  (1 GiB, v1, 256 KiB pieces, data in tmpfs with the seeder dirs hard-linked), TCP only, no
+  uTP/encryption/DHT/tracker, separate processes, 7 rounds x 2 quiet windows, four
+  seeder->leecher pairs: akio-akio 1,756.2 MiB/s (1,697-1,757) against lt-lt 665.0 (592-942) =
+  2.64x; akio seeding to a libtorrent leecher 871.5 (1.31x the same leecher), libtorrent seeding
+  to an akio leecher 1,457.2 (2.19x the same seeder). No code change; report in
+  `bench/results/bittorrent-2026-12-16`; the 2,180 MiB/s `bt-bench` figure before is in-process
+  in-memory and not comparable; DEV-PLAN row yes/yes, the Open todos drop BitTorrent.
+
 ### Benchmarks: SCTP data channels against usrsctp (M15-T23)
 
 - **akio-sctp**: measured in memory on the quiet host against usrsctp (`c8aebc9`, CMake Release,

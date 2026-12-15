@@ -1,0 +1,68 @@
+# window 2026-12-15T18:17:58Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 1.22 0.30 0.10, commit bda550e1, pinned to CPUs 2-9, fit-llm inactive, df 50G free
+# akio: bt-interop seed/leech (file storage); libtorrent: /usr/bin/python3 libtorrent 2.0.10.0, lt-bench.py (file storage); TCP only, no uTP, no encryption, no DHT/LSD/tracker
+# torrent 31b3061db6a6112212ea06398997e6a884f52181, v1, piece length 262144 bytes, 1024 MiB, seed data and leecher data in /dev/shm/t26 (tmpfs)
+# pairs: akio-akio (akio seeder -> akio leecher), lt-lt, akio-lt (akio seeder -> libtorrent leecher), lt-akio; 7 rounds, pair order rotated by round
+# round 1 load 1.22 0.30 0.10 fit-llm inactive
+# round 1 akio-akio 1754.4 MiB/s
+# round 1 akio-akio done, load 1.22 0.30 0.10, fit-llm inactive
+# round 1 lt-lt 632.6 MiB/s
+# round 1 lt-lt done, load 1.22 0.30 0.10, fit-llm inactive
+# round 1 akio-lt 885.9 MiB/s
+# round 1 akio-lt done, load 1.22 0.30 0.10, fit-llm inactive
+# round 1 lt-akio 1643.4 MiB/s
+# round 1 lt-akio done, load 1.22 0.30 0.10, fit-llm inactive
+# round 2 load 1.22 0.30 0.10 fit-llm inactive
+# round 2 lt-lt 657.0 MiB/s
+# round 2 lt-lt done, load 1.20 0.31 0.11, fit-llm inactive
+# round 2 akio-lt 834.0 MiB/s
+# round 2 akio-lt done, load 1.20 0.31 0.11, fit-llm inactive
+# round 2 lt-akio 1642.0 MiB/s
+# round 2 lt-akio done, load 1.20 0.31 0.11, fit-llm inactive
+# round 2 akio-akio 1755.0 MiB/s
+# round 2 akio-akio done, load 1.20 0.31 0.11, fit-llm inactive
+# round 3 load 1.20 0.31 0.11 fit-llm inactive
+# round 3 akio-lt 824.0 MiB/s
+# round 3 akio-lt done, load 1.10 0.31 0.10, fit-llm inactive
+# round 3 lt-akio 1696.9 MiB/s
+# round 3 lt-akio done, load 1.10 0.31 0.10, fit-llm inactive
+# round 3 akio-akio 1755.7 MiB/s
+# round 3 akio-akio done, load 1.10 0.31 0.10, fit-llm inactive
+# round 3 lt-lt 591.7 MiB/s
+# round 3 lt-lt done, load 1.10 0.31 0.10, fit-llm inactive
+# round 4 load 1.10 0.31 0.10 fit-llm inactive
+# round 4 lt-akio 1108.4 MiB/s
+# round 4 lt-akio done, load 1.26 0.35 0.12, fit-llm inactive
+# round 4 akio-akio 1755.7 MiB/s
+# round 4 akio-akio done, load 1.26 0.35 0.12, fit-llm inactive
+# round 4 lt-lt 863.8 MiB/s
+# round 4 lt-lt done, load 1.26 0.35 0.12, fit-llm inactive
+# round 4 akio-lt 879.9 MiB/s
+# round 4 akio-lt done, load 1.26 0.35 0.12, fit-llm inactive
+# round 5 load 1.26 0.35 0.12 fit-llm inactive
+# round 5 akio-akio 1756.7 MiB/s
+# round 5 akio-akio done, load 1.26 0.35 0.12, fit-llm inactive
+# round 5 lt-lt 634.3 MiB/s
+# round 5 lt-lt done, load 1.16 0.35 0.12, fit-llm inactive
+# round 5 akio-lt 922.5 MiB/s
+# round 5 akio-lt done, load 1.16 0.35 0.12, fit-llm inactive
+# round 5 lt-akio 1499.0 MiB/s
+# round 5 lt-akio done, load 1.16 0.35 0.12, fit-llm inactive
+# round 6 load 1.16 0.35 0.12 fit-llm inactive
+# round 6 lt-lt 639.0 MiB/s
+# round 6 lt-lt done, load 2.42 0.62 0.21, fit-llm inactive
+# round 6 akio-lt 749.0 MiB/s
+# round 6 akio-lt done, load 2.42 0.62 0.21, fit-llm inactive
+# round 6 lt-akio 1818.4 MiB/s
+# round 6 lt-akio done, load 2.42 0.62 0.21, fit-llm inactive
+# round 6 akio-akio 1756.3 MiB/s
+# round 6 akio-akio done, load 2.42 0.62 0.21, fit-llm inactive
+# round 7 load 2.42 0.62 0.21 fit-llm inactive
+# round 7 akio-lt 952.4 MiB/s
+# round 7 akio-lt done, load 2.42 0.62 0.21, fit-llm inactive
+# round 7 lt-akio 1340.8 MiB/s
+# round 7 lt-akio done, load 2.39 0.65 0.22, fit-llm inactive
+# round 7 akio-akio 1756.2 MiB/s
+# round 7 akio-akio done, load 2.39 0.65 0.22, fit-llm inactive
+# round 7 lt-lt 916.9 MiB/s
+# round 7 lt-lt done, load 2.39 0.65 0.22, fit-llm inactive
+# window done 2026-12-15T18:18:31Z: load 2.39 0.65 0.22

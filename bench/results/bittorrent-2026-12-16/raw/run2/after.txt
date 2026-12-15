@@ -1,0 +1,4 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  458G  385G   50G  89% /
+ 02:19:24 up 9 days,  8:25,  5 users,  load average: 2.51, 0.91, 0.33
+2.51 0.91 0.33 1/796 4134389

@@ -4694,3 +4694,26 @@ akio 50 到 110 ms，mediamtx 110 到 460 ms）。两边 HLS 都设为 2 s 分�
 未测：RTSP over UDP（两边都用 TCP）、延迟与播放器启动、HLS 分段数、其他发布端/编码/码率、超过 8 个读取端、
 SRT 与 WebRTC（不属本行）；SRS 未使用（参考服务器是 mediamtx）。报告在
 `bench/results/media-2026-12-16/report.md`。
+
+## BitTorrent 客户端：对比 libtorrent（M15-T26，2026-12-16）
+
+`akio-bittorrent` 的客户端（`bt-interop seed/leech`，文件存储）对比 **libtorrent 2.0.10**（Ubuntu 24.04 的
+`python3-libtorrent`，`lt-bench.py`），同一个回环群体、同一个种子、同一类存储：一个 1 GiB 文件、v1、
+256 KiB 分片，数据在 `/dev/shm`（两个 seeder 目录硬链接同一个文件，每次运行一个空的 leecher 目录），
+只用 TCP（无 uTP），关闭加密，无 DHT/LSD/tracker，直接添加一个 peer，两边绑定 CPU 2-9，在基准主机上
+（Ryzen 7 7800X3D，Linux 7.0.0-44）用 `quiet.sh`，两个安静窗口各 7 轮，每轮轮换配对顺序；`fit-llm` 每轮
+都不活动，负载 1.10-2.42。按 leecher 打印的 MiB/s（从 `add_torrent` 到完成，含分片哈希）；中位数和范围在
+报告里（[report.md](../bench/results/bittorrent-2026-12-16/report.md)）。配对：seeder -> leecher。
+
+| 配对 | 窗口 1 | 窗口 2 | 14 轮中位数（最小最大） | / lt-lt |
+|---|---:|---:|---:|---:|
+| akio-akio | 1,755.7 | 1,756.5 | 1,756.2（1,697.1-1,757.4） | **2.64** |
+| lt-lt | 639.0 | 890.4 | 665.0（591.7-942.1） | 1.00 |
+| akio-lt | 879.9 | 863.1 | 871.5（749.0-952.4） | **1.31** |
+| lt-akio | 1,642.0 | 1,414.2 | 1,457.2（864.3-1,818.4） | **2.19** |
+
+akio 的客户端在两种角色上都领先 libtorrent：同客户端对同客户端 2.64 倍，作发送方（同一个 libtorrent
+leecher）1.31 倍，作接收方（同一个 libtorrent seeder）2.19 倍。akio 的配对很稳（1,697-1,757）；libtorrent
+自己的配对在 592-942 之间波动（两个窗口的中位数为 639 和 890）——参考实现跑的是默认设置。此前的 2,180 MiB/s
+`bt-bench` 数字是进程内、内存存储，不可比。未测：对端掉线、多 peer 群体、tracker/DHT、uTP、MSE/RC4、v2/混合
+种子、web seed、真实磁盘、libtorrent 2.0.11 与调优过的参考实现。
