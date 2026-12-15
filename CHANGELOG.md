@@ -23,6 +23,18 @@ All notable changes to `akio` are documented here. The format follows
   chosen once per torrent" stands — microseconds and one factory call per torrent, and both
   paths make the same `FileStorage`. Report in `bench/results/bittorrent-storage-2026-12-16`;
   DEV-PLAN row yes/yes.
+### Benchmarks: BitTorrent reader of a torrent's bytes, file priorities (M15-T33)
+
+- **akio-bittorrent**: (a) `bt-bench` A/B, the same harness file at `9772e107` (before the
+  feature) and `906253d36` (the reader/priorities commit, already on main), `256 5 tcp plain`, no
+  reader/priorities/sequential/filter, 7 rotating rounds: 2,541.0 vs 2,545.3 MiB/s (median
+  per-round ratio 1.0048, 0.9669-1.0376); the current tree (main dcd01fce + the harness) 2,457.2,
+  0.9765 of 9772e107 (0.9531-0.9852) and 0.9766 of 906253d36 — not this feature, reported. (b)
+  streaming one 32 MiB file at a seeder paced to 16 MiB/s through `Reader`: first byte 2.1 ms
+  (2.0-2.3), 4 MiB ranges at 77.9, 379.1, 579.5, 880.3, 1,081.5, 1,382.3, 1,583.5, 1,884.8 ms,
+  total 1,884.8; no reader (whole file) 1,883.8, ratio 0.9995 (0.9981-1.0013). No production
+  change; report in `bench/results/bittorrent-reader-2026-12-16`, DEV-PLAN row benchmarked yes,
+  optimized n/a (no cheap win).
 
 ### Benchmarks: sequential download (in order) against rarest first (M15-T32)
 
