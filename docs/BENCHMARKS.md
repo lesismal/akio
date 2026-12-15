@@ -5657,7 +5657,8 @@ The row's sequential download, each file's bytes had (ADR-199, akit A320):
 `Torrent::file_progress()`. `bt-bench` (one seeder, one leecher per transfer, in memory,
 `threads=2`, TCP plain) with two environment switches added for this row —
 `BT_BENCH_SEQUENTIAL=1` (the in-order pick; unset is the rarest-first pick it had before, plus
-one `bool` read per pick) and `BT_BENCH_FILES=8` (the 512 MiB payload as 8 equal 64 MiB files,
+one `bool` read per pick — T29's base 2,145.7 MiB/s was a single-file torrent, this one is 8
+equal files, not directly comparable) and `BT_BENCH_FILES=8` (the 512 MiB payload as 8 equal 64 MiB files,
 so each file's bytes had are reported: files completed in index order, file 0's completion
 percent, and `file_progress()` checked against the file lengths and timed per call on the
 completed torrent). One `bt-bench` run per variant per round (8 transfers each), variant order
@@ -5668,14 +5669,18 @@ alternating by round, CPUs 2-9, one quiet window on the benchmark host (Ryzen 7 
 | Metric | rarest first | in order (sequential) | in order / rarest first |
 |---|---:|---:|---:|
 | MiB/s, median of the 7 round medians (min-max) | 2,248.7 (2,223.5-2,319.1) | 2,327.2 (2,297.2-2,351.5) | **1.035** |
-| per-round ratio, median (min-max) | | | 1.026 (0.999-1.049) |
+| same-round ratio, median (min-max) | | | 1.033 (0.991-1.040) |
 | files completed in index order, median of 56 (min-max) | 5 (3-6) of 8 | **8 (8-8) of 8** | |
 | file 0's bytes all had, median % of the transfer | 100 (99-100) | **16 (15-17)** | |
 | `file_progress()` per call, µs, median | 2.8 (2.8-2.9) | 2.8 (2.8-2.9) | |
 | `file_progress()` returned every file's length | 56/56 | 56/56 | |
 
-With one seeder the in-order pick is not slower — +3.5% in its favour (the in-order reads), no
-in-order cost to report; the cost in a swarm, where in order spreads pieces less across peers,
+Round medians are `statistics.median` of a round's 8 transfers (the mean of the two middle
+values) and the MiB/s row is the median of the 7 round medians; `bt-bench`'s printed median
+takes the upper middle (2,254.9 and 2,334.4 for the medians of its 7 printed round medians,
+the same ratio 1.035). With one seeder the in-order pick is not slower — +3.5% in its favour
+(the in-order reads), the same-round ratios 0.991-1.040 (median 1.033; only round 4 at 0.991
+is below 1), no in-order cost to report; the cost in a swarm, where in order spreads pieces less across peers,
 is the caller's choice, as in fib (ADR-199) and is not measured. In order completes the 8
 files in index order in every transfer and file 0's bytes are all had at 16% of the run;
 rarest first, picking randomly among equal-availability pieces with one seeder, completes

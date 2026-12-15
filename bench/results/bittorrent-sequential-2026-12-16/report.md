@@ -43,17 +43,25 @@ caller's choice, as in fib."
 | Metric | rarest first | in order (sequential) | in order / rarest first |
 |---|---:|---:|---:|
 | MiB/s, median of the 7 round medians (min-max) | 2,248.7 (2,223.5-2,319.1) | 2,327.2 (2,297.2-2,351.5) | **1.035** |
-| per-round ratio, median (min-max) | | | 1.026 (0.999-1.049) |
+| same-round ratio, median (min-max) | | | 1.033 (0.991-1.040) |
 | files completed in index order, median of 56 (min-max) | 5 (3-6) of 8 | **8 (8-8) of 8** | |
 | file 0's bytes all had, median % of the transfer (min-max) | 100 (99-100) | **16 (15-17)** | |
 | `file_progress()` per call, µs, median (min-max) | 2.8 (2.8-2.9) | 2.8 (2.8-2.9) | |
 | `file_progress()` returned every file's length | 56/56 | 56/56 | |
 
+Round medians and medians of medians here are `statistics.median` throughout: a round median is
+the median of its 8 transfers (the mean of the two middle values), and the MiB/s row is the
+median of the 7 round medians. (`bt-bench` prints the upper middle of its 8 transfers instead;
+the medians of its 7 printed round medians are 2,254.9 and 2,334.4 MiB/s — the same ratio
+1.035 — and the raw logs keep both.) The same-round ratios are each round's in-order median
+over that same round's rarest-first median: 1.034, 1.028, 1.033, 0.991, 1.024, 1.035, 1.040.
+
 ## Reading the numbers
 
 - **Throughput with one seeder: in order is not slower.** The median of the round medians is
-  2,327.2 MiB/s against 2,248.7 MiB/s (**+3.5%**), the per-round ratios 0.999-1.049 (median
-  1.026, one round level, the rest above 1). There is no material in-order cost to report;
+  2,327.2 MiB/s against 2,248.7 MiB/s (**+3.5%**), the same-round ratios 0.991-1.040 (median
+  1.033; round 4 is the one below 1, at 0.991, the other six 1.024-1.040). There is no
+  material in-order cost to report;
   the small gain is in its favour (the in-order pick reads the payload in order, which the
   seeder's and leecher's memory paths like). The cost of the in-order pick **in a swarm**
   (with many peers it spreads pieces less) is the caller's choice, as in fib (ADR-199) — not
@@ -71,7 +79,8 @@ caller's choice, as in fib."
 - **The off path**: rarest first is the same picker as before plus one `bool` read per pick
   (ADR-199); the rarest-first side here is that path: 2,248.7 MiB/s, 5/8 files in order, file
   0 at 100%, `file_progress()` 2.8 µs. That is the "None needed when off" evidence; there is
-  no separate off-path cost to measure.
+  no separate off-path cost to measure. Its 2,248.7 MiB/s is not directly comparable with
+  T29's base 2,145.7 MiB/s, which was a single-file torrent (this one is 8 equal files).
 
 ## Not measured
 
@@ -92,21 +101,24 @@ caller's choice, as in fib."
   and its `strata*` processes used 0.00% of a core at 10 runs, 0.15% at 3 and 0.29% at 1 —
   all below the 2% threshold, so no CONTENDED marks (rule: `fit-llm` active OR (`qwen4` active
   AND strata > 2% of a core); the log records the ticks).
-- Load: 1.43-2.31 (1-minute, the benchmark's own two processes), 0.57-1.27 (5-minute),
-  0.25-0.55 (15-minute); each run 6.8 s (bt-bench rebuilds the 512 MiB payload and its torrent
-  at start, then 8 transfers, then the `file_progress()` timing).
+- Load: 1.43-2.78 (1-minute; the benchmark's own process, one `bt-bench` with its seeder and
+  leecher), 0.57-1.28 (5-minute), 0.25-0.54 (15-minute); each run 6.8 s (bt-bench rebuilds
+  the 512 MiB payload and its torrent at start, then 8 transfers, then the `file_progress()`
+  timing).
 - `df -h /` 50G before and 50G after removing `/root/s32`; `/dev/shm` empty throughout;
   `/root/s32` held the synced worktree and the target dir only.
 
 ## Decision and the row
 
 Benchmarked: **yes** — in order against rarest first with one seeder: MiB/s 2,327.2 against
-2,248.7 (+3.5%, per-round 0.999-1.049, no cost), files completed in index order 8/8 against
+2,248.7 (+3.5%; same-round ratios 0.991-1.040, median 1.033, no cost), files completed in
+index order 8/8 against
 5/8, file 0's bytes all had at 16% against 100% of the transfer, `file_progress()` 2.8 µs
 per call and every file's length in all 56 transfers on each side. Optimized: **none
 needed** — when off (the rarest-first path) it is one `bool` per pick (ADR-199); when on, the
-measured cost with one seeder is nil (in order is slightly faster); the cost in a swarm is
-the caller's choice and is not measured. The left note keeps that sentence and adds the
+measured cost with one seeder is nil (in order is slightly faster; the off path's 2,248.7
+MiB/s is not directly comparable with T29's single-file 2,145.7); the cost in a swarm is the
+caller's choice and is not measured. The left note keeps that sentence and adds the
 not-measured list.
 
 ## Provenance and raw data

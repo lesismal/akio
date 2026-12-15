@@ -71,9 +71,13 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 The row said **benchmarked: no**, **optimized: no**, with "None needed when off (one `bool` per
 pick). On, `bt-bench` in order against rarest first with one seeder; the cost in the swarm is
 the caller's choice, as in fib." This run benchmarks the in-order pick against rarest first
-with one seeder: MiB/s 2,327.2 against 2,248.7 (+3.5%, per-round 0.999-1.049 — no in-order
-cost, a small gain), files completed in index order 8/8 against 5/8, file 0's bytes all had
-at 16% against 100% of the transfer, `file_progress()` 2.8 µs per call and every file's
-length in all 56 transfers on each side. The row is yes/yes: benchmarked from this run,
-optimized "none needed" (when off, one `bool` per pick; the swarm cost is the caller's
-choice, not measured), with the not-measured list in its left.
+with one seeder: MiB/s 2,327.2 against 2,248.7 (+3.5%; same-round ratios 0.991-1.040, median
+1.033 — one round (4) below 1, no in-order cost, a small gain), files completed in index
+order 8/8 against 5/8, file 0's bytes all had at 16% against 100% of the transfer,
+`file_progress()` 2.8 µs per call and every file's length in all 56 transfers on each side.
+The row is yes/yes: benchmarked from this run, optimized "none needed" (when off, one `bool`
+per pick; the rarest-first off path's 2,248.7 MiB/s is not directly comparable with T29's
+single-file 2,145.7; the swarm cost is the caller's choice, not measured), with the
+not-measured list in its left. Round medians are `statistics.median` of the 8 transfers (the
+mean of the two middle values; bt-bench's printed median takes the upper middle — 2,254.9 vs
+2,334.4 MiB/s for the medians of its 7 printed round medians, the same ratio 1.035).
