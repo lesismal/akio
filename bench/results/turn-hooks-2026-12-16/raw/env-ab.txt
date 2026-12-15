@@ -1,0 +1,8 @@
+2026-12-16T03:31:11+08:00
+Linux ubuntu-System-Product-Name 7.0.0-44-generic #44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+16
+ 03:31:11 up 9 days,  9:37,  5 users,  load average: 10.51, 7.46, 4.70
+/dev/nvme0n1p6  458G  386G   49G  89% /
+35ec158d
+1085f493fcee200047a7165158a090fb0747fd408d7dcc91c6606b686367bda2  /root/m15t27/bin/base
+3d2106ef5c0fd7160764129b5ee20570af22c8ab9e1a90b673757bfc1b060b76  /root/m15t27/bin/trial

@@ -1,0 +1,174 @@
+diff --git a/crates/akio-turn/src/core.rs b/crates/akio-turn/src/core.rs
+index b38e8a88..e6316d87 100644
+--- a/crates/akio-turn/src/core.rs
++++ b/crates/akio-turn/src/core.rs
+@@ -1432,7 +1432,12 @@ impl TurnCore {
+     }
+ 
+     fn peer_ok(&self, peer: SocketAddr) -> bool {
+-        let cfg = &self.shared.cfg;
++        Self::peer_ok_cfg(&self.shared.cfg, peer)
++    }
++
++    /// [`peer_ok`](Self::peer_ok) without borrowing the core: the relay path holds an
++    /// allocation of `self.allocs`.
++    fn peer_ok_cfg(cfg: &TurnConfig, peer: SocketAddr) -> bool {
+         if let Some(f) = &cfg.peer_allowed {
+             return f(peer);
+         }
+@@ -1523,13 +1528,16 @@ impl TurnCore {
+         }
+     }
+ 
+-    /// Whether [`TurnConfig::on_relay`] lets `n` bytes of `client`'s allocation go toward the
+-    /// peer (`to_peer`) or the client; when it does, they are counted.
+-    fn pass(&mut self, client: SocketAddr, to_peer: bool, n: usize) -> bool {
+-        let Some(a) = self.allocs.get_mut(&client) else {
+-            return false;
+-        };
+-        if let Some(f) = &self.shared.cfg.on_relay {
++    /// Whether [`TurnConfig::on_relay`] lets `n` bytes of `a` go toward the peer (`to_peer`)
++    /// or the client; when it does, they are counted.
++    fn pass(
++        cfg: &TurnConfig,
++        stats: &mut TurnStats,
++        a: &mut Allocation,
++        to_peer: bool,
++        n: usize,
++    ) -> bool {
++        if let Some(f) = &cfg.on_relay {
+             if !f(&a.user, to_peer, n) {
+                 return false;
+             }
+@@ -1537,12 +1545,12 @@ impl TurnCore {
+         let bytes = n as u64;
+         if to_peer {
+             a.to_peer.add(n);
+-            self.stats.to_peer += 1;
+-            self.stats.to_peer_bytes = self.stats.to_peer_bytes.saturating_add(bytes);
++            stats.to_peer += 1;
++            stats.to_peer_bytes = stats.to_peer_bytes.saturating_add(bytes);
+         } else {
+             a.to_client.add(n);
+-            self.stats.to_client += 1;
+-            self.stats.to_client_bytes = self.stats.to_client_bytes.saturating_add(bytes);
++            stats.to_client += 1;
++            stats.to_client_bytes = stats.to_client_bytes.saturating_add(bytes);
+         }
+         true
+     }
+@@ -1561,7 +1569,7 @@ impl TurnCore {
+         if data.len() < 4 + len {
+             return false;
+         }
+-        let Some(a) = self.allocs.get(&client) else {
++        let Some(a) = self.allocs.get_mut(&client) else {
+             return false;
+         };
+         if a.tcp.is_some() {
+@@ -1573,16 +1581,17 @@ impl TurnCore {
+         let Some(r) = a.relay_for(peer, now) else {
+             return false;
+         };
+-        if exp <= now || !self.peer_ok(peer) {
++        if exp <= now || !Self::peer_ok_cfg(&self.shared.cfg, peer) {
+             return false;
+         }
+         let relay = r.relay;
+-        let Some(out) = self.relayed(ip) else {
++        let Some(out) = Self::relayed(&self.shared.cfg, &mut self.stats, ip) else {
++            drop(a);
+             self.ttl_exceeded(now, client, relay, peer, env);
+             return false;
+         };
+         let payload = &data[4..4 + len];
+-        if !self.pass(client, true, payload.len()) {
++        if !Self::pass(&self.shared.cfg, &mut self.stats, a, true, payload.len()) {
+             return false;
+         }
+         env.send_to_peer_ip(relay, peer, payload, out);
+@@ -1609,7 +1618,7 @@ impl TurnCore {
+         if df && !env.sets_dont_fragment() {
+             return false;
+         }
+-        let Some(a) = self.allocs.get(&client) else {
++        let Some(a) = self.allocs.get_mut(&client) else {
+             return false;
+         };
+         if a.tcp.is_some() || !a.perms.get(&peer.ip()).is_some_and(|&e| e > now) {
+@@ -1618,20 +1627,21 @@ impl TurnCore {
+         let Some(r) = a.relay_for(peer, now) else {
+             return false;
+         };
+-        if !self.peer_ok(peer) {
++        if !Self::peer_ok_cfg(&self.shared.cfg, peer) {
+             return false;
+         }
+         let relay = r.relay;
+-        let Some(mut out) = self.relayed(ip) else {
++        let Some(mut out) = Self::relayed(&self.shared.cfg, &mut self.stats, ip) else {
++            drop(a);
+             self.ttl_exceeded(now, client, relay, peer, env);
+             return false;
+         };
+         // DF applies IPv4 to IPv4 over UDP (section 14; translations to or from IPv6 ignore
+         // the attribute, section 13), and to everything from a stream client (section 15).
+-        let v4 = |a: SocketAddr| a.ip().to_canonical().is_ipv4();
++        let v4 = |x: SocketAddr| x.ip().to_canonical().is_ipv4();
+         out.dont_fragment =
+             df && (env.pads_channel_data(client) || (v4(client) && v4(peer) && relay.is_ipv4()));
+-        if !self.pass(client, true, payload.len()) {
++        if !Self::pass(&self.shared.cfg, &mut self.stats, a, true, payload.len()) {
+             return false;
+         }
+         env.send_to_peer_ip(relay, peer, payload, out);
+@@ -1715,7 +1725,7 @@ impl TurnCore {
+         let Some(&client) = self.by_relay.get(&relay) else {
+             return false;
+         };
+-        let Some(a) = self.allocs.get(&client) else {
++        let Some(a) = self.allocs.get_mut(&client) else {
+             return false;
+         };
+         // The relayed address it arrived on, alive, and of the peer's family.
+@@ -1726,7 +1736,7 @@ impl TurnCore {
+         if !live || !a.perms.get(&peer.ip()).is_some_and(|&e| e > now) {
+             return false;
+         }
+-        if !self.peer_ok(peer) || data.len() > usize::from(u16::MAX) {
++        if !Self::peer_ok_cfg(&self.shared.cfg, peer) || data.len() > usize::from(u16::MAX) {
+             return false;
+         }
+         let ch = a
+@@ -1737,12 +1747,12 @@ impl TurnCore {
+         let out = if env.pads_channel_data(client) {
+             IpFields::default()
+         } else {
+-            match self.relayed(ip) {
++            match Self::relayed(&self.shared.cfg, &mut self.stats, ip) {
+                 Some(out) => out,
+                 None => return false,
+             }
+         };
+-        if !self.pass(client, false, data.len()) {
++        if !Self::pass(&self.shared.cfg, &mut self.stats, a, false, data.len()) {
+             return false;
+         }
+         match ch {
+@@ -1778,14 +1788,13 @@ impl TurnCore {
+     /// DSCP when [`TurnConfig::copy_dscp`], the TTL one less when [`TurnConfig::copy_ttl`]
+     /// (unknown, 0, stays 0: the socket's). `None` (counted) when it came in with a TTL of 1:
+     /// one more hop would take it to 0, where a router drops it.
+-    fn relayed(&mut self, ip: IpFields) -> Option<IpFields> {
+-        let cfg = &self.shared.cfg;
++    fn relayed(cfg: &TurnConfig, stats: &mut TurnStats, ip: IpFields) -> Option<IpFields> {
+         let tos = if cfg.copy_dscp { ip.tos } else { ip.tos & 3 };
+         let ttl = match ip.ttl {
+             _ if !cfg.copy_ttl => 0,
+             0 => 0,
+             1 => {
+-                self.stats.ttl_expired += 1;
++                stats.ttl_expired += 1;
+                 return None;
+             }
+             t => t - 1,

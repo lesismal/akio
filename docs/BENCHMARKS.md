@@ -5532,3 +5532,31 @@ second ~0.8 ms, so its setup medians split by position, not by path (`raw/run1`)
 per-peer configurations differing between peers at once, other codecs, audio, data channels,
 `create_offer_with`, a real network, loss, memory, concurrent accepts, other CPUs/OSes, a
 prebuilt configuration reused across peers.
+## Hooks for a server embedding akio-turn (M15-T27, 2026-12-16)
+
+`akio-turn`'s relay benchmark (`crates/akio-turn/examples/turn-relay-bench.rs`, extended with the
+server threads' CPU per relayed datagram from `/proc/self/task/<tid>/schedstat` and a
+`TURN_BENCH_HOOK=none|relay|event|both` switch), 8 client/peer pairs × 100-byte datagrams blasted
+both ways, one I/O thread, 4 s window after 1 s warm-up, 7 rounds rotating the variants, on the
+benchmark host under `quiet.sh`, akio `35ec158d`. The server's threads are those taken after
+`engine.start()` and before the bench's own senders/receivers are spawned (the I/O thread, the TURN
+timer and the sweep); every other process on the host used 12-36 ms a second (the strata engine
+idle), no row marked contended.
+
+| Hook | µs per relayed datagram (median) | per-round ratio vs none, median (range) |
+|---|---:|---:|
+| none | 9.010 | – |
+| `on_relay` (counts payload bytes) | 9.019 | **1.0014** (0.9938-1.0865) |
+| `on_event` (counts events) | 9.016 | **0.9986** (0.9965-1.1167) |
+| both | 9.021 | **1.0026** (0.9617-1.1075) |
+
+Rounds 2-7 (steady clock): 0.9998 / 0.9985 / 1.0018 of none — the ADR-186 hooks cost within ±0.2%
+of the per-datagram CPU, and the server thread's CPU per datagram (9.01 µs at 87k datagrams/s, the
+thread at ~785 ms/s) is the measurement the throughput benchmark (±15%) could not give. A trial
+removing the second allocation lookup per datagram (`pass` taking the allocation the caller already
+holds) measured trial/base 0.9947 (no hook) and 0.9933 (both hooks) — 0.5-0.7% fewer µs per
+datagram, below the +3% bar: not kept. The wide ends of the ranges are the CPU clock ramp in round
+1 (107k datagrams/s, 8.07 µs/datagram). Not measured: other pairs/thread counts/datagram sizes, a
+paced rate, the per-direction CPU split, `on_relay` refusing datagrams, the peer filter,
+TURN-over-TCP allocations, the `stats()` call, `TurnCore` without the engine. Report:
+`bench/results/turn-hooks-2026-12-16/report.md`.

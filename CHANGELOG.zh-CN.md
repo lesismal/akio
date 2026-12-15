@@ -18,6 +18,14 @@ akio 的所有重要变更都记录在这里。格式遵循
   两侧连上 0.86 对 0.87 ms，媒体 154.4 对 154.2 MB/s，服务端 I/O 线程 3,631.3 对 3,630.1 µs/MB——没有可测的
   差异。调用已经存在（“无需优化”）；基准是一个新示例 `peer-config-bench`，没有生产改动。报告在
   `bench/results/peer-config-2026-12-16`；DEV-PLAN 行 yes/yes。
+### 基准：供嵌入 akio-turn 的服务器使用的钩子（M15-T27）
+
+- **akio-turn**：中继基准现在测服务端各线程每个中继数据报的 CPU（`/proc/self/task/<tid>/schedstat`）和钩子
+  （`on_relay`、`on_event`）：无钩子 9.010 µs/数据报，`on_relay` 为无钩子的 1.0014 倍、`on_event` 0.9986 倍、
+  两者都有 1.0026 倍（每轮中位；第 2-7 轮在 ±0.2% 内），8 对、1 个 I/O 线程、87k 数据报/秒。去掉每个数据报的
+  第二次分配查找后每数据报少 0.5-0.7% 的 µs（trial/base：无钩子 0.9947、两个钩子 0.9933；低于 +3% 门槛），
+  未保留。仅基准（示例）；报告在 `bench/results/turn-hooks-2026-12-16`，DEV-PLAN 行 benchmarked 是、
+  optimized 不适用（无便宜收益）。
 
 ### 基准：媒体服务器对比 mediamtx（M15-T25）
 
