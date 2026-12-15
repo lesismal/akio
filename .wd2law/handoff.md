@@ -1,10 +1,10 @@
 ---
-created_at: "2026-12-16T03:04:43+08:00"
+created_at: "2026-12-16T03:33:22+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: a8759b52
-note: 'TM1: T23 SCTP, M14-T03 flake, T24 WebRTC, T25 media server merged (16/47); T26 BitTorrent measured, rebasing'
+commit: 5716e32f
+note: 'TM1: T26 BitTorrent merged (5716e32f); T27 akio-turn window in progress; T28 holds'
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -18,8 +18,8 @@ sessions:
 
 ## S20261210-011256 [open] lead TM1: Benchmark and optimization backlog
 - by lesismal (agent:dsh) [main], since 12-10 01:12, tasks 
-- last: T25 review round 1 bounced on 'delivered bytes identical' claim (RTSP/HLS differ); impl-a fixed docs 6e494175 (per-byte ratios 0.633/0.629/0.477, range 0.24-0.63), now review round 2. T26 measured (akio 2.64x same-client, 1.31x sender, 2.19x leecher vs libtorrent); impl-b finish verify. gpu51 has external qwen4/ha-compare load; T26 discarded 2 windows.
+- last: T26 BitTorrent at review (27b0938c on 35ec158d); T26 rebase kept both sides, Open-todos ref clause now gone. Staffed T27 akio-turn hooks (impl-a, window first) and T28 peer-config RtcServer (impl-b, holds). Host quiet (load 0.01), qwen4/fit-llm active but idle.
 - next: run Window 2 (M15-T17) -> review/merge -> Window 3 (M15-T18) -> review/merge once gpu51 is quiet
 
-team TM1 · Benchmark and optimization backlog · 3 members · impl 31 · done 16
+team TM1 · Benchmark and optimization backlog · 3 members · impl 30 · done 17
 Next todo: M15-T07 Benchmark: Crypto on aarch64
