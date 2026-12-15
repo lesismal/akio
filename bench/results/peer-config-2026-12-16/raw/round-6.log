@@ -1,0 +1,8 @@
+BENCH accept with 6 55.8
+BENCH accept closure 6 55.4
+BENCH setup with 6 1.72
+BENCH media with 6 155.6
+BENCH srv-cpu with 6 3645.57
+BENCH setup closure 6 0.73
+BENCH media closure 6 155.1
+BENCH srv-cpu closure 6 3625.82
