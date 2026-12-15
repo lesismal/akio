@@ -224,9 +224,12 @@ fn a_response_slower_than_the_idle_timeout_is_still_sent() {
 fn a_stalled_body_gets_408_and_a_moving_one_completes() {
     let e = start(10_000, 10_000, 300);
     let mut s = connect(&e);
+    // The server's stall timer starts when the bytes arrive, which is before `write_all`
+    // returns: take t0 first, so the assertion measures the server's wait, not the delay
+    // between the write and the clock read.
+    let t0 = Instant::now();
     s.write_all(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhalf.")
         .unwrap();
-    let t0 = Instant::now();
     let rest = read_to_eof(&mut s);
     assert!(rest.starts_with("HTTP/1.1 408"), "{rest:?}");
     assert!(t0.elapsed() >= Duration::from_millis(300));
@@ -243,9 +246,9 @@ fn a_stalled_body_gets_408_and_a_moving_one_completes() {
 
     // Chunked, streamed to the service: a stall cuts the connection.
     let mut s = connect(&e);
+    let t0 = Instant::now();
     s.write_all(b"POST /sum HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n")
         .unwrap();
-    let t0 = Instant::now();
     read_to_eof(&mut s);
     assert!(t0.elapsed() >= Duration::from_millis(300));
     stop(&e);
