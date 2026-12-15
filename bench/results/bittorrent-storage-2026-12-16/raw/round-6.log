@@ -1,0 +1,5 @@
+BENCH add opener 6 4.8
+BENCH add dir 6 4.6
+BENCH rate opener 6 2424.8
+BENCH rate dir 6 2466.2
+BENCH opener-calls 6 2001

@@ -5690,3 +5690,33 @@ in all 56 transfers on each side. Not measured: multi-seeder swarms, other piece
 disk, uTP/RC4, v2/hybrid torrents, files that are not a multiple of the piece length,
 empty/padding/shared pieces, `file_progress()` during a download, `pieces()` cost, CPU per
 byte, other CPUs/OSes.
+
+## A torrent's own storage directory or opener (M15-T34, 2026-12-16)
+
+The row's feature (ADR-196, akit A286): `AddOptions::dir` (a `FileStorage` below the directory
+once the info dictionary is known, instead of `ClientConfig::data_dir`) and
+`AddOptions::storage_opener` (`StorageOpener`, `Arc<dyn Fn(&Info) -> Arc<dyn Storage>>`);
+both feed the torrent's storage factory, `storage` wins over both, the opener over `dir`, and
+the opener is called once under the torrent's lock. `bt-storage-bench` (new example) compares
+them on the benchmark host (Ryzen 7 7800X3D, Linux 7.0.0-44), one process per round, the
+paths alternating order, CPUs 2-9, 7 rounds, files below `/dev/shm` (tmpfs): dir = a fresh
+directory the client makes a `FileStorage` below, opener = the caller's closure making the
+same `FileStorage` and counting its calls; same 256 MiB payload and torrent, one seeder in
+memory. `add`: 2000 small torrents each into a fresh directory, µs per add; `rate`: one 256
+MiB download into the `FileStorage`, MiB/s from add to complete (the written file checked);
+`opener-calls`: the closure's calls, expected 2001 = 2000 adds + the download's torrent. Report
+with medians and ranges: [report.md](../bench/results/bittorrent-storage-2026-12-16/report.md).
+
+| Part | dir | opener | medians opener/dir | same-round ratio, median (min-max) |
+|---|---:|---:|---:|---:|
+| add, µs per torrent | 4.7 | 4.6 | 0.979 | 0.979 (0.958-1.043) |
+| download, MiB/s | 2,398.2 | 2,411.7 | 1.006 | 0.998 (0.938-1.060) |
+| opener calls (once per torrent) | – | 2,001 in all 7 rounds | – | – |
+
+The choice is once per torrent: the opener is called once per torrent (2,001 in every round)
+and the dir path uses the same per-torrent storage factory; the add is 4.7 against 4.6 µs per
+torrent (within the spread of a ~5 µs operation) and the download 2,398.2 against 2,411.7
+MiB/s (the same `FileStorage` underneath). "None needed" stands: microseconds and one call
+per torrent, not per piece or block. Not measured: real disk, other storage kinds, the
+`storage` > opener > `dir` precedence, magnet links' info arrival, many concurrent torrents,
+memory, other CPUs/OSes.
