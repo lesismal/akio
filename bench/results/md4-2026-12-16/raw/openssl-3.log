@@ -1,0 +1,4 @@
+openssl MD4("abc") = a448017aaf21d8525fc10ae87aa6729d
+OpenSSL 3.0.13 30 Jan 2024
+BENCH 16384-MB/s 1755.2
+BENCH 32-ns 211.4

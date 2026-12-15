@@ -5561,3 +5561,29 @@ datagram, below the +3% bar: not kept. The wide ends of the ranges are the CPU c
 paced rate, the per-direction CPU split, `on_relay` refusing datagrams, the peer filter,
 TURN-over-TCP allocations, the `stats()` call, `TurnCore` without the engine. Report:
 `bench/results/turn-hooks-2026-12-16/report.md`.
+
+## MD4 against OpenSSL (M15-T30, 2026-12-16)
+
+The row's MD4 (ADR-202, akit A331), the NT hash of NTLMv2: akio-crypto's `Md4::digest`
+(`crates/akio-crypto/examples/md4-bench.rs`) against **OpenSSL 3.0.13**'s MD4 through its
+**legacy provider** (`bench/results/md4-2026-12-16/tools/openssl-md4-bench.c`, one-shot
+`EVP_Digest` with `EVP_md4()`; headers from the host's `libssl-dev` unpacked under `/root`),
+on the benchmark host (Ryzen 7 7800X3D, Linux 7.0.0-44) in one quiet window: one process per
+measurement, 300 ms each, the tools alternating order by round, CPUs 2-9, 7 rounds; both print
+the RFC 1320 `MD4("abc") = a448017aaf21d8525fc10ae87aa6729d`. `16 KiB`: MB/s of MD4 over a
+16 KiB buffer (the cryptography table's MD5 row size); `32 bytes`: ns per digest of 32 bytes,
+a 16-character UTF-16LE password = one NTLM NT hash. Medians and ranges in the report
+([report.md](../bench/results/md4-2026-12-16/report.md)).
+
+| Operation | unit | akio | OpenSSL 3.0.13 | akio / OpenSSL |
+|---|---:|---:|---:|---:|
+| MD4, 16 KiB | MB/s | 646.6 | 1,753.1 | 0.37 |
+| one NTLM NT hash, 32 bytes | ns/digest | 118.0 | 210.4 | **0.56** |
+
+OpenSSL's C MD4 is 2.7x faster on bulk data (0.37x); on the use the row is about, one password
+hash per NTLM login, akio's one-shot digest is faster in absolute time (118.0 against 210.4
+ns — OpenSSL's one-shot `EVP_Digest` allocates its context per call, akio's `Md4::digest` is
+stack-only). "None needed" therefore stands: 0.12 us per NT hash, and no akio path hashes bulk
+data with MD4. Not measured: a reused `EVP_MD_CTX` or streaming MD4 on OpenSSL, inputs over
+16 KiB, HMAC-MD4, NTLMv2's full computation, CPU per byte, other CPUs/OSes, RustCrypto's
+`md-4`.

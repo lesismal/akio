@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: MD4 against OpenSSL (M15-T30)
+
+- **akio-crypto**: measured on the quiet host in one window, `Md4::digest` against OpenSSL
+  3.0.13's MD4 through its legacy provider (one-shot `EVP_Digest`; headers from the host's
+  `libssl-dev` unpacked under /root), CPUs 2-9, 7 rounds, one process per measurement: MD4 of
+  16 KiB 646.6 against 1,753.1 MB/s (0.37x — OpenSSL's C is faster on bulk), one 32-byte
+  password hash (one NTLM NT hash) 118.0 against 210.4 ns per digest (0.56x, faster; OpenSSL's
+  one-shot allocates its context per call). "None needed: NTLM hashes one password a login"
+  stands; no production change (the bench is a new `md4-bench` example). Report in
+  `bench/results/md4-2026-12-16`; DEV-PLAN row yes/yes.
+
 ### Benchmarks: a peer's own configuration on an RtcServer (M15-T28)
 
 - **akio-webrtc**: measured on the quiet host in two windows, `RtcServer::accept_offer_with`

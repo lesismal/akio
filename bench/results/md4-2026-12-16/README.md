@@ -1,7 +1,8 @@
 # MD4 (NTLM's NT hash) against OpenSSL (M15-T30)
 
-**Status: method and harness — the timed window runs after impl-a's T29 window; the numbers
-are in [report.md](report.md) once it exists.**
+**Status: measured 2026-12-16 on the benchmark host in one quiet window; the numbers, the
+open questions and the decision are in [report.md](report.md).** This file is the method and
+the reproduction.
 
 ## What is compared
 
@@ -52,6 +53,10 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 
 ## What the row needs
 
-The row says **benchmarked: no**, **optimized: no**, with "None needed: NTLM hashes one
-password a login." This run benchmarks MD4 against OpenSSL; what the cells become is decided
-by the numbers and stated in the report.
+The row said **benchmarked: no**, **optimized: no**, with "None needed: NTLM hashes one
+password a login." This run benchmarks MD4 against OpenSSL 3.0.13: 16 KiB 646.6 against
+1,753.1 MB/s (akio 0.37x — OpenSSL's C is faster on bulk), one 32-byte NTLM NT hash 118.0
+against 210.4 ns per digest (akio 0.56x, faster; OpenSSL's one-shot EVP_Digest allocates its
+context per call). NTLM hashes one password a login, so the row is yes/yes with the
+"none needed" evidence in the report; the row's left keeps that sentence and adds the
+not-measured list.

@@ -4768,3 +4768,25 @@ TURN 计时器线程不在其中——基准的原始 `Client` 用的是清扫�
 （107k 数据报/秒、8.07 µs/数据报）。未测：其他对数/线程数/数据报大小、限速发送、按方向的 CPU 拆分、`on_relay`
 拒收数据报、对端过滤、TURN over TCP 分配、`stats()` 调用、不经引擎的 `TurnCore`。报告在
 `bench/results/turn-hooks-2026-12-16/report.md`。
+
+## MD4 对比 OpenSSL（M15-T30，2026-12-16）
+
+本行的 MD4（ADR-202，akit A331，NTLMv2 的 NT 散列）：akio-crypto 的 `Md4::digest`
+（`crates/akio-crypto/examples/md4-bench.rs`）对比 **OpenSSL 3.0.13** 通过其 **legacy provider**
+提供的 MD4（`bench/results/md4-2026-12-16/tools/openssl-md4-bench.c`，一次性 `EVP_Digest` 加
+`EVP_md4()`；头文件来自主机上 `libssl-dev` 的 deb，解包在 `/root` 下），在基准主机上（Ryzen 7
+7800X3D，Linux 7.0.0-44）一个安静窗口内测量：每个测量一个新进程，各 300 ms，工具顺序每轮轮换，CPU 2-9，
+7 轮；两边都打印 RFC 1320 的 `MD4("abc") = a448017aaf21d8525fc10ae87aa6729d`。`16 KiB`：16 KiB 缓冲的
+MD4 MB/s（密码学表的 MD5 行大小）；`32 字节`：32 字节（16 个 UTF-16LE 字符的密码，一次 NTLM NT 散列）
+每次散列的纳秒数。中位数与范围在报告里（[report.md](../bench/results/md4-2026-12-16/report.md)）。
+
+| 操作 | 单位 | akio | OpenSSL 3.0.13 | akio / OpenSSL |
+|---|---:|---:|---:|---:|
+| MD4，16 KiB | MB/s | 646.6 | 1,753.1 | 0.37 |
+| 一次 NTLM NT 散列，32 字节 | ns/次 | 118.0 | 210.4 | **0.56** |
+
+OpenSSL 的 C 版 MD4 在批量数据上快 2.7 倍（0.37 倍）；在本行所说的用途上——NTLM 每次登录只对一个密码
+求散列——akio 的一次性散列在绝对时间上更快（118.0 对 210.4 ns——OpenSSL 的一次性 `EVP_Digest` 每次调用
+都分配上下文，akio 的 `Md4::digest` 只在栈上）。所以“无需优化”成立：一次 NT 散列 0.12 µs，且 akio 没有用
+MD4 做批量数据。未测：OpenSSL 复用 `EVP_MD_CTX` 或流式 MD4、超过 16 KiB 的输入、HMAC-MD4、NTLMv2 的完整
+计算、每字节 CPU、其他 CPU/系统、RustCrypto 的 `md-4`。

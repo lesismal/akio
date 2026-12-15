@@ -1,0 +1,31 @@
+# window 2026-12-15T21:39:25Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 0.92 1.07 0.92, commit f9cc9632, pinned to CPUs 2-9, fit-llm inactive, qwen4 active, df 49G free
+# md4-bench / openssl-md4-bench [300 ms]: 16384-MB/s = MD4 of a 16 KiB buffer in MB/s, 32-ns = one MD4 of 32 bytes (16 UTF-16LE characters, one NTLM NT hash) in ns per digest; one process per measurement, tool order alternating by round; 7 rounds, CPUs 2-9
+# round 1 akio start load 0.92 1.07 0.92 fit-llm inactive qwen4 active
+# round 1 akio done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 1 openssl start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 1 openssl done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 2 openssl start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 2 openssl done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 2 akio start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 2 akio done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 601
+# round 3 akio start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 3 akio done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 3 openssl start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 3 openssl done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 4 openssl start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 4 openssl done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 603
+# round 4 akio start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 4 akio done load 0.93 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 601
+# round 5 akio start load 0.93 1.07 0.93 fit-llm inactive qwen4 active
+# round 5 akio done load 0.94 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 5 openssl start load 0.94 1.07 0.93 fit-llm inactive qwen4 active
+# round 5 openssl done load 0.94 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 6 openssl start load 0.94 1.07 0.93 fit-llm inactive qwen4 active
+# round 6 openssl done load 0.94 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 6 akio start load 0.94 1.07 0.93 fit-llm inactive qwen4 active
+# round 6 akio done load 0.94 1.07 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 7 akio start load 0.94 1.07 0.93 fit-llm inactive qwen4 active
+# round 7 akio done load 0.94 1.06 0.93 fit-llm inactive qwen4 active strata-cpu-pct 0.00 wall-ms 602
+# round 7 openssl start load 0.94 1.06 0.93 fit-llm inactive qwen4 active
+# round 7 openssl done load 0.94 1.06 0.93 fit-llm inactive qwen4 active strata-cpu-pct 1.66 wall-ms 602
+# window done 2026-12-15T21:39:42Z: load 0.94 1.06 0.93
