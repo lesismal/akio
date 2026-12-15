@@ -8,10 +8,10 @@
 //! peer-config-bench [round=1] [peers=2000] [secs=2]
 //! ```
 //!
-//! One round in one process: a server on one UDP listener with one I/O thread (`max_peers(0)`)
-//! whose closure answers with VP8 and Opus only, and a client endpoint that offers every
-//! codec. The paths alternate order with the round number (odd rounds: closure first). Prints
-//! one line per path and part:
+//! One round in one process: a server on one UDP listener with one I/O thread
+//! (`Listener::udp(addr).threads(1)`) and no peer limit (`max_peers(0)`), whose closure answers
+//! with VP8 and Opus only, and a client endpoint that offers every codec. The paths alternate
+//! order with the round number (odd rounds: closure first). Prints one line per path and part:
 //!
 //! ```text
 //! BENCH accept closure <round> <us per peer>   `peers` offers accepted through the server's

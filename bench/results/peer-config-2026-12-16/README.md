@@ -26,7 +26,7 @@ every codec), from a client `Endpoint`:
 - **setup** (`closure` vs `with`): server answer to both sides' `on_connected`, in
   milliseconds, on one media call per path.
 - **media** (MB/s) and **srv-cpu** (µs per MB of the server's I/O thread, from
-  `/proc/thread-self` and `/proc/<tid>/schedstat`, 0 off Linux): one 8 kB VP8 stream over
+  `/proc/thread-self` and `/proc/self/task/<tid>/schedstat`, 0 off Linux): one 8 kB VP8 stream over
   `SECS` seconds after 1 s of warm-up on that call (the frame loop is `webrtc-bench`'s
   `media`), media bytes the server peer received.
 - One untimed call runs before the media part: the first call of a fresh process takes

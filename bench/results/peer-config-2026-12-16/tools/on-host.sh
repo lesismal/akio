@@ -59,7 +59,11 @@ for r in $(seq "$ROUNDS"); do
   wall_ms=$(( (t1 - t0) / 1000000 ))
   pct=$(awk -v d="$((s1 - s0))" -v hz="$HZ" -v w="$wall_ms" 'BEGIN { if (w > 0) printf "%.2f", d * 1000.0 / hz * 100.0 / w; else print "0.00" }')
   mark=""
-  if [ "$fit" = active ] || [ "$qwen" = active ] && awk -v p="$pct" 'BEGIN { exit !(p > 2.0) }'; then
+  # fit-llm active OR (qwen4 active AND strata over 2% of a core); written as if/elif so the
+  # precedence is explicit (bash would read `A || B && C` as `(A || B) && C`).
+  if [ "$fit" = active ]; then
+    mark=" CONTENDED"
+  elif [ "$qwen" = active ] && awk -v p="$pct" 'BEGIN { exit !(p > 2.0) }'; then
     mark=" CONTENDED"
   fi
   echo "# round $r done load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen strata-cpu-pct $pct wall-ms $wall_ms$mark" >>"$DIR/raw/run.log"

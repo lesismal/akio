@@ -103,8 +103,10 @@ are kept: `raw/run1` (no warm-up) and `raw/run2` (with it).
   active, or qwen4 active with strata over 2% of a core) — no CONTENDED marks. `quiet.sh`
   stops `fit-llm.service` and `gnome-remote-desktop` only, not `qwen4.service`.
 - Load (window 2): 1-minute 0.87-0.61; the 5- and 15-minute averages were still decaying from
-  the previous task's window (5.21 -> 4.54, 5.10 -> 4.87) with no process busy (`ps` at
-  03:35 and 03:37 showed none above 5%); the paths alternate, so a residual tail meets both
+  the previous task's window (5.21 -> 4.54, 5.10 -> 4.87). The raw probes (`raw/run2/before.txt`
+  and `after.txt`) record df, load, the fit-llm/qwen4 states and the count of strata processes
+  (2), not per-process CPU; the only CPU time the window accounts for is the benchmark's own
+  (8 BENCH lines, 6.23 s wall per round). The paths alternate, so a residual tail meets both
   sides, and rounds 3-7 (above) give the same ratios. Window 1 ran under the same decaying
   tail (round loads in `raw/run1/run.log`).
 - `df -h /` 50G before the first window and 50G after cleaning `/root/t28`; `/dev/shm` used
@@ -123,7 +125,9 @@ of the server's closure." plus the not-measured list above.
 - Measured tree `972f117f` (team/TM1/M15-T28; base `35ec158d`):
   `crates/akio-webrtc/examples/peer-config-bench.rs`, built with `cargo build --release
   -p akio-webrtc --example peer-config-bench`; harness `bench/results/peer-config-2026-12-16/`
-  (this README, `tools/run.sh`, `tools/on-host.sh`, `tools/medians.py`).
+  (this README, `tools/run.sh`, `tools/on-host.sh`, `tools/medians.py`). A later commit (the
+  review's round 2) fixes the harness's CONTENDED precedence and some doc wording; the
+  example's code, the measurement, the raw data and the numbers here are unchanged.
 - `raw/run1/` and `raw/run2/` hold both windows: `runs.tsv` (part, path, round, value),
   `round-*.log` (the 8 `BENCH` lines of each round), `run.log` (window, host, commit, and per
   round the load, fit-llm/qwen4 state, strata CPU percent, wall ms, CONTENDED marks),
