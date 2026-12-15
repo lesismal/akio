@@ -2545,7 +2545,9 @@ impl Rtc {
                 None => return Ok(false),
             },
         };
-        let Some(codec) = line.codec(pt.get()).cloned() else {
+        let Some((codec_kind, codec_pt, codec_clock)) =
+            line.codec(pt.get()).map(|c| (c.codec, c.pt, c.clock))
+        else {
             return Err(err(format!(
                 "payload type {} not negotiated on {mid}",
                 pt.get()
@@ -2557,7 +2559,7 @@ impl Rtc {
         if !(self.srtp_tx.is_some() && self.ice.send_pair().is_some()) {
             return Ok(true); // not connected yet: dropped
         }
-        let ts = time.ticks_at(codec.clock) as u32;
+        let ts = time.ticks_at(codec_clock) as u32;
         let line_kind = line.kind;
         let has_mid = line.ext.id_of(Extension::Mid).is_some();
         let has_rid = line.ext.id_of(Extension::RtpStreamId).is_some();
@@ -2623,23 +2625,23 @@ impl Rtc {
         // Audio RED (Opus, or the RED payload type of this codec): its payload type and the
         // earlier packets that go with each.
         let audio_red = match (line.red, self.cfg.opus_red) {
-            (Some(r), Some(n)) if n > 0 && line.negotiated && codec.codec == Codec::Opus => {
+            (Some(r), Some(n)) if n > 0 && line.negotiated && codec_kind == Codec::Opus => {
                 Some((r, usize::from(n)))
             }
             _ => match (
-                line.red_other.iter().find(|r| r.1 == codec.pt),
+                line.red_other.iter().find(|r| r.1 == codec_pt),
                 self.cfg.audio_red,
             ) {
                 (Some(&(r, _)), Some(n)) if n > 0 && line.negotiated => Some((r, usize::from(n))),
                 _ => None,
             },
         };
-        if audio_red.is_some() && line.red_hist_pt != Some(codec.pt) {
+        if audio_red.is_some() && line.red_hist_pt != Some(codec_pt) {
             // Redundancy is of the same codec.
             line.red_hist.clear();
-            line.red_hist_pt = Some(codec.pt);
+            line.red_hist_pt = Some(codec_pt);
         }
-        line.last_pt = Some(red.map_or(codec.pt, |(r, _)| r));
+        line.last_pt = Some(red.map_or(codec_pt, |(r, _)| r));
         let MediaLine {
             ext: map,
             send,
@@ -2671,8 +2673,8 @@ impl Rtc {
         } = fec_state;
         let fec_policy = fec_policy.as_mut().filter(|_| scheme.is_some());
         let pk = packetizers
-            .entry(codec.pt)
-            .or_insert_with(|| akio_rtp::codec::packetizer(codec.codec.rtp()));
+            .entry(codec_pt)
+            .or_insert_with(|| akio_rtp::codec::packetizer(codec_kind.rtp()));
         let payloads = pk.packetize(RTP_PAYLOAD_MTU, data);
         // Send-time extensions are placeholders, filled as each packet leaves.
         let ext_of = |rid: Option<&str>| {
@@ -2691,8 +2693,8 @@ impl Rtc {
         };
         // Only FEC (key frames' own protection) needs to know.
         let keyframe = scheme.is_some() && line_kind == MediaKind::Video && {
-            if depack.as_ref().is_none_or(|(p, _)| *p != codec.pt) {
-                *depack = Some((codec.pt, akio_rtp::codec::depacketizer(codec.codec.rtp())));
+            if depack.as_ref().is_none_or(|(p, _)| *p != codec_pt) {
+                *depack = Some((codec_pt, akio_rtp::codec::depacketizer(codec_kind.rtp())));
             }
             let first = payloads.first().map_or(&[][..], |(p, _)| p.as_slice());
             depack.as_ref().is_some_and(|(_, d)| d.is_keyframe(first))
@@ -2701,20 +2703,22 @@ impl Rtc {
         let n_packets = payloads.len();
         // (packet, is FEC)
         let mut out: Vec<(Vec<u8>, bool)> = Vec::with_capacity(payloads.len() + 1);
+        // The media packets of a frame share their extension values (the MID and RID strings
+        // included): built once, not per packet.
+        let ext = ext_of(rid);
         for (p, marker) in payloads {
-            let ext = ext_of(rid);
             let raw = match (red, audio_red) {
                 (Some((red_pt, _)), _) => {
                     let mut q = Vec::with_capacity(1 + p.len());
-                    q.push(codec.pt);
+                    q.push(codec_pt);
                     q.extend_from_slice(&p);
                     send.write(now, red_pt, marker, ts, &q, &ext, map)
                 }
                 (None, Some((red_pt, n))) => {
-                    let q = opus_red_payload(red_hist, codec.pt, ts, &p, n);
+                    let q = opus_red_payload(red_hist, codec_pt, ts, &p, n);
                     send.write(now, red_pt, marker, ts, &q, &ext, map)
                 }
-                (None, None) => send.write(now, codec.pt, marker, ts, &p, &ext, map),
+                (None, None) => send.write(now, codec_pt, marker, ts, &p, &ext, map),
             };
             let fec = match fec_enc.as_mut().filter(|_| scheme.is_some()) {
                 Some(fe) => {
@@ -2730,19 +2734,19 @@ impl Rtc {
             for f in fec {
                 // ULPFEC is a packet of the media stream: with the encoding's RID; FlexFEC
                 // names the encoding it repairs (RFC 8852).
-                let mut ext = ext_of(red.and(rid));
+                let mut fec_ext = ext_of(red.and(rid));
                 if red.is_none() && has_rrid {
-                    ext.rrid = rid.map(str::to_owned);
+                    fec_ext.rrid = rid.map(str::to_owned);
                 }
                 let raw = match (red, fp.flexfec) {
                     (Some((red_pt, ulp_pt)), _) => {
                         let mut q = Vec::with_capacity(1 + f.len());
                         q.push(ulp_pt);
                         q.extend_from_slice(&f);
-                        send.write(now, red_pt, false, ts, &q, &ext, map)
+                        send.write(now, red_pt, false, ts, &q, &fec_ext, map)
                     }
                     (None, Some(flex_pt)) => {
-                        fec_stream.write(now, flex_pt, false, ts, &f, &ext, map)
+                        fec_stream.write(now, flex_pt, false, ts, &f, &fec_ext, map)
                     }
                     (None, None) => continue,
                 };
@@ -3488,10 +3492,12 @@ impl Rtc {
             }
             return false;
         }
-        let Some(codec) = self.media[line_idx].codec(p.pt).cloned() else {
+        let Some((codec_kind, codec_clock)) =
+            self.media[line_idx].codec(p.pt).map(|c| (c.codec, c.clock))
+        else {
             return false;
         };
-        let audio = codec.codec.kind() == MediaKind::Audio;
+        let audio = codec_kind.kind() == MediaKind::Audio;
         let reorder = if audio {
             self.cfg.reorder_audio
         } else {
@@ -3499,7 +3505,7 @@ impl Rtc {
         };
         let rtp_mode = self.cfg.rtp_mode;
         let mid = self.media[line_idx].mid;
-        let Some(recv) = recv_entry(&mut self.recv, &self.media, line_idx, p.ssrc, codec.clock)
+        let Some(recv) = recv_entry(&mut self.recv, &self.media, line_idx, p.ssrc, codec_clock)
         else {
             return false;
         };
@@ -3529,13 +3535,13 @@ impl Rtc {
                 rtp_time: p.ts,
                 time: MediaTime::new(
                     u64::from(p.ts),
-                    Frequency::new(codec.clock).unwrap_or(Frequency::NINETY_KHZ),
+                    Frequency::new(codec_clock).unwrap_or(Frequency::NINETY_KHZ),
                 ),
                 received: now,
                 payload: Arc::from(payload),
                 mid,
                 rid: recv.rid.clone(),
-                codec: Some(codec.codec),
+                codec: Some(codec_kind),
                 extensions: p.ext.map(forward::forwarded_ext).unwrap_or_default(),
             }));
             return true;
@@ -3548,7 +3554,7 @@ impl Rtc {
                 ext_seq,
                 p,
                 payload,
-                codec.clock,
+                codec_clock,
                 bounds,
             );
             if let Some(r) = self.recv.get_mut(&ssrc) {
@@ -3565,7 +3571,7 @@ impl Rtc {
             reorder
         };
         if recv.assembler.as_ref().is_none_or(|(x, _)| *x != pt) {
-            recv.assembler = Some((pt, FrameAssembler::new(codec.codec.rtp(), reorder)));
+            recv.assembler = Some((pt, FrameAssembler::new(codec_kind.rtp(), reorder)));
         }
         if audio {
             let played = recv

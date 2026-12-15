@@ -18,6 +18,22 @@ All notable changes to `akio` are documented here. The format follows
   unordered 3,885 against 620 (6.22×), 4 channels 64 KiB 2,519 against 648 (3.88×). No code
   change; report in `bench/results/sctp-2026-12-16`, DEV-PLAN row yes / yes.
 
+### Performance: fewer allocations per RTP packet on the WebRTC media path (akio-rtp, akio-webrtc)
+
+- **akio-rtp, akio-webrtc**: fewer heap allocations and copies per packet, no public API change:
+  `RtpHeader::write` walks the negotiated extension map once and writes each value from a stack
+  value (no `Vec` per extension value, no sort); `write_media` builds a frame's extension values
+  once instead of per packet; the `CodecParams` clone per frame and per received packet is gone;
+  `SendStream`'s retransmission history keeps the `RtpHeader` it sent instead of a second ext
+  clone; the transport-wide send log (a `BTreeMap` insert and prune per packet) is kept only
+  with the estimator on and no RFC 8888 feedback. Same-run A/B on gpu51 (`webrtc-bench`, CPUs
+  2-9, 7 rounds of 5 s, two windows, base `d79ebdb7`): media 163.5 → 169.7 and 163.7 → 169.3
+  MB/s (+3.8% / +3.4%), audio CPU per frame 9.4 → 9.1 and 9.3 → 9.1 us (-2.8% / -3.0%), video
+  9.8 → 9.5 us (-3.7% / -3.0%) with its paced rate +0.8%; data channels 1.001 / 0.996 (within
+  noise). Audio's paced frames/s is 0.976 in both windows (the mode follows the wall clock;
+  ADR-087 reads CPU per frame). DEV-PLAN WebRTC media row updated to yes / yes; report in
+  `bench/results/webrtc-2026-12-16`.
+
 ### Added: SRTP benchmark against libsrtp (akio-srtp)
 
 - **akio-srtp**: the SRTP data path measured against Cisco's libsrtp (main `052aa296`, OpenSSL

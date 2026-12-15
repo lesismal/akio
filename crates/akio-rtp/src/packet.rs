@@ -214,43 +214,63 @@ impl ExtensionValues {
         }
     }
 
-    /// `(extension, encoded value)` for every value that is set.
-    fn encode(&self) -> Vec<(Extension, Vec<u8>)> {
-        let mut out = Vec::new();
-        let mut s = |e, v: &Option<String>| {
-            if let Some(v) = v {
-                if !v.is_empty() && v.len() <= 255 {
-                    out.push((e, v.as_bytes().to_vec()));
-                }
+    /// The encoded value of `ext`, if it is set: a borrowed string for the SDES ones (up to
+    /// 255 bytes, not empty) or one to four bytes for the rest.
+    fn value(&self, ext: Extension) -> Option<ExtValue<'_>> {
+        fn s(v: &Option<String>) -> Option<ExtValue<'_>> {
+            v.as_deref()
+                .filter(|v| !v.is_empty() && v.len() <= 255)
+                .map(ExtValue::Str)
+        }
+        Some(match ext {
+            Extension::Mid => s(&self.mid)?,
+            Extension::RtpStreamId => s(&self.rid)?,
+            Extension::RepairedRtpStreamId => s(&self.rrid)?,
+            Extension::AbsSendTime => small(&self.abs_send_time?.to_be_bytes()[1..]),
+            Extension::TransportCc => small(&self.transport_cc?.to_be_bytes()),
+            Extension::AudioLevel => {
+                let (vad, level) = self.audio_level?;
+                ExtValue::Num([(u8::from(vad) << 7) | (level & 0x7f), 0, 0, 0], 1)
             }
-        };
-        s(Extension::Mid, &self.mid);
-        s(Extension::RtpStreamId, &self.rid);
-        s(Extension::RepairedRtpStreamId, &self.rrid);
-        if let Some(v) = self.abs_send_time {
-            out.push((Extension::AbsSendTime, v.to_be_bytes()[1..].to_vec()));
-        }
-        if let Some(v) = self.transport_cc {
-            out.push((Extension::TransportCc, v.to_be_bytes().to_vec()));
-        }
-        if let Some((vad, level)) = self.audio_level {
-            out.push((
-                Extension::AudioLevel,
-                vec![(u8::from(vad) << 7) | (level & 0x7f)],
-            ));
-        }
-        if let Some(v) = self.video_orientation {
-            out.push((Extension::VideoOrientation, vec![v]));
-        }
-        if let Some(v) = self.transmission_offset {
-            out.push((Extension::TransmissionOffset, v.to_be_bytes()[1..].to_vec()));
-        }
-        if let Some((min, max)) = self.playout_delay {
-            let v = (u32::from(min & 0xfff) << 12) | u32::from(max & 0xfff);
-            out.push((Extension::PlayoutDelay, v.to_be_bytes()[1..].to_vec()));
-        }
-        out
+            Extension::VideoOrientation => ExtValue::Num([self.video_orientation?, 0, 0, 0], 1),
+            Extension::TransmissionOffset => small(&self.transmission_offset?.to_be_bytes()[1..]),
+            Extension::PlayoutDelay => {
+                let (min, max) = self.playout_delay?;
+                let v = (u32::from(min & 0xfff) << 12) | u32::from(max & 0xfff);
+                small(&v.to_be_bytes()[1..])
+            }
+        })
     }
+}
+
+/// One encoded header-extension value: a borrowed SDES string or up to four bytes.
+#[derive(Clone, Copy)]
+enum ExtValue<'a> {
+    Str(&'a str),
+    Num([u8; 4], u8),
+}
+
+impl ExtValue<'_> {
+    fn len(&self) -> usize {
+        match self {
+            ExtValue::Str(s) => s.len(),
+            ExtValue::Num(_, n) => usize::from(*n),
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            ExtValue::Str(s) => s.as_bytes(),
+            ExtValue::Num(b, n) => &b[..usize::from(*n)],
+        }
+    }
+}
+
+/// A numeric extension value of one to four bytes.
+fn small(b: &[u8]) -> ExtValue<'static> {
+    let mut a = [0u8; 4];
+    a[..b.len()].copy_from_slice(b);
+    ExtValue::Num(a, b.len() as u8)
 }
 
 /// abs-send-time for the time `elapsed` since any epoch (only differences matter): 6.18 fixed
@@ -351,13 +371,16 @@ impl RtpHeader {
     pub fn write(&self, map: &ExtensionMap, payload: &[u8]) -> Vec<u8> {
         let cc = self.csrc.len().min(15);
         let pad = self.padding_len.min(255);
-        let mut exts: Vec<(u8, Vec<u8>)> = self
-            .ext
-            .encode()
-            .into_iter()
-            .filter_map(|(e, v)| map.id_of(e).map(|id| (id, v)))
-            .collect();
-        exts.sort_unstable_by_key(|&(id, _)| id);
+        // The map's entries are in id order: walk them once and pick this header's value.
+        let mut exts = [(0u8, ExtValue::Num([0; 4], 0)); Extension::ALL.len()];
+        let mut n = 0;
+        for (id, e) in map.iter() {
+            if let Some(v) = self.ext.value(e) {
+                exts[n] = (id, v);
+                n += 1;
+            }
+        }
+        let exts = &exts[..n];
         let mut out = Vec::with_capacity(12 + 4 * cc + 64 + payload.len() + pad);
         let mut b0 = 0x80 | cc as u8;
         if pad > 0 {
@@ -381,14 +404,14 @@ impl RtpHeader {
             let start = out.len();
             out.extend_from_slice(&if one { ONE_BYTE_PROFILE } else { 0x1000 }.to_be_bytes());
             out.extend_from_slice(&[0, 0]);
-            for (id, v) in &exts {
+            for (id, v) in exts {
                 if one {
                     out.push((id << 4) | (v.len() as u8 - 1));
                 } else {
                     out.push(*id);
                     out.push(v.len() as u8);
                 }
-                out.extend_from_slice(v);
+                out.extend_from_slice(v.bytes());
             }
             while (out.len() - start) % 4 != 0 {
                 out.push(0);

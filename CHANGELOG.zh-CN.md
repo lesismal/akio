@@ -17,6 +17,19 @@ akio 的所有重要变更都记录在这里。格式遵循
   （7.07×）、16 KiB 无序 3,885 对 620（6.22×）、4 通道 64 KiB 2,519 对 648（3.88×）。无代码改动；报告在
   `bench/results/sctp-2026-12-16`，DEV-PLAN 行 yes / yes。
 
+### 性能：WebRTC 媒体路径减少逐包分配（akio-rtp、akio-webrtc）
+
+- **akio-rtp、akio-webrtc**：减少每包堆分配与拷贝，无公共 API 变更：`RtpHeader::write` 只遍历一次
+  协商的扩展表、每个值直接从栈上写出（不再每个扩展值一个 `Vec`，也不再排序）；`write_media` 一帧的
+  扩展值只构造一次而不是每包一次；每帧与每个收到的包的 `CodecParams` 克隆去掉；`SendStream` 的重传
+  历史保存发出去的 `RtpHeader`，不再克隆第二份扩展值；传输层序号发送日志（每包一次 `BTreeMap` 插入
+  与弹出）只在开了估计器且没有 RFC 8888 反馈时才记。gpu51 上同轮 A/B（`webrtc-bench`，CPU 2-9，
+  7 轮 × 5 秒，两个窗口，基准 `d79ebdb7`）：media 163.5 → 169.7 与 163.7 → 169.3 MB/s（+3.8% /
+  +3.4%），audio 每帧 CPU 9.4 → 9.1 与 9.3 → 9.1 µs（-2.8% / -3.0%），video 9.8 → 9.5 µs
+  （-3.7% / -3.0%）且受 pacing 的速率 +0.8%；数据通道 1.001 / 0.996（噪声内）。audio 受 pacing 的
+  帧率两个窗口都是 0.976（该模式跟随墙钟；ADR-087 以每帧 CPU 为准）。DEV-PLAN 的 WebRTC 媒体行更新为
+  yes / yes；报告在 `bench/results/webrtc-2026-12-16`。
+
 ### 新增：SRTP 与 libsrtp 的基准对比（akio-srtp）
 
 - **akio-srtp**：在基准主机的一个安静窗口内把 SRTP 数据路径与 Cisco 的 libsrtp（main

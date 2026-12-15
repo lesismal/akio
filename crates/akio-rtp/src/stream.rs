@@ -18,12 +18,11 @@ const RESEND_MIN_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone)]
 struct Sent {
-    seq: u16,
-    pt: u8,
-    marker: bool,
-    timestamp: u32,
+    /// The header as it was sent (sequence number, payload type, marker, timestamp, SSRC and
+    /// the extension values), kept for resends: the header built for the packet itself, not a
+    /// second copy of its values.
+    header: RtpHeader,
     payload: Vec<u8>,
-    ext: ExtensionValues,
     at: Instant,
     resent: Option<Instant>,
 }
@@ -165,12 +164,8 @@ impl SendStream {
         self.octets += payload.len() as u64;
         self.last = Some((timestamp, now));
         self.history.push_back(Sent {
-            seq,
-            pt,
-            marker,
-            timestamp,
+            header: h,
             payload: payload.to_vec(),
-            ext: ext.clone(),
             at: now,
             resent: None,
         });
@@ -216,12 +211,8 @@ impl SendStream {
             self.last = Some((timestamp, now));
         }
         let sent = Sent {
-            seq,
-            pt,
-            marker,
-            timestamp,
+            header: h,
             payload: payload.to_vec(),
-            ext: ext.clone(),
             at: now,
             resent: None,
         };
@@ -236,7 +227,7 @@ impl SendStream {
     /// Where `seq` is in the history (kept in sequence order from its front), or where it
     /// would go.
     fn history_index(&self, seq: u16) -> Result<usize, usize> {
-        let Some(first) = self.history.front().map(|s| s.seq) else {
+        let Some(first) = self.history.front().map(|s| s.header.sequence_number) else {
             return Err(0);
         };
         let key = seq.wrapping_sub(first);
@@ -247,12 +238,12 @@ impl SendStream {
         if self
             .history
             .get(usize::from(key))
-            .is_some_and(|s| s.seq == seq)
+            .is_some_and(|s| s.header.sequence_number == seq)
         {
             return Ok(usize::from(key));
         }
         self.history
-            .binary_search_by_key(&key, |s| s.seq.wrapping_sub(first))
+            .binary_search_by_key(&key, |s| s.header.sequence_number.wrapping_sub(first))
     }
 
     /// Answers a NACK: for each sequence number still in the history and not resent in the
@@ -297,13 +288,13 @@ impl SendStream {
                 continue;
             }
             s.resent = Some(now);
-            let mut ext = s.ext.clone();
+            let mut ext = s.header.ext.clone();
             f(&mut ext);
             let mut h = RtpHeader {
-                marker: s.marker,
-                payload_type: s.pt,
-                sequence_number: s.seq,
-                timestamp: s.timestamp,
+                marker: s.header.marker,
+                payload_type: s.header.payload_type,
+                sequence_number: s.header.sequence_number,
+                timestamp: s.header.timestamp,
                 ssrc: self.ssrc,
                 ext,
                 ..RtpHeader::default()
@@ -315,7 +306,7 @@ impl SendStream {
                     h.sequence_number = self.next_rtx_seq;
                     self.next_rtx_seq = self.next_rtx_seq.wrapping_add(1);
                     let mut p = Vec::with_capacity(2 + s.payload.len());
-                    p.extend_from_slice(&s.seq.to_be_bytes());
+                    p.extend_from_slice(&s.header.sequence_number.to_be_bytes());
                     p.extend_from_slice(&s.payload);
                     h.write(map, &p)
                 }
@@ -355,19 +346,19 @@ impl SendStream {
                 .find(|s| s.payload.len() + 2 <= size)
                 .or_else(|| self.history.back());
             if let Some(s) = pick {
-                let mut ext = s.ext.clone();
+                let mut ext = s.header.ext.clone();
                 f(&mut ext);
                 let h = RtpHeader {
-                    marker: s.marker,
+                    marker: s.header.marker,
                     payload_type: pt,
                     sequence_number: self.next_rtx_seq,
-                    timestamp: s.timestamp,
+                    timestamp: s.header.timestamp,
                     ssrc: rtx_ssrc,
                     ext,
                     ..RtpHeader::default()
                 };
                 let mut p = Vec::with_capacity(2 + s.payload.len());
-                p.extend_from_slice(&s.seq.to_be_bytes());
+                p.extend_from_slice(&s.header.sequence_number.to_be_bytes());
                 p.extend_from_slice(&s.payload);
                 self.next_rtx_seq = self.next_rtx_seq.wrapping_add(1);
                 return Some(h.write(map, &p));
@@ -376,7 +367,7 @@ impl SendStream {
         let mut ext = self
             .history
             .back()
-            .map(|s| s.ext.clone())
+            .map(|s| s.header.ext.clone())
             .unwrap_or_default();
         f(&mut ext);
         let (ssrc, pt, seq) = match rtx {
@@ -388,7 +379,7 @@ impl SendStream {
             None => {
                 let s = self.next_seq;
                 self.next_seq = s.wrapping_add(1);
-                let pt = self.history.back().map_or(0, |s| s.pt);
+                let pt = self.history.back().map_or(0, |s| s.header.payload_type);
                 (self.ssrc, pt, s)
             }
         };

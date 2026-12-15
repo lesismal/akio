@@ -1,0 +1,66 @@
+# window 2026-12-15T16:44:17Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 0.27 0.58 0.39, new commit 83a23412, base d79ebdb7, pinned to CPUs 2-9, fit-llm inactive, df 50G free
+# modes: media dc audio video; 7 rounds of 5s per side; webrtc-bench, default configuration (no estimator, no pacing)
+# round 1 load 0.27 0.58 0.39 fit-llm inactive
+# round 1 media base done, load 0.25 0.57 0.39, fit-llm inactive
+# round 1 media new done, load 0.39 0.59 0.39, fit-llm inactive
+# round 1 dc base done, load 0.44 0.60 0.40, fit-llm inactive
+# round 1 dc new done, load 0.48 0.61 0.40, fit-llm inactive
+# round 1 audio base done, load 0.57 0.62 0.41, fit-llm inactive
+# round 1 audio new done, load 0.68 0.64 0.42, fit-llm inactive
+# round 1 video base done, load 0.63 0.63 0.41, fit-llm inactive
+# round 1 video new done, load 0.66 0.64 0.42, fit-llm inactive
+# round 2 load 0.66 0.64 0.42 fit-llm inactive
+# round 2 media new done, load 0.69 0.65 0.42, fit-llm inactive
+# round 2 media base done, load 0.58 0.62 0.42, fit-llm inactive
+# round 2 dc new done, load 0.61 0.63 0.42, fit-llm inactive
+# round 2 dc base done, load 0.64 0.64 0.42, fit-llm inactive
+# round 2 audio new done, load 0.59 0.63 0.42, fit-llm inactive
+# round 2 audio base done, load 0.55 0.62 0.42, fit-llm inactive
+# round 2 video new done, load 0.62 0.63 0.42, fit-llm inactive
+# round 2 video base done, load 0.73 0.65 0.43, fit-llm inactive
+# round 3 load 0.73 0.65 0.43 fit-llm inactive
+# round 3 media base done, load 0.83 0.67 0.44, fit-llm inactive
+# round 3 media new done, load 0.93 0.70 0.45, fit-llm inactive
+# round 3 dc base done, load 0.93 0.70 0.45, fit-llm inactive
+# round 3 dc new done, load 1.02 0.73 0.47, fit-llm inactive
+# round 3 audio base done, load 0.94 0.72 0.46, fit-llm inactive
+# round 3 audio new done, load 0.86 0.70 0.46, fit-llm inactive
+# round 3 video base done, load 0.79 0.69 0.46, fit-llm inactive
+# round 3 video new done, load 0.89 0.72 0.46, fit-llm inactive
+# round 4 load 0.89 0.72 0.46 fit-llm inactive
+# round 4 media new done, load 0.90 0.72 0.47, fit-llm inactive
+# round 4 media base done, load 0.91 0.73 0.47, fit-llm inactive
+# round 4 dc new done, load 0.91 0.73 0.48, fit-llm inactive
+# round 4 dc base done, load 1.00 0.76 0.48, fit-llm inactive
+# round 4 audio new done, load 0.92 0.74 0.48, fit-llm inactive
+# round 4 audio base done, load 0.78 0.72 0.48, fit-llm inactive
+# round 4 video new done, load 0.88 0.74 0.48, fit-llm inactive
+# round 4 video base done, load 0.81 0.73 0.48, fit-llm inactive
+# round 5 load 0.81 0.73 0.48 fit-llm inactive
+# round 5 media base done, load 0.82 0.73 0.48, fit-llm inactive
+# round 5 media new done, load 0.92 0.75 0.49, fit-llm inactive
+# round 5 dc base done, load 0.93 0.76 0.50, fit-llm inactive
+# round 5 dc new done, load 0.86 0.75 0.50, fit-llm inactive
+# round 5 audio base done, load 0.79 0.74 0.49, fit-llm inactive
+# round 5 audio new done, load 0.72 0.72 0.49, fit-llm inactive
+# round 5 video base done, load 0.67 0.71 0.49, fit-llm inactive
+# round 5 video new done, load 0.71 0.72 0.49, fit-llm inactive
+# round 6 load 0.71 0.72 0.49 fit-llm inactive
+# round 6 media new done, load 0.73 0.73 0.49, fit-llm inactive
+# round 6 media base done, load 0.76 0.73 0.50, fit-llm inactive
+# round 6 dc new done, load 0.78 0.74 0.50, fit-llm inactive
+# round 6 dc base done, load 0.79 0.74 0.50, fit-llm inactive
+# round 6 audio new done, load 0.82 0.75 0.51, fit-llm inactive
+# round 6 audio base done, load 0.75 0.74 0.51, fit-llm inactive
+# round 6 video new done, load 0.85 0.76 0.51, fit-llm inactive
+# round 6 video base done, load 0.78 0.74 0.51, fit-llm inactive
+# round 7 load 0.78 0.74 0.51 fit-llm inactive
+# round 7 media base done, load 0.88 0.76 0.52, fit-llm inactive
+# round 7 media new done, load 0.83 0.76 0.52, fit-llm inactive
+# round 7 dc base done, load 0.84 0.76 0.52, fit-llm inactive
+# round 7 dc new done, load 0.85 0.77 0.53, fit-llm inactive
+# round 7 audio base done, load 0.79 0.75 0.52, fit-llm inactive
+# round 7 audio new done, load 0.72 0.74 0.52, fit-llm inactive
+# round 7 video base done, load 0.61 0.71 0.51, fit-llm inactive
+# round 7 video new done, load 0.56 0.70 0.51, fit-llm inactive
+# window done 2026-12-15T16:49:54Z: load 0.56 0.70 0.51
