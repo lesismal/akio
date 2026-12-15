@@ -10,6 +10,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：SCTP 数据通道对比 usrsctp（M15-T23）
+
+- **akio-sctp**：在安静主机上以内存内方式对比 usrsctp（`c8aebc9`，CMake Release，`-Dsctp_build_programs=ON`），
+  同轮，7 轮，两边都用 DATA 块，按已交付载荷 MB/s：单通道 64 KiB 3,892 对 650（5.98×）、1 KiB 3,649 对 516
+  （7.07×）、16 KiB 无序 3,885 对 620（6.22×）、4 通道 64 KiB 2,519 对 648（3.88×）。无代码改动；报告在
+  `bench/results/sctp-2026-12-16`，DEV-PLAN 行 yes / yes。
+
 ### 新增：SRTP 与 libsrtp 的基准对比（akio-srtp）
 
 - **akio-srtp**：在基准主机的一个安静窗口内把 SRTP 数据路径与 Cisco 的 libsrtp（main

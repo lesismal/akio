@@ -5371,3 +5371,32 @@ OpenSSL 4.1 did not resume from `SSL_set_session` in the harness, so resumption 
 Not measured: the loopback UDP path (all in memory), DTLS 1.2 64 B records, OpenSSL's DTLS 1.3
 ChaCha20 at 64 B, other handshake shapes (RSA/Ed25519, P-256/P-384 groups, mutual auth, PSK,
 CIDs, KeyUpdate).
+
+## SCTP data channels against usrsctp (M15-T23, 2026-12-16)
+
+`akio-sctp` measured in memory against **usrsctp** (`c8aebc9`, CMake Release,
+`-Dsctp_build_programs=ON`), one process, one OS thread, no sockets, 7 alternating rounds on the
+benchmark host (Ryzen 7 7800X3D, 16 threads, Linux 7.0.0-44) under `quiet.sh`, akio `0454942a`.
+akio's `examples/sctp_bench.rs` unchanged, run as `sctp_bench 200 data`; usrsctp through
+[tools/usrsctp-bench.c](../bench/results/sctp-2026-12-16/tools/usrsctp-bench.c) on `AF_CONN`
+addresses (`conn_output` → `usrsctp_conninput`, `usrsctp_init_nothreads`, timers by
+`usrsctp_handle_timers`, non-blocking `usrsctp_sendv` / `usrsctp_recvv`). Both sides send DATA
+chunks (no I-DATA); usrsctp does not negotiate zero checksum and computes CRC-32c per packet,
+akio negotiates zero checksum (RFC 9653) by default. MB/s of delivered payload; medians and
+ranges in the report ([report.md](../bench/results/sctp-2026-12-16/report.md)); the load average
+recorded with every row was 0.08-0.22 (idle host).
+
+| Scenario | akio MB/s | usrsctp MB/s | akio / usrsctp |
+|---|---:|---:|---:|
+| 1 channel, 64 KiB ordered | 3,892 | 649.7 | **5.98** |
+| 1 channel, 1 KiB ordered | 3,649 | 515.5 | **7.07** |
+| 1 unordered, 16 KiB | 3,885 | 620.0 | **6.22** |
+| 4 channels, 64 KiB ordered | 2,519 | 647.5 | **3.88** |
+
+akio is 3.9-7.1x faster than usrsctp in every scenario (both in memory and single-threaded: the
+difference is the stack — sans-io, no mbufs, zero checksum, against usrsctp's mbuf/socket layer
+and CRC-32c per datagram). usrsctp: ~650 MB/s at 64 KiB and at four channels, 620 at unordered
+16 KiB, 516 at 1 KiB. akio's four-channel case is its slowest (per-channel round robin); its
+default for WebRTC data channels is I-DATA, 1.1-1.3x over DATA (ADR-037). Not measured: the
+transport path (loopback UDP / DTLS), usrsctp with I-DATA, zero checksum, loss or partial
+reliability, other sizes and channel counts, CPU per byte.

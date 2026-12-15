@@ -10,6 +10,14 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: SCTP data channels against usrsctp (M15-T23)
+
+- **akio-sctp**: measured in memory on the quiet host against usrsctp (`c8aebc9`, CMake Release,
+  `-Dsctp_build_programs=ON`), same-run, 7 rounds, DATA chunks both sides, MB/s of delivered
+  payload: 1 channel 64 KiB 3,892 against 650 (5.98×), 1 KiB 3,649 against 516 (7.07×), 16 KiB
+  unordered 3,885 against 620 (6.22×), 4 channels 64 KiB 2,519 against 648 (3.88×). No code
+  change; report in `bench/results/sctp-2026-12-16`, DEV-PLAN row yes / yes.
+
 ### Added: SRTP benchmark against libsrtp (akio-srtp)
 
 - **akio-srtp**: the SRTP data path measured against Cisco's libsrtp (main `052aa296`, OpenSSL
