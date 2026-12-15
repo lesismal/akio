@@ -10,6 +10,19 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: a TLS client over the caller's blocking transport (M15-T31)
+
+- **akio-tls**: `tls-client-bench` (new example in `akio`), `BlockingTls` over a blocking
+  `TcpStream` (the caller's thread) against `Tls` (the engine's I/O thread), same in-process echo
+  server, TLS 1.3, ECDSA P-256, X25519, no tickets/ALPN, CPUs 2-9, 7 rounds: handshakes 2,775.6 vs
+  2,803.9 /s (median per-round ratio 0.989, 0.979-1.014); 1 KiB records 392.2 vs 396.4 MB/s
+  (0.991, 0.967-1.004); 16 KiB 2,192.7 vs 2,466.1 MB/s (0.885, 0.873-0.950); 64 KiB 2,070.3 vs
+  2,198.4 MB/s (0.962, 0.937-1.060). The handshake and the 1 KiB records are the same on the
+  caller's thread; the larger records are slower (plausible cause, not isolated: a write syscall
+  per write on the blocking path where the engine batches). No production change; report in
+  `bench/results/tls-client-2026-12-16`, DEV-PLAN row benchmarked yes, optimized n/a (no cheap
+  win).
+
 ### Benchmarks: MD4 against OpenSSL (M15-T30)
 
 - **akio-crypto**: measured on the quiet host in one window, `Md4::digest` against OpenSSL

@@ -5621,3 +5621,31 @@ I/O and the disk queue bound filling (in-memory storage: the cost is on the bloc
 many peers/connections and the refusal paths (one peer: the bounds are exercised and allowed),
 per-dial latency, `refilter` with many peers, a client on the caller's engine, other disk-queue
 values. Report: `bench/results/bittorrent-limits-2026-12-16/report.md`.
+
+## A TLS client over the caller's blocking transport (M15-T31, 2026-12-16)
+
+`crates/akio/examples/tls-client-bench.rs`: `BlockingTls` over a blocking `TcpStream` (the caller's
+thread) against `Tls` on an akio engine's I/O thread, both against the same in-process echo server
+(`Tls::server` on an engine listener); one self-signed ECDSA P-256 certificate, TLS 1.3, X25519,
+no tickets, resumption, early data or ALPN. Handshakes: 1,000 sequential full handshakes, the
+time from the connect/dial to the echoed byte and the close. Records: 512 MiB of plaintext echoed
+in writes of 1 KiB, 16 KiB and 64 KiB, 8 writes in flight (the blocking client refills after each
+read, the async client on each arrival), timed to the last echo with the server's echo inside the
+time. 7 rounds, the two clients alternating order, the process pinned to CPUs 2-9, `quiet.sh`;
+"other" processes 0.0-27.8 ms/s, the qwen/strata engine 0.0-4.6 ms/s, no row contended.
+
+| Scenario | async `Tls` | blocking `BlockingTls` | blocking / async (median, range) |
+|---|---:|---:|---:|
+| handshakes/s | 2,803.9 | 2,775.6 | **0.989** (0.979-1.014) |
+| records 1 KiB, MB/s | 396.4 | 392.2 | **0.991** (0.967-1.004) |
+| records 16 KiB, MB/s | 2,466.1 | 2,192.7 | **0.885** (0.873-0.950) |
+| records 64 KiB, MB/s | 2,198.4 | 2,070.3 | **0.962** (0.937-1.060) |
+
+Medians with the range of the per-round values; MB/s is plaintext echoed. The handshake and the
+1 KiB records are the same on the caller's thread; the 16 KiB records are 0.885 and the 64 KiB
+0.962 of the async path — plausible cause (not isolated): the blocking client seals, writes through
+and flushes each write (a write syscall per record) where the engine batches a loop's writes. No
+production change. Not measured: TLS 1.2, kTLS, resumption/0-RTT, post-quantum key shares, client
+certificates, revocation, other suites and certificates; other record sizes and flows, other
+windows, the write/read split; a real network, other blocking transports, many connections, other
+work on the caller's thread. Report: `bench/results/tls-client-2026-12-16/report.md`.
