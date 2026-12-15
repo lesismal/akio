@@ -1,0 +1,8 @@
+[31b3061d] MetadataReceived
+[31b3061d] Checked { pieces: 0 }
+leech 31b3061db6a6112212ea06398997e6a884f52181 on 127.0.0.1:27351 as -ON0100-��Fo�3~_����
+peer 127.0.0.1:27100 client None utp false encrypted false
+[31b3061d] Completed
+[31b3061d] PeerDisconnected(127.0.0.1:27100)
+complete: 1073741824 bytes in 0.60s (1697.1 MiB/s), peers seen [(127.0.0.1:27100, false, false)]
+[31b3061d] StateChanged(Paused)

@@ -50,6 +50,7 @@ rsync -az --delete -e "$RSH" "${EXCLUDES[@]}" "$ROOT/" "$HOST:$DIR/src/"
 
 # 4. Fetch, host facts after, medians table.
 rsync -az -e "$RSH" "$HOST:$DIR/raw/" "$RES/raw/"
+rsync -az -e "$RSH" "$HOST:$DIR/lt-install.log" "$HOST:$DIR/lt-version.txt" "$HOST:$DIR/torrent.hash" "$RES/raw/"
 "${SSH[@]}" "uname -sr; nproc; grep -m1 'model name' /proc/cpuinfo; cat /proc/loadavg; df -h / /dev/shm | tail -3" \
   >"$RES/raw/env.txt"
 "${SSH[@]}" "df -h /; uptime; cat /proc/loadavg" >"$RES/raw/after.txt"

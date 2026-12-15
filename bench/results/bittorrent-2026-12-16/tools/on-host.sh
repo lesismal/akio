@@ -73,7 +73,7 @@ for r in $(seq "$ROUNDS"); do
       taskset -c "$CPUS" "$PY" "$LT" leech "$DIR/bench.torrent" "$SHM/leech" "$port" "$seeder" \
         --timeout 120 >"$log" 2>&1 || true
     fi
-    line=$(grep -h "^complete:" "$log" | tail -1)
+    line=$(grep -ah "^complete:" "$log" | tail -1)
     if [ -z "$line" ]; then
       printf '%s\t%s\tFAILED\tFAILED\tFAILED\n' "$p" "$r" >>"$DIR/raw/runs.tsv"
       echo "# round $r $p FAILED" >>"$DIR/raw/run.log"

@@ -1,7 +1,8 @@
 # BitTorrent client against libtorrent (M15-T26)
 
-**Status: method and harness — waiting for the benchmark window.** `tools/run.sh` is the one
-command; no numbers yet.
+**Status: measured 2026-12-16 on the benchmark host in two quiet windows; the numbers, the
+method as run, the window hygiene and the decision are in [report.md](report.md).** This file
+is the method and the reproduction.
 
 ## What is compared
 
@@ -55,10 +56,17 @@ bt-interop make FILE torrent - 262144 v1   # then: seed / leech with file storag
 Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host under `quiet.sh`
 (docs/rules.md rule 17), never from a macOS or loaded host.
 
-## What the row needs
+## Where the numbers went
 
-The DEV-PLAN section 4 row (BitTorrent) says **benchmarked: partial** (`bt-bench` A/B, 2,180
+The DEV-PLAN section 4 row (BitTorrent) said **benchmarked: partial** (`bt-bench` A/B, 2,180
 MiB/s loopback) and **optimized: partial** (SHA-1 piece hashing), with "No comparison against
-another client" left. This run is that comparison: the four-pair table against libtorrent,
-same torrent and storage; what the cells become is decided by the numbers and stated in the
-report.
+another client" left. This run is that comparison: same torrent, same kind of storage, four
+seeder->leecher pairs; akio-akio 1,756.2 MiB/s against lt-lt 665.0 (2.64x), akio seeding to a
+libtorrent leecher 871.5 (1.31x the same leecher), libtorrent seeding to an akio leecher
+1,457.2 (2.19x the same seeder); because akio's client is ahead in both roles there is no
+optimisation to make here, and the row is now yes/yes with the remaining unmeasured cases and
+the "2,180 MiB/s bt-bench is in-process in-memory, not comparable" note in its left. The
+Open-todos line "reference comparisons for media and BitTorrent" drops BitTorrent. Two later
+windows were discarded: one overlapped an unrelated Docker container on the host, one the
+external LLM campaign that `fit-llm.service`'s restore starts (`qwen4.service`'s engine;
+`quiet.sh` stops `fit-llm.service`, not `qwen4.service`).

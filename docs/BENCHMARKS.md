@@ -5469,3 +5469,30 @@ given HLS segments of 2 s and parts of 500 ms. Not measured: RTSP over UDP (TCP 
 latency and player startup, HLS segment counts, other publishers/codecs/bitrates, more than 8
 readers, SRT and WebRTC (not this row); SRS not used (mediamtx is the reference). Report:
 `bench/results/media-2026-12-16/report.md`.
+
+## BitTorrent client against libtorrent (M15-T26, 2026-12-16)
+
+`akio-bittorrent`'s client (`bt-interop seed/leech`, file storage) against **libtorrent 2.0.10**
+(Ubuntu 24.04 `python3-libtorrent`, `lt-bench.py`), one loopback swarm, same torrent, same kind
+of storage: one 1 GiB file, v1, 256 KiB pieces, data in `/dev/shm` (the two seeder dirs
+hard-link the same file, a fresh leecher dir per run), TCP only (no uTP), encryption disabled,
+no DHT/LSD/tracker, one directly-added peer, both pinned to CPUs 2-9, on the benchmark host
+(Ryzen 7 7800X3D, Linux 7.0.0-44) under `quiet.sh`, two quiet windows of 7 rounds each, pair
+order rotated by round; `fit-llm` inactive in every round, load 1.10-2.42. MiB/s as the leecher
+prints it (`add_torrent` to complete, piece hashing included); medians and ranges in the report
+([report.md](../bench/results/bittorrent-2026-12-16/report.md)). Pairs: seeder -> leecher.
+
+| Pair | window 1 | window 2 | 14-round median (min-max) | / lt-lt |
+|---|---:|---:|---:|---:|
+| akio-akio | 1,755.7 | 1,756.5 | 1,756.2 (1,697.1-1,757.4) | **2.64** |
+| lt-lt | 639.0 | 890.4 | 665.0 (591.7-942.1) | 1.00 |
+| akio-lt | 879.9 | 863.1 | 871.5 (749.0-952.4) | **1.31** |
+| lt-akio | 1,642.0 | 1,414.2 | 1,457.2 (864.3-1,818.4) | **2.19** |
+
+akio's client is ahead of libtorrent in both roles: 2.64x with each client on both sides, 1.31x
+as the sender (same libtorrent leecher) and 2.19x as the leecher (same libtorrent seeder).
+akio's pair is steady (1,697-1,757); libtorrent's own pair varies 592-942 (window medians 639
+and 890) — the reference ran its defaults. The earlier 2,180 MiB/s `bt-bench` figure is
+in-process in-memory and not comparable. Not measured: losing peers and multi-peer swarms,
+trackers/DHT, uTP, MSE/RC4, v2/hybrid torrents, web seeds, real disk, libtorrent 2.0.11 and a
+tuned reference.
