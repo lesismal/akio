@@ -514,7 +514,7 @@ benchmark task updates the row when it has measured or optimized. Status as of 2
 
 Open todos (rows not `yes` / `yes`), roughly by weight: KCP bulk with FEC against kcp-go (0.65×, 2026-11-30); the
 crypto primitives behind RustCrypto (AES-CTR, SHA-512, base64, MD5, PBKDF2, HMAC-SHA1, which feed
-KCP, SRTP and STUN); reference comparisons for DTLS, SRTP, SCTP, media and BitTorrent;
+KCP, SRTP and STUN); reference comparisons for DTLS, SCTP, media and BitTorrent;
 io_uring ring-based sends; eBPF tuning; the hardware-bound rows (DPDK on a NIC, NUMA across nodes, aarch64). kqueue is not benchmarked (D204).
 
 ## 5. Engineering rules

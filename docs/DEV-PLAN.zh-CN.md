@@ -510,7 +510,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 更小的 HTTP/1 热路径：请求头的分帧检查放进非泛型的 `framing`（`Connection` 的两个 token 一次扫描并移出内联），`parse_head` 不内联，逻辑池分派自己构造 `Context`，HTTP/1 请求就地从 `ReqCell` 取出（`Boxed(Option<Box<Request>>)`，去掉 `Gone`） | akio-http `session`、`parse`、`context`（M13-T17；DEV-PLAN HTTP/1 缓存未命中计划第 3 步） | 部分（`baseline`，epoll 事件循环） | 否 | 2026-12-08，与 M13-T16 一起在 `baseline` 上测过（[bench/results/t16-t17-2026-12-08](../bench/results/t16-t17-2026-12-08/report.md)，同次运行，3 轮，`547a80a8` 对 `d1565ea0`）：不用 PGO 时 req/s +0.6%（噪声内），每请求用户态周期 5,092 → 4,930，指令数和 L1i 未命中不变；PGO 下 −0.4%（噪声内），用户态周期 +130。行为不变。HttpArena 参赛程序，x86_64，fat LTO（`objdump`）：`Session::process` 从 7,776 字节降到 1,456，栈帧从 0x528 降到 0x88；`dispatch` 栈帧从 0x6e8 降到 0x388，每请求一次 0x358 字节的 `Context` 复制消失；`recycle_request` 栈帧从 0x190 降到 0x90，0x128 字节的复制消失；`framing` 3,856 字节，只编译一次。仍待测：`pipelined`（epoll 与 io_uring 事件循环）与 M13-T16 的提交（`2ab5b20f`）的同次 A/B，交替 3 轮以上并用 `quiet.sh`；每请求的用户态周期、指令数、L1i 与 L1d 未命中。剩下的：路由为确定 body 模式做的第二次查找。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
-（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；DTLS、SRTP、SCTP、媒体和 BitTorrent 与参考实现的对比；
+（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；DTLS、SCTP、媒体和 BitTorrent 与参考实现的对比；
 io_uring 基于 ring 的发送；eBPF 调优；受硬件限制的行（网卡上的 DPDK、
 跨节点 NUMA、aarch64）。kqueue 不做基准测试（D204）。
 
