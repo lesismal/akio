@@ -1,0 +1,180 @@
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	before	1	14105.87
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	before	1	283.80
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	before	1	6969.46
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	before	1	573.91
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	before	1	322468.9
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	before	1	12.1764
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	before	1	1102266.9
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	before	1	3.5653
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	before	1	980099.4
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	before	1	4.0539
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	before	1	1198970.1
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	before	1	3.0915
+socks udp-echo (rt/s)	udp_echo_64b_ip	before	1	341560.3
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	before	1	11.6326
+socks udp-echo (rt/s)	udp_echo_1k_ip	before	1	369234.5
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	before	1	9.2441
+socks udp-echo (rt/s)	udp_echo_64b_domain	before	1	340165.0
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	before	1	11.7489
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	after	1	14387.34
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	after	1	278.02
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	after	1	7761.33
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	after	1	515.79
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	after	1	332223.3
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	after	1	11.8191
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	after	1	1226645.3
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	after	1	3.1820
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	after	1	990516.9
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	after	1	4.0093
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	after	1	1199057.8
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	after	1	3.0857
+socks udp-echo (rt/s)	udp_echo_64b_ip	after	1	341326.9
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	after	1	11.6210
+socks udp-echo (rt/s)	udp_echo_1k_ip	after	1	441635.2
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	after	1	9.0570
+socks udp-echo (rt/s)	udp_echo_64b_domain	after	1	341966.9
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	after	1	11.5700
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	after	2	14330.90
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	after	2	278.88
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	after	2	6481.58
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	after	2	617.12
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	after	2	318294.1
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	after	2	12.2629
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	after	2	1218217.8
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	after	2	3.2040
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	after	2	983533.3
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	after	2	4.0434
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	after	2	1195217.3
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	after	2	3.0811
+socks udp-echo (rt/s)	udp_echo_64b_ip	after	2	350076.6
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	after	2	11.3782
+socks udp-echo (rt/s)	udp_echo_1k_ip	after	2	448161.6
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	after	2	8.9251
+socks udp-echo (rt/s)	udp_echo_64b_domain	after	2	350260.1
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	after	2	11.3912
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	before	2	14329.92
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	before	2	278.90
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	before	2	7114.70
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	before	2	562.20
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	before	2	334398.4
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	before	2	11.7422
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	before	2	1221930.1
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	before	2	3.1943
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	before	2	984106.1
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	before	2	4.0338
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	before	2	1198891.3
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	before	2	3.0722
+socks udp-echo (rt/s)	udp_echo_64b_ip	before	2	341962.0
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	before	2	11.6287
+socks udp-echo (rt/s)	udp_echo_1k_ip	before	2	428166.1
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	before	2	9.3419
+socks udp-echo (rt/s)	udp_echo_64b_domain	before	2	336849.3
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	before	2	11.7556
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	before	3	14178.71
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	before	3	282.10
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	before	3	6720.62
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	before	3	595.16
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	before	3	329376.8
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	before	3	11.9212
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	before	3	1223493.4
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	before	3	3.1954
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	before	3	989114.3
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	before	3	4.0100
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	before	3	1200866.7
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	before	3	3.0588
+socks udp-echo (rt/s)	udp_echo_64b_ip	before	3	343197.2
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	before	3	11.6159
+socks udp-echo (rt/s)	udp_echo_1k_ip	before	3	428494.2
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	before	3	9.3270
+socks udp-echo (rt/s)	udp_echo_64b_domain	before	3	338341.3
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	before	3	11.8024
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	after	3	14218.69
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	after	3	281.31
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	after	3	6531.61
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	after	3	612.39
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	after	3	331049.9
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	after	3	11.8508
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	after	3	1218930.5
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	after	3	3.1974
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	after	3	983079.8
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	after	3	4.0407
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	after	3	1203366.9
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	after	3	3.0579
+socks udp-echo (rt/s)	udp_echo_64b_ip	after	3	346109.5
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	after	3	11.5086
+socks udp-echo (rt/s)	udp_echo_1k_ip	after	3	334862.1
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	after	3	8.9686
+socks udp-echo (rt/s)	udp_echo_64b_domain	after	3	345067.8
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	after	3	11.5143
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	after	4	14194.74
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	after	4	281.79
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	after	4	6901.93
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	after	4	579.53
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	after	4	329639.4
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	after	4	11.9016
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	after	4	1221475.0
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	after	4	3.1938
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	after	4	985392.7
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	after	4	4.0338
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	after	4	1200806.5
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	after	4	3.0867
+socks udp-echo (rt/s)	udp_echo_64b_ip	after	4	345914.6
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	after	4	11.5053
+socks udp-echo (rt/s)	udp_echo_1k_ip	after	4	427826.4
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	after	4	9.0533
+socks udp-echo (rt/s)	udp_echo_64b_domain	after	4	344962.3
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	after	4	11.4696
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	before	4	14308.62
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	before	4	279.54
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	before	4	5243.52
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	before	4	572.12
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	before	4	330350.2
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	before	4	11.8861
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	before	4	1225917.2
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	before	4	3.1866
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	before	4	989620.5
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	before	4	4.0176
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	before	4	1200946.1
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	before	4	3.0803
+socks udp-echo (rt/s)	udp_echo_64b_ip	before	4	341739.5
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	before	4	11.6557
+socks udp-echo (rt/s)	udp_echo_1k_ip	before	4	428602.0
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	before	4	9.3324
+socks udp-echo (rt/s)	udp_echo_64b_domain	before	4	334113.0
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	before	4	11.7422
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	before	5	14174.14
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	before	5	282.20
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	before	5	6815.36
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	before	5	586.89
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	before	5	330557.6
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	before	5	11.8887
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	before	5	1228237.3
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	before	5	3.1833
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	before	5	987625.4
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	before	5	4.0226
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	before	5	1200309.6
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	before	5	3.0824
+socks udp-echo (rt/s)	udp_echo_64b_ip	before	5	338825.9
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	before	5	11.6674
+socks udp-echo (rt/s)	udp_echo_1k_ip	before	5	426906.8
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	before	5	9.3695
+socks udp-echo (rt/s)	udp_echo_64b_domain	before	5	338730.8
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	before	5	11.7396
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_epoll	after	5	14398.07
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_epoll	after	5	277.81
+socks tcp-bulk (MiB/s)	tcp_bulk_64k_uring	after	5	6680.09
+socks tcp-bulk proxy CPU (us/MiB)	tcp_bulk_64k_uring	after	5	598.77
+socks tcp-echo (msgs/s)	tcp_echo_64b_p1_epoll	after	5	331095.7
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p1_epoll	after	5	11.8593
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_epoll	after	5	1227589.9
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_epoll	after	5	3.1823
+socks tcp-echo (msgs/s)	tcp_echo_1k_p8_epoll	after	5	985433.4
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_1k_p8_epoll	after	5	4.0270
+socks tcp-echo (msgs/s)	tcp_echo_64b_p16_uring	after	5	1197313.6
+socks tcp-echo proxy CPU (us/msg)	tcp_echo_64b_p16_uring	after	5	3.0874
+socks udp-echo (rt/s)	udp_echo_64b_ip	after	5	343625.5
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_ip	after	5	11.5723
+socks udp-echo (rt/s)	udp_echo_1k_ip	after	5	441027.0
+socks udp-echo proxy CPU (us/rt)	udp_echo_1k_ip	after	5	9.0695
+socks udp-echo (rt/s)	udp_echo_64b_domain	after	5	344074.1
+socks udp-echo proxy CPU (us/rt)	udp_echo_64b_domain	after	5	11.4022

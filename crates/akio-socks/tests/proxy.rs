@@ -1404,3 +1404,248 @@ fn refusing_addr() -> SocketAddr {
     );
     a
 }
+
+/// Pipelined greeting+request+early data (fast zero-alloc handshake path) and byte-by-byte
+/// split handshakes (buffered fallback), followed by multi-chunk relay over the cached `Relay`.
+#[test]
+fn pipelined_and_split_socks5_handshake_with_cached_relay() {
+    let echo = echo_server();
+    let er = EngineRef::new();
+    let e = start(Some(Socks::new(er.clone())), false, &er);
+    let proxy = e.local_addrs()[0];
+
+    // 1. Pipelined greeting + CONNECT + early payload in one TCP write.
+    {
+        let mut s = connect(proxy);
+        let mut wire = vec![5, 1, 0, 5, 1, 0];
+        wire.extend_from_slice(&ipv4(echo));
+        wire.extend_from_slice(b"early-bytes!");
+        s.write_all(&wire).unwrap();
+        assert_eq!(read_n(&mut s, 2), [5, 0]);
+        let rep = read_n(&mut s, 10);
+        assert_eq!(rep[1], 0);
+        assert_eq!(read_n(&mut s, 12), b"early-bytes!");
+        // Multiple subsequent chunks exercise the cached `self.relay` fast path.
+        for i in 0u8..32 {
+            let msg = [i; 256];
+            s.write_all(&msg).unwrap();
+            assert_eq!(read_n(&mut s, 256), msg);
+        }
+        roundtrip(s, 512 << 10);
+    }
+
+    // 2. Byte-by-byte split handshake (falls back to `self.buf`), then releases `self.buf`
+    //    and transitions cleanly to the cached `self.relay`.
+    {
+        let mut s = connect(proxy);
+        s.set_nodelay(true).unwrap();
+        for &b in &[5u8, 1, 0] {
+            s.write_all(&[b]).unwrap();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(read_n(&mut s, 2), [5, 0]);
+        let mut req = vec![5, 1, 0];
+        req.extend_from_slice(&ipv4(echo));
+        for &b in &req {
+            s.write_all(&[b]).unwrap();
+            thread::sleep(Duration::from_millis(1));
+        }
+        let rep = read_n(&mut s, 10);
+        assert_eq!(rep[1], 0);
+        for i in 0u8..16 {
+            let msg = [i.wrapping_mul(7); 128];
+            s.write_all(&msg).unwrap();
+            assert_eq!(read_n(&mut s, 128), msg);
+        }
+    }
+
+    e.shutdown();
+    e.wait();
+}
+
+/// UDP ASSOCIATE hot-path caches: repeated IPv4, >8 distinct destinations (eviction),
+/// cached domain (`localhost`), small -> fragmented -> small (`tx_buf` reuse & `FRAG` reset),
+/// and stateful `Destinations::Custom` (must never be cached when it turns off).
+#[test]
+fn udp_associate_hot_path_caches_domain_frag_and_custom_policy() {
+    let er = EngineRef::new();
+    let e = start(
+        Some(
+            Socks::new(er.clone())
+                .udp_associate(true)
+                .udp_fragment_size(Some(516)),
+        ),
+        false,
+        &er,
+    );
+    let proxy = e.local_addrs()[0];
+
+    let mut ctrl = connect(proxy);
+    let u = client_udp();
+    let cport = u.local_addr().unwrap().port();
+    let (code, relay) = socks5_request(&mut ctrl, 3, &ipv4(([0, 0, 0, 0], cport).into()));
+    assert_eq!(code, 0);
+
+    // 1. 12 distinct UDP echo servers (> OUT_CACHE_SIZE = 8) exercise fill, hits, and eviction.
+    let targets: Vec<SocketAddr> = (0..12).map(|_| udp_echo()).collect();
+    for round in 0..2 {
+        for (idx, &t) in targets.iter().enumerate() {
+            let payload = format!("r{round}-t{idx}");
+            u.send_to(&udp_datagram(0, &ipv4(t), payload.as_bytes()), relay)
+                .unwrap();
+            let got = recv(&u).expect("udp echo reply");
+            assert_eq!(&got[..4], [0, 0, 0, 1]);
+            assert_eq!(&got[10..], payload.as_bytes());
+        }
+    }
+
+    // 2. Domain (ATYP=3 "127.0.0.1") repeated datagrams hit zero-alloc ResolvedCache + out_cache.
+    let dom_target = targets[0];
+    let mut dom = vec![3, 9];
+    dom.extend_from_slice(b"127.0.0.1");
+    dom.extend_from_slice(&dom_target.port().to_be_bytes());
+    for i in 0..5 {
+        let p = format!("dom-{i}");
+        u.send_to(&udp_datagram(0, &dom, p.as_bytes()), relay)
+            .unwrap();
+        let got = recv(&u).expect("domain udp reply");
+        assert_eq!(&got[..4], [0, 0, 0, 1]);
+        assert_eq!(&got[10..], p.as_bytes());
+    }
+
+    // 3. Varying payload sizes on the same remote peer: small -> fragmented -> small
+    //    verifies `tx_buf` reuse and that `tx_buf[2]` (FRAG) resets to 0 after fragmentation.
+    let t = targets[0];
+    u.send_to(&udp_datagram(0, &ipv4(t), b"small-before"), relay)
+        .unwrap();
+    let g1 = recv(&u).expect("small before");
+    assert_eq!(g1[2], 0);
+    assert_eq!(&g1[10..], b"small-before");
+
+    let big = vec![0xab; 1200];
+    u.send_to(&udp_datagram(0, &ipv4(t), &big), relay).unwrap();
+    let mut reassembled = Vec::new();
+    let mut last_frag = false;
+    while !last_frag {
+        let f = recv(&u).expect("fragment");
+        assert_ne!(f[2], 0, "expected fragmented reply");
+        last_frag = (f[2] & 0x80) != 0;
+        reassembled.extend_from_slice(&f[10..]);
+    }
+    assert_eq!(reassembled, big);
+
+    u.send_to(&udp_datagram(0, &ipv4(t), b"small-after"), relay)
+        .unwrap();
+    let g2 = recv(&u).expect("small after");
+    assert_eq!(g2[2], 0, "FRAG byte must reset to 0 after fragmentation");
+    assert_eq!(&g2[10..], b"small-after");
+
+    drop(ctrl);
+    e.shutdown();
+    e.wait();
+
+    // 4. Stateful Destinations::Custom must NOT be cached in out_cache.
+    let allow_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let allow_c = allow_flag.clone();
+    let er2 = EngineRef::new();
+    let mut cfg = ProxyConfig::default();
+    cfg.destinations = Destinations::Custom(Arc::new(move |_| {
+        allow_c.load(std::sync::atomic::Ordering::Acquire)
+    }));
+    let e2 = start_with(
+        Some(Socks::new(er2.clone()).config(cfg).udp_associate(true)),
+        None,
+        &er2,
+    );
+    let proxy2 = e2.local_addrs()[0];
+    let mut ctrl2 = connect(proxy2);
+    let u2 = client_udp();
+    let cport2 = u2.local_addr().unwrap().port();
+    let (code2, relay2) = socks5_request(&mut ctrl2, 3, &ipv4(([0, 0, 0, 0], cport2).into()));
+    assert_eq!(code2, 0);
+    let t2 = udp_echo();
+    u2.send_to(&udp_datagram(0, &ipv4(t2), b"allowed"), relay2)
+        .unwrap();
+    assert_eq!(&recv(&u2).expect("allowed")[10..], b"allowed");
+    // Flip policy off: next datagram to the exact same destination MUST be dropped!
+    allow_flag.store(false, std::sync::atomic::Ordering::Release);
+    u2.send_to(&udp_datagram(0, &ipv4(t2), b"denied"), relay2)
+        .unwrap();
+    u2.set_read_timeout(Some(Duration::from_millis(120)))
+        .unwrap();
+    assert!(
+        recv(&u2).is_none(),
+        "stateful Custom destination must not be cached"
+    );
+    drop(ctrl2);
+    e2.shutdown();
+    e2.wait();
+}
+
+/// IPv6 `[::1]` UDP ASSOCIATE end-to-end (exercises 22-byte pre-encoded IPv6 header in `tx_buf`).
+#[test]
+fn udp_associate_ipv6_roundtrip() {
+    let Ok(echo_sock) = UdpSocket::bind("[::1]:0") else {
+        return; // host without IPv6 loopback
+    };
+    let echo_addr = echo_sock.local_addr().unwrap();
+    thread::spawn(move || {
+        let mut b = [0u8; 2048];
+        while let Ok((n, peer)) = echo_sock.recv_from(&mut b) {
+            let _ = echo_sock.send_to(&b[..n], peer);
+        }
+    });
+
+    let er = EngineRef::new();
+    let mut cfg = ProxyConfig::default();
+    cfg.destinations = Destinations::Any;
+    let l = Listener::tcp("[::1]:0".parse().unwrap())
+        .backend(backend())
+        .threads(1)
+        .serve(Socks::new(er.clone()).config(cfg).udp_associate(true));
+    let e = Arc::new(
+        Engine::builder()
+            .config({
+                let mut v = Config::default();
+                v.shutdown_timeout = Duration::from_millis(300);
+                v
+            })
+            .listen(l)
+            .udp_client_threads(1)
+            .build()
+            .unwrap(),
+    );
+    er.set(&e);
+    e.start().unwrap();
+    let proxy = e.local_addrs()[0];
+
+    let mut ctrl = connect(proxy);
+    let u = UdpSocket::bind("[::1]:0").unwrap();
+    u.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let cport = u.local_addr().unwrap().port();
+    let mut decl = vec![4];
+    decl.extend_from_slice(&[0u8; 16]);
+    decl.extend_from_slice(&cport.to_be_bytes());
+    let (code, relay) = socks5_request(&mut ctrl, 3, &decl);
+    assert_eq!(code, 0);
+
+    let SocketAddr::V6(v6) = echo_addr else {
+        unreachable!()
+    };
+    let mut target = vec![4];
+    target.extend_from_slice(&v6.ip().octets());
+    target.extend_from_slice(&v6.port().to_be_bytes());
+
+    for i in 0..5 {
+        let msg = format!("v6-ping-{i}");
+        u.send_to(&udp_datagram(0, &target, msg.as_bytes()), relay)
+            .unwrap();
+        let got = recv(&u).expect("v6 udp reply");
+        assert_eq!(got[0..4], [0, 0, 0, 4]);
+        assert_eq!(&got[22..], msg.as_bytes());
+    }
+
+    drop(ctrl);
+    e.shutdown();
+    e.wait();
+}

@@ -10,6 +10,24 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：SOCKS5 TCP 与 UDP ASSOCIATE 用户态中继优化（akio-core、akio-socks）
+
+- **akio-core、akio-socks**：消除 TCP 与 UDP ASSOCIATE 中继热路径上的冗余加锁与逐包分配，同时保持两个 crate
+  全安全 Rust（`akio-socks` `#![forbid(unsafe_code)]`，无公共 API 变更）：新增 crate 内方法
+  `ConnInner::send_and_queued` / `send_owned_and_queued` 在同一次 `WriteState` 锁内返回排队字节数（将
+  `Relay::forward` / `Relay::forward_owned` 的写锁减半）；`SocksSession` 与 HTTP/1.1 `Tunnel` 直接缓存
+  `Option<Arc<Relay>>`（客户端→上游每块由 3 次互斥锁 + 1 次 `Arc` 克隆/释放降至 1 次互斥锁），HTTP/2 与
+  HTTP/3 `StreamSide` 缓存 `up_fast`，SOCKS5 握手/应答与单 IP 拨号避免堆分配；UDP ASSOCIATE 中
+  `Assoc::touch` 改用 `Sweeper` 定时打标的 `AtomicBool`（消除逐包 `clock_gettime`），`Assoc::client` 改为
+  无锁 `OnceLock`，`RelayPeer` 缓存角色、带代数校验的目标/过滤检查、预编码可复用 `tx_buf` 及零分配
+  `DestRef` / `ResolvedCache` 查询（另含无分配 `frag::for_each_part` 与客户端线程本地发送缓冲）。`gpu51`
+  5 轮交替同轮 A/B（`crates/akio-socks/examples/socks-bench.rs`，报告见 `bench/results/socks-2026-12-15`，
+  0 丢包）：3 项 UDP ASSOCIATE 负载在全部 5/5 轮中代理 CPU 均下降（`1 KiB` IPv4 `p4` 9.33 → 9.05 µs/往返 /
+  **0.970×**，428k → 441k 往返/秒；`64 B` 域名 `ATYP=3` 11.75 → 11.47 µs/往返 / **0.976×**，338k → 345k
+  往返/秒；`64 B` IPv4 11.63 → 11.51 µs/往返 / **0.989×**），TCP 大块 `epoll` 达 14,179 → 14,331 MiB/s
+  （+1.1%，120.2 Gbit/s，代理 CPU −1.1%），TCP 回显稳定在内核系统调用上限（1.20–1.22M 消息/秒，
+  3.09–3.19 µs/条）。DEV-PLAN SOCKS 中继行已更新为 是 / 是。
+
 ### 性能：Protobuf 运行时与 gRPC protobuf 成帧优化（akio-protobuf、akio-protobuf-build、akio-grpc）
 
 - **akio-protobuf、akio-protobuf-build、akio-grpc**：在安全 Rust（`#![forbid(unsafe_code)]`）中优化

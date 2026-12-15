@@ -29,11 +29,16 @@ pub(crate) const MAX_FRAGMENTS: usize = 127;
 /// [`MAX_FRAGMENTS`] fragments.
 pub(crate) const MIN_FRAGMENT: usize = MAX_DATAGRAM.div_ceil(MAX_FRAGMENTS);
 
-/// Splits `payload` into the `(FRAG, piece)` pairs to send: one whole datagram (`FRAG` 0)
-/// when it fits in `max` bytes, else pieces of `max` bytes at positions 1, 2, ... with the
-/// high bit on the last. An error when it would take more than 127 fragments, when `max` is
-/// 0 or when `payload` is larger than one datagram can carry.
-pub(crate) fn split(payload: &[u8], max: usize) -> std::io::Result<Vec<(u8, &[u8])>> {
+/// Calls `f(frag, piece)` for each fragment of `payload` of at most `max` bytes without
+/// allocating a `Vec`: one whole datagram (`FRAG` 0) when it fits in `max` bytes, else pieces
+/// of `max` bytes at positions 1, 2, ... with the high bit on the last. Returns an error before
+/// calling `f` when `max` is 0, `payload` exceeds [`MAX_DATAGRAM`], or it would take more than
+/// [`MAX_FRAGMENTS`] fragments.
+pub(crate) fn for_each_part<'a>(
+    payload: &'a [u8],
+    max: usize,
+    mut f: impl FnMut(u8, &'a [u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, m.to_owned());
     if max == 0 {
         return Err(bad("fragment size 0"));
@@ -42,20 +47,32 @@ pub(crate) fn split(payload: &[u8], max: usize) -> std::io::Result<Vec<(u8, &[u8
         return Err(bad("larger than a UDP datagram (65,507 bytes)"));
     }
     if payload.len() <= max {
-        return Ok(vec![(0, payload)]);
+        return f(0, payload);
     }
     let n = payload.len().div_ceil(max);
     if n > MAX_FRAGMENTS {
         return Err(bad("more than 127 fragments"));
     }
-    Ok(payload
-        .chunks(max)
-        .enumerate()
-        .map(|(i, c)| {
-            let pos = i as u8 + 1;
-            (if i + 1 == n { pos | 0x80 } else { pos }, c)
-        })
-        .collect())
+    for (i, piece) in payload.chunks(max).enumerate() {
+        let pos = i as u8 + 1;
+        let frag = if i + 1 == n { pos | 0x80 } else { pos };
+        f(frag, piece)?;
+    }
+    Ok(())
+}
+
+/// Splits `payload` into the `(FRAG, piece)` pairs to send: one whole datagram (`FRAG` 0)
+/// when it fits in `max` bytes, else pieces of `max` bytes at positions 1, 2, ... with the
+/// high bit on the last. An error when it would take more than 127 fragments, when `max` is
+/// 0 or when `payload` is larger than one datagram can carry.
+#[cfg(test)]
+pub(crate) fn split(payload: &[u8], max: usize) -> std::io::Result<Vec<(u8, &[u8])>> {
+    let mut parts = Vec::new();
+    for_each_part(payload, max, |frag, piece| {
+        parts.push((frag, piece));
+        Ok(())
+    })?;
+    Ok(parts)
 }
 
 /// What a datagram's `FRAG` field made of it.

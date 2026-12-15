@@ -10,6 +10,28 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: SOCKS5 TCP and UDP ASSOCIATE userspace relay (akio-core, akio-socks)
+
+- **akio-core, akio-socks**: eliminated redundant locking and per-packet allocations on both the TCP
+  and UDP ASSOCIATE relay hot paths while keeping both crates safe Rust (`akio-socks`
+  `#![forbid(unsafe_code)]`, zero public API changes): `ConnInner::send_and_queued` /
+  `send_owned_and_queued` return post-send queued bytes from the same `WriteState` lock (halving
+  write-mutex locks in `Relay::forward` / `Relay::forward_owned`), `SocksSession` and HTTP/1.1
+  `Tunnel` cache `Option<Arc<Relay>>` directly (dropping client→upstream from 3 mutex locks + 1
+  `Arc` clone/drop per chunk to 1 mutex lock), HTTP/2 & HTTP/3 `StreamSide` caches `up_fast`,
+  SOCKS5 handshakes/replies and single-IP dials avoid heap allocations; on UDP ASSOCIATE,
+  `Assoc::touch` uses an `AtomicBool` stamped by `Sweeper` (removing per-datagram `clock_gettime`),
+  `Assoc::client` is a lock-free `OnceLock`, and `RelayPeer` caches role, generation-guarded
+  destination/filter checks, a pre-encoded reusable `tx_buf`, and zero-allocation `DestRef` /
+  `ResolvedCache` lookups (plus allocation-free `frag::for_each_part` and thread-local client TX
+  buffers). In the 5-round same-run A/B on `gpu51` (`crates/akio-socks/examples/socks-bench.rs`,
+  report in `bench/results/socks-2026-12-15`, 0 drops): UDP ASSOCIATE improved proxy CPU in 5/5
+  rounds across all three cases (`1 KiB` IPv4 `p4` 9.33 → 9.05 µs/rt / **0.970×**, 428k → 441k rt/s;
+  `64 B` domain `ATYP=3` 11.75 → 11.47 µs/rt / **0.976×**, 338k → 345k rt/s; `64 B` IPv4 11.63 →
+  11.51 µs/rt / **0.989×**), TCP bulk `epoll` reached 14,179 → 14,331 MiB/s (+1.1%, 120.2 Gbit/s,
+  proxy CPU −1.1%), and TCP echo held steady at the kernel syscall ceiling (1.20–1.22M msgs/s,
+  3.09–3.19 µs/msg). DEV-PLAN SOCKS relay row updated to yes / yes.
+
 ### Performance: Protobuf runtime and gRPC protobuf framing (akio-protobuf, akio-protobuf-build, akio-grpc)
 
 - **akio-protobuf, akio-protobuf-build, akio-grpc**: optimized wire encoding/decoding in safe Rust

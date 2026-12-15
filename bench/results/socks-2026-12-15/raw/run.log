@@ -1,0 +1,114 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+# window 2026-12-14T19:33:51Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, srv_cpus=0-3 cli_cpus=4-7,12-15, load 3.29 3.36 4.93, base=122bfb34 head=66b8b471, rounds=5 secs=3; fit-llm inactive
+8ed83293d47a83af162290a6aaf29850641e211b709d5f73e2dafab8947aca47  /root/t18/bin/socks-bench-before
+7ad8903235cf5dcc1439128e800fb075d1e8e5d8f0a9e41290815c725802171a  /root/t18/bin/socks-bench-after
+# upstream ready: sink=127.0.0.1:13561 echo=127.0.0.1:27561 udp_echo=127.0.0.1:50807
+=== round 1 / 5 (load 3.29 3.36 4.93) ===
+--- round 1 before (load 3.29 3.36 4.93) ---
+  [before] tcp_bulk_64k_epoll: result	tcp_bulk	14105.87	283.80	4.00
+  [before] tcp_bulk_64k_uring: result	tcp_bulk	6969.46	573.91	4.00
+  [before] tcp_echo_64b_p1_epoll: result	tcp_echo	322468.9	19.68	12.1764	3.93
+  [before] tcp_echo_64b_p16_epoll: result	tcp_echo	1102266.9	67.28	3.5653	3.93
+  [before] tcp_echo_1k_p8_epoll: result	tcp_echo	980099.4	957.13	4.0539	3.97
+  [before] tcp_echo_64b_p16_uring: result	tcp_echo	1198970.1	73.18	3.0915	3.71
+  [before] udp_echo_64b_ip: result	udp_echo	341560.3	20.85	11.6326	3.97	0
+  [before] udp_echo_1k_ip: result	udp_echo	369234.5	360.58	9.2441	3.41	0
+  [before] udp_echo_64b_domain: result	udp_echo	340165.0	20.76	11.7489	4.00	0
+--- round 1 after (load 9.76 4.95 5.41) ---
+  [after] tcp_bulk_64k_epoll: result	tcp_bulk	14387.34	278.02	4.00
+  [after] tcp_bulk_64k_uring: result	tcp_bulk	7761.33	515.79	4.00
+  [after] tcp_echo_64b_p1_epoll: result	tcp_echo	332223.3	20.28	11.8191	3.93
+  [after] tcp_echo_64b_p16_epoll: result	tcp_echo	1226645.3	74.87	3.1820	3.90
+  [after] tcp_echo_1k_p8_epoll: result	tcp_echo	990516.9	967.30	4.0093	3.97
+  [after] tcp_echo_64b_p16_uring: result	tcp_echo	1199057.8	73.18	3.0857	3.70
+  [after] udp_echo_64b_ip: result	udp_echo	341326.9	20.83	11.6210	3.97	0
+  [after] udp_echo_1k_ip: result	udp_echo	441635.2	431.28	9.0570	4.00	0
+  [after] udp_echo_64b_domain: result	udp_echo	341966.9	20.87	11.5700	3.96	0
+=== round 2 / 5 (load 13.36 6.28 5.83) ===
+--- round 2 after (load 13.36 6.28 5.83) ---
+  [after] tcp_bulk_64k_epoll: result	tcp_bulk	14330.90	278.88	4.00
+  [after] tcp_bulk_64k_uring: result	tcp_bulk	6481.58	617.12	4.00
+  [after] tcp_echo_64b_p1_epoll: result	tcp_echo	318294.1	19.43	12.2629	3.90
+  [after] tcp_echo_64b_p16_epoll: result	tcp_echo	1218217.8	74.35	3.2040	3.90
+  [after] tcp_echo_1k_p8_epoll: result	tcp_echo	983533.3	960.48	4.0434	3.98
+  [after] tcp_echo_64b_p16_uring: result	tcp_echo	1195217.3	72.95	3.0811	3.68
+  [after] udp_echo_64b_ip: result	udp_echo	350076.6	21.37	11.3782	3.98	0
+  [after] udp_echo_1k_ip: result	udp_echo	448161.6	437.66	8.9251	4.00	0
+  [after] udp_echo_64b_domain: result	udp_echo	350260.1	21.38	11.3912	3.99	0
+--- round 2 before (load 15.94 7.60 6.29) ---
+  [before] tcp_bulk_64k_epoll: result	tcp_bulk	14329.92	278.90	4.00
+  [before] tcp_bulk_64k_uring: result	tcp_bulk	7114.70	562.20	4.00
+  [before] tcp_echo_64b_p1_epoll: result	tcp_echo	334398.4	20.41	11.7422	3.93
+  [before] tcp_echo_64b_p16_epoll: result	tcp_echo	1221930.1	74.58	3.1943	3.90
+  [before] tcp_echo_1k_p8_epoll: result	tcp_echo	984106.1	961.04	4.0338	3.97
+  [before] tcp_echo_64b_p16_uring: result	tcp_echo	1198891.3	73.17	3.0722	3.68
+  [before] udp_echo_64b_ip: result	udp_echo	341962.0	20.87	11.6287	3.98	0
+  [before] udp_echo_1k_ip: result	udp_echo	428166.1	418.13	9.3419	4.00	0
+  [before] udp_echo_64b_domain: result	udp_echo	336849.3	20.56	11.7556	3.96	0
+=== round 3 / 5 (load 16.52 8.64 6.69) ===
+--- round 3 before (load 16.52 8.64 6.69) ---
+  [before] tcp_bulk_64k_epoll: result	tcp_bulk	14178.71	282.10	4.00
+  [before] tcp_bulk_64k_uring: result	tcp_bulk	6720.62	595.16	4.00
+  [before] tcp_echo_64b_p1_epoll: result	tcp_echo	329376.8	20.10	11.9212	3.93
+  [before] tcp_echo_64b_p16_epoll: result	tcp_echo	1223493.4	74.68	3.1954	3.91
+  [before] tcp_echo_1k_p8_epoll: result	tcp_echo	989114.3	965.93	4.0100	3.97
+  [before] tcp_echo_64b_p16_uring: result	tcp_echo	1200866.7	73.30	3.0588	3.67
+  [before] udp_echo_64b_ip: result	udp_echo	343197.2	20.95	11.6159	3.99	0
+  [before] udp_echo_1k_ip: result	udp_echo	428494.2	418.45	9.3270	4.00	0
+  [before] udp_echo_64b_domain: result	udp_echo	338341.3	20.65	11.8024	3.99	0
+--- round 3 after (load 17.49 9.65 7.08) ---
+  [after] tcp_bulk_64k_epoll: result	tcp_bulk	14218.69	281.31	4.00
+  [after] tcp_bulk_64k_uring: result	tcp_bulk	6531.61	612.39	4.00
+  [after] tcp_echo_64b_p1_epoll: result	tcp_echo	331049.9	20.21	11.8508	3.92
+  [after] tcp_echo_64b_p16_epoll: result	tcp_echo	1218930.5	74.40	3.1974	3.90
+  [after] tcp_echo_1k_p8_epoll: result	tcp_echo	983079.8	960.04	4.0407	3.97
+  [after] tcp_echo_64b_p16_uring: result	tcp_echo	1203366.9	73.45	3.0579	3.68
+  [after] udp_echo_64b_ip: result	udp_echo	346109.5	21.12	11.5086	3.98	0
+  [after] udp_echo_1k_ip: result	udp_echo	334862.1	327.01	8.9686	3.00	0
+  [after] udp_echo_64b_domain: result	udp_echo	345067.8	21.06	11.5143	3.97	0
+=== round 4 / 5 (load 17.90 10.51 7.45) ===
+--- round 4 after (load 17.90 10.51 7.45) ---
+  [after] tcp_bulk_64k_epoll: result	tcp_bulk	14194.74	281.79	4.00
+  [after] tcp_bulk_64k_uring: result	tcp_bulk	6901.93	579.53	4.00
+  [after] tcp_echo_64b_p1_epoll: result	tcp_echo	329639.4	20.12	11.9016	3.92
+  [after] tcp_echo_64b_p16_epoll: result	tcp_echo	1221475.0	74.55	3.1938	3.90
+  [after] tcp_echo_1k_p8_epoll: result	tcp_echo	985392.7	962.30	4.0338	3.97
+  [after] tcp_echo_64b_p16_uring: result	tcp_echo	1200806.5	73.29	3.0867	3.71
+  [after] udp_echo_64b_ip: result	udp_echo	345914.6	21.11	11.5053	3.98	0
+  [after] udp_echo_1k_ip: result	udp_echo	427826.4	417.80	9.0533	3.87	0
+  [after] udp_echo_64b_domain: result	udp_echo	344962.3	21.05	11.4696	3.96	0
+--- round 4 before (load 19.39 11.69 7.96) ---
+  [before] tcp_bulk_64k_epoll: result	tcp_bulk	14308.62	279.54	4.00
+  [before] tcp_bulk_64k_uring: result	tcp_bulk	5243.52	572.12	3.00
+  [before] tcp_echo_64b_p1_epoll: result	tcp_echo	330350.2	20.16	11.8861	3.93
+  [before] tcp_echo_64b_p16_epoll: result	tcp_echo	1225917.2	74.82	3.1866	3.91
+  [before] tcp_echo_1k_p8_epoll: result	tcp_echo	989620.5	966.43	4.0176	3.98
+  [before] tcp_echo_64b_p16_uring: result	tcp_echo	1200946.1	73.30	3.0803	3.70
+  [before] udp_echo_64b_ip: result	udp_echo	341739.5	20.86	11.6557	3.98	0
+  [before] udp_echo_1k_ip: result	udp_echo	428602.0	418.56	9.3324	4.00	0
+  [before] udp_echo_64b_domain: result	udp_echo	334113.0	20.39	11.7422	3.92	0
+=== round 5 / 5 (load 19.26 12.39 8.31) ===
+--- round 5 before (load 19.26 12.39 8.31) ---
+  [before] tcp_bulk_64k_epoll: result	tcp_bulk	14174.14	282.20	4.00
+  [before] tcp_bulk_64k_uring: result	tcp_bulk	6815.36	586.89	4.00
+  [before] tcp_echo_64b_p1_epoll: result	tcp_echo	330557.6	20.18	11.8887	3.93
+  [before] tcp_echo_64b_p16_epoll: result	tcp_echo	1228237.3	74.97	3.1833	3.91
+  [before] tcp_echo_1k_p8_epoll: result	tcp_echo	987625.4	964.48	4.0226	3.97
+  [before] tcp_echo_64b_p16_uring: result	tcp_echo	1200309.6	73.26	3.0824	3.70
+  [before] udp_echo_64b_ip: result	udp_echo	338825.9	20.68	11.6674	3.95	0
+  [before] udp_echo_1k_ip: result	udp_echo	426906.8	416.90	9.3695	4.00	0
+  [before] udp_echo_64b_domain: result	udp_echo	338730.8	20.67	11.7396	3.98	0
+--- round 5 after (load 19.29 13.07 8.67) ---
+  [after] tcp_bulk_64k_epoll: result	tcp_bulk	14398.07	277.81	4.00
+  [after] tcp_bulk_64k_uring: result	tcp_bulk	6680.09	598.77	4.00
+  [after] tcp_echo_64b_p1_epoll: result	tcp_echo	331095.7	20.21	11.8593	3.93
+  [after] tcp_echo_64b_p16_epoll: result	tcp_echo	1227589.9	74.93	3.1823	3.91
+  [after] tcp_echo_1k_p8_epoll: result	tcp_echo	985433.4	962.34	4.0270	3.97
+  [after] tcp_echo_64b_p16_uring: result	tcp_echo	1197313.6	73.08	3.0874	3.70
+  [after] udp_echo_64b_ip: result	udp_echo	343625.5	20.97	11.5723	3.98	0
+  [after] udp_echo_1k_ip: result	udp_echo	441027.0	430.69	9.0695	4.00	0
+  [after] udp_echo_64b_domain: result	udp_echo	344074.1	21.00	11.4022	3.92	0
+# window done 2026-12-14T19:39:08Z: load 20.55 14.07 9.17
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane

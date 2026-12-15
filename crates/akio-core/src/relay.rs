@@ -200,29 +200,29 @@ impl Relay {
     /// closed, or over its queue bound), `from` closes once what it has queued is written.
     pub fn forward(self: &Arc<Self>, from: End, data: &[u8]) {
         let to = self.conn(from.other());
-        if to.send(data).is_err() {
+        let Ok(queued) = to.send_and_queued(data) else {
             self.conn(from).close_after_send();
             return;
-        }
-        self.sent(from, to, data.len());
+        };
+        self.sent(from, to, data.len(), queued);
     }
 
     /// [`forward`](Self::forward) of an owned buffer, which is queued without a copy.
     pub fn forward_owned(self: &Arc<Self>, from: End, data: Vec<u8>) {
         let to = self.conn(from.other());
         let n = data.len();
-        if to.send_owned(data).is_err() {
+        let Ok(queued) = to.send_owned_and_queued(data) else {
             self.conn(from).close_after_send();
             return;
-        }
-        self.sent(from, to, n);
+        };
+        self.sent(from, to, n, queued);
     }
 
     #[inline]
-    fn sent(self: &Arc<Self>, from: End, to: &ConnInner, n: usize) {
+    fn sent(self: &Arc<Self>, from: End, to: &ConnInner, n: usize, queued: usize) {
         let dir = &self.dirs[from.index()];
         dir.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        if to.queued_bytes() <= self.high {
+        if queued <= self.high {
             return;
         }
         self.pause(from, to);

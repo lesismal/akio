@@ -21,7 +21,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    net::{IpAddr, SocketAddr, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
     sync::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -42,12 +42,15 @@ use crate::{
 const MAX_SENT_TO: usize = 4096;
 /// Hook decisions and name resolutions cached per association.
 const MAX_CACHE: usize = 256;
+/// Inline per-peer fast-path cache size for client -> remote destinations.
+const OUT_CACHE_SIZE: usize = 8;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// An IPv4-mapped IPv6 address as IPv4, anything else unchanged.
+#[inline]
 pub(crate) fn canon(a: SocketAddr) -> SocketAddr {
     match a.ip() {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
@@ -58,21 +61,111 @@ pub(crate) fn canon(a: SocketAddr) -> SocketAddr {
     }
 }
 
-/// Parses the UDP request header: `RSV(2) FRAG ATYP DST.ADDR DST.PORT`, returning the
-/// fragment number, the destination and the header length.
-pub(crate) fn parse_header(d: &[u8]) -> Option<(u8, Dest, usize)> {
+/// Zero-allocation borrowed destination parsed from a UDP datagram header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DestRef<'a> {
+    Addr(SocketAddr),
+    Name(&'a [u8], u16),
+}
+
+impl DestRef<'_> {
+    fn into_owned(self) -> Dest {
+        match self {
+            DestRef::Addr(a) => Dest::Addr(a),
+            DestRef::Name(raw, port) => {
+                Dest::Name(String::from_utf8_lossy(raw).into_owned(), port)
+            }
+        }
+    }
+}
+
+/// Zero-allocation parser for the UDP request header: `RSV(2) FRAG ATYP DST.ADDR DST.PORT`.
+#[inline]
+pub(crate) fn parse_header_ref(d: &[u8]) -> Option<(u8, DestRef<'_>, usize)> {
     if d.len() < 4 {
         return None;
     }
     let frag = d[2];
-    let (dest, n) = crate::parse_addr(d[3], &d[4..])?;
-    Some((frag, dest, 4 + n))
+    let b = &d[4..];
+    match d[3] {
+        1 => {
+            let b: &[u8; 6] = b.get(..6)?.try_into().ok()?;
+            let ip = Ipv4Addr::new(b[0], b[1], b[2], b[3]);
+            let port = u16::from_be_bytes([b[4], b[5]]);
+            Some((frag, DestRef::Addr(SocketAddr::new(IpAddr::V4(ip), port)), 10))
+        }
+        4 => {
+            let b: &[u8; 18] = b.get(..18)?.try_into().ok()?;
+            let mut o = [0u8; 16];
+            o.copy_from_slice(&b[..16]);
+            let port = u16::from_be_bytes([b[16], b[17]]);
+            Some((
+                frag,
+                DestRef::Addr(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(o)), port)),
+                22,
+            ))
+        }
+        3 => {
+            let l = *b.first()? as usize;
+            let rest = b.get(1..3 + l)?;
+            let port = u16::from_be_bytes([rest[l], rest[l + 1]]);
+            Some((frag, DestRef::Name(&rest[..l], port), 7 + l))
+        }
+        _ => None,
+    }
+}
+
+/// Parses the UDP request header: `RSV(2) FRAG ATYP DST.ADDR DST.PORT`, returning the
+/// fragment number, the destination and the header length.
+pub(crate) fn parse_header(d: &[u8]) -> Option<(u8, Dest, usize)> {
+    let (frag, dest, n) = parse_header_ref(d)?;
+    Some((frag, dest.into_owned(), n))
 }
 
 /// Writes the UDP reply header for a datagram from `from`.
 pub(crate) fn push_header(out: &mut Vec<u8>, from: SocketAddr) {
     out.extend_from_slice(&[0, 0, 0]);
     crate::push_addr(out, from);
+}
+
+/// DNS cache keyed by host string without allocating on lookup.
+#[derive(Default)]
+struct ResolvedCache {
+    by_host: HashMap<String, Vec<(u16, SocketAddr)>>,
+    len: usize,
+}
+
+impl ResolvedCache {
+    fn get(&self, host: &str, port: u16) -> Option<SocketAddr> {
+        self.by_host
+            .get(host)?
+            .iter()
+            .find(|&&(p, _)| p == port)
+            .map(|&(_, a)| a)
+    }
+
+    fn insert(&mut self, host: String, port: u16, addr: SocketAddr) {
+        if self.len >= MAX_CACHE {
+            return;
+        }
+        let entries = self.by_host.entry(host).or_default();
+        if let Some(existing) = entries.iter_mut().find(|(p, _)| *p == port) {
+            existing.1 = addr;
+        } else {
+            entries.push((port, addr));
+            self.len += 1;
+        }
+    }
+}
+
+/// Outcome of the per-association access-control check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AllowOutcome {
+    Denied,
+    /// Allowed and permanently cached for this association (or no hook is installed).
+    AllowedCached,
+    /// Allowed, but the cache is full so future datagrams must re-invoke the hook.
+    AllowedUncached,
 }
 
 /// The sweeper shared by the associations of one [`Socks`](crate::Socks): one thread, started
@@ -119,6 +212,9 @@ impl Sweeper {
         lock(&self.assocs).retain(|w| match w.upgrade() {
             Some(a) if a.closed.load(Ordering::Acquire) => false,
             Some(a) => {
+                if a.active.swap(false, Ordering::Relaxed) {
+                    a.last.store(now, Ordering::Relaxed);
+                }
                 if now.saturating_sub(a.last.load(Ordering::Relaxed)) >= a.idle_ms {
                     expired.push(a);
                     false
@@ -147,14 +243,21 @@ pub(crate) struct Assoc {
     destinations: Destinations,
     /// Port the request said the client sends from (0: learn it from the first datagram).
     declared_port: u16,
-    /// The client's UDP address, once known.
-    client: Mutex<Option<SocketAddr>>,
+    /// The client's UDP address, once known (write-once, lock-free on the hot path).
+    client: OnceLock<SocketAddr>,
     binding: OnceLock<UdpBinding>,
+    /// Whether the relay socket is IPv6 (avoids re-reading `local_addr` per datagram).
+    local_is_v6: bool,
     sent_to: Mutex<HashSet<SocketAddr>>,
+    /// Incremented (under `sent_to`'s lock) whenever `sent_to` clears at [`MAX_SENT_TO`].
+    /// Starts at 1 so per-peer caches initialized to 0 miss on their first datagram.
+    sent_to_gen: AtomicU64,
     decisions: Mutex<HashMap<Dest, bool>>,
-    resolved: Mutex<HashMap<(String, u16), SocketAddr>>,
-    sweeper: Arc<Sweeper>,
+    resolved: Mutex<ResolvedCache>,
     last: AtomicU64,
+    /// Raised by I/O threads on datagram activity (no clock read on the hot path);
+    /// cleared and stamped with real time by [`Sweeper::sweep`].
+    active: AtomicBool,
     idle_ms: u64,
     closed: AtomicBool,
     /// Datagrams to the client larger than this go in fragments.
@@ -186,6 +289,7 @@ impl Assoc {
             .filter(|d| d.ip().is_unspecified() || d.ip() == client_tcp.ip())
             .map_or(0, |d| d.port());
         let local = SocketAddr::new(canon(control.local_addr()).ip(), 0);
+        let local_is_v6 = local.is_ipv6();
         let a = Arc::new(Assoc {
             control,
             client_tcp,
@@ -193,13 +297,15 @@ impl Assoc {
             allow,
             destinations,
             declared_port,
-            client: Mutex::new(None),
+            client: OnceLock::new(),
             binding: OnceLock::new(),
+            local_is_v6,
             sent_to: Mutex::new(HashSet::new()),
+            sent_to_gen: AtomicU64::new(1),
             decisions: Mutex::new(HashMap::new()),
-            resolved: Mutex::new(HashMap::new()),
-            sweeper: sweeper.clone(),
+            resolved: Mutex::new(ResolvedCache::default()),
             last: AtomicU64::new(sweeper.now_ms()),
+            active: AtomicBool::new(false),
             idle_ms: idle.as_millis().max(1) as u64,
             closed: AtomicBool::new(false),
             frag_size,
@@ -221,29 +327,44 @@ impl Assoc {
         }
     }
 
+    #[inline]
     fn touch(&self) {
-        self.last.store(self.sweeper.now_ms(), Ordering::Relaxed);
-    }
-
-    /// Whether `peer` is the client (learning its port from its first datagram).
-    fn is_client(&self, peer: SocketAddr) -> bool {
-        let mut c = lock(&self.client);
-        match *c {
-            Some(a) => a == peer,
-            None if peer.ip() == self.client_tcp.ip()
-                && (self.declared_port == 0 || self.declared_port == peer.port()) =>
-            {
-                *c = Some(peer);
-                true
-            }
-            None => false,
+        if !self.active.load(Ordering::Relaxed) {
+            self.active.store(true, Ordering::Relaxed);
         }
     }
 
-    fn allowed(&self, dest: &Dest) -> bool {
-        let Some(f) = &self.allow else { return true };
+    /// Whether `peer` is the client (learning its port from its first datagram).
+    /// Once this returns `false` for a given `peer`, it can never become `true` later.
+    #[inline]
+    fn is_client(&self, peer: SocketAddr) -> bool {
+        if let Some(&c) = self.client.get() {
+            return c == peer;
+        }
+        self.try_learn_client(peer)
+    }
+
+    #[cold]
+    fn try_learn_client(&self, peer: SocketAddr) -> bool {
+        if peer.ip() == self.client_tcp.ip()
+            && (self.declared_port == 0 || self.declared_port == peer.port())
+        {
+            let _ = self.client.set(peer);
+            return self.client.get() == Some(&peer);
+        }
+        false
+    }
+
+    fn allowed_outcome(&self, dest: &Dest) -> AllowOutcome {
+        let Some(f) = &self.allow else {
+            return AllowOutcome::AllowedCached;
+        };
         if let Some(&d) = lock(&self.decisions).get(dest) {
-            return d;
+            return if d {
+                AllowOutcome::AllowedCached
+            } else {
+                AllowOutcome::Denied
+            };
         }
         let ok = f(&Request {
             version: 5,
@@ -253,131 +374,57 @@ impl Assoc {
             dest,
         });
         let mut m = lock(&self.decisions);
-        if m.len() < MAX_CACHE {
+        let cached = if m.len() < MAX_CACHE {
             m.insert(dest.clone(), ok);
+            true
+        } else {
+            false
+        };
+        if !ok {
+            AllowOutcome::Denied
+        } else if cached {
+            AllowOutcome::AllowedCached
+        } else {
+            AllowOutcome::AllowedUncached
         }
-        ok
     }
 
     /// Sends `payload` to `to` from the relay socket, remembering `to` for its answers.
-    fn send_out(&self, to: SocketAddr, payload: &[u8]) {
-        let Some(b) = self.binding.get() else { return };
+    /// Returns `(wire_addr, sent_to_gen)` when the datagram was allowed and sent.
+    fn send_out_wired(&self, to: SocketAddr, payload: &[u8]) -> Option<(SocketAddr, u64)> {
+        let b = self.binding.get()?;
         let to = canon(to);
         // The destination policy, on the address actually used (after name resolution).
         if !self.destinations.allows(to) {
-            return;
+            return None;
         }
         // The socket's family decides how the address is written.
-        let wire = match (b.local_addr(), to.ip()) {
-            (SocketAddr::V6(_), IpAddr::V4(v4)) => {
+        let wire = match (self.local_is_v6, to.ip()) {
+            (true, IpAddr::V4(v4)) => {
                 SocketAddr::new(IpAddr::V6(v4.to_ipv6_mapped()), to.port())
             }
-            (SocketAddr::V4(_), IpAddr::V6(_)) => return, // unreachable from this socket
+            (false, IpAddr::V6(_)) => return None, // unreachable from this socket
             _ => to,
         };
-        {
+        let epoch = {
             let mut s = lock(&self.sent_to);
             if s.len() >= MAX_SENT_TO && !s.contains(&to) {
                 s.clear();
+                self.sent_to_gen.fetch_add(1, Ordering::AcqRel);
             }
             s.insert(to);
-        }
+            self.sent_to_gen.load(Ordering::Relaxed)
+        };
         let _ = b.send_to(payload, wire);
+        Some((wire, epoch))
     }
 
-    fn relay_from_client(&self, c: &Conn<RelayPeer>, reasm: &mut Reassembly, data: &[u8]) {
-        let opened;
-        let data = match &self.gss {
-            Some(g) => match g.open(data) {
-                Ok(d) => {
-                    opened = d;
-                    &opened[..]
-                }
-                Err(_) => return,
-            },
-            None => data,
-        };
-        let Some((frag, dest, n)) = parse_header(data) else {
-            return;
-        };
-        if !self.allowed(&dest) {
-            return;
-        }
-        let payload = &data[n..];
-        if frag == 0 {
-            reasm.reset();
-            return self.relay_to(c, dest, payload);
-        }
-        if let Frag::Complete(dest, whole) = reasm.push(Instant::now(), frag, &dest, payload) {
-            self.relay_to(c, dest, &whole);
-        }
-    }
-
-    /// Relays one (whole or reassembled) datagram from the client to `dest`.
-    fn relay_to(&self, c: &Conn<RelayPeer>, dest: Dest, payload: &[u8]) {
-        match dest {
-            Dest::Addr(a) => self.send_out(a, payload),
-            Dest::Name(host, port) => {
-                let cached = lock(&self.resolved).get(&(host.clone(), port)).copied();
-                if let Some(a) = cached {
-                    return self.send_out(a, payload);
-                }
-                // Resolution blocks: on the logical pool, then sent from there.
-                let payload = payload.to_vec();
-                let _ = c.spawn_blocking(
-                    move || {
-                        (host.as_str(), port)
-                            .to_socket_addrs()
-                            .ok()
-                            .and_then(|mut a| a.next())
-                            .map(|a| (host, port, a))
-                    },
-                    move |me: &mut RelayPeer, _c, res| {
-                        if let Some((host, port, a)) = res {
-                            let mut m = lock(&me.0.resolved);
-                            if m.len() < MAX_CACHE {
-                                m.insert((host, port), a);
-                            }
-                            drop(m);
-                            me.0.send_out(a, &payload);
-                        }
-                    },
-                );
-            }
-        }
-    }
-
-    /// Relays a datagram from a remote host to the client, if the client has sent to that
-    /// host. Returns whether it did.
-    fn relay_from_remote(&self, peer: SocketAddr, data: &[u8]) -> bool {
-        if !lock(&self.sent_to).contains(&peer) {
-            return false;
-        }
-        let (Some(client), Some(b)) = (*lock(&self.client), self.binding.get()) else {
-            return false;
-        };
-        if let Some(max) = self.frag_size.filter(|&m| data.len() > m) {
-            let Ok(parts) = crate::frag::split(data, max) else {
-                return true; // larger than a datagram: cannot be expressed
-            };
-            let mut out = Vec::with_capacity(max + 22);
-            for (frag, piece) in parts {
-                out.clear();
-                push_header(&mut out, peer);
-                out[2] = frag;
-                out.extend_from_slice(piece);
-                self.to_client(b, &out, client);
-            }
-            return true;
-        }
-        let mut out = Vec::with_capacity(data.len() + 22);
-        push_header(&mut out, peer);
-        out.extend_from_slice(data);
-        self.to_client(b, &out, client);
-        true
+    fn send_out(&self, to: SocketAddr, payload: &[u8]) {
+        let _ = self.send_out_wired(to, payload);
     }
 
     /// Sends one datagram (header included) to the client, wrapped under GSS-API protection.
+    #[inline]
     fn to_client(&self, b: &UdpBinding, d: &[u8], client: SocketAddr) {
         match &self.gss {
             // Too large to wrap within the 16-bit length: cannot be expressed.
@@ -393,18 +440,64 @@ impl Assoc {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PeerRole {
+    Unknown,
+    Client,
+    Remote,
+}
+
+#[derive(Clone, Copy)]
+struct OutCacheEntry {
+    raw: SocketAddr,
+    wire: SocketAddr,
+}
+
 struct RelayAcceptor(Arc<Assoc>);
 
 impl Acceptor for RelayAcceptor {
     type Handler = RelayPeer;
-    fn on_open(&self, _c: &Conn<RelayPeer>) -> RelayPeer {
-        RelayPeer(self.0.clone(), Reassembly::default())
+    fn on_open(&self, c: &Conn<RelayPeer>) -> RelayPeer {
+        RelayPeer {
+            assoc: self.0.clone(),
+            peer: canon(c.peer_addr()),
+            role: PeerRole::Unknown,
+            reasm: Reassembly::default(),
+            out_cache_gen: 0,
+            out_cache_len: 0,
+            out_cache_next: 0,
+            out_cache: [None; OUT_CACHE_SIZE],
+            remote_allowed_gen: 0,
+            remote_client: None,
+            hdr_len: 0,
+            tx_buf: Vec::new(),
+        }
     }
 }
 
 /// One peer address of an association's relay socket (the client's peer reassembles its
 /// fragments: the client sends from one address).
-pub(crate) struct RelayPeer(Arc<Assoc>, Reassembly);
+pub(crate) struct RelayPeer {
+    assoc: Arc<Assoc>,
+    /// Canonical peer address (computed once when this peer opens).
+    peer: SocketAddr,
+    /// Permanent role once resolved on the first datagram from this peer.
+    role: PeerRole,
+    reasm: Reassembly,
+    /// Client-side fast-path cache of recently allowed & recorded destinations.
+    out_cache_gen: u64,
+    out_cache_len: u8,
+    out_cache_next: u8,
+    out_cache: [Option<OutCacheEntry>; OUT_CACHE_SIZE],
+    /// Remote-side: `sent_to_gen` at which `self.peer` was confirmed in `assoc.sent_to`.
+    remote_allowed_gen: u64,
+    /// Remote-side: cached client UDP address once learned.
+    remote_client: Option<SocketAddr>,
+    /// Remote-side: length of the pre-encoded SOCKS5 UDP reply header at `tx_buf[..hdr_len]`.
+    hdr_len: usize,
+    /// Remote-side: reusable transmit buffer (0 bytes heap for the client peer).
+    tx_buf: Vec<u8>,
+}
 
 impl std::fmt::Debug for RelayPeer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -412,18 +505,260 @@ impl std::fmt::Debug for RelayPeer {
     }
 }
 
-impl Handler for RelayPeer {
-    fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
-        let a = &self.0;
-        if a.closed.load(Ordering::Acquire) {
+impl RelayPeer {
+    #[inline]
+    fn out_cache_lookup(&mut self, raw: SocketAddr, cur_gen: u64) -> Option<SocketAddr> {
+        if self.out_cache_gen != cur_gen {
+            self.out_cache_len = 0;
+            self.out_cache_next = 0;
+            self.out_cache_gen = cur_gen;
+            return None;
+        }
+        let len = self.out_cache_len as usize;
+        for entry in self.out_cache[..len].iter().flatten() {
+            if entry.raw == raw {
+                return Some(entry.wire);
+            }
+        }
+        None
+    }
+
+    fn out_cache_insert(&mut self, raw: SocketAddr, wire: SocketAddr, epoch: u64) {
+        if self.out_cache_gen != epoch {
+            self.out_cache_len = 0;
+            self.out_cache_next = 0;
+            self.out_cache_gen = epoch;
+        }
+        let len = self.out_cache_len as usize;
+        for entry in self.out_cache[..len].iter().flatten() {
+            if entry.raw == raw {
+                return;
+            }
+        }
+        if len < OUT_CACHE_SIZE {
+            self.out_cache[len] = Some(OutCacheEntry { raw, wire });
+            self.out_cache_len += 1;
+        } else {
+            let idx = self.out_cache_next as usize;
+            self.out_cache[idx] = Some(OutCacheEntry { raw, wire });
+            self.out_cache_next = ((idx + 1) % OUT_CACHE_SIZE) as u8;
+        }
+    }
+
+    #[inline]
+    fn relay_from_client(&mut self, c: &Conn<Self>, data: &[u8]) {
+        let opened;
+        let data = match &self.assoc.gss {
+            Some(g) => match g.open(data) {
+                Ok(d) => {
+                    opened = d;
+                    &opened[..]
+                }
+                Err(_) => return,
+            },
+            None => data,
+        };
+        let Some((frag, dest_ref, n)) = parse_header_ref(data) else {
+            return;
+        };
+        let payload = &data[n..];
+        if frag == 0 {
+            self.reasm.reset();
+            match dest_ref {
+                DestRef::Addr(raw_to) => {
+                    let cur_gen = self.assoc.sent_to_gen.load(Ordering::Acquire);
+                    if let Some(wire) = self.out_cache_lookup(raw_to, cur_gen) {
+                        if let Some(b) = self.assoc.binding.get() {
+                            let _ = b.send_to(payload, wire);
+                        }
+                        return;
+                    }
+                    let allow = self.assoc.allowed_outcome(&Dest::Addr(raw_to));
+                    if allow == AllowOutcome::Denied {
+                        return;
+                    }
+                    if let Some((wire, epoch)) = self.assoc.send_out_wired(raw_to, payload) {
+                        if allow == AllowOutcome::AllowedCached
+                            && self.assoc.destinations.is_deterministic()
+                        {
+                            self.out_cache_insert(raw_to, wire, epoch);
+                        }
+                    }
+                    return;
+                }
+                DestRef::Name(raw_host, port) => {
+                    self.relay_name_from_client(c, raw_host, port, payload);
+                    return;
+                }
+            }
+        }
+        let dest = dest_ref.into_owned();
+        if self.assoc.allowed_outcome(&dest) == AllowOutcome::Denied {
             return;
         }
-        let peer = canon(c.peer_addr());
-        if a.is_client(peer) {
-            a.touch();
-            a.relay_from_client(c, &mut self.1, data);
-        } else if a.relay_from_remote(peer, data) {
-            a.touch();
+        if let Frag::Complete(dest, whole) =
+            self.reasm.push(Instant::now(), frag, &dest, payload)
+        {
+            self.relay_to_owned(c, dest, &whole);
+        }
+    }
+
+    fn relay_name_from_client(
+        &mut self,
+        c: &Conn<Self>,
+        raw_host: &[u8],
+        port: u16,
+        payload: &[u8],
+    ) {
+        if self.assoc.allow.is_none() {
+            if let Ok(host_str) = std::str::from_utf8(raw_host) {
+                let cached = lock(&self.assoc.resolved).get(host_str, port);
+                if let Some(addr) = cached {
+                    let cur_gen = self.assoc.sent_to_gen.load(Ordering::Acquire);
+                    if let Some(wire) = self.out_cache_lookup(addr, cur_gen) {
+                        if let Some(b) = self.assoc.binding.get() {
+                            let _ = b.send_to(payload, wire);
+                        }
+                        return;
+                    }
+                    if let Some((wire, epoch)) = self.assoc.send_out_wired(addr, payload) {
+                        if self.assoc.destinations.is_deterministic() {
+                            self.out_cache_insert(addr, wire, epoch);
+                        }
+                    }
+                    return;
+                }
+                self.resolve_and_send(c, host_str.to_owned(), port, payload);
+                return;
+            }
+        }
+        let host = String::from_utf8_lossy(raw_host).into_owned();
+        let dest = Dest::Name(host, port);
+        if self.assoc.allowed_outcome(&dest) == AllowOutcome::Denied {
+            return;
+        }
+        self.relay_to_owned(c, dest, payload);
+    }
+
+    /// Relays one (whole or reassembled) datagram from the client to `dest`.
+    fn relay_to_owned(&self, c: &Conn<Self>, dest: Dest, payload: &[u8]) {
+        match dest {
+            Dest::Addr(a) => self.assoc.send_out(a, payload),
+            Dest::Name(host, port) => {
+                let cached = lock(&self.assoc.resolved).get(&host, port);
+                if let Some(a) = cached {
+                    return self.assoc.send_out(a, payload);
+                }
+                self.resolve_and_send(c, host, port, payload);
+            }
+        }
+    }
+
+    fn resolve_and_send(&self, c: &Conn<Self>, host: String, port: u16, payload: &[u8]) {
+        // Resolution blocks: on the logical pool, then sent from there.
+        let payload = payload.to_vec();
+        let _ = c.spawn_blocking(
+            move || {
+                (host.as_str(), port)
+                    .to_socket_addrs()
+                    .ok()
+                    .and_then(|mut a| a.next())
+                    .map(|a| (host, port, a))
+            },
+            move |me: &mut RelayPeer, _c, res| {
+                if let Some((host, port, a)) = res {
+                    lock(&me.assoc.resolved).insert(host, port, a);
+                    me.assoc.send_out(a, &payload);
+                }
+            },
+        );
+    }
+
+    /// Relays a datagram from a remote host to the client, if the client has sent to that
+    /// host. Returns whether it did.
+    #[inline]
+    fn relay_from_remote(&mut self, data: &[u8]) -> bool {
+        let cur_gen = self.assoc.sent_to_gen.load(Ordering::Acquire);
+        if self.remote_allowed_gen != cur_gen {
+            let ok_gen = {
+                let s = lock(&self.assoc.sent_to);
+                if s.contains(&self.peer) {
+                    Some(self.assoc.sent_to_gen.load(Ordering::Relaxed))
+                } else {
+                    None
+                }
+            };
+            let Some(g) = ok_gen else {
+                return false;
+            };
+            self.remote_allowed_gen = g;
+        }
+        let client = match self.remote_client {
+            Some(c) => c,
+            None => {
+                let Some(&c) = self.assoc.client.get() else {
+                    return false;
+                };
+                self.remote_client = Some(c);
+                c
+            }
+        };
+        let Some(b) = self.assoc.binding.get() else {
+            return false;
+        };
+        if self.hdr_len == 0 {
+            self.tx_buf.clear();
+            push_header(&mut self.tx_buf, self.peer);
+            self.hdr_len = self.tx_buf.len();
+        }
+        if let Some(max) = self.assoc.frag_size.filter(|&m| data.len() > m) {
+            let hdr_len = self.hdr_len;
+            let assoc = &self.assoc;
+            let tx_buf = &mut self.tx_buf;
+            let _ = crate::frag::for_each_part(data, max, |frag, piece| {
+                tx_buf.truncate(hdr_len);
+                tx_buf[2] = frag;
+                tx_buf.extend_from_slice(piece);
+                assoc.to_client(b, tx_buf, client);
+                Ok(())
+            });
+            tx_buf[2] = 0;
+            return true;
+        }
+        self.tx_buf.truncate(self.hdr_len);
+        self.tx_buf.extend_from_slice(data);
+        self.assoc.to_client(b, &self.tx_buf, client);
+        true
+    }
+}
+
+impl Handler for RelayPeer {
+    fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
+        if self.assoc.closed.load(Ordering::Acquire) {
+            return;
+        }
+        match self.role {
+            PeerRole::Client => {
+                self.assoc.touch();
+                self.relay_from_client(c, data);
+            }
+            PeerRole::Remote => {
+                if self.relay_from_remote(data) {
+                    self.assoc.touch();
+                }
+            }
+            PeerRole::Unknown => {
+                if self.assoc.is_client(self.peer) {
+                    self.role = PeerRole::Client;
+                    self.assoc.touch();
+                    self.relay_from_client(c, data);
+                } else {
+                    self.role = PeerRole::Remote;
+                    if self.relay_from_remote(data) {
+                        self.assoc.touch();
+                    }
+                }
+            }
         }
     }
 }
@@ -456,5 +791,107 @@ mod tests {
             canon("[::ffff:1.2.3.4]:5".parse().unwrap()),
             "1.2.3.4:5".parse().unwrap()
         );
+    }
+
+    #[test]
+    fn parse_header_ref_zero_copy_variants() {
+        let v4 = [0, 0, 0, 1, 127, 0, 0, 1, 0x1f, 0x90, b'h', b'i'];
+        let (f, d, n) = parse_header_ref(&v4).unwrap();
+        assert_eq!((f, n), (0, 10));
+        assert_eq!(d, DestRef::Addr("127.0.0.1:8080".parse().unwrap()));
+        assert_eq!(&v4[n..], b"hi");
+
+        let mut v6 = Vec::new();
+        push_header(&mut v6, "[2001:db8::1]:443".parse().unwrap());
+        v6.extend_from_slice(b"abc");
+        let (f, d, n) = parse_header_ref(&v6).unwrap();
+        assert_eq!((f, n), (0, 22));
+        assert_eq!(d, DestRef::Addr("[2001:db8::1]:443".parse().unwrap()));
+        assert_eq!(&v6[n..], b"abc");
+
+        let dom = b"\x00\x00\x02\x03\x09localhost\x00\x35ok";
+        let (f, d, n) = parse_header_ref(dom).unwrap();
+        assert_eq!((f, n), (2, 16));
+        assert_eq!(d, DestRef::Name(b"localhost", 53));
+        assert_eq!(&dom[n..], b"ok");
+    }
+
+    #[test]
+    fn resolved_cache_lookup_and_bound() {
+        let mut cache = ResolvedCache::default();
+        let a1: SocketAddr = "127.0.0.1:53".parse().unwrap();
+        let a2: SocketAddr = "127.0.0.1:5353".parse().unwrap();
+        cache.insert("example.com".into(), 53, a1);
+        cache.insert("example.com".into(), 5353, a2);
+        assert_eq!(cache.get("example.com", 53), Some(a1));
+        assert_eq!(cache.get("example.com", 5353), Some(a2));
+        assert_eq!(cache.get("example.com", 80), None);
+        assert_eq!(cache.get("other.com", 53), None);
+        assert_eq!(cache.len, 2);
+
+        // Respects MAX_CACHE bound.
+        for i in 0..(MAX_CACHE + 20) {
+            cache.insert(format!("h{i}.test"), 80, a1);
+        }
+        assert_eq!(cache.len, MAX_CACHE);
+    }
+
+    #[test]
+    fn out_cache_eviction_and_generation_invalidation() {
+        let c = akio_core::fuzzing::conn_inner();
+        let a = Arc::new(Assoc {
+            control: c,
+            client_tcp: "127.0.0.1:1000".parse().unwrap(),
+            user: None,
+            allow: None,
+            destinations: Destinations::Any,
+            declared_port: 0,
+            client: OnceLock::new(),
+            binding: OnceLock::new(),
+            local_is_v6: false,
+            sent_to: Mutex::new(HashSet::new()),
+            sent_to_gen: AtomicU64::new(1),
+            decisions: Mutex::new(HashMap::new()),
+            resolved: Mutex::new(ResolvedCache::default()),
+            last: AtomicU64::new(0),
+            active: AtomicBool::new(false),
+            idle_ms: 1000,
+            closed: AtomicBool::new(false),
+            frag_size: None,
+            gss: None,
+        });
+        let mut peer = RelayPeer {
+            assoc: a,
+            peer: "127.0.0.1:2000".parse().unwrap(),
+            role: PeerRole::Client,
+            reasm: Reassembly::default(),
+            out_cache_gen: 0,
+            out_cache_len: 0,
+            out_cache_next: 0,
+            out_cache: [None; OUT_CACHE_SIZE],
+            remote_allowed_gen: 0,
+            remote_client: None,
+            hdr_len: 0,
+            tx_buf: Vec::new(),
+        };
+        let addrs: Vec<SocketAddr> = (0..(OUT_CACHE_SIZE + 3))
+            .map(|i| SocketAddr::from(([127, 0, 0, 1], 5000 + i as u16)))
+            .collect();
+        for &addr in &addrs[..OUT_CACHE_SIZE] {
+            peer.out_cache_insert(addr, addr, 1);
+            assert_eq!(peer.out_cache_lookup(addr, 1), Some(addr));
+        }
+        assert_eq!(peer.out_cache_len as usize, OUT_CACHE_SIZE);
+        // Inserting beyond OUT_CACHE_SIZE evicts oldest (round-robin).
+        peer.out_cache_insert(addrs[OUT_CACHE_SIZE], addrs[OUT_CACHE_SIZE], 1);
+        assert_eq!(peer.out_cache_lookup(addrs[0], 1), None);
+        assert_eq!(
+            peer.out_cache_lookup(addrs[OUT_CACHE_SIZE], 1),
+            Some(addrs[OUT_CACHE_SIZE])
+        );
+        // Generation bump invalidates the whole cache cleanly.
+        assert_eq!(peer.out_cache_lookup(addrs[OUT_CACHE_SIZE], 2), None);
+        assert_eq!(peer.out_cache_len, 0);
+        assert_eq!(peer.out_cache_gen, 2);
     }
 }
