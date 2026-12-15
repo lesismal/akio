@@ -4790,3 +4790,26 @@ OpenSSL 的 C 版 MD4 在批量数据上快 2.7 倍（0.37 倍）；在本行所
 都分配上下文，akio 的 `Md4::digest` 只在栈上）。所以“无需优化”成立：一次 NT 散列 0.12 µs，且 akio 没有用
 MD4 做批量数据。未测：OpenSSL 复用 `EVP_MD_CTX` 或流式 MD4、超过 16 KiB 的输入、HMAC-MD4、NTLMv2 的完整
 计算、每字节 CPU、其他 CPU/系统、RustCrypto 的 `md-4`。
+## BitTorrent 对端过滤、连接与拨号上限、磁盘队列、就地修改限额（M15-T29，2026-12-16）
+
+`akio-bittorrent` 的 `bt-bench`（内存内，同一进程里一个 seed 和一个 leecher，每次传输换一个 leecher），仅增加环境变量开关：
+接受全部的对端过滤（`BT_BENCH_FILTER=1`，其闭包统计调用次数）、`max_conns=2`、`max_half_open=1`、`max_peers_per_torrent=2`
+（`BT_BENCH_BOUNDS=1`）、传输进行时 leecher 每 10 ms 调 `Client::set_limits`/`set_filter`（`BT_BENCH_INPLACE=1`）、
+`BT_BENCH_DISK_QUEUE=<bytes>`。一个 512 MiB 种子、256 KiB 分片、TCP、不加密，每行 8 次传输，5 个变体（base、filter、bounds、
+inplace、all），7 轮轮换顺序，在基准主机上于 `quiet.sh` 下运行，akio `29c2dffe`。每一行都是同一个二进制。
+
+| 变体 | 中位 MiB/s | 每轮对 base 的比值，中位（范围） | 每行过滤调用 | 每行就地修改 |
+|---|---:|---:|---:|---:|
+| base | 2,145.7 | – | 0 | 0 |
+| filter | 2,137.2 | **0.9963**（0.9816-1.0210） | 48-50 | 0 |
+| bounds | 2,142.8 | **1.0081**（0.9815-1.0167） | 0 | 0 |
+| inplace | 2,130.4 | **0.9943**（0.9702-1.0118） | 218-223 | 193-197 |
+| all | 2,155.3 | **1.0014**（0.9809-1.0105） | 265-271 | 192-197 |
+
+吞吐没有代价：每个比值都在本次 ±2.1% 的离散范围内。开关确实跑了：过滤闭包每行被调 48-50 次（每次传输约 6 次，按连接或
+拨号），seed 读回 `max_conns=2 max_half_open=1 max_peers_per_torrent=2`，就地线程每次传输做了 24-25 次修改。测到的代价是
+磁盘队列上限每次请求块的两次 relaxed 读、每次拨号一次比较交换、每次连接尝试两次 relaxed 读、每个连接或每次拨号一次过滤调用 ——
+没有按字节或按分片的。其他进程 CPU 6-896 ms/s（35 行中 15 行超过 50，标为受干扰），strata 引擎 0.0-1.5 ms/s。未测：真实
+磁盘 I/O 与磁盘队列上限被打满（内存内存储：代价在块请求路径上）、许多对端/连接与拒绝路径（一个对端：上限被检查到但都放行）、
+每次拨号的延迟、许多对端时的 `refilter`、运行在调用方引擎上的客户端、其他磁盘队列值。报告在
+`bench/results/bittorrent-limits-2026-12-16/report.md`。

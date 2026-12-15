@@ -20,6 +20,17 @@ All notable changes to `akio` are documented here. The format follows
   one-shot allocates its context per call). "None needed: NTLM hashes one password a login"
   stands; no production change (the bench is a new `md4-bench` example). Report in
   `bench/results/md4-2026-12-16`; DEV-PLAN row yes/yes.
+### Benchmarks: BitTorrent peer filter, bounds, disk queue and limits in place (M15-T29)
+
+- **akio-bittorrent**: `bt-bench` in memory (512 MiB, 8 transfers per row, 7 rounds, the same
+  binary with the features switched on): base 2,145.7 MiB/s; accept-all peer filter 2,137.2
+  (median per-round ratio 0.9963, 0.9816-1.0210); `max_conns=2`/`max_half_open=1`/
+  `max_peers_per_torrent=2` 2,142.8 (1.0081, 0.9815-1.0167); limits and filter replaced every
+  10 ms while transferring 2,130.4 (0.9943, 0.9702-1.0118, 193-197 calls per row); all three
+  2,155.3 (1.0014, 0.9809-1.0105). The filter closure was called 48-50 times per row (~6 per
+  transfer), the seed read back the 2/1/2 limits, the in-place thread made 24-25 changes per
+  transfer; no throughput cost within ±2.1%. No production change; report in
+  `bench/results/bittorrent-limits-2026-12-16`, DEV-PLAN row yes / yes (none needed).
 
 ### Benchmarks: a peer's own configuration on an RtcServer (M15-T28)
 
