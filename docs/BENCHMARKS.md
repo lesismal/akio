@@ -5598,21 +5598,25 @@ every 10 ms while the transfer runs (`BT_BENCH_INPLACE=1`), `BT_BENCH_DISK_QUEUE
 inplace, all), 7 rounds rotating the order, on the benchmark host under `quiet.sh`, akio `29c2dffe`.
 The same binary in every row.
 
-| Variant | median MiB/s | per-round ratio vs base, median (range) | filter calls / row | in-place changes / row |
-|---|---:|---:|---:|---:|
-| base | 2,145.7 | – | 0 | 0 |
-| filter | 2,137.2 | **0.9963** (0.9816-1.0210) | 48-50 | 0 |
-| bounds | 2,142.8 | **1.0081** (0.9815-1.0167) | 0 | 0 |
-| inplace | 2,130.4 | **0.9943** (0.9702-1.0118) | 218-223 | 193-197 |
-| all | 2,155.3 | **1.0014** (0.9809-1.0105) | 265-271 | 192-197 |
+| Variant | median MiB/s | all-row ratio vs base, median (range) | contended rows | uncontended rows: ratio, median (n) | filter calls / row | in-place changes / row |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 2,145.7 | – | 2/7 | – | 0 | 0 |
+| filter | 2,137.2 | 0.9963 (0.9816-1.0210) | 2/7 | **0.9984** (4) | 48-50 | 0 |
+| bounds | 2,142.8 | 1.0081 (0.9815-1.0167) | 4/7 | **0.9901** (2) | 0 | 0 |
+| inplace | 2,130.4 | 0.9943 (0.9702-1.0118) | 4/7 | **0.9873** (2) | 218-223 | 193-197 |
+| all | 2,155.3 | 1.0014 (0.9809-1.0105) | 3/7 | **1.0014** (3) | 265-271 | 192-197 |
 
-No throughput cost: every ratio is inside the run's ±2.1% spread. The switches ran: the filter
+The all-row ratios are biased by contended rows (bounds and inplace; bounds' sign flips against its
+uncontended 0.9901); the conclusion rests on the uncontended pairs, whose per-round ratios span
+0.9702-1.0210 (-2.98% to +2.10%). No throughput cost on those: filter 0.9984, bounds 0.9901,
+inplace 0.9873, all 1.0014. The switches ran: the filter
 closure saw 48-50 calls per row (~6 per transfer, per connection or dial), the seed read back
 `max_conns=2 max_half_open=1 max_peers_per_torrent=2`, the in-place thread made 24-25 changes per
 transfer. The measured cost is a relaxed load per block request (the disk queue bound's two
 relaxed loads), one compare-and-swap per dial, two relaxed loads per connection attempt and one
 filter call per connection or dial — none per byte or per piece. Other processes' CPU 6-896 ms/s
-(15 of 35 rows over 50, marked contended), the strata engine 0.0-1.5 ms/s. Not measured: real disk
+(15 of 35 rows over 50, marked contended: 2/7 base, 2/7 filter, 4/7 bounds, 4/7 inplace, 3/7 all;
+the stratum engine 0.0-1.5 ms/s, the spikes' source is not named by the metric). Not measured: real disk
 I/O and the disk queue bound filling (in-memory storage: the cost is on the block-request path),
 many peers/connections and the refusal paths (one peer: the bounds are exercised and allowed),
 per-dial latency, `refilter` with many peers, a client on the caller's engine, other disk-queue

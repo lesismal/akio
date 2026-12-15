@@ -12,8 +12,9 @@
 #   all     all three
 #
 # Contention: "other" is every other process's CPU (/proc/<pid>/stat, utime+stime; the benchmark's
-# pid excluded, the driver's own commands are short-lived and not counted), "engine" the
-# qwen/strata processes' own CPU. A row is contended when "other" is over 50 ms a second.
+# pid excluded). The driver's own short-lived commands do not appear in it (they are not present
+# in both snapshots); its long-lived shell does. "engine" is the qwen/strata processes' own CPU.
+# A row is contended when "other" is over 50 ms a second.
 set -euo pipefail
 trap 'echo "run.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 W=${W:-/root/m15t29}

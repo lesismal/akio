@@ -23,9 +23,14 @@ this directory holds the same-run A/B and the evidence that the switches ran.
 
 ## Result
 
-No throughput cost: base 2,145.7 MiB/s; filter 2,137.2 (ratio 0.9963, 0.9816–1.0210); bounds
-2,142.8 (1.0081); inplace 2,130.4 (0.9943, 193–197 `set_limits`/`set_filter` calls per row); all
-2,155.3 (1.0014) — every median ratio inside the run's ±2.1% spread. The switches ran: the filter
+No throughput cost: base 2,145.7 MiB/s; filter 2,137.2; bounds 2,142.8; inplace 2,130.4 (193–197
+`set_limits`/`set_filter` calls per row); all 2,155.3. The all-row median ratios (0.9963 / 1.0081 /
+0.9943 / 1.0014) are biased by contended rows — 15 of 35 rows had another process over 50 ms/s
+(up to 896 ms/s, ~0.9 of a core), unevenly: 2/7 base, 2/7 filter, 4/7 bounds, 4/7 inplace, 3/7
+all. Excluding every round in which base or the variant is contended, the median ratios are
+**0.9984** (filter, n=4), **0.9901** (bounds, n=2), **0.9873** (inplace, n=2), **1.0014** (all,
+n=3); bounds' all-row ratio changes sign. The per-round ratios of the uncontended pairs span
+0.9702–1.0210 (−2.98% to +2.10%), the row-median ratios 0.993–1.005. The switches ran: the filter
 closure was called 48–50 times per row (≈6 per transfer), the seed read back 2/1/2 limits, the
 in-place thread made 24–25 changes per transfer. The cost is where the source has it — a relaxed
 load per block request (disk queue), a compare-and-swap per dial, two relaxed loads per connection
@@ -47,6 +52,13 @@ needed". Table, ranges and the caveats are in [report.md](report.md).
 W=/root/m15t29 /root/akio-bench/quiet.sh run bash -c \
     'cd /root/m15t29 && ROUNDS=7 ARGS="512 8 tcp plain" bash tools/run.sh'
 ```
+
+Launch it detached from the ssh session (`setsid nohup … < /dev/null`, and leave the host alone
+while it runs): two runs started with `(nohup … &)` from the ssh session died after some rows (the
+bench had printed, no row was written, the shell said nothing, `quiet.sh` restored) until the
+driver was started with `setsid`; that run finished with the `done` file. An earlier window used a
+machine-wide `/proc/stat` busy figure for "other", made unusable by the per-CPU jiffy rounding
+(its difference could be negative); its rows are not kept.
 
 ## Not measured
 
