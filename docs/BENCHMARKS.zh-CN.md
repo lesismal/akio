@@ -4613,3 +4613,27 @@ BIO 对上）与 [tools/pion-bench](../bench/results/dtls-2026-12-15/tools/pion-
 OpenSSL；OpenSSL 4.1 在 harness 里从 `SSL_set_session` 没有恢复，所以恢复握手没有参考。未测：回环 UDP 路径（全部在内存
 内）、DTLS 1.2 64 B 记录、OpenSSL 的 DTLS 1.3 ChaCha20 64 B、其他握手形态（RSA/Ed25519、P-256/P-384 群、双向认证、PSK、
 CID、KeyUpdate）。
+
+## SCTP 数据通道：对比 usrsctp（M15-T23，2026-12-16）
+
+`akio-sctp` 在内存内对比 **usrsctp**（`c8aebc9`，CMake Release，`-Dsctp_build_programs=ON`）：单进程、
+任一时刻一个 OS 线程、不用 socket，7 个交替轮次，在基准主机（Ryzen 7 7800X3D，16 线程，Linux 7.0.0-44）上于
+`quiet.sh` 下运行，akio `0454942a`。akio 的 `examples/sctp_bench.rs` 不变，按 `sctp_bench 200 data` 运行；
+usrsctp 用 [tools/usrsctp-bench.c](../bench/results/sctp-2026-12-16/tools/usrsctp-bench.c) 走 `AF_CONN`
+地址（`conn_output` → `usrsctp_conninput`、`usrsctp_init_nothreads`、计时器由 `usrsctp_handle_timers`、
+非阻塞的 `usrsctp_sendv` / `usrsctp_recvv`）。两边都发 DATA 块（没有 I-DATA）；usrsctp 不协商零校验和、每个
+数据报算 CRC-32c，akio 默认协商零校验和（RFC 9653）。按已交付载荷的 MB/s；中位数与范围在报告里
+（[report.md](../bench/results/sctp-2026-12-16/report.md)）；每行记录的 load average 为 0.08-0.22（主机空闲）。
+
+| 场景 | akio MB/s | usrsctp MB/s | akio / usrsctp |
+|---|---:|---:|---:|
+| 单通道 64 KiB 有序 | 3,892 | 649.7 | **5.98** |
+| 单通道 1 KiB 有序 | 3,649 | 515.5 | **7.07** |
+| 16 KiB 无序 | 3,885 | 620.0 | **6.22** |
+| 4 通道 64 KiB 有序 | 2,519 | 647.5 | **3.88** |
+
+每项里 akio 都比 usrsctp 快 3.9-7.1 倍（两边都在内存内、单线程：差别在协议栈本身——sans-io、没有 mbuf、零
+校验和，对比 usrsctp 的 mbuf/socket 层和每数据报的 CRC-32c）。usrsctp：64 KiB 与 4 通道约 650 MB/s，16 KiB 无序
+620，1 KiB 516。akio 的 4 通道最慢（逐通道轮转）；它对 WebRTC 数据通道的默认是 I-DATA，比 DATA 快 1.1-1.3 倍
+（ADR-037）。未测：传输路径（回环 UDP / DTLS）、usrsctp 开 I-DATA、零校验和、丢包或部分可靠、其他大小与通道数、
+每字节 CPU。
