@@ -10,6 +10,17 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增：SRTP 与 libsrtp 的基准对比（akio-srtp）
+
+- **akio-srtp**：在基准主机的一个安静窗口内把 SRTP 数据路径与 Cisco 的 libsrtp（main
+  `052aa296`，OpenSSL 3.0.13 后端）对比（`bench/results/srtp-2026-12-15`）：protect/unprotect
+  写入复用缓冲，两个库都有的 10 个 profile（AEAD AES-GCM 128/256、AES-CM 128/192/256 配
+  HMAC-SHA1-80/32 标签、NULL-HMAC-SHA1-80/32），160 与 1200 B 载荷，每项 100,000 个包，单 CPU
+  上 5 轮交替。akio-srtp 的耗时是 libsrtp protect 的 0.44–0.90、unprotect 的 0.50–0.92（几何
+  平均 0.68 / 0.72），20 个用例全部更快：AEAD AES-GCM 0.44–0.60、AES-CM 0.61–0.86、NULL
+  0.68–0.92。新增示例 `srtp_into_bench` 与 `tools/bench-ref/libsrtp-ref`；无 API 变更。DEV-PLAN
+  的 SRTP 行更新为 yes / yes。
+
 ### 性能：SOCKS5 TCP 与 UDP ASSOCIATE 用户态中继优化（akio-core、akio-socks）
 
 - **akio-core、akio-socks**：消除 TCP 与 UDP ASSOCIATE 中继热路径上的冗余加锁与逐包分配，同时保持两个 crate

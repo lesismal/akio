@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: SRTP benchmark against libsrtp (akio-srtp)
+
+- **akio-srtp**: the SRTP data path measured against Cisco's libsrtp (main `052aa296`, OpenSSL
+  3.0.13 backend) in one quiet window on the benchmark host (`bench/results/srtp-2026-12-15`):
+  protect and unprotect into reused buffers, the 10 profiles both implement (AEAD AES-GCM 128/256,
+  AES-CM 128/192/256 with HMAC-SHA1-80/32 tags, NULL-HMAC-SHA1-80/32), 160 and 1200 B payloads,
+  100,000 packets per case, 5 alternating rounds on one CPU. akio-srtp's time is 0.44–0.90 of
+  libsrtp's protect and 0.50–0.92 of its unprotect (geometric mean 0.68 / 0.72), faster in all 20
+  cases: AEAD AES-GCM 0.44–0.60, AES-CM 0.61–0.86, NULL 0.68–0.92. New example `srtp_into_bench`
+  and `tools/bench-ref/libsrtp-ref`; no API change. DEV-PLAN SRTP row updated to yes / yes.
+
 ### Performance: SOCKS5 TCP and UDP ASSOCIATE userspace relay (akio-core, akio-socks)
 
 - **akio-core, akio-socks**: eliminated redundant locking and per-packet allocations on both the TCP

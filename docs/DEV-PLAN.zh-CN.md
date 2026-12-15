@@ -438,7 +438,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | eBPF 加速（分流、sockmap、XDP） | akio-ebpf（M5） | 是（“eBPF 加速”） | 否 | 只在回环上测过一次（2026-11-18）；没有调优。 |
 | 用户态 TCP/IP 协议栈、DPDK、AF_XDP | akio-dpdk（M6、ADR-063、ADR-068） | 部分（`stack-bench` 内存线路，veth 上的 AF_XDP；没有网卡） | 是（协议栈为 smoltcp 的 6.5–11x；2026-11-18 的 `perf(dpdk)`） | 从未在真实网卡上测过 DPDK。 |
 | DTLS 记录与握手 | akio-dtls | 部分（只有 `dtls-bench`、`dtls-hs-bench` A/B） | 部分（DTLS 1.2 每条记录不再分配，`09125dae`） | 没有与参考实现对比（OpenSSL、pion）。 |
-| SRTP | akio-srtp（ADR-040） | 部分（ADR-040 中的 `srtp_bench` A/B） | 否 | 没有与 libsrtp 对比；AES-CM 依赖上面较慢的 AES-CTR。 |
+| SRTP | akio-srtp（ADR-040） | 是（`bench/results/srtp-2026-12-15`，2026-12-15，单次安静窗口，CPU 2 上 5 轮交替：protect/unprotect 写入复用缓冲，160 与 1200 B，libsrtp 也有的 10 个 profile；akio 的耗时为 libsrtp protect 的 0.44–0.90、unprotect 的 0.50–0.92，几何平均 0.68 / 0.72；此前有 ADR-040 的 `srtp_bench` A/B） | 是（每包一次 profile 查找、GCM key 装箱，ADR-040；AES-CM 现在跑在 ADR-222 的 AES-CTR 循环上，与 libsrtp 相比已无差距：10 个共有 profile 上为其 protect 的 0.44–0.90、unprotect 的 0.50–0.92） | AES-f8 与 SEED（只有 akio-srtp 有）、RTCP、MKI / 重密钥、RFC 6904 / 9335 头扩展加密与 cryptex、libsrtp 的其他加密后端以及非 x86 主机未对比。 |
 | SCTP 数据通道 | akio-sctp（ADR-037） | 部分（`sctp_bench` A/B，内存中） | 部分 | 没有与 usrsctp 对比。 |
 | WebRTC 媒体与数据通道 | akio-webrtc、akio-ice、akio-rtp | 是（`webrtc-bench`，每个 ADR 的 A/B） | 部分（`901bb712`、`f4f98330`） | 记录的每次运行都是回归检查；媒体路径本身没有优化过。 |
 | 抖动缓冲、视频播放缓冲 | akio-rtp（ADR-087、ADR-092） | 是（`jitter-bench`：每帧 47 ns） | 是（第二轮，ADR-092 更新） | – |

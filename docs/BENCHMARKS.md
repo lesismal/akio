@@ -4740,6 +4740,46 @@ server binaries are from commit `1fc349c6`. Raw rows, the per-round lines and th
 - Not measured: TLS, pipelined client requests, streamed request bodies, the h2 client, latency
   percentiles; the in-process `client-bench` mode (its own server on the same threads) is separate.
 
+### SRTP against libsrtp (M15-T22, one window, 2026-12-15)
+
+`akio-srtp` against Cisco's libsrtp (main at `052aa296`, its OpenSSL 3.0.13 crypto backend), the
+same loop and cases on both sides: one SSRC, packets in order, batches of 1024, protect and
+unprotect out of place into reused buffers (`protect_rtp_into` / `unprotect_rtp_into` against
+`srtp_protect` / `srtp_unprotect`), the 10 profiles both have (AEAD AES-GCM 128/256, AES-CM
+128/192/256 with HMAC-SHA1-80/32 tags, NULL-HMAC-SHA1-80/32), 160 and 1200 B payloads, 100,000
+packets per case, best of 5 runs per process run; 5 alternating rounds per side on CPU 2 under
+`quiet.sh run`, medians. Host Ryzen 7 7800X3D, Linux 7.0.0-44, load 0.07 0.09 0.94 at the window
+start (0.81 at its end, the benchmark's own two single-thread runs); `fit-llm` stopped by
+`quiet.sh` and inactive throughout. Commit `729ff045`. Full per-case table, raw lines and the one
+command: [bench/results/srtp-2026-12-15](../bench/results/srtp-2026-12-15/report.md).
+
+| Case | akio protect, ns | libsrtp protect, ns | akio / libsrtp | akio unprotect, ns | libsrtp unprotect, ns | akio / libsrtp |
+|---|---:|---:|---:|---:|---:|---:|
+| AEAD AES-128-GCM, 160 B | 79.0 | 181.6 | **0.44** | 84.7 | 168.0 | **0.50** |
+| AEAD AES-128-GCM, 1200 B | 156.8 | 291.2 | **0.54** | 161.2 | 275.3 | **0.59** |
+| AEAD AES-256-GCM, 160 B | 81.9 | 184.1 | **0.44** | 87.8 | 168.2 | **0.52** |
+| AEAD AES-256-GCM, 1200 B | 168.2 | 301.2 | **0.56** | 172.0 | 285.6 | **0.60** |
+| AES-CM 128/192/256 x HMAC-SHA1-80/32, 160 B | 190.5–200.5 | 313.6–316.4 | **0.61–0.63** | 202.7–213.4 | 310.4–315.1 | **0.65–0.68** |
+| AES-CM 128/192/256 x HMAC-SHA1-80/32, 1200 B | 676.6–698.8 | 809.3–826.0 | **0.84–0.85** | 681.1–703.8 | 800.6–823.6 | **0.84–0.86** |
+| NULL-HMAC-SHA1-80/32, 160 B | 154.6–154.9 | 227.3–227.7 | **0.68** | 163.5–164.6 | 227.6–227.7 | **0.72** |
+| NULL-HMAC-SHA1-80/32, 1200 B | 592.8–592.9 | 658.9–659.6 | **0.90** | 598.1–599.1 | 647.6–648.7 | **0.92** |
+
+The AES-CM and NULL rows give the range over their 6 (resp. 2) profiles and the range of their
+per-case ratios; the 20 cases are in the results report.
+
+- **Faster in all 20 cases and in both directions**: 0.44–0.90 of libsrtp's protect time and
+  0.50–0.92 of its unprotect time (geometric mean 0.68 / 0.72; 1.1–2.3x faster).
+- AEAD AES-GCM 0.44–0.60 (1.7–2.3x), AES-CM 0.61–0.86, NULL 0.68–0.92. The old note that "AES-CM
+  rests on the slower AES-CTR" no longer holds after ADR-222's AES-CTR loop: AES-CM at 1200 B is
+  677–699 ns against libsrtp's 809–826, at 160 B 191–201 against 314–316.
+- libsrtp's OpenSSL 3.0.13 backend runs the host's AES-NI / VAES code, so the gap is not a
+  missing AES acceleration on its side. The gap narrows with size on the HMAC-SHA1 profiles (the
+  fixed per-packet work dominates at 160 B; the NULL 1200 B case, 593 against 659 ns, is the tag
+  path alone).
+- Not compared: AES-f8 and SEED (akio-srtp only, no libsrtp profile), RTCP, MKI / re-keying,
+  RFC 6904 / 9335 header-extension encryption and cryptex, libsrtp's other crypto backends
+  (NSS, internal), non-x86 hosts.
+
 ## Not measured
 
 - **DPDK** with a real NIC (none on the host); `akio-dpdk` only through its stack benchmark above.

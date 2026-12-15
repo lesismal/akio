@@ -56,5 +56,9 @@ benchmark host under `quiet.sh`, never from a macOS or loaded host (docs/rules.m
 
 The DEV-PLAN section 4 row for SRTP (akio-srtp, ADR-040) was **benchmarked: partial** (the
 `srtp_bench` A/B of ADR-040) and **optimized: no**, with "No comparison against libsrtp; AES-CM
-rests on the slower AES-CTR above" left. This run is the libsrtp comparison; [report.md](report.md)
-says what it supports for the two cells and what the left note becomes.
+rests on the slower AES-CTR above" left. This run is the libsrtp comparison: `akio-srtp`'s time
+is 0.44–0.90 of libsrtp's protect and 0.50–0.92 of its unprotect across the 10 shared profiles
+(geometric mean 0.68 / 0.72), faster in all 20 cases, so the row is now **yes / yes**, with the
+left note naming what was not compared (AES-f8 and SEED are akio-srtp only; RTCP, MKI /
+re-keying, RFC 6904 / 9335 header-extension encryption and cryptex, libsrtp's other crypto
+backends and non-x86 hosts were not measured).
