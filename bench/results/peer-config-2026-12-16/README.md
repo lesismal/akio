@@ -1,7 +1,8 @@
 # A peer's own configuration on an RtcServer (M15-T28)
 
-**Status: method and harness — the timed window runs after this commit; the numbers are in
-[report.md](report.md) once it exists.**
+**Status: measured 2026-12-16 on the benchmark host in two quiet windows; the numbers, the
+window hygiene and the decision are in [report.md](report.md).** This file is the method and
+the reproduction.
 
 ## What is compared
 
@@ -59,7 +60,11 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 
 ## What the row needs
 
-The row says **benchmarked: no**, **optimized: no**, with "None needed: a call that builds a
+The row said **benchmarked: no**, **optimized: no**, with "None needed: a call that builds a
 peer's configuration from the argument instead of the server's closure." This run benchmarks
-the two configuration paths; what the cells become and what stays unmeasured is decided by
-the numbers and stated in the report.
+the two configuration paths: `accept_offer_with` against the server's closure, same
+configuration and same offer, both make the same peer — accept 55.60 against 55.50 µs/peer,
+setup 0.86 against 0.87 ms, media 154.4 against 154.2 MB/s, server I/O thread 3,631.3 against
+3,630.1 µs/MB (medians of 7 rounds; no measurable difference), so "none needed" stands and the
+row is now yes/yes. The left note keeps that sentence and adds what stays unmeasured. The
+report says why the setup of a first window (no warm-up) split by order.

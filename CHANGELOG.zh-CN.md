@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：RtcServer 上 peer 自己的配置（M15-T28）
+
+- **akio-webrtc**：在安静主机上两个窗口测量，`RtcServer::accept_offer_with`（配置来自参数）对比服务器的闭包
+  （`accept_offer` 加 `RtcServer::config`），相同的 VP8/Opus 配置与相同的完整 SDP offer，每轮新进程，路径
+  每轮轮换顺序，CPU 2-9：accept 55.60 对 55.50 µs/peer（每个路径每轮接受并关闭 2,000 个 peer），服务端应答到
+  两侧连上 0.86 对 0.87 ms，媒体 154.4 对 154.2 MB/s，服务端 I/O 线程 3,631.3 对 3,630.1 µs/MB——没有可测的
+  差异。调用已经存在（“无需优化”）；基准是一个新示例 `peer-config-bench`，没有生产改动。报告在
+  `bench/results/peer-config-2026-12-16`；DEV-PLAN 行 yes/yes。
+
 ### 基准：媒体服务器对比 mediamtx（M15-T25）
 
 - **akio-media**：在安静主机上端到端对比 mediamtx v1.22.1，同样的 ffmpeg 6.1.1 发布端（12 Mbit/s H.264+AAC，

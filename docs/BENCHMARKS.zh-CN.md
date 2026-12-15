@@ -4717,3 +4717,31 @@ leecher）1.31 倍，作接收方（同一个 libtorrent seeder）2.19 倍。aki
 自己的配对在 592-942 之间波动（两个窗口的中位数为 639 和 890）——参考实现跑的是默认设置。此前的 2,180 MiB/s
 `bt-bench` 数字是进程内、内存存储，不可比。未测：对端掉线、多 peer 群体、tracker/DHT、uTP、MSE/RC4、v2/混合
 种子、web seed、真实磁盘、libtorrent 2.0.11 与调优过的参考实现。
+
+## RtcServer 上 peer 自己的配置（M15-T28，2026-12-16）
+
+本行的功能（ADR-187，akit A259）：`RtcServer::accept_offer_with(config, offer, handler)` 与
+`create_offer_with(config, handler, f)`（以及 `Endpoint` 上的一对）用 `config` 构建 peer，而不是服务器的
+配置闭包（`RtcServer::config`）；ICE 模式、候选、peer 上限和连接超时仍用服务器的。在基准主机上（Ryzen 7
+7800X3D，Linux 7.0.0-44）用 `crates/akio-webrtc/examples/peer-config-bench.rs` 测了两个窗口：一个
+`RtcServer`，其闭包与参数是同一个配置（只有 VP8 与 Opus），应答来自 `Endpoint` 的同一个完整 SDP offer
+（音频与视频，全部编码）；每轮一个新进程，两个路径每轮轮换顺序，进程绑定 CPU 2-9，`fit-llm` 每轮都不活动，
+7 轮。`accept`：接受 2000 个 offer 并关闭每个 peer；`setup`：服务端应答到两侧 `on_connected`；`media` 与
+`srv-cpu`：一条 8 kB VP8 流，服务端 peer 收到的媒体 MB/s 以及服务端 I/O 线程每 MB 的 CPU。中位数与范围在
+报告里（[report.md](../bench/results/peer-config-2026-12-16/report.md)）。
+
+| 部分 | 单位 | closure | with（`accept_offer_with`） | with / closure |
+|---|---:|---:|---:|---:|
+| accept（2000 个 peer 接受并关闭） | µs/peer | 55.50 | 55.60 | 1.00 |
+| setup，服务端应答到两侧连上 | ms | 0.87 | 0.86 | 0.99 |
+| media，服务端 peer 收到 | MB/s | 154.20 | 154.40 | 1.00 |
+| 服务端 I/O 线程 | µs/MB | 3,630.14 | 3,631.34 | 1.00 |
+
+配置参数没有可测的开销：两个路径用同一配置做出同一个 peer，闭包路径每个 peer 多的一步（一次锁、一次 `Arc`
+克隆和一次调用）在约 55 µs 的 accept 上显不出来——两个路径都要付出新的 DTLS 身份、ICE agent 和 SDP 应答——
+media 154.4 对 154.2 MB/s、服务端 CPU 3,631 对 3,630 µs/MB、setup 0.86 对 0.87 ms。这个调用存在且可用（crate
+里的 `a_peers_own_configuration_over_the_servers` 测试覆盖了每个 peer 的编码与 peer 上限），所以“无需优化”
+成立。第一个窗口是在 media 部分加入那次不计时的调用之前跑的（示例当时还没有它）：新进程的第一次调用连上要约 1.6 ms、第二次
+约 0.8 ms，所以它的 setup 中位数按位置而不是按路径分开（在 `raw/run1`）。未测：同一服务器上多个 peer 各自的
+配置、其他编码、音频、数据通道、`create_offer_with`、真实网络、丢包、内存、并发接受、其他 CPU/系统、跨 peer
+复用的预构建配置。
