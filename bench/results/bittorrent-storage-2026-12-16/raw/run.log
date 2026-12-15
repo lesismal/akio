@@ -1,0 +1,18 @@
+# window 2026-12-15T23:30:38Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 0.70 0.67 0.39, commit d74feb4e, pinned to CPUs 2-9, fit-llm inactive, qwen4 active, df 49G free
+# bt-storage-bench [round] [2000] [256]: one process per round, paths dir (AddOptions::dir, FileStorage below it) and opener (AddOptions::storage_opener, the caller's StorageOpener making the same FileStorage) alternating order by round; add = 2000 small torrents each into a fresh dir (us per add), rate = one 256 MiB download into a FileStorage (MiB/s the leecher's torrent took), opener-calls = the opener closure's calls (expected 2000+1: once per torrent); files under /dev/shm/bt-storage-bench (tmpfs); 7 rounds, CPUs 2-9
+# CONTENDED when fit-llm is active, or qwen4 is active and strata over 2% of a core, or another process used over 50 ms a second (other-ms/s)
+# round 1 start load 0.70 0.67 0.39 fit-llm inactive qwen4 active
+# round 1 done load 0.80 0.69 0.40 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 16.7 wall-ms 1799
+# round 2 start load 0.80 0.69 0.40 fit-llm inactive qwen4 active
+# round 2 done load 0.80 0.69 0.40 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 22.3 wall-ms 1797
+# round 3 start load 0.80 0.69 0.40 fit-llm inactive qwen4 active
+# round 3 done load 0.82 0.70 0.40 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 16.7 wall-ms 1796
+# round 4 start load 0.82 0.70 0.40 fit-llm inactive qwen4 active
+# round 4 done load 0.83 0.70 0.41 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 5.6 wall-ms 1797
+# round 5 start load 0.83 0.70 0.41 fit-llm inactive qwen4 active
+# round 5 done load 0.84 0.71 0.41 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 27.8 wall-ms 1797
+# round 6 start load 0.84 0.71 0.41 fit-llm inactive qwen4 active
+# round 6 done load 0.86 0.71 0.41 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 0.0 wall-ms 1796
+# round 7 start load 0.86 0.71 0.41 fit-llm inactive qwen4 active
+# round 7 done load 0.87 0.72 0.42 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 22.2 wall-ms 1798
+# window done 2026-12-15T23:31:07Z: load 0.87 0.72 0.42

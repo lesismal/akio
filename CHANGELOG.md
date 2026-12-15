@@ -10,6 +10,20 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: a torrent's own storage directory or opener (M15-T34)
+
+- **akio-bittorrent**: measured on the quiet host in one window with `bt-storage-bench` (new
+  example), one seeder in memory, files below /dev/shm, CPUs 2-9, 7 rounds, one process per
+  round, dir (`AddOptions::dir`, a `FileStorage` below it) against opener
+  (`AddOptions::storage_opener`, the caller's closure making the same `FileStorage`)
+  alternating: add 4.7 against 4.6 µs per torrent (2,000 small torrents each into a fresh
+  directory; medians opener/dir 0.979, same-round 0.958-1.043), download 2,398.2 against
+  2,411.7 MiB/s (256 MiB into the `FileStorage`; 1.006, same-round 0.938-1.060), the opener
+  called 2,001 times in every round = 2,000 adds + the download's torrent. "None needed:
+  chosen once per torrent" stands — microseconds and one factory call per torrent, and both
+  paths make the same `FileStorage`. Report in `bench/results/bittorrent-storage-2026-12-16`;
+  DEV-PLAN row yes/yes.
+
 ### Benchmarks: sequential download (in order) against rarest first (M15-T32)
 
 - **akio-bittorrent**: measured on the quiet host in one window, `bt-bench` with one seeder

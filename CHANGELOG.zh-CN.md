@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：种子自己的存储目录或 opener（M15-T34）
+
+- **akio-bittorrent**：在安静主机上一个窗口用 `bt-storage-bench`（新示例）测量，一个内存里的 seeder，文件
+  在 /dev/shm 下，CPU 2-9，7 轮，每轮一个进程，dir（`AddOptions::dir`，其下建 `FileStorage`）对比 opener
+  （`AddOptions::storage_opener`，调用方的闭包建同样的 `FileStorage`）每轮轮换：add 4.7 对 4.6 µs/种子
+  （2,000 个小种子各自新目录；opener/dir 中位数比 0.979，同轮 0.958-1.043），下载 2,398.2 对 2,411.7 MB/s
+  （256 MiB 写进 `FileStorage`；1.006，同轮 0.938-1.060），opener 每轮都被调用 2,001 次 = 2,000 次添加 +
+  下载的那个种子。“无需优化：每个种子只选一次”成立——微秒级、每个种子一次工厂调用，且两条路径建的是同一个
+  `FileStorage`。报告在 `bench/results/bittorrent-storage-2026-12-16`；DEV-PLAN 行 yes/yes。
+
 ### 基准：顺序下载（按顺序）对比最稀有优先（M15-T32）
 
 - **akio-bittorrent**：在安静主机上一个窗口测量，`bt-bench` 单 seeder、同一个 512 MiB 种子拆成 8 个等大

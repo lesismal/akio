@@ -1,7 +1,8 @@
 # A torrent's own storage directory or opener (M15-T34)
 
-**Status: method and harness — the timed window runs after impl-a's T33 window; the numbers
-are in [report.md](report.md) once it exists.**
+**Status: measured 2026-12-16 on the benchmark host in one quiet window; the numbers, the
+window hygiene and the decision are in [report.md](report.md).** This file is the method and
+the reproduction.
 
 ## What is compared
 
@@ -74,6 +75,9 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 
 ## What the row needs
 
-The row says **benchmarked: no**, **optimized: no**, with "None needed: chosen once per
-torrent." This run benchmarks the two paths (the directory and the opener) and the once-per-
-torrent choice; what the cells become is decided by the numbers and stated in the report.
+The row said **benchmarked: no**, **optimized: no**, with "None needed: chosen once per
+torrent." This run benchmarks the two paths: add 4.7 against 4.6 µs per torrent, download
+2,398.2 against 2,411.7 MiB/s, the opener called 2,001 times in every round (2,000 adds + the
+download's torrent, once per torrent), both paths making the same `FileStorage`. The row is
+yes/yes: benchmarked from this run, optimized "none needed" (chosen once per torrent: one
+factory call, microseconds, not per piece or block), with the not-measured list in its left.

@@ -4869,3 +4869,27 @@ leecher、内存存储、`threads=2`、TCP plain）为本行加了两个环境�
 分片种子上每次 2.8 µs，两边都在全部 56 次传输里返回每个文件的长度。未测：多 seeder 群体、其他分片顺序、
 真实磁盘、uTP/RC4、v2/混合种子、不是分片长度整数倍的文件、空/填充/共享分片、下载中的 `file_progress()`、
 `pieces()` 的开销、每字节 CPU、其他 CPU/系统。
+
+## 种子自己的存储目录或 opener（M15-T34，2026-12-16）
+
+本行的功能（ADR-196，akit A286）：`AddOptions::dir`（info 字典已知时在其下建 `FileStorage`，代替
+`ClientConfig::data_dir`）与 `AddOptions::storage_opener`（`StorageOpener`，`Arc<dyn Fn(&Info) ->
+Arc<dyn Storage>>`）；两者都进入种子的存储工厂，`storage` 优先于两者，opener 优先于 `dir`，opener 在种子的
+锁下被调用一次。`bt-storage-bench`（新示例）在基准主机上（Ryzen 7 7800X3D，Linux 7.0.0-44）对比两者：每轮
+一个进程，路径每轮轮换，CPU 2-9，7 轮，文件在 `/dev/shm` 下（tmpfs）：dir = 一个新目录、客户端在其下建
+`FileStorage`；opener = 调用方的闭包建同样的 `FileStorage` 并给调用计数；同一个 256 MiB 载荷与种子，一个内存
+里的 seeder。`add`：2000 个小种子各自进新目录，µs/次添加；`rate`：一次 256 MiB 下载写进 `FileStorage`，
+从 add 到完成的 MiB/s（写入的文件核对过）；`opener-calls`：闭包的调用次数，预期 2001 = 2000 次添加 + 下载的
+那个种子。中位数与范围在报告里
+（[report.md](../bench/results/bittorrent-storage-2026-12-16/report.md)）。
+
+| 部分 | dir | opener | opener/dir 中位数比 | 同轮比值，中位数（最小最大） |
+|---|---:|---:|---:|---:|
+| add，µs/种子 | 4.7 | 4.6 | 0.979 | 0.979（0.958-1.043） |
+| 下载，MiB/s | 2,398.2 | 2,411.7 | 1.006 | 0.998（0.938-1.060） |
+| opener 调用（每个种子一次） | – | 全部 7 轮都是 2,001 | – | – |
+
+选择是每个种子一次的：opener 每个种子只被调用一次（每轮 2,001 次），dir 路径用的是同一个每种子一次的存储
+工厂；add 4.7 对 4.6 µs/种子（约 5 µs 操作的范围之内），下载 2,398.2 对 2,411.7 MiB/s（底下是同一个
+`FileStorage`）。“无需优化”成立：微秒级、每个种子一次调用，不是每分片或每块。未测：真实磁盘、其他存储种类、
+`storage` > opener > `dir` 的优先级、磁力链接的 info 到达、许多并发种子、内存、其他 CPU/系统。
