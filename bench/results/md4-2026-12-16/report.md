@@ -70,9 +70,10 @@ median (min-max) of the 7 per-round ratios.
 
 ## Window hygiene
 
-- `fit-llm` stopped for the window and inactive at every measurement; `qwen4` active but its
-  `strata*` processes used 0.00% of a core at every measurement (the log records the ticks),
-  no CONTENDED marks (rule: `fit-llm` active OR (`qwen4` active AND strata > 2% of a core)).
+- `fit-llm` stopped for the window and inactive at every measurement; `qwen4` active and its
+  `strata*` processes used 0.00% of a core at every measurement except the last (round 7,
+  openssl: 1.66%, below the 2% threshold — the log records the ticks), so no CONTENDED marks
+  (rule: `fit-llm` active OR (`qwen4` active AND strata > 2% of a core)).
 - Load: 0.92-0.94 (1-minute), 1.06-1.07 (5-minute), 0.92-0.93 (15-minute) — the build just
   before the window and its decay; each measurement 602 ms, the tools alternating.
 - `df -h /` 50G before the work (05:38:58) and 50G after removing `/root/m30` at close;
