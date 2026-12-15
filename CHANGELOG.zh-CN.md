@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：基于调用方阻塞传输的 TLS 客户端（M15-T31）
+
+- **akio-tls**：`tls-client-bench`（`akio` 中的新示例），`BlockingTls` 走阻塞的 `TcpStream`（调用方线程）对比 `Tls`
+  （引擎的 I/O 线程），同一个进程内的回显服务器，TLS 1.3、ECDSA P-256、X25519、无票据/无 ALPN，CPU 2-9，7 轮：握手
+  2,775.6 对 2,803.9 /s（每轮比值中位 0.989，0.979-1.014）；1 KiB 记录 392.2 对 396.4 MB/s（0.991，0.967-1.004）；16 KiB
+  2,192.7 对 2,466.1 MB/s（0.885，0.873-0.950）；64 KiB 2,070.3 对 2,198.4 MB/s（0.962，0.937-1.060）。握手与 1 KiB 记录在
+  调用方线程上相同；更大的记录更慢（可能的原因，未隔离：阻塞路径每次写一次写系统调用，而引擎会合并）。无生产代码改动；报告在
+  `bench/results/tls-client-2026-12-16`，DEV-PLAN 行 benchmarked 是、optimized 不适用（无便宜收益）。
+
 ### 基准：MD4 对比 OpenSSL（M15-T30）
 
 - **akio-crypto**：在安静主机上一个窗口测量，`Md4::digest` 对比 OpenSSL 3.0.13 通过其 legacy provider 的

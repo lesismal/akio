@@ -1,0 +1,56 @@
+[1/async] handshakes async 2773.7 /s (1000 in 0.361 s)
+records async 1024 392.6 MB/s
+records async 16384 2463.9 MB/s
+records async 65536 2185.6 MB/s
+[1/blocking] handshakes blocking 2811.7 /s (1000 in 0.356 s)
+records blocking 1024 394.1 MB/s
+records blocking 16384 2180.7 MB/s
+records blocking 65536 2070.3 MB/s
+[2/blocking] handshakes blocking 2775.6 /s (1000 in 0.360 s)
+records blocking 1024 391.6 MB/s
+records blocking 16384 2061.8 MB/s
+records blocking 65536 2064.6 MB/s
+[2/async] handshakes async 2807.5 /s (1000 in 0.356 s)
+records async 1024 398.4 MB/s
+records async 16384 2170.2 MB/s
+records async 65536 1948.0 MB/s
+[3/async] handshakes async 2783.2 /s (1000 in 0.359 s)
+records async 1024 396.4 MB/s
+records async 16384 2466.1 MB/s
+records async 65536 2200.6 MB/s
+[3/blocking] handshakes blocking 2805.8 /s (1000 in 0.356 s)
+records blocking 1024 394.1 MB/s
+records blocking 16384 2203.4 MB/s
+records blocking 65536 2118.1 MB/s
+[4/blocking] handshakes blocking 2758.0 /s (1000 in 0.363 s)
+records blocking 1024 389.8 MB/s
+records blocking 16384 2192.7 MB/s
+records blocking 65536 2065.1 MB/s
+[4/async] handshakes async 2818.0 /s (1000 in 0.355 s)
+records async 1024 400.7 MB/s
+records async 16384 2480.8 MB/s
+records async 65536 2203.9 MB/s
+[5/async] handshakes async 2803.2 /s (1000 in 0.357 s)
+records async 1024 395.9 MB/s
+records async 16384 2525.7 MB/s
+records async 65536 2211.7 MB/s
+[5/blocking] handshakes blocking 2810.6 /s (1000 in 0.356 s)
+records blocking 1024 392.9 MB/s
+records blocking 16384 2203.9 MB/s
+records blocking 65536 2221.5 MB/s
+[6/blocking] handshakes blocking 2762.6 /s (1000 in 0.362 s)
+records blocking 1024 387.7 MB/s
+records blocking 16384 2202.3 MB/s
+records blocking 65536 2027.2 MB/s
+[6/async] handshakes async 2803.9 /s (1000 in 0.357 s)
+records async 1024 391.1 MB/s
+records async 16384 2322.1 MB/s
+records async 65536 2106.9 MB/s
+[7/async] handshakes async 2830.1 /s (1000 in 0.353 s)
+records async 1024 405.5 MB/s
+records async 16384 2471.4 MB/s
+records async 65536 2198.4 MB/s
+[7/blocking] handshakes blocking 2772.7 /s (1000 in 0.361 s)
+records blocking 1024 392.2 MB/s
+records blocking 16384 2171.5 MB/s
+records blocking 65536 2071.9 MB/s
