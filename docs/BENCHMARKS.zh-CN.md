@@ -4581,3 +4581,35 @@ TCP 连接，预热 1 s + 计时 4 s，5 轮交替顺序、每次新起服务端
 - 用户态 TCP 大块（`epoll`，4 核）达到 **14,331 MiB/s（120.2 Gbit/s）**、**278.88 µs/MiB**（吞吐 +1.1% /
   代理 CPU −1.1%）；TCP 回显保持在内核系统调用上限（**1.20–1.22M 消息/秒**，**3.09–3.19 µs/条**，每跳约
   1.55–1.60 µs）。更高的大块 TCP 吞吐由可选的 `ProxyConfig::sockmap` 内核拼接快速路径提供（2× 吞吐）。
+
+## DTLS 记录与握手：对比 OpenSSL 与 pion（M15-T21，2026-12-15）
+
+`akio-dtls` 在内存内对比 **OpenSSL 4.1.0**（tag `openssl-4.1.0`，在主机上从源码构建；发行版 3.0.13 没有
+`BIO_s_dgram_mem`）与 **pion/dtls v3.1.15**（Go 1.27.4）：单进程、不用 socket、任一时刻一个 OS 线程（pion 的客户端与
+服务端是 `GOMAXPROCS(1)` 下的 goroutine）、三者都不发 HelloVerifyRequest，7 轮，在基准主机（Ryzen 7 7800X3D，16 线程，
+Linux 7.0.0-44）上于 `quiet.sh` 下运行，akio `122bfb34`。akio 自己的 `dtls-bench` / `dtls-hs-bench` 示例、
+[tools/openssl-bench.c](../bench/results/dtls-2026-12-15/tools/openssl-bench.c)（两个 SSL 对象挂在 `BIO_s_dgram_mem`
+BIO 对上）与 [tools/pion-bench](../bench/results/dtls-2026-12-15/tools/pion-bench)（数据报走 channel）；每轮轮换各工具的
+任务；报告里有中位数与范围（[report.md](../bench/results/dtls-2026-12-15/report.md)）。每行记录的 load average 为
+0.15-0.44（主机空闲）。
+
+| 每秒握手数 | akio | OpenSSL | pion | akio / OpenSSL | akio / pion |
+|---|---:|---:|---:|---:|---:|
+| DTLS 1.2 完整（ECDSA P-256、ECDHE） | 5,012 | 3,441 | 2,659 | **1.46** | **1.89** |
+| DTLS 1.3 完整 | 4,744 | 2,044 | – | **2.32** | – |
+| DTLS 1.3 恢复 | 8,735 | – | – | – | – |
+
+| 每秒记录数 | 负载 | akio | OpenSSL | pion | akio / OpenSSL | akio / pion |
+|---|---:|---:|---:|---:|---:|---:|
+| DTLS 1.2 AES-128-GCM | 1024 | 2,287,405 | 1,164,489 | 298,636 | **1.99** | **7.66** |
+| DTLS 1.2 ChaCha20-Poly1305 | 1024 | 1,067,420 | 790,883 | 247,101 | **1.35** | **4.32** |
+| DTLS 1.3 AES-128-GCM | 64 | 3,706,240 | 1,297,924 | – | **2.89** | – |
+| DTLS 1.3 AES-128-GCM | 1024 | 2,117,728 | 967,588 | – | **2.19** | – |
+| DTLS 1.3 ChaCha20-Poly1305 | 64 | 1,883,834 | – | – | – | – |
+| DTLS 1.3 ChaCha20-Poly1305 | 1024 | 889,370 | 567,904 | – | **1.57** | – |
+
+每项测量里 akio 都领先两种参考实现：比 OpenSSL 的 DTLS 1.2 记录快 1.35-1.99 倍、DTLS 1.3 记录快 1.57-2.89 倍、
+握手 1.46 / 2.32 倍，比 pion 的记录快 4.3-7.7 倍、握手 1.89 倍。pion/dtls v3 没有 DTLS 1.3，所以 1.3 的行只有 akio 与
+OpenSSL；OpenSSL 4.1 在 harness 里从 `SSL_set_session` 没有恢复，所以恢复握手没有参考。未测：回环 UDP 路径（全部在内存
+内）、DTLS 1.2 64 B 记录、OpenSSL 的 DTLS 1.3 ChaCha20 64 B、其他握手形态（RSA/Ed25519、P-256/P-384 群、双向认证、PSK、
+CID、KeyUpdate）。
