@@ -438,7 +438,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | eBPF 加速（分流、sockmap、XDP） | akio-ebpf（M5） | 是（“eBPF 加速”） | 否 | 只在回环上测过一次（2026-11-18）；没有调优。 |
 | 用户态 TCP/IP 协议栈、DPDK、AF_XDP | akio-dpdk（M6、ADR-063、ADR-068） | 部分（`stack-bench` 内存线路，veth 上的 AF_XDP；没有网卡） | 是（协议栈为 smoltcp 的 6.5–11x；2026-11-18 的 `perf(dpdk)`） | 从未在真实网卡上测过 DPDK。 |
 | DTLS 记录与握手 | akio-dtls | 部分（只有 `dtls-bench`、`dtls-hs-bench` A/B） | 部分（DTLS 1.2 每条记录不再分配，`09125dae`） | 没有与参考实现对比（OpenSSL、pion）。 |
-| SRTP | akio-srtp（ADR-040） | 部分（ADR-040 中的 `srtp_bench` A/B） | 否 | 没有与 libsrtp 对比；AES-CM 依赖上面较慢的 AES-CTR。 |
+| SRTP | akio-srtp（ADR-040） | 是（`bench/results/srtp-2026-12-15`，2026-12-15，单次安静窗口，CPU 2 上 5 轮交替：protect/unprotect 写入复用缓冲，160 与 1200 B，libsrtp 也有的 10 个 profile；akio 的耗时为 libsrtp protect 的 0.44–0.90、unprotect 的 0.50–0.92，几何平均 0.68 / 0.72；此前有 ADR-040 的 `srtp_bench` A/B） | 是（每包一次 profile 查找、GCM key 装箱，ADR-040；AES-CM 现在跑在 ADR-222 的 AES-CTR 循环上，与 libsrtp 相比已无差距：10 个共有 profile 上为其 protect 的 0.44–0.90、unprotect 的 0.50–0.92） | AES-f8 与 SEED（只有 akio-srtp 有）、RTCP、MKI / 重密钥、RFC 6904 / 9335 头扩展加密与 cryptex、libsrtp 的其他加密后端以及非 x86 主机未对比。 |
 | SCTP 数据通道 | akio-sctp（ADR-037） | 部分（`sctp_bench` A/B，内存中） | 部分 | 没有与 usrsctp 对比。 |
 | WebRTC 媒体与数据通道 | akio-webrtc、akio-ice、akio-rtp | 是（`webrtc-bench`，每个 ADR 的 A/B） | 部分（`901bb712`、`f4f98330`） | 记录的每次运行都是回归检查；媒体路径本身没有优化过。 |
 | 抖动缓冲、视频播放缓冲 | akio-rtp（ADR-087、ADR-092） | 是（`jitter-bench`：每帧 47 ns） | 是（第二轮，ADR-092 更新） | – |
@@ -510,7 +510,7 @@ pub enum Accel   { None, Ebpf(EbpfConfig) }
 | 更小的 HTTP/1 热路径：请求头的分帧检查放进非泛型的 `framing`（`Connection` 的两个 token 一次扫描并移出内联），`parse_head` 不内联，逻辑池分派自己构造 `Context`，HTTP/1 请求就地从 `ReqCell` 取出（`Boxed(Option<Box<Request>>)`，去掉 `Gone`） | akio-http `session`、`parse`、`context`（M13-T17；DEV-PLAN HTTP/1 缓存未命中计划第 3 步） | 部分（`baseline`，epoll 事件循环） | 否 | 2026-12-08，与 M13-T16 一起在 `baseline` 上测过（[bench/results/t16-t17-2026-12-08](../bench/results/t16-t17-2026-12-08/report.md)，同次运行，3 轮，`547a80a8` 对 `d1565ea0`）：不用 PGO 时 req/s +0.6%（噪声内），每请求用户态周期 5,092 → 4,930，指令数和 L1i 未命中不变；PGO 下 −0.4%（噪声内），用户态周期 +130。行为不变。HttpArena 参赛程序，x86_64，fat LTO（`objdump`）：`Session::process` 从 7,776 字节降到 1,456，栈帧从 0x528 降到 0x88；`dispatch` 栈帧从 0x6e8 降到 0x388，每请求一次 0x358 字节的 `Context` 复制消失；`recycle_request` 栈帧从 0x190 降到 0x90，0x128 字节的复制消失；`framing` 3,856 字节，只编译一次。仍待测：`pipelined`（epoll 与 io_uring 事件循环）与 M13-T16 的提交（`2ab5b20f`）的同次 A/B，交替 3 轮以上并用 `quiet.sh`；每请求的用户态周期、指令数、L1i 与 L1d 未命中。剩下的：路由为确定 body 模式做的第二次查找。 |
 
 待办项（不是 `是` / `是` 的行），大致按分量排列：带 FEC 的 KCP 大块传输相对 kcp-go（0.65 倍，2026-11-30）；落后于 RustCrypto 的加密原语
-（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；DTLS、SRTP、SCTP、媒体和 BitTorrent 与参考实现的对比；
+（AES-CTR、SHA-512、base64、MD5、PBKDF2、HMAC-SHA1，供 KCP、SRTP 和 STUN 使用）；DTLS、SCTP、媒体和 BitTorrent 与参考实现的对比；
 io_uring 基于 ring 的发送；eBPF 调优；受硬件限制的行（网卡上的 DPDK、
 跨节点 NUMA、aarch64）。kqueue 不做基准测试（D204）。
 

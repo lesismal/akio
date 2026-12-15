@@ -4045,6 +4045,41 @@ tokio-ref 和 monoio-ref 用 4 KiB 的读缓冲，`TOKIO_REF_BUF`、`MONOIO_REF_
 - 未测：TLS、流水线客户端请求、流式请求体、h2 客户端、延迟分位数；进程内 `client-bench` 模式（自己起
   服务端、共用线程）是另一回事。
 
+### SRTP 与 libsrtp 对比（M15-T22，单窗口，2026-12-15）
+
+`akio-srtp` 对比 Cisco 的 libsrtp（main `052aa296`，其 OpenSSL 3.0.13 加密后端），两侧循环与用例相同：
+一个 SSRC、包按序、每批 1024 个、protect 与 unprotect 都写向复用缓冲（`protect_rtp_into` /
+`unprotect_rtp_into` 对 `srtp_protect` / `srtp_unprotect`），两个库都有的 10 个 profile（AEAD
+AES-GCM 128/256，AES-CM 128/192/256 配 HMAC-SHA1-80/32 标签，NULL-HMAC-SHA1-80/32），160 与
+1200 B 载荷，每项 100,000 个包，每个进程运行取 5 次中最好；CPU 2 上每个侧 5 轮交替，在
+`quiet.sh run` 下取中位数。主机 Ryzen 7 7800X3D，Linux 7.0.0-44，窗口开始时负载 0.07 0.09
+0.94（结束时 0.81，即基准自己的两个单线程进程）；`fit-llm` 由 `quiet.sh` 停止，窗口内一直未运行。
+提交 `729ff045`。完整逐用例表、原始行和那一条命令：
+[bench/results/srtp-2026-12-15](../bench/results/srtp-2026-12-15/report.md)。
+
+| 用例 | akio protect，ns | libsrtp protect，ns | akio / libsrtp | akio unprotect，ns | libsrtp unprotect，ns | akio / libsrtp |
+|---|---:|---:|---:|---:|---:|---:|
+| AEAD AES-128-GCM，160 B | 79.0 | 181.6 | **0.44** | 84.7 | 168.0 | **0.50** |
+| AEAD AES-128-GCM，1200 B | 156.8 | 291.2 | **0.54** | 161.2 | 275.3 | **0.59** |
+| AEAD AES-256-GCM，160 B | 81.9 | 184.1 | **0.44** | 87.8 | 168.2 | **0.52** |
+| AEAD AES-256-GCM，1200 B | 168.2 | 301.2 | **0.56** | 172.0 | 285.6 | **0.60** |
+| AES-CM 128/192/256 × HMAC-SHA1-80/32，160 B | 190.5–200.5 | 313.6–316.4 | **0.61–0.63** | 202.7–213.4 | 310.4–315.1 | **0.65–0.68** |
+| AES-CM 128/192/256 × HMAC-SHA1-80/32，1200 B | 676.6–698.8 | 809.3–826.0 | **0.84–0.85** | 681.1–703.8 | 800.6–823.6 | **0.84–0.86** |
+| NULL-HMAC-SHA1-80/32，160 B | 154.6–154.9 | 227.3–227.7 | **0.68** | 163.5–164.6 | 227.6–227.7 | **0.72** |
+| NULL-HMAC-SHA1-80/32，1200 B | 592.8–592.9 | 658.9–659.6 | **0.90** | 598.1–599.1 | 647.6–648.7 | **0.92** |
+
+AES-CM 和 NULL 两行给出各自 6 个（NULL 为 2 个）profile 的范围以及逐用例比值范围；20 个用例在结果报告里。
+
+- **20 个用例、两个方向全部更快**：耗时是 libsrtp protect 的 0.44–0.90、unprotect 的 0.50–0.92
+  （几何平均 0.68 / 0.72；快 1.1–2.3 倍）。
+- AEAD AES-GCM 0.44–0.60（1.7–2.3 倍），AES-CM 0.61–0.86，NULL 0.68–0.92。"AES-CM 依赖较慢的
+  AES-CTR"这条旧注记在 ADR-222 的 AES-CTR 循环之后已不成立：AES-CM 在 1200 B 是 677–699 ns，对
+  libsrtp 的 809–826；160 B 是 191–201，对 314–316。
+- libsrtp 的 OpenSSL 3.0.13 后端跑的是本机的 AES-NI / VAES 代码，差距不是它缺 AES 加速。HMAC-SHA1
+  系列上差距随包长缩小（160 B 时每包固定开销占主导；NULL 1200 B 即 593 对 659 ns，是标签路径本身）。
+- 未对比：AES-f8 与 SEED（只有 akio-srtp 有，libsrtp 没有对应 profile）、RTCP、MKI / 重密钥、
+  RFC 6904 / 9335 头扩展加密与 cryptex、libsrtp 的其他加密后端（NSS、internal）、非 x86 主机。
+
 ## 未测项
 
 - 真实网卡上的 **DPDK**（主机没有）；`akio-dpdk` 只通过上面的协议栈基准出现。

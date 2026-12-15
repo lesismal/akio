@@ -1,0 +1,19 @@
+# window 2026-12-15T12:50:47Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 0.07 0.09 0.94, commit 729ff045, pinned to CPU 2, fit-llm inactive, df 50G free
+# akio: akio-srtp example srtp_into_bench; libsrtp: main at 052aa2965e2c26f737087492d37a31c3ee09ddba, OpenSSL crypto backend, tools/bench-ref/libsrtp-ref
+# 5 rounds, 100000 packets per case, best of 5 runs per process run, protect/unprotect into reused buffers
+# round 1 load 0.07 0.09 0.94 fit-llm inactive
+# round 1 akio done, load 0.22 0.12 0.94, fit-llm inactive
+# round 1 libsrtp done, load 0.34 0.15 0.94, fit-llm inactive
+# round 2 load 0.34 0.15 0.94 fit-llm inactive
+# round 2 libsrtp done, load 0.44 0.18 0.94, fit-llm inactive
+# round 2 akio done, load 0.53 0.20 0.94, fit-llm inactive
+# round 3 load 0.53 0.20 0.94 fit-llm inactive
+# round 3 akio done, load 0.60 0.23 0.94, fit-llm inactive
+# round 3 libsrtp done, load 0.66 0.26 0.94, fit-llm inactive
+# round 4 load 0.66 0.26 0.94 fit-llm inactive
+# round 4 libsrtp done, load 0.71 0.28 0.94, fit-llm inactive
+# round 4 akio done, load 0.76 0.31 0.95, fit-llm inactive
+# round 5 load 0.76 0.31 0.95 fit-llm inactive
+# round 5 akio done, load 0.78 0.32 0.95, fit-llm inactive
+# round 5 libsrtp done, load 0.81 0.34 0.95, fit-llm inactive
+# window done 2026-12-15T12:52:23Z: load 0.81 0.34 0.95
