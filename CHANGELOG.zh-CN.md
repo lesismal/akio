@@ -20,6 +20,13 @@ akio 的所有重要变更都记录在这里。格式遵循
   平均 0.68 / 0.72），20 个用例全部更快：AEAD AES-GCM 0.44–0.60、AES-CM 0.61–0.86、NULL
   0.68–0.92。新增示例 `srtp_into_bench` 与 `tools/bench-ref/libsrtp-ref`；无 API 变更。DEV-PLAN
   的 SRTP 行更新为 yes / yes。
+### 基准：DTLS 记录与握手对比 OpenSSL 与 pion（M15-T21）
+
+- **akio-dtls**：在安静主机上以内存内方式对比 OpenSSL 4.1.0 与 pion/dtls v3.1.15（同轮，7 轮）：1 KiB 记录
+  AES-128-GCM 2.24M/s 对 OpenSSL 1.15M/s（1.95×）与 pion 0.23M/s（9.92×），ChaCha20 1.07M 对 0.79M（1.35×）
+  与 0.19M（5.61×）；DTLS 1.3 记录 1 KiB 2.14M 对 0.96M（2.23×），64 B 3.79M 对 1.30M（2.93×）；完整握手
+  DTLS 1.2 5,033/s 对 3,427（1.47×）与 2,010（2.50×），DTLS 1.3 4,749 对 2,036（2.33×）。无代码改动；报告在
+  `bench/results/dtls-2026-12-15`，DEV-PLAN 行 yes / yes。
 
 ### 性能：SOCKS5 TCP 与 UDP ASSOCIATE 用户态中继优化（akio-core、akio-socks）
 

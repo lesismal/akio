@@ -5334,3 +5334,39 @@ and raw data: [`bench/results/socks-2026-12-15/report.md`](../bench/results/sock
   (+1.1% throughput / −1.1% proxy CPU); TCP echo stays at the kernel syscall ceiling (**1.20–1.22M
   msgs/s** at **3.09–3.19 µs/msg**, ~1.55–1.60 µs/hop). For higher bulk TCP throughput, `ProxyConfig::sockmap`
   provides the 2× kernel splice fast path.
+
+## DTLS records and handshakes against OpenSSL and pion (M15-T21, 2026-12-15)
+
+`akio-dtls` measured in memory against **OpenSSL 4.1.0** (tag `openssl-4.1.0`, built from source
+on the host; the distro 3.0.13 has no `BIO_s_dgram_mem`) and **pion/dtls v3.1.15** (Go 1.27.4),
+one process, one thread, no sockets, 7 rounds on the benchmark host (Ryzen 7 7800X3D, 16 threads,
+Linux 7.0.0-44) under `quiet.sh`, akio `122bfb34`. akio's own `dtls-bench` / `dtls-hs-bench`
+examples, [tools/openssl-bench.c](../bench/results/dtls-2026-12-15/tools/openssl-bench.c) (two
+SSL objects on a pair of `BIO_s_dgram_mem` BIOs) and
+[tools/pion-bench](../bench/results/dtls-2026-12-15/tools/pion-bench) (datagrams through
+channels); every tool's jobs rotate each round; medians, ranges in the report
+([report.md](../bench/results/dtls-2026-12-15/report.md)). The load average recorded with every
+row was 1.75-2.24 (a foreign container was on the host through the window; the same-run ratios
+are the comparison).
+
+| Handshakes per second | akio | OpenSSL | pion | akio / OpenSSL | akio / pion |
+|---|---:|---:|---:|---:|---:|
+| DTLS 1.2 full (ECDSA P-256, ECDHE) | 5,033 | 3,427 | 2,010 | **1.47** | **2.50** |
+| DTLS 1.3 full | 4,749 | 2,036 | – | **2.33** | – |
+| DTLS 1.3 resumed | 8,737 | – | – | – | – |
+
+| Records per second | payload | akio | OpenSSL | pion | akio / OpenSSL | akio / pion |
+|---|---:|---:|---:|---:|---:|---:|
+| DTLS 1.2 AES-128-GCM | 1024 | 2,241,879 | 1,149,623 | 226,749 | **1.95** | **9.92** |
+| DTLS 1.2 ChaCha20-Poly1305 | 1024 | 1,067,887 | 791,406 | 189,280 | **1.35** | **5.61** |
+| DTLS 1.3 AES-128-GCM | 64 | 3,792,369 | 1,295,138 | – | **2.93** | – |
+| DTLS 1.3 AES-128-GCM | 1024 | 2,140,405 | 963,318 | – | **2.23** | – |
+| DTLS 1.3 ChaCha20-Poly1305 | 64 | 1,877,034 | – | – | – | – |
+| DTLS 1.3 ChaCha20-Poly1305 | 1024 | 901,026 | 569,043 | – | **1.58** | – |
+
+akio is ahead of both references in every measured case: 1.35-2.93x OpenSSL's records and 1.47x
+/ 2.33x its handshakes, 5.6-9.9x pion's records and 2.5x its handshake. pion/dtls v3 has no DTLS
+1.3, so the 1.3 rows are akio against OpenSSL only; OpenSSL 4.1 did not resume from
+`SSL_set_session` in the harness, so resumption has no reference. Not measured: the loopback UDP
+path (all in memory), DTLS 1.2 64 B records, OpenSSL's DTLS 1.3 ChaCha20 at 64 B, other handshake
+shapes (RSA/Ed25519, P-256/P-384 groups, mutual auth, PSK, CIDs, KeyUpdate).
