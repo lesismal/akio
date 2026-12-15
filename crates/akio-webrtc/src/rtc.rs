@@ -3492,9 +3492,8 @@ impl Rtc {
             }
             return false;
         }
-        let Some((codec_kind, codec_clock)) = self.media[line_idx]
-            .codec(p.pt)
-            .map(|c| (c.codec, c.clock))
+        let Some((codec_kind, codec_clock)) =
+            self.media[line_idx].codec(p.pt).map(|c| (c.codec, c.clock))
         else {
             return false;
         };
