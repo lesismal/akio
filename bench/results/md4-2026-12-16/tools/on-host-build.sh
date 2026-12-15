@@ -18,9 +18,12 @@ if [ ! -f "$DIR/dev/usr/include/openssl/evp.h" ]; then
   (cd "$DIR/dev/debs" && flock -s /root/bench.lock apt-get download libssl-dev >/dev/null 2>&1)
   for d in "$DIR"/dev/debs/*.deb; do dpkg-deb -x "$d" "$DIR/dev"; done
 fi
+# libssl-dev's headers come in two places: /usr/include/openssl and the multiarch
+# /usr/include/x86_64-linux-gnu/openssl (opensslconf.h, configuration.h).
 gcc -O2 -o "$DIR/bin/openssl-md4-bench" \
   "$DIR/src/bench/results/md4-2026-12-16/tools/openssl-md4-bench.c" \
-  -I"$DIR/dev/usr/include" /usr/lib/x86_64-linux-gnu/libcrypto.so.3
+  -I"$DIR/dev/usr/include" -I"$DIR/dev/usr/include/x86_64-linux-gnu" \
+  /usr/lib/x86_64-linux-gnu/libcrypto.so.3
 "$DIR/bin/md4-bench" 50 >"$DIR/akio-check.txt"
 "$DIR/bin/openssl-md4-bench" 50 >"$DIR/openssl-check.txt"
 cat "$DIR/akio-check.txt" "$DIR/openssl-check.txt"
