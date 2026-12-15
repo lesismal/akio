@@ -1,10 +1,10 @@
 ---
-created_at: "2026-12-15T18:03:04+08:00"
+created_at: "2026-12-16T00:48:51+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: e4daa734
-note: 'TM1 progress: T04/T08/T09/T11/T12/T14/T15/T16/T17 merged; T18 impl fix dd95ec48 re-verifying'
+commit: d79ebdb7
+note: 'TM1: T21 DTLS merged (d79ebdb7), T22 SRTP merged (0a6a25b1), 12/46; T23 rebasing, T24 in window'
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -18,8 +18,8 @@ sessions:
 
 ## S20261210-011256 [open] lead TM1: Benchmark and optimization backlog
 - by lesismal (agent:dsh) [main], since 12-10 01:12, tasks 
-- last: T18 fix: dd95ec48 replaces stale Assoc::relay_to SITES entry with RelayPeer::resolve_and_send (New, datagram dropped); pool_submissions green 5/5. Caveat: member worktrees copy tracked .wd2law from HEAD, so the lead's uncommitted verify_timeout=45m doesn't reach them (10m default) — members set it in their worktree locally. gpu51 load 52: external HttpArena campaign, no windows.
+- last: T23 accidentally submitted to review at 00:25 (impl-a done landed on T23 with T21's bounce note); told review-a to send it back (wrong base 0454942a) and to re-approve T21 round 4 (b3ab2b8e unchanged). T23 and T24 hold for rebase after T21 re-lands.
 - next: run Window 2 (M15-T17) -> review/merge -> Window 3 (M15-T18) -> review/merge once gpu51 is quiet
 
-team TM1 · Benchmark and optimization backlog · 4 members · impl 37 · done 9
+team TM1 · Benchmark and optimization backlog · 3 members · impl 34 · done 12
 Next todo: M15-T07 Benchmark: Crypto on aarch64
