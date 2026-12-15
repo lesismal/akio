@@ -322,9 +322,13 @@ impl Rtc {
             patch_ext(&mut q.raw, id, &abs_send_time_now().to_be_bytes()[1..]);
         }
         let raw = &q.raw;
+        // The transport-wide send log exists for the estimator's results; with no estimator
+        // (and not RFC 8888, whose feedback is `ccfb_tx`'s) the numbers still go out, the
+        // per-packet log is not kept.
+        let keep_twcc = self.bwe.is_some() && !self.ccfb;
         match (tw, probe) {
-            (Some(s), None) => self.twcc_tx.on_sent(s, now, raw.len()),
-            (Some(s), Some(c)) => self.twcc_tx.on_sent_probe(s, now, raw.len(), c),
+            (Some(s), None) if keep_twcc => self.twcc_tx.on_sent(s, now, raw.len()),
+            (Some(s), Some(c)) if keep_twcc => self.twcc_tx.on_sent_probe(s, now, raw.len(), c),
             (None, Some(c)) if self.ccfb && raw.len() >= 12 => {
                 let seq = u16::from_be_bytes([raw[2], raw[3]]);
                 let ssrc = u32::from_be_bytes([raw[8], raw[9], raw[10], raw[11]]);
