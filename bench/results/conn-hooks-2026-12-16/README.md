@@ -1,10 +1,11 @@
 # Connection handles, close deadlines, accept and close hooks (M15-T40)
 
-**Status: the first window (2026-12-16, 02:49:51-03:11:38Z) hit the host's conntrack table and
-its timed rows are invalid; they are kept in
-[attempt1-conntrack-full](attempt1-conntrack-full/conntrack.txt) for the record. The clean
-rerun, its numbers and the decision go in [report.md](report.md) (measured on the benchmark
-host under `quiet.sh`, in one window).** This file is the method and the reproduction.
+**Status: measured 2026-12-16 on the benchmark host under `quiet.sh` in one window
+(03:22:02-03:48:55Z); the numbers, the window hygiene and the decision are in
+[report.md](report.md).** The first window (02:49:51-03:11:38Z) hit the host's conntrack table
+and its timed rows are invalid; it is kept in
+[attempt1-conntrack-full](attempt1-conntrack-full/conntrack.txt) and not used. This file is the
+method and the reproduction.
 
 ## What is compared
 
@@ -150,8 +151,17 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 ## What the row needs
 
 The row said **benchmarked: no**, **optimized: no**, with the same-run A/B, the hooks, the
-deadline and the 100k memory named in its left. This run measures all of them; the numbers, the
-window hygiene, the decision and the not-measured list are in [report.md](report.md).
+deadline and the 100k memory named in its left. The run measured all of them: no-hooks
+feat/base **1.000** on TCP churn (same-round 0.998) and **1.000** on HTTP/1.1 (0.995); hooks
+1.000 / 1.000 (churn clean round 1.003 / 1.000, HTTP clean 0.956 / 0.947 in the one clean
+round, not separable from the noise); deadline 0.963 / 0.968 churn and 0.962 / 0.940 HTTP
+(clean 0.966 / 0.961 and 0.927 / 0.898); memory at 100k idle connections 723 -> 739 B plain
+(+16 B, the 8-byte close generation), +64 B hooks, +135 B deadline (feat; cur plain 933,
++64 / +136). Six of the seven timed rounds and all three memory rounds were CONTENDED by the
+fixed rule (the external qwen4 campaign's helpers); round 5 is the clean round, and both the
+all-round and clean-round ratios are in the report. The row becomes **benchmarked: yes,
+optimized: yes (checked, no further pass; the costs named, no production change)**; the
+not-measured list is in [report.md](report.md) and below.
 
 ## Not measured
 

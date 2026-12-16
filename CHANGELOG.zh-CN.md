@@ -10,6 +10,24 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：连接句柄、关闭期限、接受与关闭钩子（M15-T40）
+
+- **akio-core、akio、akio-http**：在安静主机上一个窗口（03:22:02-03:48:55Z）测量，base `f1f7aa619`
+  （A232 之前的树）、feat `7fc1db893`（A232，已在 main）、cur = 分支树，7 个计时轮 + 3 个内存轮，16 个
+  客户端，CPU 2-9：无钩子 feat/base 的 TCP churn 1.000（同轮 0.998，0.997-1.013）、HTTP/1.1 1.000
+  （0.995，0.734-1.001）—— 8 字节的 `ConnInner` 增长不动接受速率；钩子（`on_accept` + `on_close`：每连接
+  一个装箱包装）churn 全程 1.000 / 1.000、HTTP 全程 1.000 / 1.000（干净的第 5 轮：1.003 / 1.000 与
+  0.956 / 0.947）；期限（`on_accept` 中 `close_after(60 s)`：每连接一个投递任务和一个时间轮定时器）
+  churn 0.963 / 0.968、HTTP 0.962 / 0.940（干净轮 0.966 / 0.961 与 0.927 / 0.898）；10 万空闲连接
+  （1 h 期限）的每连接内存：base plain 723 B，feat plain 739（+16），hooks 803（+64），deadline 874
+  （+135），cur plain 933，hooks 997，deadline 1,069。7 个计时轮中的 6 个与全部 3 个内存轮按固定规则
+  标为 CONTENDED（other 144.9-883.6 ms/s；外部的 qwen4 campaign 助手；fit-llm inactive），第 5 轮是
+  干净轮。第一个窗口填满了主机 conntrack 表（1,003 条表满日志、17 行停顿），保留在
+  `attempt1-conntrack-full`；干净重跑在每次运行前等 conntrack 有空位（12 次等待，没有表满日志）。
+  accepted = closed、still-open 0、connect-errors 0。无生产代码改动；优化已核查、不再有下一轮（无钩子
+  代价在各轮波动范围内为零，钩子的速率代价在 TCP 上不可测、在 HTTP 上无法与噪声区分，期限的 3-6% 是
+  定时器的价格）。报告在 `bench/results/conn-hooks-2026-12-16`，DEV-PLAN 行 yes/yes。
+
 ### 基准：连接自己的发送队列上限（M15-T39）
 
 - **akio-core**：同轮 A/B，base `d9434ee3e^`（特性写就时对照的树）对 feat `d9434ee3e`（ADR-181，akit A234：每次发送在本来就

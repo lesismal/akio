@@ -5037,3 +5037,45 @@ feat/base req/s 每轮比值，中位（范围）；base/feat 中位：回显 63
 （基准自身的服务端与负载工具加其他进程）。无生产代码改动。未测：10 万空闲连接的每连接内存（16 字节是结构体大小）、真正设置了自有上限的
 连接（这里处处为 None）、负载下调高/调低上限与 `Overloaded` 路径、大发送/文件发送/延后发出的有序响应、其他负载大小/连接数/线程数/
 CPU、io_uring 选项、DPDK、kTLS、真实网络；零速率运行与中断轮次的原因。报告在 `bench/results/akio-queue-bound-2026-12-16/report.md`。
+
+## 连接句柄、关闭期限、接受与关闭钩子（M15-T40，2026-12-16）
+
+本行的特性（ADR-180，akit A232）：`ConnHandle`（id、地址、关闭、空闲超时、在指定时刻/之后关闭、取消）、
+`ConnInner` 上的关闭代数（+8 字节）、`Listener::on_accept` / `on_close` 与被包装的 acceptor（带 `on_close`
+时每连接一个装箱的 handler 包装）、akio-http 的 `Context::connection`。A232 已在 main（`7fc1db893`，父
+`f1f7aa619`）；A/B 为 base `f1f7aa619`（A232 之前）、feat `7fc1db893`（A232）与 cur = 分支树，都不叫 main。
+无钩子 A/B 用 `conn-plain-bench`（不用 A232 API，三棵树上同一份源码）；钩子与期限用 `conn-hook-bench` 跑
+feat 与 cur；两者是同一份主体代码。一个进程里 16 个阻塞客户端与 2 个 epoll I/O 线程：TCP churn（连接、64 B
+echo、shutdown write、读到服务端关闭）与 HTTP/1.1 短连接（`GET /plaintext`、`Connection: close`），
+plain / `on_accept` + `on_close`（每连接一个装箱包装）/ 在 `on_accept` 里 `close_after(60 s)`（每连接一个
+投递任务和一个时间轮定时器），500 ms 预热 + 2 s，每轮每个（场景, 树）一个进程，树与场景顺序轮换，CPU 2-9，
+7 轮。每次运行前脚本等到主机 `nf_conntrack` 表有 350,000 个空闲条目（第一个窗口把它填满了；见
+[report.md](../bench/results/conn-hooks-2026-12-16/report.md)）。
+
+| 场景 | base conns/s | feat conns/s | cur conns/s | feat/base | 同轮 feat/base |
+|---|---:|---:|---:|---:|---|
+| TCP churn，plain | 76,519 | 76,885 | 78,229 | 1.000 | 0.998（0.997-1.013） |
+| HTTP/1.1 短连接，plain | 85,819 | 85,718 | 89,780 | 1.000 | 0.995（0.734-1.001） |
+
+| 场景 | 树 | plain conns/s | hooks conns/s | hooks/plain（同轮） | deadline conns/s | deadline/plain（同轮） |
+|---|---|---:|---:|---|---:|---|
+| TCP churn | feat | 76,885 | 77,951 | 1.000（1.003，0.982-1.034） | 73,744 | 0.963（0.963，0.879-0.999） |
+| TCP churn | cur | 78,229 | 82,090 | 1.000（1.023，0.994-1.061） | 76,774 | 0.968（0.968，0.919-1.005） |
+| HTTP/1.1 短连接 | feat | 85,718 | 85,751 | 1.000（1.000，0.956-1.092） | 82,827 | 0.962（0.962，0.927-1.403） |
+| HTTP/1.1 短连接 | cur | 89,780 | 89,364 | 1.000（0.990，0.425-1.005） | 84,680 | 0.940（0.940，0.898-1.030） |
+
+干净轮（第 5 轮；其余 6 个计时轮与全部 3 个内存轮按 50 ms/s 的其他进程规则标为 CONTENDED —— 外部的 qwen4
+campaign 助手；fit-llm 每轮都 inactive）：plain feat/base 0.997（churn）与 0.995（HTTP），cur/base 1.038 与
+1.050；hooks/plain 1.003 / 1.000 churn 与 0.956 / 0.947 HTTP；deadline/plain 0.966 / 0.961 churn 与
+0.927 / 0.898 HTTP。
+
+8 字节的 `ConnInner` 增长不动无钩子的接受速率；钩子在 TCP churn 上没有可测代价（全程 1.000 / 1.000；干净轮
+1.003 / 1.000），在 HTTP 上全程 1.000 / 1.000（同轮 1.000 / 0.990），唯一干净轮 0.956 / 0.947，每连接 CPU
+没有增加；每连接期限使连接速率降低 3.2-6.0%，每连接 CPU 基本相同。10 万空闲连接（1 h 期限）的每连接内存：
+base plain 723 B，feat plain 739（+16，关闭代数），hooks 803（+64），deadline 874（+135），cur plain 933
+（后续变化），hooks 997（+64），deadline 1,069（+136）；每个测量 100,000 个连接都被接受（服务端 fd +100,000）。
+每次运行 accepted = closed、still-open 0、connect-errors 0、conntrack 表满日志 0。第一个窗口
+（02:49:51-03:11:38Z）填满了主机 conntrack 表（1,003 条表满日志、17 行停顿），保留在 `attempt1-conntrack-full`；
+干净重跑做了 12 次 conntrack 等待，一条也没出现。优化：已核查，不再有下一轮 —— 无生产代码改动；无钩子代价在
+各轮波动范围内为零，钩子的速率代价在 TCP 上不可测、在 HTTP 上无法与噪声区分，期限的 3-6% 是每连接定时器的
+价格。报告在 [report.md](../bench/results/conn-hooks-2026-12-16/report.md)。

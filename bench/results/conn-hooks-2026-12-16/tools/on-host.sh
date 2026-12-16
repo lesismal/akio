@@ -233,7 +233,7 @@ if [ "$ONLY" = all ] || [ "$ONLY" = mem ]; then
       spid=$!
       ready=0
       for _ in $(seq 1 100); do
-        grep -aq '^READY ' "$log" && { ready=1; break; }
+        grep -aq '^READY ' "$log" 2>/dev/null && { ready=1; break; }
         sleep 0.1
       done
       if [ "$ready" != 1 ]; then
@@ -250,7 +250,7 @@ if [ "$ONLY" = all ] || [ "$ONLY" = mem ]; then
       cpid=$!
       connected=0
       for _ in $(seq 1 1800); do
-        grep -aq '^CONNECTED ' "$clog" && { connected=1; break; }
+        grep -aq '^CONNECTED ' "$clog" 2>/dev/null && { connected=1; break; }
         sleep 0.1
       done
       if [ "$connected" != 1 ]; then

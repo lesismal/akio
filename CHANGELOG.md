@@ -10,6 +10,28 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: connection handles, close deadlines, accept and close hooks (M15-T40)
+
+- **akio-core, akio, akio-http**: measured on the quiet host in one window (03:22:02-03:48:55Z),
+  base `f1f7aa619` (the tree before A232), feat `7fc1db893` (A232, in main), cur = the branch
+  tree, 7 timed rounds + 3 memory rounds, 16 clients, CPUs 2-9: plain feat/base TCP churn 1.000
+  (same-round 0.998, 0.997-1.013) and HTTP/1.1 1.000 (0.995, 0.734-1.001) — the 8-byte
+  `ConnInner` growth does not move the accept rate; hooks (`on_accept` + `on_close`: one boxed
+  wrapper per connection) 1.000 / 1.000 churn and 1.000 / 1.000 HTTP all-round (clean round 5:
+  1.003 / 1.000 and 0.956 / 0.947); deadline (`close_after(60 s)` in `on_accept`: a posted task
+  and a wheel timer per connection) 0.963 / 0.968 churn and 0.962 / 0.940 HTTP (clean 0.966 /
+  0.961 and 0.927 / 0.898); memory per connection at 100k idle connections (1 h deadline): base
+  plain 723 B, feat plain 739 (+16), hooks 803 (+64), deadline 874 (+135), cur plain 933, hooks
+  997, deadline 1,069. Six of the seven timed rounds and all three memory rounds were CONTENDED
+  by the fixed rule (other 144.9-883.6 ms/s; the external qwen4 campaign's helpers; fit-llm
+  inactive), round 5 is the clean round. The first window filled the host's conntrack table
+  (1,003 full-table lines, 17 stalled rows) and is kept in `attempt1-conntrack-full`; the clean
+  rerun waits for conntrack room before each run (12 waits, no full-table lines). accepted =
+  closed, still-open 0, connect-errors 0. No production change; optimized checked, no further
+  pass (the no-hooks cost is zero within the spread, the hooks' rate cost is not measurable on
+  TCP and not separable on HTTP, the deadline's 3-6% is the timer's price). Report in
+  `bench/results/conn-hooks-2026-12-16`, DEV-PLAN row yes/yes.
+
 ### Benchmarks: a connection's own send-queue bound (M15-T39)
 
 - **akio-core**: same-run A/B, base `d9434ee3e^` (the tree the feature was written against) against
