@@ -19,11 +19,17 @@ listeners added/removed/drained at run time, H3 GOAWAY when the server's UDP soc
   `driver.sh`, `window.sh`, `row.sh`) that appends each row at once, retries a no-rate row up to
   twice and resumes from the rows on disk; one quiet window; `quiet.state`/fit-llm sampled
   before/after every row (all present/inactive; none lost), per-row load/other/strata/contended.
+- **Earlier attempts — destroyed, deleted, not used**: two windows before this one (17:52 and
+  18:04) were destroyed by external interference (the driver process killed by signal part-way,
+  the shared `quiet.state` reset mid-run by another session); their run directories were deleted
+  while chasing the driver bug, no raw of them was kept, and **none of their rows is used
+  anywhere in this report**. The per-row resumable runner above is the response to that.
 
 ## Result
 
-No cost measurable: per-round feat/base medians 0.978–1.058, six within ±1.5% (HTTP/1.1
-keep-alive 0.9997/0.9933, pipelined 0.9924/0.9845, TCP echo 0.9897/1.0197/1.0089, UDP echo
+No cost measurable: per-round feat/base medians 0.978–1.058, seven within ±1.6% (h1pi io_uring
+0.9845 is 1.55% under 1: HTTP/1.1 keep-alive 0.9997/0.9933, pipelined 0.9924/0.9845, TCP echo
+0.9897/1.0197/1.0089, UDP echo
 1.0072/1.0582, HTTP/3 0.9778 — epoll/uring/ws as applicable). One row of 80 (`2 feat echo uring`)
 gave no rate in three attempts and is excluded from its ratio (n=3). No row lost to interference;
 other processes 0.0–29.6 ms/s, strata 0.0–5.0 ms/s, no row contended; load 0.09–6.06. No

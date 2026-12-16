@@ -5091,7 +5091,7 @@ quic-bench 0-7，2 s 负载，逐行短进程加可续跑驱动。唯一的基�
 （base 没有）。每轮 feat/base 中位：HTTP/1.1 明文 keep-alive **0.9997**（epoll）、**0.9933**（io_uring）；流水线 ×16 **0.9924** /
 **0.9845**；TCP 回显 64 B × 256，空闲计时器已启用（60000 ms，未触发）**0.9897**（epoll）、**1.0197**（io_uring，n=3）、**1.0089**
 （work stealing）；64 B 每对端 UDP 回显 **1.0072**（epoll）、**1.0582**（io_uring）；HTTP/3 请求（`quic-bench h3 2 32`）**0.9778** ——
-总体 0.978-1.058，6 个在 ±1.5% 内。80 行中 1 行（`2 feat echo uring`）三次尝试都没有速率，已从该比值中排除。每行前后 quiet.state 存在、
+总体 0.978-1.058，7 个在 ±1.6% 内（最大的是 h1pi io_uring 0.9845，比 1 低 1.55%），其余 3 个在各自波动范围内。80 行中 1 行（`2 feat echo uring`）三次尝试都没有速率，已从该比值中排除。每行前后 quiet.state 存在、
 fit-llm inactive（没有丢行）；其他进程 0.0-29.6 ms/s，qwen/strata 引擎 0.0-5.0 ms/s，没有一行超过 50 ms/s 阈值。无生产代码改动。
 未行使/未测：运行时移除/排空 UDP listener 与排空触发的 H3 GOAWAY（quic-bench h3 是稳定请求流；UDP 回显用的是随引擎建好的 listener）；
 每连接内存（16 字节是结构体大小）；更短的会触发的空闲超时；HTTP/1.1 启用 idle_timeout；大发送/文件发送、其他大小/线程数/CPU、DPDK、

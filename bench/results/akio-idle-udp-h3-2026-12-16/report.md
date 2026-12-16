@@ -10,8 +10,9 @@ id check, the QUIC deliver loop's shutdown flag). Reads are unchanged; the loop 
 bytes larger per connection (memory per connection)."
 
 **Answer. No cost measurable on any of the ten combinations: per-round `feat`/`base` medians
-0.978–1.058; six within ±1.5%, the rest within their own spread (echo io_uring 1.020 n=3, UDP
-io_uring 1.058 with a 0.814–1.115 range, HTTP/3 0.978 with 0.930–1.066). None of the additions —
+0.978–1.058; seven within ±1.6% (the largest is h1pi io_uring 0.9845, 1.55% under 1, its range
+0.9555–1.0318), the other three within their own spread (echo io_uring 1.020 n=3, UDP io_uring
+1.058 with a 0.814–1.115 range, HTTP/3 0.978 with 0.930–1.066). None of the additions —
 the per-connection idle-timer bookkeeping, the UDP listener hooks, the HTTP/3 hot-path checks —
 moves req/s on these paths. One row of 80 (`2 feat echo uring`) gave no rate in three attempts and
 is excluded from its ratio (n=3); no row was lost to external interference this time (the
@@ -51,8 +52,13 @@ inactive/inactive throughout). No production change.**
   `rows.tsv` at once, skips rows already there when it restarts, retries a row that returns no
   rate up to twice, and stops if four rows fail in a run. `/root/akio-bench/quiet.sh` was held as
   one window for the whole run. The driver and row processes were not killed once in this run
-  (all 79 rows on attempt 1 except the one failed row); the previous attempts' silent deaths were
-  an external session's cleanup, not a harness fault. Every row samples `quiet.state` presence
+  (all 79 rows on attempt 1 except the one failed row). **The two earlier windows are destroyed
+  and gone**: the 17:52 and 18:04 runs of the same window design were hit by external interference —
+  the driver process was killed by a signal part-way (its `bash -x` trace ends mid-command; the
+  shell was signalled, not ended by a failing command) and the shared `/root/akio-bench/
+  quiet.state` was reset mid-run by another session — and their run directories were deleted while
+  the driver bug was being chased, so **no raw of them was kept and none of their rows is used
+  anywhere in this report**. Every row here samples `quiet.state` presence
   and `fit-llm` service state before and after itself: **present/present and inactive/inactive on
   all 79 rows, no `CONTENDED_lost` row**.
 - **Host state per row**: load 0.09–6.06 (the benchmark's own servers and load tools plus other

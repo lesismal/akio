@@ -5975,8 +5975,8 @@ with a resumable driver. The one harness difference: feat's `bench-server.rs` ga
 keep-alive **0.9997** (epoll), **0.9933** (io_uring); pipelined × 16 **0.9924** / **0.9845**; TCP
 echo 64 B × 256 with the idle timer armed (60000 ms, not firing) **0.9897** (epoll), **1.0197**
 (io_uring, n=3), **1.0089** (work stealing); 64 B per-peer UDP echo **1.0072** (epoll), **1.0582**
-(io_uring); HTTP/3 requests (`quic-bench h3 2 32`) **0.9778** — 0.978–1.058 overall, six within
-±1.5%. One row of 80 (`2 feat echo uring`) gave no rate in three attempts and is excluded from its
+(io_uring); HTTP/3 requests (`quic-bench h3 2 32`) **0.9778** — 0.978–1.058 overall, seven within
+±1.6% (the largest h1pi io_uring 0.9845, 1.55% under 1) and the other three within their spread. One row of 80 (`2 feat echo uring`) gave no rate in three attempts and is excluded from its
 ratio. `quiet.state` present and fit-llm inactive before/after every row (no row lost); other
 processes 0.0-29.6 ms/s, the qwen/strata engine 0.0-5.0 ms/s, no row over the 50 ms/s threshold.
 No production change. Not exercised/measured: runtime UDP listener removal/drain and the

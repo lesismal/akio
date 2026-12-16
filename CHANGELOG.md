@@ -17,7 +17,7 @@ All notable changes to `akio` are documented here. The format follows
   listeners added/removed/drained, H3 GOAWAY), 10 combinations × both trees × 4 alternating rounds:
   HTTP/1.1 plaintext keep-alive 0.9997/0.9933 and pipelined 0.9924/0.9845 (epoll/uring); TCP echo
   64 B × 256 with the idle timer armed 0.9897/1.0197/1.0089 (epoll/uring/work stealing; uring n=3);
-  64 B per-peer UDP echo 1.0072/1.0582; HTTP/3 requests 0.9778 — 0.978-1.058, six within ±1.5%;
+  64 B per-peer UDP echo 1.0072/1.0582; HTTP/3 requests 0.9778 — 0.978-1.058, seven within ±1.6% (h1pi io_uring 0.9845 the largest, 1.55% under 1) and the other three within their spread;
   one row of 80 (`2 feat echo uring`) gave no rate in three attempts, excluded from its ratio. No
   cost measurable; no production change; runtime UDP listener removal/drain and the
   drain-triggered GOAWAY not exercised (listed not measured); report in
