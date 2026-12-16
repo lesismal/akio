@@ -6,7 +6,7 @@ owner: lesismal
 started_at: "2026-12-10T01:12:56+08:00"
 created_at: "2026-12-10T01:12:56+08:00"
 created_by: lesismal
-updated_at: "2026-12-16T11:11:16+08:00"
+updated_at: "2026-12-16T12:20:43+08:00"
 updated_by: lesismal
 lead: S20261210-011256
 mode: team
@@ -34,7 +34,7 @@ members:
       worktree: .claude/worktrees/team/TM1-impl-b
       sessions:
         - S20261210-011423
-      status: active
+      status: idle
     - id: review-a
       role: review
       agent: dsh
