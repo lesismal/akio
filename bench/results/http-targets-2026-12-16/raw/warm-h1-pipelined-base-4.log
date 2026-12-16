@@ -16,17 +16,17 @@ Main benchmark duration is started for thread #0.
 Application protocol: http/1.1
 Warm-up phase is over for thread #1.
 Main benchmark duration is started for thread #1.
-Main benchmark duration is over for thread #0. Stopping all clients.
-Stopped all clients for thread #0
 Main benchmark duration is over for thread #1. Stopping all clients.
 Stopped all clients for thread #1
+Main benchmark duration is over for thread #0. Stopping all clients.
+Stopped all clients for thread #0
 
-finished in 1.00s, 253837.00 req/s, 31.47MB/s
-requests: 253837 total, 253853 started, 253837 done, 253837 succeeded, 0 failed, 0 errored, 0 timeout
-status codes: 253837 2xx, 0 3xx, 0 4xx, 0 5xx
-traffic: 31.47MB (32998810) total, 20.82MB (21830756) headers (space savings 0.00%), 3.15MB (3299998) data
+finished in 1.00s, 253781.00 req/s, 31.46MB/s
+requests: 253781 total, 253797 started, 253781 done, 253781 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 253781 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 31.46MB (32991530) total, 20.82MB (21826112) headers (space savings 0.00%), 3.15MB (3299296) data
                      min         max         mean         sd        +/- sd
-time for request:       23us       748us        62us         7us    72.37%
-time for connect:        1us        38us        21us        11us    62.50%
-time to 1st byte:      147us       184us       167us        10us    56.25%
-req/s           :   14374.53    17330.83    15863.89     1506.65   100.00%
+time for request:       39us       161us        62us         7us    61.37%
+time for connect:        1us        46us        24us        12us    68.75%
+time to 1st byte:      137us       197us       166us        19us    56.25%
+req/s           :   14294.33    17426.99    15860.22     1602.73   100.00%

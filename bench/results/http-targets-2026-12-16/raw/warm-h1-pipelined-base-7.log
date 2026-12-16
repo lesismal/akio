@@ -11,22 +11,22 @@ progress: 62% of clients started
 progress: 75% of clients started
 progress: 87% of clients started
 progress: 100% of clients started
-Warm-up phase is over for thread #1.
-Main benchmark duration is started for thread #1.
 Warm-up phase is over for thread #0.
 Main benchmark duration is started for thread #0.
 Application protocol: http/1.1
-Main benchmark duration is over for thread #1. Stopping all clients.
-Stopped all clients for thread #1
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
 Main benchmark duration is over for thread #0. Stopping all clients.
 Stopped all clients for thread #0
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
 
-finished in 1.00s, 276896.00 req/s, 34.33MB/s
-requests: 276896 total, 276912 started, 276896 done, 276896 succeeded, 0 failed, 0 errored, 0 timeout
-status codes: 276896 2xx, 0 3xx, 0 4xx, 0 5xx
-traffic: 34.33MB (35996480) total, 22.71MB (23813830) headers (space savings 0.00%), 3.43MB (3599765) data
+finished in 1.00s, 254687.00 req/s, 31.58MB/s
+requests: 254687 total, 254703 started, 254687 done, 254687 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 254687 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 31.58MB (33109310) total, 20.89MB (21903856) headers (space savings 0.00%), 3.16MB (3311048) data
                      min         max         mean         sd        +/- sd
-time for request:       23us       187us        57us         4us    84.43%
-time for connect:        2us        37us        20us        11us    62.50%
-time to 1st byte:      138us       195us       160us        18us    75.00%
-req/s           :   17028.77    17561.69    17305.05      251.96    87.50%
+time for request:       42us       269us        62us         7us    63.14%
+time for connect:        1us        46us        23us        12us    68.75%
+time to 1st byte:      150us       176us       166us         7us    68.75%
+req/s           :   14302.80    17534.86    15916.96     1646.60   100.00%

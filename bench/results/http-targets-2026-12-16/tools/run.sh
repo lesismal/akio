@@ -53,7 +53,7 @@ if [ "${1:-}" = fetch ]; then FETCH_ONLY=1; else ROUNDS=${1:-${ROUNDS:-7}}; fi
 
 fetch() {
   mkdir -p "$RES/$RAW"
-  rsync -az --delete -e "$RSH" "$HOST:$DIR/$RAW/" "$RES/$RAW/"
+  rsync -az --delete --exclude before.txt --exclude after.txt -e "$RSH" "$HOST:$DIR/$RAW/" "$RES/$RAW/"
   "${SSH[@]}" "uname -sr; nproc; grep -m1 'model name' /proc/cpuinfo; free -h; cat /proc/loadavg; sysctl net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse net.netfilter.nf_conntrack_max net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null; ulimit -Hn; h2load --version 2>&1 | head -1; sha256sum $DIR/bin/abs-form-bench-* $DIR/bin/http-target-server-* $DIR/bin/quic-bench-* 2>/dev/null" >"$RES/$RAW/env.txt"
   "${SSH[@]}" "df -h /; uptime; cat /proc/loadavg; systemctl is-active fit-llm.service qwen4.service 2>/dev/null; cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null" >"$RES/$RAW/after.txt"
   "$HERE/medians.py" "$RES/$RAW/rows.tsv" | tee "$RES/$RAW/summary.md"

@@ -7,15 +7,15 @@ spawning thread #4: 32 total client(s). Timing-based test with 0s of warm-up tim
 spawning thread #5: 32 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
 spawning thread #6: 32 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
 spawning thread #7: 32 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
-Warm-up started for thread #1.
 Warm-up started for thread #5.
 Warm-up started for thread #0.
-Warm-up started for thread #2.
 Warm-up started for thread #3.
-progress: 9% of clients started
-Warm-up started for thread #4.
-progress: 18% of clients started
 Warm-up started for thread #7.
+progress: 9% of clients started
+Warm-up started for thread #1.
+progress: 18% of clients started
+Warm-up started for thread #4.
+Warm-up started for thread #2.
 progress: 28% of clients started
 Warm-up started for thread #6.
 progress: 37% of clients started
@@ -23,48 +23,48 @@ progress: 46% of clients started
 progress: 56% of clients started
 progress: 65% of clients started
 progress: 75% of clients started
-Warm-up phase is over for thread #1.
-Main benchmark duration is started for thread #1.
 progress: 84% of clients started
 progress: 93% of clients started
 Warm-up phase is over for thread #0.
 Main benchmark duration is started for thread #0.
 Application protocol: http/1.1
-Warm-up phase is over for thread #5.
-Main benchmark duration is started for thread #5.
 Warm-up phase is over for thread #7.
 Main benchmark duration is started for thread #7.
 Warm-up phase is over for thread #6.
 Main benchmark duration is started for thread #6.
+Warm-up phase is over for thread #5.
+Main benchmark duration is started for thread #5.
 Warm-up phase is over for thread #2.
 Main benchmark duration is started for thread #2.
 Warm-up phase is over for thread #3.
 Main benchmark duration is started for thread #3.
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
 Warm-up phase is over for thread #4.
 Main benchmark duration is started for thread #4.
-Main benchmark duration is over for thread #1. Stopping all clients.
-Stopped all clients for thread #1
 Main benchmark duration is over for thread #0. Stopping all clients.
 Stopped all clients for thread #0
+Main benchmark duration is over for thread #6. Stopping all clients.
+Stopped all clients for thread #6
 Main benchmark duration is over for thread #5. Stopping all clients.
 Stopped all clients for thread #5
 Main benchmark duration is over for thread #7. Stopping all clients.
 Stopped all clients for thread #7
-Main benchmark duration is over for thread #6. Stopping all clients.
-Stopped all clients for thread #6
 Main benchmark duration is over for thread #2. Stopping all clients.
 Stopped all clients for thread #2
 Main benchmark duration is over for thread #3. Stopping all clients.
 Stopped all clients for thread #3
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
 Main benchmark duration is over for thread #4. Stopping all clients.
 Stopped all clients for thread #4
 
-finished in 2.01s, 4078288.00 req/s, 505.62MB/s
-requests: 8156576 total, 8160672 started, 8156576 done, 8156576 succeeded, 0 failed, 0 errored, 0 timeout
-status codes: 8156576 2xx, 0 3xx, 0 4xx, 0 5xx
-traffic: 1011.23MB (1060354880) total, 669.02MB (701520576) headers (space savings 0.00%), 101.13MB (106043808) data
+finished in 2.01s, 4053976.00 req/s, 502.60MB/s
+requests: 8107952 total, 8112048 started, 8107952 done, 8107952 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 8107952 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 1005.20MB (1054033760) total, 665.00MB (697307264) headers (space savings 0.00%), 100.52MB (105406912) data
                      min         max         mean         sd        +/- sd
-time for request:       57us     12.00ms      1.01ms       326us    93.97%
-time for connect:        1us       301us       119us        73us    61.33%
-time to 1st byte:      437us     12.24ms      5.08ms      5.00ms    64.84%
-req/s           :   10862.37    17006.77    15929.12     1225.15    85.55%
+time for request:      128us     12.51ms      1.01ms       295us    95.60%
+time for connect:        1us       303us       121us        74us    61.33%
+time to 1st byte:      432us     12.71ms      4.69ms      5.05ms    69.53%
+req/s           :   12062.93    16727.37    15834.24      929.83    86.72%

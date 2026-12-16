@@ -21,12 +21,12 @@ Stopped all clients for thread #0
 Main benchmark duration is over for thread #1. Stopping all clients.
 Stopped all clients for thread #1
 
-finished in 1.00s, 253681.00 req/s, 31.45MB/s
-requests: 253681 total, 253697 started, 253681 done, 253681 succeeded, 0 failed, 0 errored, 0 timeout
-status codes: 253681 2xx, 0 3xx, 0 4xx, 0 5xx
-traffic: 31.45MB (32978530) total, 20.81MB (21817426) headers (space savings 0.00%), 3.15MB (3297983) data
+finished in 1.00s, 280222.00 req/s, 34.74MB/s
+requests: 280222 total, 280238 started, 280222 done, 280222 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 280222 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 34.74MB (36428860) total, 22.98MB (24099780) headers (space savings 0.00%), 3.47MB (3642990) data
                      min         max         mean         sd        +/- sd
-time for request:       38us       227us        62us         7us    57.47%
-time for connect:        1us        44us        24us        13us    56.25%
-time to 1st byte:      159us       194us       176us         8us    68.75%
-req/s           :   14502.81    17220.93    15853.88     1381.55   100.00%
+time for request:       33us      1.20ms        57us         4us    88.50%
+time for connect:        1us        50us        26us        14us    62.50%
+time to 1st byte:      136us       205us       161us        20us    75.00%
+req/s           :   17456.66    17551.59    17512.96       31.78    62.50%

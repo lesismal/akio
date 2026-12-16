@@ -1,1 +1,1 @@
-abs-form-bench mode=origin conns=32 done=699793 rate=349887 cpu-us=12.76 errors=0
+abs-form-bench mode=origin conns=32 done=699521 rate=349751 cpu-us=12.72 errors=0

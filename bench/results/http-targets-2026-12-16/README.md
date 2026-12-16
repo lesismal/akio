@@ -1,8 +1,9 @@
 # HTTP/1 request targets in absolute form; `:path` form checks (M15-T42)
 
-**Status: the harness is ready; the measurements, the numbers and the decision go in
-[report.md](report.md) (measured on the benchmark host under `quiet.sh`, in one quiet window).**
-This file is the method and the reproduction.
+**Run 2026-12-16 on the benchmark host (`gpu51`, `192.168.1.3`) under `quiet.sh`, one quiet
+window (10:38:24-10:44:57Z); results and the decision are in [report.md](report.md).** This
+file is the method and the reproduction. The reported window is the second; a trial window
+(125/126) is kept locally and not pooled (see the report).
 
 ## What is compared
 
@@ -158,10 +159,10 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 
 ## What the row needs
 
-The row said **benchmarked: no**, **optimized: no**, with the same-run A/B, the absolute-form
-targets, the `:path` checks and the rare absolute-form path named in its left. The run measures
-all of them; the numbers, the window hygiene, the decision and the not-measured list are in
-[report.md](report.md).
+The row is now **benchmarked: yes**, **optimized: yes (checked, no further pass)**; the
+same-run A/B, the absolute-form targets, the `:path` checks and the rare absolute-form path in
+its left are measured. The numbers, the window hygiene, the decision and the not-measured list
+are in [report.md](report.md); the DEV-PLAN row, BENCHMARKS and CHANGELOG carry the summary.
 
 ## Not measured
 

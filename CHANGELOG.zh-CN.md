@@ -10,6 +10,27 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：绝对形式的 HTTP/1 请求目标；`:path` 形式检查（M15-T42）
+
+- **akio-http、akio-h3**：在安静主机上一个窗口（10:38:24-10:44:57Z）测量，base `fdd95418c`
+  （A200 之前的树）、feat `59800be97`（A200，已在 main）、cur = 分支树，6 个场景 × 3 棵树 × 7 轮，
+  h2load 行服务端 CPU 0-3、负载 4-11，进程内 CPU 2-9，126/126 行（无失败/零速率行，无重试，无丢失），
+  比值（先中位数之比，再同轮中位与范围）：HTTP/1.1 keep-alive feat/base 0.998（0.997，0.965-1.014）、
+  pipelined 1.001（1.002，0.989-1.008）、h2c 0.995（0.996，0.988-1.003）、HTTP/3 1.023（1.012，
+  0.968-1.092，范围重叠）、origin 对照 1.005（0.998，0.987-1.027）、绝对形式 0.974（0.974，
+  0.971-0.984）；服务端每请求 CPU（h1/h2c）7.37/7.37、0.99/0.99、1.29/1.29 us，进程内每请求 CPU
+  （两端）origin 12.77/12.84、绝对形式 12.82/13.01 us；origin 形式与 `:path` 检查没有一次字节判断
+  （以及 16 字节 `Request`）的可测代价，绝对形式 req/s 低 2.6%、每请求 CPU 高 1.5% —— 即该行所说的
+  一次拆分和一次分配，属少见路径；cur/base 漂移（后续工作，不是 A200）keep-alive 0.924、pipelined
+  1.236、h2c 0.925、HTTP/3 1.182、origin 对照 1.013、绝对形式 0.994。每行前后 quiet.state 都在、
+  fit-llm 都 inactive，qwen4 active，strata 0.0-5.0 ms/s（除两行 strata 进程集合变化），6 行
+  CONTENDED（other 71.9-594.9 ms/s；外部的 qwen4 助手），无 CONTENDED_lost。报告窗口是第二个；试验
+  窗口（125/126，一行因 h2load 临时端口与服务器端口相撞 `AddrInUse`，strata 求和有 bug）只保留在本地、
+  不合并。无生产代码改动；优化已核查、不再有下一轮（origin 形式与 `:path` 检查没有可测代价 ——
+  keep-alive 0.998/0.997、pipelined 1.001/1.002、h2c 0.995/0.996、HTTP/3 1.023/1.012；绝对形式的
+  2.6% / 每请求 CPU +1.5% 就是已说明的拆分与分配）。报告在 `bench/results/http-targets-2026-12-16`，
+  DEV-PLAN 行 yes/yes。
+
 ### 基准：每个连接的空闲超时；UDP listener 移除；HTTP/3 GOAWAY（M15-T41）
 
 - **akio-core、akio-epoll、akio-uring、akio-quic、akio-h3**：同轮 A/B，base `5a9580286^`（这一批写就时对照的树）对

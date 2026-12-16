@@ -1,1 +1,1 @@
-abs-form-bench mode=absolute conns=32 done=676306 rate=338144 cpu-us=13.00 errors=0
+abs-form-bench mode=absolute conns=32 done=669302 rate=334642 cpu-us=13.00 errors=0

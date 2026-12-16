@@ -5096,3 +5096,41 @@ fit-llm inactive（没有丢行）；其他进程 0.0-29.6 ms/s，qwen/strata �
 未行使/未测：运行时移除/排空 UDP listener 与排空触发的 H3 GOAWAY（quic-bench h3 是稳定请求流；UDP 回显用的是随引擎建好的 listener）；
 每连接内存（16 字节是结构体大小）；更短的会触发的空闲超时；HTTP/1.1 启用 idle_timeout；大发送/文件发送、其他大小/线程数/CPU、DPDK、
 kTLS、真实网络、其他 QUIC/H3 配置。报告在 `bench/results/akio-idle-udp-h3-2026-12-16/report.md`。
+
+## 绝对形式的 HTTP/1 请求目标；`:path` 形式检查（M15-T42，2026-12-16）
+
+在安静主机上一个窗口（10:38:24-10:44:57Z）的同次 A/B，base `fdd95418c`（A200 之前的树）、feat
+`59800be97`（A200，已在 main）、cur 分支树（main `b2ed2d876` + 本 harness）；每棵树用同一份 harness
+源码（`http-target-server`、`abs-form-bench`；base 树的 `quic-bench`），h1/h2c 行用 `h2load`
+nghttp2/1.59.0。HTTP/1.1 keep-alive 与 pipelined 16（origin 形式：`h2load --h1 -c 256`、`-m 16`）、
+h2c（`-c 64 -m 16`，prior knowledge）、HTTP/3（`quic-bench h3 2 64`）、绝对形式的 HTTP/1.1 请求
+（`abs-form-bench absolute 2 32`）与 origin 对照（`abs-form-bench origin`）；h2load 行服务端 CPU 0-3、
+负载 4-11，进程内 2-9，2 s 负载，预热不计入，7 轮，场景与树的顺序轮换，每行一个短进程、可续跑的
+driver（行一完成就追加，126/126，无重试，无丢失）。origin 形式与 `:path` 行检验 A200 的一次字节判断
+（HTTP/1 还含 16 字节的 `Request`）；绝对形式行是说明里的一次拆分和一次分配。cur/base 差异是后续工作，
+不是 A200。
+
+| 场景 | base req/s | feat req/s | cur req/s | feat/base 中位数之比 | feat/base 同轮中位（范围） | CPU us/req base / feat / cur |
+|---|---:|---:|---:|---:|---|---:|
+| HTTP/1.1 keep-alive（origin） | 543,295 | 542,038 | 501,928 | 0.998 | 0.997（0.965-1.014） | 7.37 / 7.37 / 7.47 |
+| HTTP/1.1 pipelined 16（origin） | 4,039,392 | 4,042,216 | 4,991,240 | 1.001 | 1.002（0.989-1.008） | 0.99 / 0.99 / 0.79 |
+| h2c（HTTP/2 明文） | 3,108,856 | 3,093,176 | 2,875,288 | 0.995 | 0.996（0.988-1.003） | 1.29 / 1.29 / 1.38 |
+| HTTP/3 | 704,399 | 720,405 | 832,368 | 1.023 | 1.012（0.968-1.092） | -- |
+| HTTP/1.1 绝对形式 | 344,522 | 335,635 | 342,471 | 0.974 | 0.974（0.971-0.984） | 12.82 / 13.01 / 12.93 |
+| HTTP/1.1 origin（进程内对照） | 345,289 | 347,007 | 349,751 | 1.005 | 0.998（0.987-1.027） | 12.77 / 12.84 / 12.72 |
+
+origin 形式与 `:path` 检查没有 A200 的可测代价：keep-alive 0.998（同轮 0.997，0.965-1.014）、
+pipelined 1.001（1.002，0.989-1.008）、h2c 0.995（0.996，0.988-1.003）、HTTP/3 1.023（1.012，
+0.968-1.092，范围重叠；每请求 0.09/0.09 datagram）、origin 对照 1.005（0.998，0.987-1.027）；
+h1/h2c 的服务端每请求 CPU 相同（7.37/7.37、0.99/0.99、1.29/1.29 us）。绝对形式的 req/s 低 2.6%
+（中位数之比 0.974、同轮 0.974、0.971-0.984；7 轮全部小于 1），每请求 CPU 高 1.5%（12.82 → 13.01
+us），同一 harness 的 origin 对照为 1.005/0.998（12.77 → 12.84 us）—— 即一次拆分和一次分配，属少见
+路径。cur/base 漂移（后续工作，不是 A200）：keep-alive 0.924、pipelined 1.236、h2c 0.925、HTTP/3
+1.182、origin 对照 1.013、绝对形式 0.994。
+
+卫生：126/126 行，无失败或零速率行，无重试；每行前后 quiet.state 都在、fit-llm 都 inactive，qwen4
+active，strata 0.0-5.0 ms/s（除两行 strata 进程集合变化 —— 退出/重启，负值是已退出进程累计的 CPU），
+6 行按固定规则 CONTENDED（other 71.9-594.9 ms/s；外部的 qwen4 助手），无 CONTENDED_lost；load
+3.86-5.64（基准自身的负载）。报告窗口是第二个；试验窗口（125/126，一行因 h2load 临时端口与服务器端口
+相撞 `AddrInUse`，strata 求和有 bug）只保留在本地、不合并。无生产代码改动；优化：已核查，不再有下一轮。
+报告：[report.md](../bench/results/http-targets-2026-12-16/report.md)。

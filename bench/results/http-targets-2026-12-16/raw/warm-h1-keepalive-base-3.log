@@ -11,22 +11,22 @@ progress: 62% of clients started
 progress: 75% of clients started
 progress: 87% of clients started
 progress: 100% of clients started
-Warm-up phase is over for thread #1.
-Main benchmark duration is started for thread #1.
 Warm-up phase is over for thread #0.
 Main benchmark duration is started for thread #0.
 Application protocol: http/1.1
-Main benchmark duration is over for thread #1. Stopping all clients.
-Stopped all clients for thread #1
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
 Main benchmark duration is over for thread #0. Stopping all clients.
 Stopped all clients for thread #0
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
 
-finished in 1.00s, 257268.00 req/s, 31.90MB/s
-requests: 257268 total, 257284 started, 257268 done, 257268 succeeded, 0 failed, 0 errored, 0 timeout
-status codes: 257268 2xx, 0 3xx, 0 4xx, 0 5xx
-traffic: 31.90MB (33444840) total, 21.10MB (22125822) headers (space savings 0.00%), 3.19MB (3344601) data
+finished in 1.00s, 280494.00 req/s, 34.77MB/s
+requests: 280494 total, 280510 started, 280494 done, 280494 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 280494 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 34.77MB (36464220) total, 23.01MB (24123258) headers (space savings 0.00%), 3.48MB (3646539) data
                      min         max         mean         sd        +/- sd
-time for request:       41us       167us        62us         6us    66.40%
-time for connect:        2us        37us        21us        11us    68.75%
-time to 1st byte:      144us       204us       172us        16us    56.25%
-req/s           :   14728.82    17431.39    16078.34     1372.93   100.00%
+time for request:       16us       246us        56us         4us    83.12%
+time for connect:        1us        52us        27us        15us    62.50%
+time to 1st byte:      140us       221us       170us        21us    75.00%
+req/s           :   17317.59    17928.12    17529.78      212.87    87.50%

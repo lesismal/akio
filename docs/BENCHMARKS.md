@@ -5985,3 +5985,46 @@ created with the engine); the memory per connection (16 bytes is the struct's si
 idle timeout that fires; HTTP/1.1 with idle_timeout armed; large sends/file sends, other sizes/
 threads/CPUs, DPDK, kTLS, real networks, other QUIC/H3 configurations. Report:
 `bench/results/akio-idle-udp-h3-2026-12-16/report.md`.
+
+## HTTP/1 request targets in absolute form; `:path` form checks (M15-T42, 2026-12-16)
+
+Same-run A/B on the quiet host, one window (10:38:24-10:44:57Z), base `fdd95418c` (the tree
+before A200), feat `59800be97` (A200, in main), cur the branch tree (main `b2ed2d876` + this
+harness); the same harness source in each tree (`http-target-server`, `abs-form-bench`; the
+base tree's `quic-bench`), `h2load` nghttp2/1.59.0 for the h1/h2c rows. HTTP/1.1 keep-alive
+and pipelined 16 (origin form: `h2load --h1 -c 256`, `-m 16`), h2c (`-c 64 -m 16`, prior
+knowledge), HTTP/3 (`quic-bench h3 2 64`), the absolute-form HTTP/1.1 request
+(`abs-form-bench absolute 2 32`) and its origin control (`abs-form-bench origin`); server CPUs
+0-3 and load 4-11, in-process 2-9, 2 s loads, warm-up unmeasured, 7 rounds, scenario and tree
+order rotating, one short process per row under a resumable driver (rows appended at once,
+126/126, no retry, none lost). The origin-form and `:path` rows exercise A200's one-byte test
+(and, for HTTP/1, the 16-byte `Request`); the absolute-form row is the split and one allocation
+the row's note named. `cur`/base differences are later work, not A200.
+
+| Scenario | base req/s | feat req/s | cur req/s | feat/base ratio of medians | feat/base same-round median (min-max) | CPU us/req base / feat / cur |
+|---|---:|---:|---:|---:|---|---:|
+| HTTP/1.1 keep-alive (origin) | 543,295 | 542,038 | 501,928 | 0.998 | 0.997 (0.965-1.014) | 7.37 / 7.37 / 7.47 |
+| HTTP/1.1 pipelined 16 (origin) | 4,039,392 | 4,042,216 | 4,991,240 | 1.001 | 1.002 (0.989-1.008) | 0.99 / 0.99 / 0.79 |
+| h2c (HTTP/2 cleartext) | 3,108,856 | 3,093,176 | 2,875,288 | 0.995 | 0.996 (0.988-1.003) | 1.29 / 1.29 / 1.38 |
+| HTTP/3 | 704,399 | 720,405 | 832,368 | 1.023 | 1.012 (0.968-1.092) | -- |
+| HTTP/1.1 absolute form | 344,522 | 335,635 | 342,471 | 0.974 | 0.974 (0.971-0.984) | 12.82 / 13.01 / 12.93 |
+| HTTP/1.1 origin (in-process control) | 345,289 | 347,007 | 349,751 | 1.005 | 0.998 (0.987-1.027) | 12.77 / 12.84 / 12.72 |
+
+The origin form and the `:path` checks show no measurable cost of A200: keep-alive 0.998
+(same-round 0.997, 0.965-1.014), pipelined 1.001 (1.002, 0.989-1.008), h2c 0.995 (0.996,
+0.988-1.003), HTTP/3 1.023 (1.012, 0.968-1.092, ranges overlap; 0.09/0.09 datagrams per request),
+origin control 1.005 (0.998, 0.987-1.027); the server CPU per request is equal for h1/h2c
+(7.37/7.37, 0.99/0.99, 1.29/1.29 us). The absolute form costs 2.6% by req/s (ratio of medians
+0.974, same-round 0.974, 0.971-0.984; all seven rounds below 1) and +1.5% CPU per request
+(12.82 → 13.01 us), while the origin control on the same harness is 1.005/0.998 (12.77 → 12.84 us)
+— the split and one allocation, on a rare path. cur/base drift (later work, not A200): keep-alive
+0.924, pipelined 1.236, h2c 0.925, HTTP/3 1.182, origin control 1.013, absolute form 0.994.
+
+Hygiene: 126/126 rows, no failed or zero-rate row, no retry; quiet.state present and fit-llm
+inactive before/after every row, qwen4 active, strata 0.0-5.0 ms/s except two rows where the
+strata process set changed (an exit/restart; the negative is the exited processes' accumulated
+CPU), 6 rows CONTENDED by the fixed rule (other 71.9-594.9 ms/s; the external qwen4 helpers),
+none CONTENDED_lost; load 3.86-5.64 (the benchmark's own). The reported window is the second; a
+trial window (125/126, one `AddrInUse` row from an h2load ephemeral port colliding with the
+server port, a broken strata sum) is kept locally and not pooled. No production change;
+optimized: checked, no further pass. Report: [report.md](../bench/results/http-targets-2026-12-16/report.md).

@@ -153,9 +153,10 @@ def main():
         "CONTENDED is the fixed rule (fit-llm active, or qwen4 active and strata over 2% of a core, "
         "or another process over 50 ms/s); other-ms/s is every process alive across the row except "
         "the benchmark/load processes and the harness shell (it includes the strata processes as "
-        "in T40); strata-ms/s is the strata processes alone. CONTENDED_lost marks a row whose "
-        "quiet window was not held: quiet.state missing before or after, or fit-llm active before "
-        "or after. Rows stay, labels kept; no row is dropped."
+        "in T40); strata-ms/s is the strata processes alone (a negative value means the strata "
+        "process set changed during the row — an exit/restart — not negative CPU). CONTENDED_lost "
+        "marks a row whose quiet window was not held: quiet.state missing before or after, or "
+        "fit-llm active before or after. Rows stay, labels kept; no row is dropped."
     )
     h3 = rows.get("h3")
     if h3:

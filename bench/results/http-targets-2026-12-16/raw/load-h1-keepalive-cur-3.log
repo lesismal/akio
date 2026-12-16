@@ -7,64 +7,64 @@ spawning thread #4: 32 total client(s). Timing-based test with 0s of warm-up tim
 spawning thread #5: 32 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
 spawning thread #6: 32 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
 spawning thread #7: 32 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
-Warm-up started for thread #0.
-Warm-up started for thread #7.
-Warm-up started for thread #1.
-progress: 9% of clients started
 Warm-up started for thread #4.
-Warm-up started for thread #5.
-progress: 18% of clients started
 Warm-up started for thread #3.
+Warm-up started for thread #0.
+Warm-up started for thread #1.
+Warm-up started for thread #5.
+progress: 9% of clients started
+Warm-up started for thread #7.
 Warm-up started for thread #2.
-progress: 28% of clients started
+progress: 18% of clients started
 Warm-up started for thread #6.
+progress: 28% of clients started
 progress: 37% of clients started
 progress: 46% of clients started
 progress: 56% of clients started
 progress: 65% of clients started
-progress: 75% of clients started
-Warm-up phase is over for thread #5.
-Main benchmark duration is started for thread #5.
-Warm-up phase is over for thread #7.
-Main benchmark duration is started for thread #7.
-progress: 84% of clients started
+Warm-up phase is over for thread #3.
+Main benchmark duration is started for thread #3.
 Warm-up phase is over for thread #4.
 Main benchmark duration is started for thread #4.
+progress: 75% of clients started
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
+progress: 84% of clients started
+Warm-up phase is over for thread #7.
+Main benchmark duration is started for thread #7.
 progress: 93% of clients started
+Warm-up phase is over for thread #2.
+Main benchmark duration is started for thread #2.
 Warm-up phase is over for thread #0.
 Main benchmark duration is started for thread #0.
 Application protocol: http/1.1
+Warm-up phase is over for thread #5.
+Main benchmark duration is started for thread #5.
 Warm-up phase is over for thread #6.
 Main benchmark duration is started for thread #6.
-Warm-up phase is over for thread #1.
-Main benchmark duration is started for thread #1.
-Warm-up phase is over for thread #3.
-Main benchmark duration is started for thread #3.
-Warm-up phase is over for thread #2.
-Main benchmark duration is started for thread #2.
-Main benchmark duration is over for thread #5. Stopping all clients.
-Stopped all clients for thread #5
-Main benchmark duration is over for thread #7. Stopping all clients.
-Stopped all clients for thread #7
-Main benchmark duration is over for thread #4. Stopping all clients.
-Stopped all clients for thread #4
-Main benchmark duration is over for thread #0. Stopping all clients.
-Stopped all clients for thread #0
-Main benchmark duration is over for thread #6. Stopping all clients.
-Stopped all clients for thread #6
-Main benchmark duration is over for thread #1. Stopping all clients.
-Stopped all clients for thread #1
 Main benchmark duration is over for thread #3. Stopping all clients.
 Stopped all clients for thread #3
+Main benchmark duration is over for thread #4. Stopping all clients.
+Stopped all clients for thread #4
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
+Main benchmark duration is over for thread #7. Stopping all clients.
+Stopped all clients for thread #7
 Main benchmark duration is over for thread #2. Stopping all clients.
 Stopped all clients for thread #2
+Main benchmark duration is over for thread #0. Stopping all clients.
+Stopped all clients for thread #0
+Main benchmark duration is over for thread #5. Stopping all clients.
+Stopped all clients for thread #5
+Main benchmark duration is over for thread #6. Stopping all clients.
+Stopped all clients for thread #6
 
-finished in 2.01s, 509246.50 req/s, 63.14MB/s
-requests: 1018493 total, 1018749 started, 1018493 done, 1018493 succeeded, 0 failed, 0 errored, 0 timeout
-status codes: 1018493 2xx, 0 3xx, 0 4xx, 0 5xx
-traffic: 126.27MB (132404090) total, 83.54MB (87594268) headers (space savings 0.00%), 12.63MB (13240994) data
+finished in 2.01s, 503504.00 req/s, 62.42MB/s
+requests: 1007008 total, 1007264 started, 1007008 done, 1007008 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 1007008 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 124.85MB (130911040) total, 82.60MB (86608708) headers (space savings 0.00%), 12.49MB (13092014) data
                      min         max         mean         sd        +/- sd
-time for request:       79us     14.46ms       502us       268us    82.55%
-time for connect:        1us       220us        79us        49us    64.06%
-time to 1st byte:      384us     14.47ms      3.52ms      5.57ms    78.52%
-req/s           :    1959.39     2008.31     1989.05       10.21    65.63%
+time for request:       64us     16.44ms       508us       331us    94.81%
+time for connect:        1us       167us        77us        43us    61.72%
+time to 1st byte:      465us     16.60ms      6.45ms      7.67ms    62.50%
+req/s           :    1927.81     1999.73     1966.61       11.60    68.36%
