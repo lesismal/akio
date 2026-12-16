@@ -10,6 +10,25 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: a WebSocket's reads held, its drain heard, its peer's address (M15-T38)
+
+- **akio-ws, akio-http, akio-h3**: measured on the quiet host in two windows, `wsq-bench ws
+  h1|h2|h3 2 32 64 epoll 2` (32 connections, 64-byte messages, one in flight, 500 ms warm-up +
+  2 s, tree order rotating, CPUs 2-9, 7 rounds) for base `8743e7e81` (before A236), feat
+  `c32f75b0e` (A236; it is in main, so neither the old tree nor the branch is called main) and
+  cur = the branch tree. msgs/s base -> feat (same-round): h2 202,329 -> 202,351 (1.000; 0.988-1.004),
+  h3 306,163 -> 305,204 (0.997; 0.994-1.005), the like-for-like h1 `on_message` control
+  (`wsq-bench-onmsg`) 381,007 -> 380,225 (0.998; 1.000, 0.992-1.005); the h1 wsq-bench fast path
+  gives 0 (32 stalled) on base — A236's `dial_blocking` `on_message_ref` fix — 379,674 on
+  feat; cur gains 4.0% on h2 (1.041, 1.028-1.047). Relay (`ws-relay-bench`, cur, 16 KiB, 200 us
+  sink pace, 500 ms + 2 s): paced 3,993 delivered/s, 4,029 accepted/s, 0 drops, 72 holds = 72
+  drains, peak 13.3 MiB (12.5 before; 110.9 messages = 1.73 MiB per hold: the 128 KiB
+  watermark plus ~1.6 MiB in flight); drops 3,994/s delivered, 151,518/s accepted, 295,046
+  dropped; queue 3,991/s delivered, 161,659/s accepted, 315,273 refused sends, peak 140.5 MiB
+  (107.5 before). Optimized: checked, no further pass — no measurable data-path cost and the
+  pacing delivers everything at the sink's pace with 0 drops and bounded memory. Report in
+  `bench/results/websocket-pacing-2026-12-16`; DEV-PLAN row yes/yes.
+
 ### Benchmarks: a BitTorrent client on the caller's engine (M15-T37)
 
 - **akio-bittorrent**: `bt-bench` with `BT_BENCH_ENGINE=1` (one started engine, `udp_client_threads(2)`,

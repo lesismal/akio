@@ -10,6 +10,22 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：WebSocket 的读取暂停、排空通知与对端地址（M15-T38）
+
+- **akio-ws、akio-http、akio-h3**：在安静主机上两个窗口用 `wsq-bench ws h1|h2|h3 2 32 64 epoll 2`
+  （32 个连接、64 B 消息、一个在途、500 ms 预热 + 2 s、树顺序轮换、CPU 2-9、7 轮）测量：base
+  `8743e7e81`（A236 之前）、feat `c32f75b0e`（A236；已在 main，所以旧树与分支都不叫 main）、cur =
+  分支树。msg/s base -> feat（同轮）：h2 202,329 -> 202,351（1.000；0.988-1.004），h3 306,163 ->
+  305,204（0.997；0.994-1.005），h1 同口径 `on_message` 对照（`wsq-bench-onmsg`）381,007 -> 380,225
+  （0.998；1.000，0.992-1.005）；h1 的 wsq-bench 快路径在 base 上是 0（32 个 stalled）——A236 的
+  `dial_blocking` `on_message_ref` 修复——feat 上 379,674；cur 在 h2 上高 4.0%（1.041，1.028-1.047）。
+  中继（`ws-relay-bench`，cur，16 KiB，200 µs sink 节拍，500 ms + 2 s）：paced 3,993 送达/s、4,029
+  接受/s、0 丢弃、72 次暂停 = 72 次排空、峰值 13.3 MiB（之前 12.5；每次暂停 110.9 个消息 = 1.73 MiB：
+  128 KiB 水位加上约 1.6 MiB 在途）；drops 3,994/s 送达、151,518/s 接受、丢弃 295,046；queue 3,991/s
+  送达、161,659/s 接受、315,273 次拒绝发送、峰值 140.5 MiB（之前 107.5）。优化：已核查，无需再做——
+  数据路径上没有可测代价，调速在 sink 的节拍下送达每个消息、0 丢弃、内存有界。报告在
+  `bench/results/websocket-pacing-2026-12-16`；DEV-PLAN 行 yes/yes。
+
 ### 基准：在调用方引擎上运行的 BitTorrent 客户端（M15-T37）
 
 - **akio-bittorrent**：`bt-bench` 加 `BT_BENCH_ENGINE=1`（一个已启动的引擎，`udp_client_threads(2)`、`client_threads(2)`，

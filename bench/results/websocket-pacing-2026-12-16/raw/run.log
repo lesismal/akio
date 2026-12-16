@@ -1,0 +1,19 @@
+# window 2026-12-16T01:33:06Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 3.54 1.10 0.46, commit 973583743, pinned to CPUs 2-9, fit-llm inactive, qwen4 active, df 49G free
+# wsq-bench ws <h1|h2|h3> 2 32 64 epoll 2: echo, 32 connections, 64-byte messages, one in flight, 2 I/O threads; base = the tree before A236 (8743e7e81a53f086775d8908968df2a4d134b9af), feat = the A236 commit (c32f75b0efb2a0a9f22bb803a0ca48806a9be95c), cur = the branch tree (main + this harness); one process per (proto, tree) per round, the tree order rotating by round; msgs/s, CPU per message and the send errors
+# ws-relay-bench (cur only) <mode> <round> 2 16384 200: one WebSocket's messages forwarded into another; paced = the source's reads held over a 128 KiB destination watermark and resumed when it drains (hold_reads / on_drain, no drops), drops = the same relay dropping each message over the watermark, queue = always queued (sends refused at the engine's watermark); delivered and accepted msgs/s, explicit drops, send errors, holds and drains (the paced mode's mechanism), peak VmRSS in the window and before it
+# CONTENDED when fit-llm is active, or qwen4 is active and strata over 2% of a core, or another process used over 50 ms a second (other-ms/s)
+# round 1 start load 3.54 1.10 0.46 fit-llm inactive qwen4 active
+# round 1 done load 2.94 1.23 0.53 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 6.0 wall-ms 30204
+# round 2 start load 2.94 1.23 0.53 fit-llm inactive qwen4 active
+# round 2 done load 2.90 1.39 0.61 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 7.3 wall-ms 30168
+# round 3 start load 2.90 1.39 0.61 fit-llm inactive qwen4 active
+# round 3 done load 3.09 1.62 0.72 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 7.0 wall-ms 30135
+# round 4 start load 3.09 1.62 0.72 fit-llm inactive qwen4 active
+# round 4 done load 2.99 1.75 0.79 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 7.6 wall-ms 30153
+# round 5 start load 2.99 1.75 0.79 fit-llm inactive qwen4 active
+# round 5 done load 2.77 1.84 0.86 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 7.0 wall-ms 30147
+# round 6 start load 2.77 1.84 0.86 fit-llm inactive qwen4 active
+# round 6 done load 2.73 1.92 0.92 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 6.6 wall-ms 30137
+# round 7 start load 2.73 1.92 0.92 fit-llm inactive qwen4 active
+# round 7 done load 2.78 2.02 0.99 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 6.0 wall-ms 30137
+# window done 2026-12-16T01:36:54Z: load 2.78 2.02 0.99
