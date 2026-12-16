@@ -100,6 +100,15 @@ fn serve<A: Acceptor>(
             v
         })
         .listen(l)
+        // M15-T41: Config::idle_timeout (ADR-155, akit A78) set by `AKIO_IDLE_MS` for the
+        // TCP echo runs; absent in the pre-feature tree, whose idle timeout did not exist.
+        .config({
+            let mut c = akio::Config::default();
+            if let Some(ms) = std::env::var("AKIO_IDLE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+                c.idle_timeout = Some(std::time::Duration::from_millis(ms));
+            }
+            c
+        })
         .build()?;
     println!("listening on {:?}", engine.local_addrs());
     for s in engine.accel_status() {
