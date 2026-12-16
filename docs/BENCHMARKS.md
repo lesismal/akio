@@ -6130,3 +6130,20 @@ qwen4 inactive in the first 102 and active in the resumed 115, strata 0.0-4.0 ms
 0.0-44.4 ms/s. The first part's 102 rows with 46 CONTENDED are kept in raw and excluded; the
 reported window is the resumed run. Services restored, `/root/t44` cleaned, df 50G after the
 clean. Report: [report.md](../bench/results/media-roles-2026-12-16/report.md).
+
+## The hub tells when a stream's slot is free (M15-T45, 2026-12-17)
+
+`hub-bench` (new example, akio-media): publish a stream path and drop its publisher, one publish +
+one removal per cycle over 1024 rotating paths, 1 s, CPUs 2-9. base `59b5b1ef2^` (the tree the
+hook was written against, not main) vs feat `59b5b1ef2` (ADR-198, akit A312; main's hub.rs is the
+same — only the ADR number in comments changed later), the same harness file except the base's
+`hook` mode (base has no `on_stream_removed`), 4 rounds, short per-row processes, one quiet
+window; 1 of 12 rows contended and excluded. base cycles 4,870,658/s (4,855,815-4,889,173, n=3),
+feat cycles 4,808,156/s (4,615,200-4,815,710), feat with the hook set 4,767,950/s
+(4,751,764-4,812,720): per-round cycles feat/base **0.9887** (0.9440-0.9912, n=3); hook / unset
+**0.9943** (0.9889-1.0350, n=4), the hook called exactly once per removal (its count = cycles; the `per_s` column is cycles ÷ elapsed at 1 s + one cycle, one below the count). The
+unset-hook check and the `bool` the removal returns are free within the noise; the hook is ~0.6%
+of a cycle. No production change; nothing to optimise. Not measured: the other removal triggers
+(the last waiting subscriber, the timer), fan-out and packets, a heavier hook (the callback's own
+work), lock contention, many threads/hubs, max_streams and the refused-publish path, the
+akio-media server paths around the hub. Report: `bench/results/akio-hub-slot-2026-12-17/report.md`.

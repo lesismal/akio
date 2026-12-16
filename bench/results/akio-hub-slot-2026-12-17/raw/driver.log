@@ -1,0 +1,13 @@
+[01:02:34] r=1 base cycles attempt 1
+[01:02:36] r=1 feat cycles attempt 1
+[01:02:37] r=1 feat hook attempt 1
+[01:02:39] r=2 feat hook attempt 1
+[01:02:41] r=2 feat cycles attempt 1
+[01:02:43] r=2 base cycles attempt 1
+[01:02:44] r=3 base cycles attempt 1
+[01:02:46] r=3 feat cycles attempt 1
+[01:02:48] r=3 feat hook attempt 1
+[01:02:49] r=4 feat hook attempt 1
+[01:02:51] r=4 feat cycles attempt 1
+[01:02:53] r=4 base cycles attempt 1
+[01:02:55] driver done (12 rows)

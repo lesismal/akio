@@ -1,0 +1,13 @@
+round	load	variant	mode	per_s	hook_calls	other_ms_per_s	engine_ms_per_s	contended	quiet_before	quiet_after	fit_before	fit_after	lost
+1	2.74	base	cycles	3238335	0	14176.6	0.0	yes	present	present	inactive	inactive	no
+1	3.72	feat	cycles	4803389	0	10.0	0.0	no	present	present	inactive	inactive	no
+1	3.72	feat	hook	4751764	4751765	49.9	0.0	no	present	present	inactive	inactive	no
+2	3.72	feat	hook	4759396	4759397	29.9	0.0	no	present	present	inactive	inactive	no
+2	3.50	feat	cycles	4812924	0	0.0	0.0	no	present	present	inactive	inactive	no
+2	3.50	base	cycles	4855815	0	29.9	0.0	no	present	present	inactive	inactive	no
+3	3.50	base	cycles	4889173	0	20.0	0.0	no	present	present	inactive	inactive	no
+3	3.38	feat	cycles	4615200	0	10.0	0.0	no	present	present	inactive	inactive	no
+3	3.38	feat	hook	4776505	4776506	10.0	0.0	no	present	present	inactive	inactive	no
+4	3.19	feat	hook	4812720	4812721	10.0	0.0	no	present	present	inactive	inactive	no
+4	3.19	feat	cycles	4815710	0	10.0	0.0	no	present	present	inactive	inactive	no
+4	3.19	base	cycles	4870658	0	0.0	0.0	no	present	present	inactive	inactive	no

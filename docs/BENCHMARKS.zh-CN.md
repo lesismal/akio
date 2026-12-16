@@ -5220,3 +5220,15 @@ feat/cur 1.003（1.002，0.978-1.063；wait-max 998.73 ms）。RTMPS feat/cur 0.
 active，strata 0.0-4.0 ms/s；干净行 other 0.0-44.4 ms/s。前半段 102 行及其中 46 行 CONTENDED
 保留在 raw 并排除；报告的窗口是恢复后的运行。服务已恢复、`/root/t44` 已清理、清理后 df 50G。
 报告：[report.md](../bench/results/media-roles-2026-12-16/report.md)。
+
+## 集线器在流的槽位空出时通知（M15-T45，2026-12-17）
+
+`hub-bench`（akio-media 新示例）：publish 一条流路径再丢弃其 publisher，一个循环一次 publish + 一次移除，在 1024 条轮转路径上，
+1 s，CPU 2-9。base `59b5b1ef2^`（该 hook 写就时对照的树，不是 main）对 feat `59b5b1ef2`（ADR-198，akit A312；main 的 hub.rs 与之
+一致 —— 之后只有注释里的 ADR 编号变了），两棵树同一份基准文件，只有 base 的 `hook` 模式不同（base 没有 `on_stream_removed`），
+4 轮，逐行短进程，一个安静窗口；12 行中 1 行受干扰已排除。base 循环 4,870,658/s（4,855,815-4,889,173，n=3），feat 循环
+4,808,156/s（4,615,200-4,815,710），feat 设了 hook 后 4,767,950/s（4,751,764-4,812,720）：每轮循环 feat/base **0.9887**
+（0.9440-0.9912，n=3）；hook / 未设 **0.9943**（0.9889-1.0350，n=4），每次移除调用一次 hook（调用数 = 循环数；`per_s` 是速率 —— elapsed 比 1 s 多一个循环，故比计数少 1）。未设 hook 的
+检查与移除返回的 `bool` 在噪声内；hook 约占一个循环的 0.6%。无生产代码改动；无需优化。未测：其他移除触发（最后一个等待订阅者、
+定时器）、扇出与包、更重的 hook（回调自身的工作）、锁竞争、多线程/多集线器、max_streams 与被拒绝的 publish 路径、集线器周围的
+akio-media 服务端路径。报告在 `bench/results/akio-hub-slot-2026-12-17/report.md`。
