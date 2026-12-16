@@ -5909,3 +5909,57 @@ under load and the `Overloaded` path, large sends/file sends/held-back ordered r
 payload sizes/connection counts/threads/CPUs, io_uring options, DPDK, kTLS, real networks; the
 zero-rate runs' and the shortened run's causes. Report:
 `bench/results/akio-queue-bound-2026-12-16/report.md`.
+
+## Connection handles, close deadlines, accept and close hooks (M15-T40, 2026-12-16)
+
+The row's feature (ADR-180, akit A232): `ConnHandle` (id, addresses, close, idle timeout, close
+at / after, cancel), a close generation on `ConnInner` (+8 bytes), `Listener::on_accept` /
+`on_close` and the hooked acceptor (one boxed handler wrapper per connection with `on_close`),
+`Context::connection` in akio-http. A232 is in main (`7fc1db893`, parent `f1f7aa619`); the A/B
+is base `f1f7aa619` (before A232), feat `7fc1db893` (A232) and cur = the branch tree, none
+called main. The no-hooks A/B uses `conn-plain-bench` (no A232 API, the same source in all
+three); the hooks and deadline use `conn-hook-bench` on feat and cur; both are one body of
+code. 16 blocking clients and 2 epoll I/O threads in one process: TCP churn (connect, 64 B
+echo, shutdown write, read to the server's close) and HTTP/1.1 short connections (`GET
+/plaintext`, `Connection: close`), plain / `on_accept` + `on_close` (one boxed wrapper per
+connection) / `close_after(60 s)` in `on_accept` (a posted task and a wheel timer per
+connection), 500 ms warm-up + 2 s, one process per (scenario, tree) per round, tree and
+scenario order rotating, CPUs 2-9, 7 rounds. Before every run the script waits until the host's
+`nf_conntrack` table has 350,000 entries free (the first window filled it; see
+[report.md](../bench/results/conn-hooks-2026-12-16/report.md)).
+
+| Scenario | base conns/s | feat conns/s | cur conns/s | feat/base ratio of medians | feat/base same-round median (min-max) |
+|---|---:|---:|---:|---:|---|
+| TCP churn, plain | 76,519 | 76,885 | 78,229 | 1.005 | 0.998 (0.997-1.013) |
+| HTTP/1.1 short, plain | 85,819 | 85,718 | 89,780 | 0.999 | 0.995 (0.734-1.001) |
+
+| Scenario | tree | plain conns/s | hooks conns/s | hooks/plain ratio of medians (same-round median, min-max) | deadline conns/s | deadline/plain ratio of medians (same-round median, min-max) |
+|---|---|---:|---:|---|---:|---|
+| TCP churn | feat | 76,885 | 77,951 | 1.014 (1.003, 0.982-1.034) | 73,744 | 0.959 (0.963, 0.879-0.999) |
+| TCP churn | cur | 78,229 | 82,090 | 1.049 (1.023, 0.994-1.061) | 76,774 | 0.981 (0.968, 0.919-1.005) |
+| HTTP/1.1 short | feat | 85,718 | 85,751 | 1.000 (1.000, 0.956-1.092) | 82,827 | 0.966 (0.962, 0.927-1.403) |
+| HTTP/1.1 short | cur | 89,780 | 89,364 | 0.995 (0.990, 0.425-1.005) | 84,680 | 0.943 (0.940, 0.898-1.030) |
+
+The clean round (round 5; the other six timed rounds and all three memory rounds are
+CONTENDED by the 50 ms/s other-process rule — the external qwen4 campaign's helpers; fit-llm
+inactive every round): plain feat/base 0.997 (churn) and 0.995 (HTTP), cur/base 1.038 and
+1.050; hooks/plain 1.003 / 1.000 churn and 0.956 / 0.947 HTTP; deadline/plain 0.966 / 0.961
+churn and 0.927 / 0.898 HTTP.
+
+The 8-byte `ConnInner` growth does not move the no-hooks accept rate (ratio of medians 1.005
+churn / 0.999 HTTP; same-round 0.998 / 0.995; clean 0.997 / 0.995); the hooks show no cost on
+TCP churn (ratios of medians 1.014 / 1.049; same-round 1.003 / 1.023; clean 1.003 / 1.000) and
+are not separable from the noise on HTTP (medians 1.000 / 0.995; same-round 1.000 / 0.990; clean
+0.956 / 0.947), no more CPU per connection; the per-connection deadline costs 3.2-6.0% by the
+same-round medians (medians 0.959 / 0.981 churn and 0.966 / 0.943 HTTP; clean 0.966 / 0.961 and
+0.927 / 0.898) at about the same CPU per connection. Memory per connection at 100k idle connections (1 h deadline): base
+plain 723 B, feat plain 739 (+16, the close generation), hooks 803 (+64), deadline 874 (+135),
+cur plain 933 (later changes), hooks 997 (+64), deadline 1,069 (+136); all 100,000 accepted
+(server fds +100,000). accepted = closed, still-open 0, connect-errors 0, conntrack table-full
+lines 0 in every run. The first window (02:49:51-03:11:38Z) filled the host's conntrack table
+(1,003 full-table lines, 17 stalled rows) and is kept in `attempt1-conntrack-full`; the clean
+rerun made 12 conntrack waits and saw none. Optimized: checked, no further pass — no production
+change; the no-hooks movement is within the rounds' spread (medians 1.005 / 0.999; same-round
+0.998 / 0.995), the hooks show no cost on TCP churn (medians 1.014 / 1.049; same-round 1.003 /
+1.023) and are not separable on HTTP (medians 1.000 / 0.995; same-round 1.000 / 0.990; clean
+0.956 / 0.947), and the deadline's 3.2-6.0% (same-round) is the per-connection timer's price. Report: [report.md](../bench/results/conn-hooks-2026-12-16/report.md).

@@ -1,0 +1,16 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  458G  387G   48G  90% /
+               total        used        free      shared  buff/cache   available
+Mem:            61Gi        51Gi       708Mi        11Gi        32Gi        10Gi
+Swap:             0B          0B          0B
+ 11:22:02 up 9 days, 17:28,  6 users,  load average: 3.26, 2.47, 1.67
+3.26 2.47 1.67 3/811 1732422
+active
+active
+2
+net.ipv4.ip_local_port_range = 1024	65535
+net.ipv4.tcp_tw_reuse = 1
+net.netfilter.nf_conntrack_max = 2000500
+net.netfilter.nf_conntrack_tcp_timeout_time_wait = 120
+56
+2000500

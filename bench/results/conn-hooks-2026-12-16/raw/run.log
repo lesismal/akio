@@ -1,0 +1,59 @@
+# window 2026-12-16T03:22:16Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 2.92 2.43 1.67, commit 265e0aad4, pinned to CPUs 2-9, fit-llm inactive, qwen4 active, df 48G free, ONLY all, ulimit -n 1048576, port range 1024	65535, tcp_tw_reuse 1, CONN_SRC_IPS 256
+# conn-plain-bench churn|http plain 2 16 epoll 2 (base, feat, cur) and conn-hook-bench churn|http hooks|deadline 2 16 epoll 2 (feat, cur): an in-process TCP echo server (churn: each client connects, sends 64 B, shuts its send direction and reads the echo to the server's close) or HTTP/1.1 server (http: GET /plaintext -> Hello, World! with Connection: close, read to the server's close) on 2 epoll I/O threads, 16 blocking clients over and over; 500 ms warm-up then 2 s; base = the tree before A232 (f1f7aa61963348d93112088324d54d9bae46df1d), feat = the A232 commit (7fc1db893b4467dadb0e54d52a3eedac7d814544), cur = the branch tree (main + this harness); rate = connections/s, cpu-us = the whole machine's busy CPU per connection; accepted/closed = the listener's on_accept/on_close calls (0 without hooks); still-open = connections accepted but not closed after the clients stop (waited up to 2 s); connect-errors = client dials that failed (retried)
+# conn-plain-bench / conn-hook-bench mem-server <mode> / mem-client <addr> 100000: the TCP echo server holds 100000 idle connections from mem-client (4 client threads, source addresses from 256 loopback addresses, 127.0.0.1 and up; CONN_SRC_IPS=0 would dial unbound), epoll, 2 I/O threads; deadline = close_after(1 h) per connection; VmRSS of the server before and after, per connection; tree/mode list: base plain, feat/cur plain, hooks, deadline; 3 rounds
+# conntrack: max 2000500, tcp_timeout_time_wait 120 s; before every timed run and memory measurement the script waits until 350000 (150000 for memory) entries are free, so the short connections' TIME_WAIT entries do not drop SYNs (ADR-104); a timed run over 15000 ms fails the window
+# CONTENDED when fit-llm is active, or qwen4 is active and strata over 2% of a core, or another process used over 50 ms a second (other-ms/s)
+# timed round 1 start load 2.92 2.43 1.67 fit-llm inactive qwen4 active conntrack 45/2000500
+# conntrack wait 2026-12-16T03:22:40Z: 1753661 of 2000500 used, 350000 free needed
+# timed round 1 done load 3.90 2.80 1.92 fit-llm inactive qwen4 active strata-cpu-pct 0.04 other-ms/s 214.5 wall-ms 149221 max-run-ms 2574 conntrack 1068145/2000500 CONTENDED
+# timed round 2 start load 3.90 2.80 1.92 fit-llm inactive qwen4 active conntrack 1068145/2000500
+# conntrack wait 2026-12-16T03:24:57Z: 1655261 of 2000500 used, 350000 free needed
+# conntrack wait 2026-12-16T03:27:02Z: 1661254 of 2000500 used, 350000 free needed
+# timed round 2 done load 2.66 2.46 1.98 fit-llm inactive qwen4 active strata-cpu-pct 0.04 other-ms/s 144.9 wall-ms 251521 max-run-ms 2572 conntrack 761097/2000500 CONTENDED
+# timed round 3 start load 2.66 2.46 1.98 fit-llm inactive qwen4 active conntrack 761097/2000500
+# conntrack wait 2026-12-16T03:29:19Z: 1800504 of 2000500 used, 350000 free needed
+# timed round 3 done load 3.96 2.83 2.18 fit-llm inactive qwen4 active strata-cpu-pct 0.05 other-ms/s 162.1 wall-ms 150181 max-run-ms 2562 conntrack 1583058/2000500 CONTENDED
+# timed round 4 start load 3.96 2.83 2.18 fit-llm inactive qwen4 active conntrack 1583058/2000500
+# conntrack wait 2026-12-16T03:31:39Z: 1793998 of 2000500 used, 350000 free needed
+# conntrack wait 2026-12-16T03:33:49Z: 1651089 of 2000500 used, 350000 free needed
+# timed round 4 done load 3.34 2.65 2.23 fit-llm inactive qwen4 active strata-cpu-pct 0.04 other-ms/s 161.3 wall-ms 255028 max-run-ms 2565 conntrack 953995/2000500 CONTENDED
+# timed round 5 start load 3.34 2.65 2.23 fit-llm inactive qwen4 active conntrack 953995/2000500
+# conntrack wait 2026-12-16T03:36:04Z: 1808721 of 2000500 used, 350000 free needed
+# conntrack wait 2026-12-16T03:38:21Z: 1842608 of 2000500 used, 350000 free needed
+# timed round 5 done load 1.31 1.79 1.97 fit-llm inactive qwen4 active strata-cpu-pct 0.07 other-ms/s 37.0 wall-ms 263241 max-run-ms 2571 conntrack 634010/2000500
+# timed round 6 start load 1.31 1.79 1.97 fit-llm inactive qwen4 active conntrack 633815/2000500
+# conntrack wait 2026-12-16T03:40:37Z: 1660045 of 2000500 used, 350000 free needed
+# conntrack wait 2026-12-16T03:42:18Z: 1658557 of 2000500 used, 350000 free needed
+# timed round 6 done load 6.67 3.07 2.39 fit-llm inactive qwen4 inactive strata-cpu-pct -17.06 other-ms/s 530.5 wall-ms 139663 max-run-ms 2561 conntrack 1195834/2000500 CONTENDED
+# timed round 7 start load 6.67 3.07 2.39 fit-llm inactive qwen4 inactive conntrack 1195826/2000500
+# conntrack wait 2026-12-16T03:42:49Z: 1766348 of 2000500 used, 350000 free needed
+# conntrack wait 2026-12-16T03:44:59Z: 1690317 of 2000500 used, 350000 free needed
+# timed round 7 done load 0.83 1.79 2.02 fit-llm inactive qwen4 active strata-cpu-pct 7.84 other-ms/s 304.8 wall-ms 257283 max-run-ms 2564 conntrack 722104/2000500 CONTENDED
+# mem round 1 start load 0.83 1.79 2.02 fit-llm inactive qwen4 active conntrack 722104/2000500
+# mem base plain round 1 accepted 100000 100000 rss-before 3996 KiB rss-after 74620 KiB per-conn 723 B conntrack-full-table-lines 0
+# mem feat plain round 1 accepted 100000 100000 rss-before 4020 KiB rss-after 76236 KiB per-conn 739 B conntrack-full-table-lines 0
+# mem feat hooks round 1 accepted 100000 100000 rss-before 4108 KiB rss-after 82548 KiB per-conn 803 B conntrack-full-table-lines 0
+# mem feat deadline round 1 accepted 100000 100000 rss-before 3948 KiB rss-after 89360 KiB per-conn 874 B conntrack-full-table-lines 0
+# mem cur plain round 1 accepted 100000 100000 rss-before 3776 KiB rss-after 94996 KiB per-conn 934 B conntrack-full-table-lines 0
+# mem cur hooks round 1 accepted 100000 100000 rss-before 3880 KiB rss-after 101304 KiB per-conn 997 B conntrack-full-table-lines 0
+# mem cur deadline round 1 accepted 100000 100000 rss-before 3792 KiB rss-after 108252 KiB per-conn 1069 B conntrack-full-table-lines 0
+# mem round 1 done load 1.26 1.79 2.01 fit-llm inactive qwen4 active strata-cpu-pct 0.05 other-ms/s 883.6 wall-ms 36498 max-mem-ms 3895 conntrack 1051424/2000500 CONTENDED
+# mem round 2 start load 1.26 1.79 2.01 fit-llm inactive qwen4 active conntrack 1051424/2000500
+# mem feat plain round 2 accepted 100000 100000 rss-before 3908 KiB rss-after 76104 KiB per-conn 739 B conntrack-full-table-lines 0
+# mem feat hooks round 2 accepted 100000 100000 rss-before 4040 KiB rss-after 82512 KiB per-conn 803 B conntrack-full-table-lines 0
+# mem feat deadline round 2 accepted 100000 100000 rss-before 4112 KiB rss-after 89416 KiB per-conn 873 B conntrack-full-table-lines 0
+# mem cur plain round 2 accepted 100000 100000 rss-before 3992 KiB rss-after 95164 KiB per-conn 933 B conntrack-full-table-lines 0
+# mem cur hooks round 2 accepted 100000 100000 rss-before 3724 KiB rss-after 101148 KiB per-conn 997 B conntrack-full-table-lines 0
+# mem cur deadline round 2 accepted 100000 100000 rss-before 3864 KiB rss-after 108328 KiB per-conn 1069 B conntrack-full-table-lines 0
+# mem base plain round 2 accepted 100000 100000 rss-before 4032 KiB rss-after 74668 KiB per-conn 723 B conntrack-full-table-lines 0
+# mem round 2 done load 0.91 1.64 1.95 fit-llm inactive qwen4 active strata-cpu-pct 0.03 other-ms/s 544.2 wall-ms 34746 max-mem-ms 2877 conntrack 1194426/2000500 CONTENDED
+# mem round 3 start load 0.91 1.64 1.95 fit-llm inactive qwen4 active conntrack 1194426/2000500
+# mem feat hooks round 3 accepted 100000 100000 rss-before 3964 KiB rss-after 82404 KiB per-conn 803 B conntrack-full-table-lines 0
+# mem feat deadline round 3 accepted 100000 100000 rss-before 3944 KiB rss-after 89308 KiB per-conn 874 B conntrack-full-table-lines 0
+# mem cur plain round 3 accepted 100000 100000 rss-before 3976 KiB rss-after 95156 KiB per-conn 933 B conntrack-full-table-lines 0
+# mem cur hooks round 3 accepted 100000 100000 rss-before 3904 KiB rss-after 101396 KiB per-conn 998 B conntrack-full-table-lines 0
+# mem cur deadline round 3 accepted 100000 100000 rss-before 3884 KiB rss-after 108364 KiB per-conn 1069 B conntrack-full-table-lines 0
+# mem base plain round 3 accepted 100000 100000 rss-before 4024 KiB rss-after 74676 KiB per-conn 723 B conntrack-full-table-lines 0
+# mem feat plain round 3 accepted 100000 100000 rss-before 3920 KiB rss-after 76112 KiB per-conn 739 B conntrack-full-table-lines 0
+# mem round 3 done load 2.22 1.87 2.01 fit-llm inactive qwen4 active strata-cpu-pct 0.08 other-ms/s 271.1 wall-ms 36226 max-mem-ms 3897 conntrack 1345815/2000500 CONTENDED
+# window done 2026-12-16T03:48:55Z: load 2.22 1.87 2.01

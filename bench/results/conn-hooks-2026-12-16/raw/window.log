@@ -1,0 +1,5 @@
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+grep: /root/t40/raw/mem-server-feat-deadline-1.log: No such file or directory
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane
