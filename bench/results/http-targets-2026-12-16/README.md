@@ -1,0 +1,143 @@
+# HTTP/1 request targets in absolute form; `:path` form checks (M15-T42)
+
+**Status: the harness is ready; the measurements, the numbers and the decision go in
+[report.md](report.md) (measured on the benchmark host under `quiet.sh`, in one quiet window).**
+This file is the method and the reproduction.
+
+## What is compared
+
+The DEV-PLAN row (section 4): **HTTP/1 request targets in absolute form; `:path` form checks**
+(akio-http, akio-h3, ADR-177, akit A200). Its left note: "Same-run A/B against main, alternating
+rounds: HTTP/1.1 pipelined and keep-alive plaintext (origin form: one byte test per target, 16
+bytes more per `Request`), h2c and HTTP/3 requests (one byte test on `:path`). No change
+expected; absolute-form requests (a split and one allocation) are rare."
+
+The feature is on main: A200 is commit `59800be97` (2026-11-26), its parent `fdd95418c`. Later
+changes touch the same files, so the A/B is:
+
+- **base**: `fdd95418c`, the tree before A200 (an HTTP/1 target in absolute form was kept as it
+  was; HTTP/2 and HTTP/3 accepted any `:path`).
+- **feat**: `59800be97`, A200: an HTTP/1 target in absolute form is taken by its path and
+  query, its authority becoming `Host` (`Request::raw_target` keeps the target as sent); HTTP/2
+  and HTTP/3 require `:path` in origin form (or `*` for OPTIONS).
+- **cur**: the branch tree (main + this harness), to see later drift. None of the three is
+  called main.
+
+Harness sources, the same file in every tree it runs on:
+
+- `crates/akio-http/examples/http-target-server.rs` (new in the branch, copied into base and
+  feat): a minimal HTTP server for `GET /plaintext` (`Hello, World!`) over HTTP/1.1 and HTTP/2
+  (prior knowledge / h2c), 4 epoll I/O threads. It uses only API that existed before A200, so
+  the same file builds on all three. `http-bench` was not used because the base tree's version
+  (`RoundsConfig`) no longer builds on cur and the current version's newer API does not exist at
+  base.
+- `crates/akio-http/examples/abs-form-bench.rs` (new in the branch, copied into base and
+  feat): an in-process HTTP/1.1 server whose router has no routes and a fallback that answers
+  every request 200 `Hello, World!`, with `conns` blocking clients each keeping one connection
+  and sending one request at a time — `origin` sends `GET /plaintext HTTP/1.1` and `absolute`
+  sends `GET http://a.example/plaintext HTTP/1.1` with `Host: a.example`. The fallback answers
+  the same handler and response whatever target the request carried, so base (the target kept
+  as the path) and feat (the target rewritten to its path, `Host` replaced) do the same work
+  after the parse; the difference measured is the parse path. It prints requests per second and
+  the process's CPU per request (both ends, `/proc/self/stat` in the timed window).
+- `crates/akio-h3/examples/quic-bench.rs` (the base tree's version, identical in base and
+  feat, copied into cur): `quic-bench h3 SECS CONC`, HTTP/3 `GET /` requests, `CONC` in flight
+  on one connection, server and client in one process; prints requests per second and the
+  datagrams per request.
+- `h2load` (nghttp2, the host's tool): `--h1` for HTTP/1.1, prior knowledge for h2c; the same
+  load generator for all trees.
+
+Scenarios, one run per (scenario, tree) per round, the scenario and tree orders rotating by
+round, CPUs pinned, one `quiet.sh` window, 7 rounds:
+
+- **h1-keepalive**: `http-target-server` (`127.0.0.1:<port> 4 epoll`, CPUs 0-3) with
+  `h2load -D 2 -t 8 --h1 -c 256` on CPUs 4-11; server CPU per request from the server's
+  `/proc/<pid>/stat` over the timed load, divided by h2load's total requests.
+- **h1-pipelined**: the same server with `h2load -D 2 -t 8 --h1 -c 256 -m 16` (16 requests in
+  flight per connection).
+- **h2c**: the same server with `h2load -D 2 -t 8 -c 64 -m 16` (HTTP/2 prior knowledge, 16
+  streams per connection).
+- **h3**: `quic-bench h3 2 64` on CPUs 2-9; requests per second and datagrams per request.
+- **h1-absolute**: `abs-form-bench absolute 2 32 epoll 2` on CPUs 2-9; requests per second and
+  process CPU per request (both ends).
+- **h1-origin-control**: the same harness in `origin` mode — the control for the absolute row
+  (same server, clients and fallback; only the request target differs).
+- The h2load rows run a 1 s warm-up (unmeasured) after the server starts (0.7 s wait) and then
+  the 2 s timed load, with a fresh server per row; the in-process harnesses warm up 500 ms
+  (`abs-form-bench`) or one request (`quic-bench h3`) first.
+- **Hygiene**: each row records the host, the commit, the 1-minute load, the `fit-llm` and
+  `qwen4` service states, the strata processes' CPU (ms/s), every other process's CPU (ms/s:
+  every process alive across the row except the benchmark/load processes and the harness
+  shell, so it includes the strata processes as in T40), and whether the row is CONTENDED by
+  the fixed rule: `fit-llm` active, or `qwen4` active and strata over 2% of a core (20 ms/s),
+  or another process over 50 ms/s. Rows stay, labels kept; no row is dropped.
+- **Metric**: medians and min-max over the rounds; the ratio of the medians (median of one
+  side over the median of the other) and the median (min-max) of the same-round ratios, both
+  labelled; CPU per request (server CPU for the h1/h2c h2load rows, process CPU both ends for
+  the in-process h1 rows) and datagrams per request for HTTP/3.
+- **Conntrack**: these scenarios keep a few persistent connections (256 h2load clients at
+  most), not connection churn, so the conntrack wait of the connection-churn benchmarks is not
+  needed; each row's hygiene is the load and CPU rule.
+- The absolute-form A/B is a parse-path measurement: on base the request's `Host` is the
+  field's and its target is the absolute URI; on feat the target is the path and `Host` the
+  target's authority. The functional behaviour (routing by the target's path, `Host` replaced,
+  malformed targets refused, HTTP/2/HTTP/3 `:path` checked) is covered by the existing tests
+  (`absolute_form_targets_are_routed_by_their_path`, `malformed_requests_are_reset`,
+  `request_heads`, the `http1_request` fuzz invariant), not by this harness.
+
+## Reproduce
+
+One command, from the working machine to the benchmark host (192.168.1.3, `root`, key
+`~/.ssh/id_ed25519_llm51`; `DIR=/root/t42`), in one `quiet.sh run` window:
+
+```sh
+bench/results/http-targets-2026-12-16/tools/run.sh 7
+bench/results/http-targets-2026-12-16/tools/run.sh clean
+```
+
+It extracts base and feat from git (`git archive`), syncs both and the worktree, builds
+`http-target-server` and `abs-form-bench` and `quic-bench` for the three trees (the same
+source in each), runs the rounds inside one `quiet.sh run`, fetches `raw/rows.tsv`,
+`raw/run.log`, the load/server/harness logs, `raw/before.txt` / `raw/after.txt` /
+`raw/env.txt`, and writes the medians tables (`tools/medians.py`) to `raw/summary.md`. Locally
+(akio only): `cargo run --release -p akio-http --example abs-form-bench -- absolute 2 32 epoll 2`
+and `cargo run --release -p akio-http --example http-target-server -- 127.0.0.1:8080 4 epoll`.
+
+`quiet.sh` stops `fit-llm.service` and `gnome-remote-desktop` only: `qwen4.service` and its
+`strata*` processes (the external LLM campaign) are not stopped. `on-host.sh` records per row
+the load, the `fit-llm` and `qwen4` states, the strata processes' CPU and every other
+process's CPU; a row is marked CONTENDED when `fit-llm` is active, or `qwen4` is active and
+the strata processes used more than 2% of a core, or another process used more than 50 ms a
+second. The host build is kept at `$DIR` for a rerun until `run.sh clean`.
+
+Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host under `quiet.sh`
+(docs/rules.md rule 17), never from a macOS or loaded host.
+
+## Files
+
+- `tools/run.sh`: extracts base/feat, syncs, builds on the host, runs the window, fetches the
+  raw data, writes the medians.
+- `tools/on-host-build.sh`: builds the three harnesses for base, feat and cur from the one
+  source each.
+- `tools/on-host.sh`: the rounds, the per-row load/CPU hygiene and the `rows.tsv` rows and
+  logs.
+- `tools/medians.py`: the tables.
+- `raw/`: the window's data and logs (added by the run).
+
+## What the row needs
+
+The row said **benchmarked: no**, **optimized: no**, with the same-run A/B, the absolute-form
+targets, the `:path` checks and the rare absolute-form path named in its left. The run measures
+all of them; the numbers, the window hygiene, the decision and the not-measured list are in
+[report.md](report.md).
+
+## Not measured
+
+TLS (HTTP/2 over ALPN, HTTPS), h2c upgrade (prior knowledge only), large bodies and streamed
+responses, other payload lengths and header sizes, other connection/stream counts, I/O threads
+and loads, backends other than epoll (io_uring, work stealing), other CPUs and OSes, real
+networks, malformed targets and the 400 / stream-reset paths (the tests cover the behaviour,
+not a benchmark), an absolute-form target on HTTP/2 or HTTP/3 (the form is refused there),
+`Request::raw_target` and the access log's cost, the 16-byte `Request` growth as memory (the
+throughput and CPU of the request path are measured instead), and any production change (this
+row is a measurement of A200 as it is).
