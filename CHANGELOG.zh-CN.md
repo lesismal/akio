@@ -15,7 +15,7 @@ akio 的所有重要变更都记录在这里。格式遵循
 - **akio-media**：`hub-bench`（在 1024 条路径上 publish + remove 循环），base `59b5b1ef2^`（该 hook 写就时对照的树）对 feat
   `59b5b1ef2`（ADR-198，A312；main 的 hub.rs 与之一致），两棵树同一份基准文件，只有 base 的 `hook` 模式不同，4 轮，一个安静窗口；
   12 行中 1 行受干扰已排除：base 循环 4,870,658/s，feat 4,808,156/s，feat 设 hook 后 4,767,950/s —— 每轮循环 feat/base 0.9887
-  （0.9440-0.9912，n=3），hook/未设 0.9943（0.9889-1.0350，n=4），每次移除调用一次 hook（调用数 = 循环数）。未设 hook 的检查与
+  （0.9440-0.9912，n=3），hook/未设 0.9943（0.9889-1.0350，n=4），每次移除调用一次 hook（调用数 = 循环数；per_s 是速率，elapsed 比 1 s 多一个循环，故比计数少 1）。未设 hook 的检查与
   bool 在噪声内；hook 约占一个循环的 0.6%。无生产代码改动；未测：其他移除触发、扇出/包、更重的 hook、锁竞争、akio-media 服务端
   路径。报告在 `bench/results/akio-hub-slot-2026-12-17/report.md`，DEV-PLAN 行 optimized 不适用（无便宜收益）。
 

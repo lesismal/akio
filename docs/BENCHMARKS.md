@@ -6141,7 +6141,7 @@ same — only the ADR number in comments changed later), the same harness file e
 window; 1 of 12 rows contended and excluded. base cycles 4,870,658/s (4,855,815-4,889,173, n=3),
 feat cycles 4,808,156/s (4,615,200-4,815,710), feat with the hook set 4,767,950/s
 (4,751,764-4,812,720): per-round cycles feat/base **0.9887** (0.9440-0.9912, n=3); hook / unset
-**0.9943** (0.9889-1.0350, n=4), the hook called exactly once per removal (calls = cycles). The
+**0.9943** (0.9889-1.0350, n=4), the hook called exactly once per removal (its count = cycles; the `per_s` column is cycles ÷ elapsed at 1 s + one cycle, one below the count). The
 unset-hook check and the `bool` the removal returns are free within the noise; the hook is ~0.6%
 of a cycle. No production change; nothing to optimise. Not measured: the other removal triggers
 (the last waiting subscriber, the timer), fan-out and packets, a heavier hook (the callback's own

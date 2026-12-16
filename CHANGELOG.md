@@ -17,7 +17,7 @@ All notable changes to `akio` are documented here. The format follows
   same harness file except the base's `hook` mode, 4 rounds, one quiet window; 1 of 12 rows
   contended and excluded: base cycles 4,870,658/s, feat 4,808,156/s, feat with the hook set
   4,767,950/s — per-round cycles feat/base 0.9887 (0.9440-0.9912, n=3), hook/unset 0.9943
-  (0.9889-1.0350, n=4), the hook once per removal (calls = cycles). The unset-hook check and the
+  (0.9889-1.0350, n=4), the hook once per removal (its count = cycles; per_s is cycles / elapsed at 1 s + one cycle, one below the count). The unset-hook check and the
   bool are free within the noise; the hook is ~0.6% of a cycle. No production change; not
   measured: other removal triggers, fan-out/packets, a heavier hook, lock contention, the
   akio-media server paths. Report: `bench/results/akio-hub-slot-2026-12-17/report.md`, DEV-PLAN
