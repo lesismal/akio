@@ -5,8 +5,8 @@ A236 commit and the current tree, and the relay paced by hold_reads / on_drain a
     bench/results/websocket-pacing-2026-12-16/tools/medians.py raw/ws.tsv raw/relay.tsv
 
 ws.tsv: `tree<TAB>proto<TAB>round<TAB>msgs/s<TAB>cpu-us/msg<TAB>stalled<TAB>send-errors`;
-relay.tsv: `mode<TAB>round<TAB>delivered<TAB>accepted<TAB>dropped<TAB>errors<TAB>peak MiB<TAB>
-base MiB`. Per protocol: medians (min-max) of base, feat and cur, the ratio of the medians and
+relay.tsv: `mode<TAB>round<TAB>delivered<TAB>accepted<TAB>dropped<TAB>errors<TAB>holds<TAB>
+drains<TAB>peak MiB<TAB>base MiB`. Per protocol: medians (min-max) of base, feat and cur, the ratio of the medians and
 the median (min-max) of the same-round ratios, feat/base and cur/base, with CPU per message and
 the stalled/error counts. Per relay mode: medians of delivered and accepted, drops, errors and
 the peak memory.
@@ -56,26 +56,28 @@ def main():
     relay = collections.defaultdict(lambda: collections.defaultdict(dict))
     for line in open(sys.argv[2]):
         p = line.rstrip("\n").split("\t")
-        if len(p) != 8 or p[0] == "mode":
+        if len(p) != 10 or p[0] == "mode":
             continue
         m, r = p[0], int(p[1])
         relay[m]["delivered"][r] = float(p[2])
         relay[m]["accepted"][r] = float(p[3])
         relay[m]["dropped"][r] = float(p[4])
         relay[m]["errors"][r] = float(p[5])
-        relay[m]["peak"][r] = float(p[6])
-        relay[m]["base"][r] = float(p[7])
+        relay[m]["holds"][r] = float(p[6])
+        relay[m]["drains"][r] = float(p[7])
+        relay[m]["peak"][r] = float(p[8])
+        relay[m]["base"][r] = float(p[9])
     print()
-    print("| Relay mode (cur) | delivered msgs/s | accepted msgs/s | dropped | send errors | peak VmRSS MiB | before MiB |")
-    print("|---|---:|---:|---:|---:|---:|---:|")
+    print("| Relay mode (cur) | delivered msgs/s | accepted msgs/s | dropped | send errors | holds | drains | peak VmRSS MiB | before MiB |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for m in ("paced", "drops", "queue"):
         if not relay.get(m)["delivered"]:
             continue
         d = relay[m]
-        n = len(d["delivered"])
         print(
             f"| {m} | {med(list(d['delivered'].values()))} | {med(list(d['accepted'].values()))} | "
             f"{st.median(d['dropped'].values()):,.0f} | {st.median(d['errors'].values()):,.0f} | "
+            f"{st.median(d['holds'].values()):,.0f} | {st.median(d['drains'].values()):,.0f} | "
             f"{med(list(d['peak'].values()))} | {st.median(d['base'].values()):,.1f} |"
         )
 

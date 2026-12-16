@@ -19,7 +19,13 @@
 //!
 //! ```text
 //! BENCH relay <mode> <round> <delivered msgs/s> <accepted msgs/s> <dropped> <send errors>
-//!       <peak VmRSS MiB> <VmRSS before the window MiB> <window secs>
+//!       <holds> <drains> <peak VmRSS MiB> <VmRSS before the window MiB> <window secs>
+//! ```
+//!
+//! `holds` counts the times the relay held the source's reads (`hold_reads(true)`), `drains`
+//! the drain waiters that resumed them: the paced mode's mechanism, over the window.
+//!
+//! ```text
 //! ```
 #![allow(missing_docs)]
 
@@ -78,6 +84,8 @@ struct Relay {
     mode: Mode,
     dropped: Arc<AtomicU64>,
     errors: Arc<AtomicU64>,
+    holds: Arc<AtomicU64>,
+    drains: Arc<AtomicU64>,
 }
 impl WsHandler for Relay {
     fn on_open(&mut self, ws: &WsSender) {
@@ -95,9 +103,12 @@ impl WsHandler for Relay {
                     if !self.held.swap(true, Ordering::AcqRel) {
                         let src = ws.clone();
                         let held = self.held.clone();
+                        let drains = self.drains.clone();
                         src.hold_reads(true);
+                        self.holds.fetch_add(1, Ordering::Relaxed);
                         self.dst.on_drain(move || {
                             held.store(false, Ordering::Release);
+                            drains.fetch_add(1, Ordering::Relaxed);
                             src.hold_reads(false);
                         });
                     }
@@ -127,6 +138,8 @@ fn main() {
     let got = Arc::new(AtomicU64::new(0));
     let dropped = Arc::new(AtomicU64::new(0));
     let errors = Arc::new(AtomicU64::new(0));
+    let holds = Arc::new(AtomicU64::new(0));
+    let drains = Arc::new(AtomicU64::new(0));
     let opts = {
         let mut o = WsOptions::default();
         o.config = {
@@ -144,6 +157,7 @@ fn main() {
     let dst_slot: Arc<std::sync::Mutex<Option<WsSender>>> = Arc::default();
     let app = {
         let (got, dropped, errors) = (got.clone(), dropped.clone(), errors.clone());
+        let (holds, drains) = (holds.clone(), drains.clone());
         let slot = dst_slot.clone();
         let opts2 = opts.clone();
         Router::new()
@@ -166,6 +180,8 @@ fn main() {
                         mode,
                         dropped: dropped.clone(),
                         errors: errors.clone(),
+                        holds: holds.clone(),
+                        drains: drains.clone(),
                     },
                     &opts2,
                 );
@@ -218,11 +234,13 @@ fn main() {
 
     // Warm up so that the queues and the backpressure are what they will be.
     thread::sleep(Duration::from_millis(500));
-    let (g0, s0, d0, e0) = (
+    let (g0, s0, d0, e0, h0, r0) = (
         got.load(Ordering::Relaxed),
         sent.load(Ordering::Relaxed),
         dropped.load(Ordering::Relaxed),
         errors.load(Ordering::Relaxed),
+        holds.load(Ordering::Relaxed),
+        drains.load(Ordering::Relaxed),
     );
     let base_kib = rss_kib();
     let peak = Arc::new(AtomicU64::new(base_kib));
@@ -237,11 +255,13 @@ fn main() {
     let t0 = Instant::now();
     thread::sleep(Duration::from_secs(secs));
     let el = t0.elapsed().as_secs_f64();
-    let (g1, s1, d1, e1) = (
+    let (g1, s1, d1, e1, h1, r1) = (
         got.load(Ordering::Relaxed),
         sent.load(Ordering::Relaxed),
         dropped.load(Ordering::Relaxed),
         errors.load(Ordering::Relaxed),
+        holds.load(Ordering::Relaxed),
+        drains.load(Ordering::Relaxed),
     );
     stop.store(true, Ordering::Relaxed);
     mon_stop.store(true, Ordering::Relaxed);
@@ -253,11 +273,13 @@ fn main() {
         Mode::Queue => "queue",
     };
     println!(
-        "BENCH relay {name} {round} {:.0} {:.0} {} {} {:.1} {:.1} {:.2}",
+        "BENCH relay {name} {round} {:.0} {:.0} {} {} {} {} {:.1} {:.1} {:.2}",
         (g1 - g0) as f64 / el,
         (s1 - s0) as f64 / el,
         d1 - d0,
         e1 - e0,
+        h1 - h0,
+        r1 - r0,
         peak.load(Ordering::Relaxed) as f64 / 1024.0,
         base_kib as f64 / 1024.0,
         el

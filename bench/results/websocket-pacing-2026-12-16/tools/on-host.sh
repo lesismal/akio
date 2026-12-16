@@ -5,7 +5,8 @@
 # one WebSocket into another (ws-relay-bench on cur: paced by hold_reads / on_drain, drops,
 # queue). One process per (proto, tree) per round and per relay mode and round, CPUs 2-9.
 # Writes raw/ws.tsv (tree, proto, round, msgs/s, cpu-us/msg, stalled, send-errors),
-# raw/relay.tsv (mode, round, delivered, accepted, dropped, errors, peak MiB, base MiB), the
+# raw/relay.tsv (mode, round, delivered, accepted, dropped, errors, holds, drains, peak MiB,
+# base MiB), the
 # logs, and run.log (window, host, commits; per round the load, fit-llm/qwen4 states, the
 # strata processes' CPU ticks, the other processes' CPU and a CONTENDED mark).
 set -eu
@@ -23,7 +24,7 @@ FEAT=${FEAT:-c32f75b0e}
 systemctl stop fit-llm.service >/dev/null 2>&1 || true
 mkdir -p "$DIR/raw"
 printf 'tree\tproto\tround\trate\tcpu\tstalled\terrors\n' >"$DIR/raw/ws.tsv"
-printf 'mode\tround\tdelivered\taccepted\tdropped\terrors\tpeak\tbase\n' >"$DIR/raw/relay.tsv"
+printf 'mode\tround\tdelivered\taccepted\tdropped\terrors\tholds\tdrains\tpeak\tbase\n' >"$DIR/raw/relay.tsv"
 HZ=$(getconf CLK_TCK 2>/dev/null || echo 100)
 strata_ticks() {
   local sum=0 p comm t
@@ -66,7 +67,7 @@ run_one() {
 {
   echo "# window $(date -u +%FT%TZ): $(hostname), $(uname -sr), $(nproc) CPUs, $(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo | sed 's/^ *//'), load $(cut -d' ' -f1-3 /proc/loadavg), commit $COMMIT, pinned to CPUs $CPUS, fit-llm $(systemctl is-active fit-llm.service 2>/dev/null || true), qwen4 $(systemctl is-active qwen4.service 2>/dev/null || true), df $(df -h / | tail -1 | awk '{print $4}') free"
   echo "# wsq-bench ws <h1|h2|h3> $SECS $CONNS $SIZE epoll 2: echo, 32 connections, 64-byte messages, one in flight, 2 I/O threads; base = the tree before A236 ($BASE), feat = the A236 commit ($FEAT), cur = the branch tree (main + this harness); one process per (proto, tree) per round, the tree order rotating by round; msgs/s, CPU per message and the send errors"
-  echo "# ws-relay-bench (cur only) <mode> <round> $SECS $MSG $SINK_US: one WebSocket's messages forwarded into another; paced = the source's reads held over a 128 KiB destination watermark and resumed when it drains (hold_reads / on_drain, no drops), drops = the same relay dropping each message over the watermark, queue = always queued (sends refused at the engine's watermark); delivered and accepted msgs/s, explicit drops, send errors, peak VmRSS in the window and before it"
+  echo "# ws-relay-bench (cur only) <mode> <round> $SECS $MSG $SINK_US: one WebSocket's messages forwarded into another; paced = the source's reads held over a 128 KiB destination watermark and resumed when it drains (hold_reads / on_drain, no drops), drops = the same relay dropping each message over the watermark, queue = always queued (sends refused at the engine's watermark); delivered and accepted msgs/s, explicit drops, send errors, holds and drains (the paced mode's mechanism), peak VmRSS in the window and before it"
   echo "# CONTENDED when fit-llm is active, or qwen4 is active and strata over 2% of a core, or another process used over 50 ms a second (other-ms/s)"
 } >"$DIR/raw/run.log"
 for r in $(seq "$ROUNDS"); do
@@ -95,7 +96,7 @@ for r in $(seq "$ROUNDS"); do
   for mode in paced drops queue; do
     log=$DIR/raw/relay-$mode-$r.log
     run_one "$log" taskset -c "$CPUS" "$DIR/bin/ws-relay-bench-cur" "$mode" "$r" "$SECS" "$MSG" "$SINK_US"
-    grep -a '^BENCH relay ' "$log" | awk -v m="$mode" -v r="$r" '{ print m "\t" r "\t" $5 "\t" $6 "\t" $7 "\t" $8 "\t" $9 "\t" $10 }' >>"$DIR/raw/relay.tsv"
+    grep -a '^BENCH relay ' "$log" | awk -v m="$mode" -v r="$r" '{ print m "\t" r "\t" $5 "\t" $6 "\t" $7 "\t" $8 "\t" $9 "\t" $10 "\t" $11 "\t" $12 }' >>"$DIR/raw/relay.tsv"
     grep -aq "^BENCH relay $mode $r " "$log" || {
       echo "relay $mode round $r: no result line" >&2
       exit 1

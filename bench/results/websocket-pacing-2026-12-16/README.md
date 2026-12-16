@@ -39,8 +39,9 @@ here is the tree **before** A236 against the A236 commit, with the current tree 
   them (`hold_reads(false)`); nothing is dropped. `drops` — the same relay dropping each
   message when the destination's queue is over the watermark. `queue` — always queue (sends
   are refused at the engine's 256 KiB watermark). 500 ms warm-up then 2 s; prints delivered
-  and accepted msgs/s, explicit drops, send errors, peak VmRSS in the window and VmRSS before
-  it. One process per (mode, round), 7 rounds, the mode order rotating.
+  and accepted msgs/s, explicit drops, send errors, the paced mode's holds (`hold_reads(true)`
+  calls) and drains (the waiters that resumed the reads), peak VmRSS in the window and VmRSS
+  before it. One process per (mode, round), 7 rounds, the mode order rotating.
 - **Metric**: medians and min-max of the 7 rounds, the ratio of the medians and the median
   (min-max) of the 7 same-round ratios; for the relay the medians of the delivered and
   accepted rates, drops, errors and peak memory.
