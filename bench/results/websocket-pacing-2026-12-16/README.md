@@ -1,7 +1,8 @@
 # A WebSocket's reads held, its drain heard, its peer's address (M15-T38)
 
-**Status: method and harness — the timed window runs after impl-a's T37 window; the numbers
-are in [report.md](report.md) once it exists.**
+**Status: measured 2026-12-16 on the benchmark host in two quiet windows (echo + relay;
+then the like-for-like h1 control); the numbers, the window hygiene and the decision are in
+[report.md](report.md).** This file is the method and the reproduction.
 
 ## What is compared
 
@@ -30,6 +31,15 @@ here is the tree **before** A236 against the A236 commit, with the current tree 
   machine's busy time from `/proc/stat`), stalled connections and send errors; 500 ms warm-up
   then the window. One process per (proto, tree) per round, the tree order rotating by round,
   CPUs 2-9, 7 rounds, one quiet window.
+- **The h1 A/B with wsq-bench is not like-for-like**: base gives 0 msgs/s with 32 stalled in
+  every round — A236's `dial_blocking` wrapper now forwards `on_message_ref` (a handler
+  implementing it alone got nothing before), and wsq-bench's client handler implements
+  `on_message_ref` only. That row is the handler-dispatch fix. The like-for-like h1 control
+  is `tools/wsq-bench-onmsg.rs` (copied into all three trees as the separate
+  `wsq-bench-onmsg` example; the branch's wsq-bench is untouched): the same h1 echo with an
+  `on_message`-only client handler, the same owned path on all three (before A236 the wrapper
+  forwards `on_message`, after it the default `on_message_ref` calls `on_message`). It runs in
+  its own window (`RAW=raw-h1m ONLY=h1m tools/run.sh 7`) and is recorded as proto `h1m`.
 - **The relay**: `crates/akio-http/examples/ws-relay-bench.rs` (new, built for cur only: it
   needs the A236 API). One process: a source WebSocket client sending as fast as its link
   takes, the relay server forwarding each message into a destination WebSocket (the process's
@@ -52,8 +62,9 @@ One command, from the working machine to the benchmark host (192.168.1.3, `root`
 `~/.ssh/id_ed25519_llm51`; `DIR=/root/t38`), in one `quiet.sh run` window:
 
 ```sh
-bench/results/websocket-pacing-2026-12-16/tools/run.sh 7
-bench/results/websocket-pacing-2026-12-16/tools/run.sh clean   # frees /root/t38
+bench/results/websocket-pacing-2026-12-16/tools/run.sh 7                        # window 1: echo h1/h2/h3 + relay
+RAW=raw-h1m ONLY=h1m bench/results/websocket-pacing-2026-12-16/tools/run.sh 7  # window 2: the h1 control
+bench/results/websocket-pacing-2026-12-16/tools/run.sh clean                    # frees /root/t38
 ```
 
 It extracts base and feat from git (`git archive`), syncs both and the worktree, builds
@@ -77,7 +88,11 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 
 ## What the row needs
 
-The row says **benchmarked: no**, **optimized: no**, with the same-run A/B and the relay named
-in its left. This run measures the echo throughput on the three trees (the H2 client DATA flag
-path, H1 and H3 as the unchanged controls) and the paced / drops / queue relay (throughput and
-peak memory); what the cells become is decided by the numbers and stated in the report.
+The row said **benchmarked: no**, **optimized: no**, with the same-run A/B and the relay named
+in its left. This run measured the echo on the three trees: h2 (the H2 client DATA held-flag
+read) 1.000, h3 0.997, the like-for-like h1 control 0.998; the A236 handler-dispatch fix 0 ->
+379,674/377,451 msgs/s on the fast-path h1 echo; and the relay: paced 3,993/s delivered, 0
+drops, 72 holds = 72 drains, 13.3 MiB peak, against drops (295,046 lost) and queue (140.5
+MiB, 315,273 refused sends). The row is yes/yes: benchmarked from these runs, optimized
+"checked, no further pass" — no measurable data-path cost and the pacing delivers everything
+at the sink's pace with bounded memory; the not-measured list is in the left.

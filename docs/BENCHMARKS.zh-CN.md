@@ -4988,3 +4988,29 @@ uTP 行跑在调用方引擎绑定的套接字上：`Client::join_engine` 加 TC
 无生产代码改动。未测：其他引擎配置（线程数、用 UDP listener 代替 `udp_client_threads`、其他后端、引擎自带 listener 或其他流量、
 更多客户端）、uTP 的速率及其成因、其他群/payload/RC4/DHT/tracker/web seed 在调用方引擎上、真实网络、关闭/加入的耗时。报告在
 `bench/results/bittorrent-engine-2026-12-16/report.md`。
+
+## WebSocket 的读取暂停、排空通知与对端地址（M15-T38，2026-12-16）
+
+本行的功能（ADR-183，akit A236）：`WsSender::hold_reads`、`on_drain`、`peer_addr`，覆盖
+TCP/TLS、HTTP/2 流与 HTTP/3；HTTP/2 客户端 WebSocket 的链路保留一个暂停标志，每个 DATA 都读它。
+A236 已在 main（`c32f75b0e`，父 `8743e7e81`）；后续变化动了同一批 crate，所以 A/B 是 base
+`8743e7e81`（A236 之前）对 feat `c32f75b0e`（A236），cur = 分支树——都不叫 main。echo：
+`wsq-bench ws h1|h2|h3 2 32 64 epoll 2`（32 个连接、64 B 消息、一个在途、2 个 I/O 线程、500 ms
+预热 + 2 s，每轮每个（协议, 树）一个进程，树顺序轮换，CPU 2-9，7 轮）；h1 的同口径对照是
+`wsq-bench-onmsg`（只用 `on_message` 的客户端 handler，三棵树上同一条自有路径）；h1 的 wsq-bench 快路径
+在 base 上是 0 msg/s（32 个 stalled）——A236 的 `dial_blocking` `on_message_ref` 修复，不是数据路径代价。
+中位数与范围在报告里（[report.md](../bench/results/websocket-pacing-2026-12-16/report.md)）。
+
+| 协议 | base msg/s | feat msg/s | cur msg/s | feat/base | 同轮 feat/base | µs/msg |
+|---|---:|---:|---:|---:|---|---:|
+| h2 | 202,329 | 202,351 | 210,409 | 1.000 | 0.998（0.988-1.004） | 19.25 -> 19.23 |
+| h3 | 306,163 | 305,204 | 304,966 | 0.997 | 0.997（0.994-1.005） | 12.49 -> 12.65 |
+| h1，同口径 | 381,007 | 380,225 | 377,787 | 0.998 | 1.000（0.992-1.005） | 10.51 -> 10.53 |
+| h1，wsq-bench 快路径（A236 的修复） | 0（32 个 stalled） | 379,674 | 377,451 | -- | -- | -- |
+
+h2 客户端 DATA 读暂停标志没有可测代价（1.000），h3 与同口径 h1 不变（0.997、0.998）；cur 在 h2 上因后续
+变化高 4.0%。中继（`ws-relay-bench`，仅 cur，16 KiB 消息，200 µs sink 节拍，500 ms + 2 s，7 轮轮换）：
+paced 3,993 送达/s、0 丢弃、72 次暂停 = 72 次排空、峰值 13.3 MiB（之前 12.5；每次暂停 110.9 个消息 =
+1.73 MiB：128 KiB 水位加上约 1.6 MiB 在途）；drops 3,994/s 送达、151,518/s 接受、丢弃 295,046；queue
+3,991/s 送达、315,273 次拒绝发送、峰值 140.5 MiB（之前 107.5）。优化：已核查，无需再做——数据路径上没有
+可测代价，调速在 sink 的节拍下送达每个消息、0 丢弃、内存有界。

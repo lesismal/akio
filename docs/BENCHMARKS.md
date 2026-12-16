@@ -5845,3 +5845,34 @@ the 50 ms/s threshold; load 0.10-0.96. No production change. Not measured: other
 own listeners or other traffic, more clients), uTP's rate and its cause, other swarms/payloads/
 RC4/DHT/trackers/web seeds on the caller's engine, a real network, close/join timing. Report:
 `bench/results/bittorrent-engine-2026-12-16/report.md`.
+
+## A WebSocket's reads held, its drain heard, its peer's address (M15-T38, 2026-12-16)
+
+The row's feature (ADR-183, akit A236): `WsSender::hold_reads`, `on_drain`, `peer_addr` over
+TCP/TLS, the HTTP/2 streams and HTTP/3; the HTTP/2 client WebSocket's link keeps a held flag
+read by each DATA frame. A236 is in main (`c32f75b0e`, parent `8743e7e81`); later changes touch
+the same crates, so the A/B is base `8743e7e81` (before A236) against feat `c32f75b0e` (A236)
+with cur = the branch tree, none called main. Echo: `wsq-bench ws h1|h2|h3 2 32 64 epoll 2`
+(32 connections, 64-byte messages, one in flight, 2 I/O threads, 500 ms warm-up + 2 s, one
+process per (proto, tree) per round, tree order rotating, CPUs 2-9, 7 rounds); the like-for-like
+h1 control is `wsq-bench-onmsg` (an `on_message`-only client handler, the same owned path on
+all three); the h1 wsq-bench fast path gives 0 msgs/s (32 stalled) on base — A236's
+`dial_blocking` `on_message_ref` fix, not a data-path cost. Report with medians and ranges:
+[report.md](../bench/results/websocket-pacing-2026-12-16/report.md).
+
+| Protocol | base msgs/s | feat msgs/s | cur msgs/s | feat/base | same-round feat/base | CPU us/msg |
+|---|---:|---:|---:|---:|---|---:|
+| h2 | 202,329 | 202,351 | 210,409 | 1.000 | 0.998 (0.988-1.004) | 19.25 -> 19.23 |
+| h3 | 306,163 | 305,204 | 304,966 | 0.997 | 0.997 (0.994-1.005) | 12.49 -> 12.65 |
+| h1, like-for-like | 381,007 | 380,225 | 377,787 | 0.998 | 1.000 (0.992-1.005) | 10.51 -> 10.53 |
+| h1, wsq-bench fast path (the A236 fix) | 0 (32 stalled) | 379,674 | 377,451 | -- | -- | -- |
+
+The h2 client DATA held-flag read costs nothing measurable (1.000), h3 and the like-for-like
+h1 are unchanged (0.997, 0.998); cur gains 4.0% on h2 from later changes. Relay
+(`ws-relay-bench`, cur only, 16 KiB messages, 200 µs sink pace, 500 ms + 2 s, 7 rounds
+rotating): paced 3,993 delivered/s, 0 drops, 72 holds = 72 drains, peak 13.3 MiB (12.5
+before; 110.9 messages = 1.73 MiB per hold: the 128 KiB watermark plus ~1.6 MiB in flight);
+drops 3,994/s delivered, 151,518/s accepted, 295,046 dropped; queue 3,991/s delivered, 315,273
+refused sends, peak 140.5 MiB (107.5 before). Optimized: checked, no further pass — no
+measurable data-path cost, and the pacing delivers every message at the sink's pace with 0
+drops and bounded memory.
