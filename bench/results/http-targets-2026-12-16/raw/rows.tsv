@@ -1,0 +1,127 @@
+round	host	commit	tree	scenario	rps	cpu_us	dg_out	dg_in	load1	quiet_before	quiet_after	fit_before	fit_after	qwen_before	qwen_after	strata_ms_s	other_ms_s	contended	contended_lost
+1	ubuntu-System-Product-Name	7e15b8db2	base	h1-keepalive	543897.50	7.35			5.64	present	present	inactive	inactive	active	active	0.0	14.8	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	feat	h1-keepalive	542341.00	7.37			5.19	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	cur	h1-keepalive	504654.50	7.45			5.01	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	base	h1-pipelined	4072104.00	0.98			5.25	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	feat	h1-pipelined	4104032.00	0.97			5.25	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	cur	h1-pipelined	4968584.00	0.79			4.83	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	base	h2c	3091128.00	1.29			4.93	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	feat	h2c	3083824.00	1.30			5.01	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	cur	h2c	2797136.00	1.41			5.17	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	base	h3	718346		0.10	0.10	5.17	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	feat	h3	720470		0.09	0.09	4.92	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	cur	h3	838865		0.06	0.07	4.92	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	base	h1-absolute	345879	12.68			4.68	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	feat	h1-absolute	336748	13.01			4.68	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	cur	h1-absolute	343696	12.93			4.71	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	base	h1-origin-control	359462	12.73			4.71	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	feat	h1-origin-control	356842	12.69			4.65	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+1	ubuntu-System-Product-Name	7e15b8db2	cur	h1-origin-control	358445	12.64			4.65	present	present	inactive	inactive	active	active	0.0	71.9	yes	no
+2	ubuntu-System-Product-Name	7e15b8db2	feat	h1-pipelined	3996336.00	1.00			4.52	present	present	inactive	inactive	active	active	0.0	374.0	yes	no
+2	ubuntu-System-Product-Name	7e15b8db2	cur	h1-pipelined	4999584.00	0.79			4.52	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	base	h1-pipelined	4034720.00	0.99			4.56	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	feat	h2c	3104480.00	1.29			4.75	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	cur	h2c	2868856.00	1.38			5.17	present	present	inactive	inactive	active	active	0.0	19.8	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	base	h2c	3127056.00	1.28			5.17	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	feat	h3	685545		0.08	0.08	4.76	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	cur	h3	844073		0.06	0.07	4.54	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	base	h3	708511		0.09	0.09	4.54	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	feat	h1-absolute	335218	13.10			4.54	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	cur	h1-absolute	340301	13.12			4.49	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	base	h1-absolute	344161	12.83			4.49	present	present	inactive	inactive	active	active	0.0	419.2	yes	no
+2	ubuntu-System-Product-Name	7e15b8db2	feat	h1-origin-control	346553	12.84			4.70	present	present	inactive	inactive	active	active	4.0	12.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	cur	h1-origin-control	344689	13.03			4.70	present	present	inactive	inactive	active	active	-12814.4	12.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	base	h1-origin-control	343349	12.95			4.72	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	feat	h1-keepalive	543151.50	7.37			4.72	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	cur	h1-keepalive	501927.50	7.49			4.34	present	present	inactive	inactive	active	active	0.0	19.7	no	no
+2	ubuntu-System-Product-Name	7e15b8db2	base	h1-keepalive	546405.00	7.31			4.39	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	cur	h2c	2885280.00	1.38			4.68	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	base	h2c	3082752.00	1.30			4.68	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	feat	h2c	3091696.00	1.30			4.31	present	present	inactive	inactive	active	active	5.0	9.9	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	cur	h3	817661		0.06	0.08	4.20	present	present	inactive	inactive	active	active	0.0	536.8	yes	no
+3	ubuntu-System-Product-Name	7e15b8db2	base	h3	687434		0.09	0.09	4.20	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	feat	h3	722291		0.09	0.09	4.03	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	cur	h1-absolute	343194	12.81			4.03	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	base	h1-absolute	342890	12.88			3.86	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	feat	h1-absolute	337431	12.89			3.86	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	cur	h1-origin-control	350243	12.71			3.95	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	base	h1-origin-control	352894	12.69			3.95	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	feat	h1-origin-control	348195	12.84			3.96	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	cur	h1-keepalive	503504.00	7.47			3.96	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	base	h1-keepalive	543295.00	7.37			3.88	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	feat	h1-keepalive	540720.00	7.40			4.45	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	cur	h1-pipelined	4964392.00	0.79			4.90	present	present	inactive	inactive	active	active	0.0	345.0	yes	no
+3	ubuntu-System-Product-Name	7e15b8db2	base	h1-pipelined	4084792.00	0.98			4.90	present	present	inactive	inactive	active	active	0.0	14.7	no	no
+3	ubuntu-System-Product-Name	7e15b8db2	feat	h1-pipelined	4038672.00	0.99			4.90	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	base	h3	712130		0.09	0.09	4.91	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	feat	h3	720405		0.09	0.09	4.91	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	cur	h3	824740		0.06	0.07	4.68	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	base	h1-absolute	345026	12.82			4.68	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	feat	h1-absolute	335635	12.98			4.62	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	cur	h1-absolute	342471	12.89			4.62	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	base	h1-origin-control	343802	12.77			4.49	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	feat	h1-origin-control	347007	12.87			4.49	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	cur	h1-origin-control	349751	12.72			4.37	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	base	h1-keepalive	539235.50	7.43			4.37	present	present	inactive	inactive	active	active	-15796.5	594.9	yes	no
+4	ubuntu-System-Product-Name	7e15b8db2	feat	h1-keepalive	542037.50	7.35			4.82	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	cur	h1-keepalive	495730.00	7.45			5.00	present	present	inactive	inactive	active	active	0.0	14.7	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	base	h1-pipelined	4053976.00	0.99			5.00	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	feat	h1-pipelined	4063512.00	0.99			4.60	present	present	inactive	inactive	active	active	0.0	24.6	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	cur	h1-pipelined	5004096.00	0.79			4.47	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	base	h2c	3104928.00	1.29			4.91	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	feat	h2c	3093176.00	1.29			4.91	present	present	inactive	inactive	active	active	0.0	19.8	no	no
+4	ubuntu-System-Product-Name	7e15b8db2	cur	h2c	2875288.00	1.38			4.52	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	feat	h1-absolute	337428	13.14			4.56	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	cur	h1-absolute	340174	13.05			4.56	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	base	h1-absolute	345595	12.79			4.43	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	feat	h1-origin-control	344081	12.87			4.43	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	cur	h1-origin-control	346791	12.89			4.32	present	present	inactive	inactive	active	active	0.0	20.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	base	h1-origin-control	344642	12.90			4.32	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	feat	h1-keepalive	547219.50	7.32			4.21	present	present	inactive	inactive	active	active	4.9	9.8	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	cur	h1-keepalive	508297.50	7.48			4.68	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	base	h1-keepalive	539801.00	7.40			4.94	present	present	inactive	inactive	active	active	0.0	14.8	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	feat	h1-pipelined	4041664.00	0.99			4.94	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	cur	h1-pipelined	5012736.00	0.79			4.79	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	base	h1-pipelined	4021944.00	1.00			4.96	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	feat	h2c	3096304.00	1.29			5.21	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	cur	h2c	2863408.00	1.38			5.21	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	base	h2c	3108856.00	1.29			5.19	present	present	inactive	inactive	active	active	0.0	19.8	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	feat	h3	715704		0.11	0.11	5.34	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	cur	h3	844572		0.06	0.07	5.34	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+5	ubuntu-System-Product-Name	7e15b8db2	base	h3	704399		0.11	0.11	5.07	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	cur	h1-origin-control	347152	12.88			5.07	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	base	h1-origin-control	345289	12.81			4.98	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	feat	h1-origin-control	354462	12.67			4.98	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	cur	h1-keepalive	500244.50	7.45			4.98	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	base	h1-keepalive	559522.00	7.13			4.98	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	feat	h1-keepalive	539788.00	7.39			4.82	present	present	inactive	inactive	active	active	4.9	14.7	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	cur	h1-pipelined	4991240.00	0.79			5.16	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	base	h1-pipelined	4031488.00	1.00			5.47	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	feat	h1-pipelined	4052920.00	0.99			5.47	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	cur	h2c	2880968.00	1.38			5.03	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	base	h2c	3112072.00	1.29			5.27	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	feat	h2c	3098688.00	1.29			5.49	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	cur	h3	807289		0.06	0.07	5.49	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	base	h3	668173		0.08	0.08	5.21	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	feat	h3	729744		0.10	0.10	5.21	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	cur	h1-absolute	343517	12.84			4.87	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	base	h1-absolute	344522	12.80			4.87	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+6	ubuntu-System-Product-Name	7e15b8db2	feat	h1-absolute	334642	13.00			4.88	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	base	h1-keepalive	542693.50	7.38			4.88	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	feat	h1-keepalive	541760.50	7.38			4.73	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	cur	h1-keepalive	500801.00	7.47			5.15	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	base	h1-pipelined	4039392.00	0.99			5.15	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	feat	h1-pipelined	4042216.00	0.99			4.74	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	cur	h1-pipelined	4880176.00	0.79			4.60	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	base	h2c	3123496.00	1.28			4.63	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	feat	h2c	3085424.00	1.30			4.63	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	cur	h2c	2882424.00	1.38			4.26	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	base	h3	693862		0.08	0.08	4.40	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	feat	h3	683499		0.10	0.10	4.40	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	cur	h3	832368		0.06	0.08	4.21	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	base	h1-absolute	343603	13.04			4.21	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	feat	h1-absolute	334478	13.06			4.11	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	cur	h1-absolute	339819	12.99			4.11	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	base	h1-origin-control	345374	12.74			4.10	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	feat	h1-origin-control	344055	12.88			4.10	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+7	ubuntu-System-Product-Name	7e15b8db2	cur	h1-origin-control	351536	12.72			4.09	present	present	inactive	inactive	active	active	0.0	8.0	no	no

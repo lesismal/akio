@@ -10,6 +10,32 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: HTTP/1 request targets in absolute form; `:path` form checks (M15-T42)
+
+- **akio-http, akio-h3**: measured on the quiet host in one window (10:38:24-10:44:57Z), base
+  `fdd95418c` (the tree before A200), feat `59800be97` (A200, in main), cur = the branch tree,
+  6 scenarios × 3 trees × 7 rounds, server CPUs 0-3 and load 4-11 (h2load rows), in-process
+  CPUs 2-9, 126/126 rows (no failed/zero-rate row, no retry, none lost), the ratios (ratio of
+  medians, then same-round median and range): HTTP/1.1 keep-alive feat/base 0.998 (0.997,
+  0.965-1.014), pipelined 1.001 (1.002, 0.989-1.008), h2c 0.995 (0.996, 0.988-1.003), HTTP/3
+  1.023 (1.012, 0.968-1.092, ranges overlap), origin control 1.005 (0.998, 0.987-1.027),
+  absolute form 0.974 (0.974, 0.971-0.984); the server CPU per request (h1/h2c) 7.37/7.37,
+  0.99/0.99, 1.29/1.29 us, the in-process CPU per request (both ends) origin 12.77/12.84,
+  absolute 12.82/13.01 us; the origin form and the `:path` checks show no measurable cost of
+  the one-byte test (and the 16-byte `Request`), the absolute form costs 2.6% by req/s and 1.5%
+  by CPU per request — the split and one allocation the row named, on a rare path; cur/base
+  drift (later work, not A200) keep-alive 0.924, pipelined 1.236, h2c 0.925, HTTP/3 1.182,
+  origin control 1.013, absolute form 0.994. quiet.state present and fit-llm inactive
+  before/after every row, qwen4 active, strata 0.0-5.0 ms/s except two rows where the strata
+  process set changed, 6 rows CONTENDED (other 71.9-594.9 ms/s; the external qwen4 helpers),
+  none CONTENDED_lost. The reported window is the second; a trial window (125/126, one
+  `AddrInUse` row from an h2load ephemeral port colliding with the server port, a broken strata
+  sum) is kept locally and not pooled. No production change; optimized checked, no further pass
+  (the origin form and the `:path` checks show no measurable cost — keep-alive 0.998/0.997,
+  pipelined 1.001/1.002, h2c 0.995/0.996, HTTP/3 1.023/1.012; the absolute form's 2.6% / +1.5%
+  CPU is the named split and allocation). Report in `bench/results/http-targets-2026-12-16`,
+  DEV-PLAN row yes/yes.
+
 ### Benchmarks: idle timeout per connection; UDP listener removal; HTTP/3 GOAWAY (M15-T41)
 
 - **akio-core, akio-epoll, akio-uring, akio-quic, akio-h3**: same-run A/B, base `5a9580286^` (the
