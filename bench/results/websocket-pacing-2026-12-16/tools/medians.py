@@ -22,6 +22,8 @@ def med(vals):
 
 def ratios(d, base):
     rs = [d[r] / base[r] for r in d if r in base and base[r]]
+    if not rs:
+        return None, None, None
     return st.median(rs), min(rs), max(rs)
 
 
@@ -44,13 +46,18 @@ def main():
             continue
         get = lambda t: [ws[proto][(t, r)] for r in sorted({r for (tt, r) in ws[proto] if tt == t})]
         b, f, c = get("base"), get("feat"), get("cur")
-        bd = {(t, r): v for (t, r), v in ws[proto].items() if t == "base"}
         fb, fmin, fmax = ratios({r: ws[proto][("feat", r)] for r in range(1, 8) if ("feat", r) in ws[proto]}, {r: ws[proto][("base", r)] for r in range(1, 8) if ("base", r) in ws[proto]})
         cb, cmin, cmax = ratios({r: ws[proto][("cur", r)] for r in range(1, 8) if ("cur", r) in ws[proto]}, {r: ws[proto][("base", r)] for r in range(1, 8) if ("base", r) in ws[proto]})
+        def spread(v, lo, hi):
+            if v is None:
+                return "--"
+            return f"{v:.3f} ({lo:.3f}-{hi:.3f})"
         cpuof = lambda t: st.median([cpu[proto][(t, r)] for r in range(1, 8) if (t, r) in cpu[proto]])
         print(
-            f"| {proto} | {med(b)} | {med(f)} | {med(c)} | {st.median(f) / st.median(b):.3f} | {fb:.3f} ({fmin:.3f}-{fmax:.3f}) | "
-            f"{st.median(c) / st.median(b):.3f} | {cb:.3f} ({cmin:.3f}-{cmax:.3f}) | {cpuof('base'):.2f} / {cpuof('feat'):.2f} / {cpuof('cur'):.2f} | "
+            f"| {proto} | {med(b)} | {med(f)} | {med(c)} | "
+            f"{'--' if not st.median(b) else f'{st.median(f) / st.median(b):.3f}'} | {spread(fb, fmin, fmax)} | "
+            f"{'--' if not st.median(b) else f'{st.median(c) / st.median(b):.3f}'} | {spread(cb, cmin, cmax)} | "
+            f"{cpuof('base'):.2f} / {cpuof('feat'):.2f} / {cpuof('cur'):.2f} | "
             f"{ws_bad[(proto, 'base')]} / {ws_bad[(proto, 'feat')]} / {ws_bad[(proto, 'cur')]} |"
         )
     relay = collections.defaultdict(lambda: collections.defaultdict(dict))
