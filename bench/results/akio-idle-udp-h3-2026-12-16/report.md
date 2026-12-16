@@ -103,8 +103,9 @@ feat row is absent, the base rows are in [raw/rows.tsv](raw/rows.tsv), and its r
 
 - **No measurable cost** on plaintext HTTP/1.1 (epoll and io_uring, keep-alive and pipelined) and
   TCP echo on the three schedulers: the per-connection idle-timer bookkeeping and the send-side
-  `Option` read are within ±1.6% of the pre-feature tree (the ones under 1 — 0.9845–0.9997 — lie
-  within their own round-to-round spread; the outermost, h1pi io_uring 0.9845, is 1.55% under 1).
+  `Option` read are within ±2% of the pre-feature tree (the ones under 1 — 0.9845–0.9997 — and echo
+  io_uring 1.0197 (n=3) lie within their own round-to-round spread; the outermost under 1, h1pi
+  io_uring 0.9845, is 1.55% under 1).
 - **Per-peer UDP echo** sits at 1.007 (epoll) and 1.058 (io_uring, rounds 0.814–1.115): UDP's
   loopback rate here varies round to round; no cost is shown, the io_uring row is too noisy to
   resolve 5%.
