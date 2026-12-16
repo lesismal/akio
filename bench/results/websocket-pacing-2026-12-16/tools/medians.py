@@ -41,7 +41,7 @@ def main():
         ws_bad[(proto, tree)] += int(p[5]) + int(p[6])
     print("| Protocol | base msgs/s | feat msgs/s | cur msgs/s | feat/base medians | same-round | cur/base medians | same-round | CPU us/msg base / feat / cur | stalled+errors base/feat/cur |")
     print("|---|---:|---:|---:|---:|---|---:|---|---:|---|")
-    for proto in ("h1", "h2", "h3"):
+    for proto in ("h1", "h1m", "h2", "h3"):
         if not ws.get(proto):
             continue
         get = lambda t: [ws[proto][(t, r)] for r in sorted({r for (tt, r) in ws[proto] if tt == t})]
@@ -74,11 +74,13 @@ def main():
         relay[m]["drains"][r] = float(p[7])
         relay[m]["peak"][r] = float(p[8])
         relay[m]["base"][r] = float(p[9])
+    if not relay:
+        return
     print()
     print("| Relay mode (cur) | delivered msgs/s | accepted msgs/s | dropped | send errors | holds | drains | peak VmRSS MiB | before MiB |")
     print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for m in ("paced", "drops", "queue"):
-        if not relay.get(m)["delivered"]:
+        if not relay.get(m) or not relay[m]["delivered"]:
             continue
         d = relay[m]
         print(
