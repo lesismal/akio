@@ -8,7 +8,7 @@ O=$1
 HERE=$(cd "$(dirname "$0")" && pwd)
 DIR=${DIR:-/root/t42}
 ROUNDS=${ROUNDS:-7}
-PORT_BASE=${PORT_BASE:-18000}
+PORT_BASE=${PORT_BASE:-200}
 scenarios=(h1-keepalive h1-pipelined h2c h3 h1-absolute h1-origin-control)
 trees=(base feat cur)
 if [ ! -f "$O/rows.tsv" ]; then
@@ -33,8 +33,8 @@ for r in $(seq 1 "$ROUNDS"); do
       ok=0
       for attempt in 1 2 3; do
         [ -f "$O/STOP" ] && exit 1
-        echo "[$(date +%T)] r=$r $tree $sc attempt $attempt" >>"$O/driver.log"
-        out=$(bash "$HERE/row.sh" "$O" "$r" "$tree" "$sc" "$port" 2>>"$O/row.log" || true)
+        echo "[$(date +%T)] r=$r $tree $sc attempt $attempt port $((port + (attempt - 1) * 7))" >>"$O/driver.log"
+        out=$(bash "$HERE/row.sh" "$O" "$r" "$tree" "$sc" "$((port + (attempt - 1) * 7))" 2>>"$O/row.log" || true)
         rps=$(printf '%s' "$out" | cut -f6)
         if [ -n "$out" ] && [ -n "$rps" ] && [ "$rps" != "0" ]; then
           printf '%s\n' "$out" >>"$O/rows.tsv"

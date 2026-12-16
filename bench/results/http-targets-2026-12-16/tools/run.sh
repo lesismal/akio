@@ -12,7 +12,7 @@
 #
 # Env: HOST (root@192.168.1.3), KEY (~/.ssh/id_ed25519_llm51), DIR (/root/t42), ROUNDS (7),
 # SECS (2), CPUS_S (0-3), CPUS_L (4-11), CPUS_INPROC (2-9), ABS_CONNS (32), H3_CONC (64),
-# H2LOAD_T (8), PORT_BASE (18000), BASE (fdd95418c), FEAT (59800be97), RAW (raw),
+# H2LOAD_T (8), PORT_BASE (200, below the ephemeral port range; the benchmark server runs as root), BASE (fdd95418c), FEAT (59800be97), RAW (raw),
 # WAIT_S (3600: poll budget).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,7 +29,7 @@ CPUS_INPROC=${CPUS_INPROC:-2-9}
 ABS_CONNS=${ABS_CONNS:-32}
 H3_CONC=${H3_CONC:-64}
 H2LOAD_T=${H2LOAD_T:-8}
-PORT_BASE=${PORT_BASE:-18000}
+PORT_BASE=${PORT_BASE:-200}
 BASE=${BASE:-fdd95418c}
 FEAT=${FEAT:-59800be97}
 RAW=${RAW:-raw}

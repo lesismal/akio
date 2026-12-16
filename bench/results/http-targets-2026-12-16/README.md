@@ -89,7 +89,10 @@ round, CPUs pinned, one `quiet.sh` window, 7 rounds:
   (`raw/ALLDONE`), so a killed row, driver or window resumes from the rows on disk. The
   per-row logs are `raw/load-<scenario>-<tree>-<round>.log` (h2load), `raw/server-…`,
   `raw/warm-…`, `raw/h3-…` / `raw/h1-absolute-…` / `raw/h1-origin-control-…` (in-process),
-  `raw/row.log`, `raw/driver.log`, `raw/run.log`.
+  `raw/row.log`, `raw/driver.log`, `raw/run.log`. The benchmark server takes its port below
+  the host's ephemeral port range (base 200, root; the range is 1024-65535), and a retry
+  uses a nearby port: a first window had one row fail with `AddrInUse` when an h2load
+  ephemeral port collided with the chosen server port (18242); that window was not used.
 - **Metric**: medians and min-max over the rounds; the ratio of the medians (median of one
   side over the median of the other) and the median (min-max) of the same-round ratios, both
   labelled; CPU per request (server CPU for the h1/h2c h2load rows, process CPU both ends for

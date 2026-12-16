@@ -1,0 +1,68 @@
+starting benchmark...
+spawning thread #0: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+spawning thread #1: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+spawning thread #2: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+spawning thread #3: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+spawning thread #4: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+spawning thread #5: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+spawning thread #6: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+spawning thread #7: 8 total client(s). Timing-based test with 0s of warm-up time and 2s of main duration for measurements.
+Warm-up started for thread #0.
+Warm-up started for thread #4.
+progress: 12% of clients started
+Warm-up started for thread #2.
+progress: 25% of clients started
+progress: 37% of clients started
+Warm-up started for thread #1.
+progress: 50% of clients started
+Warm-up started for thread #3.
+progress: 62% of clients started
+Warm-up started for thread #7.
+progress: 75% of clients started
+progress: 87% of clients started
+Warm-up started for thread #5.
+Warm-up phase is over for thread #4.
+Main benchmark duration is started for thread #4.
+progress: 100% of clients started
+Warm-up phase is over for thread #2.
+Main benchmark duration is started for thread #2.
+Warm-up started for thread #6.
+Warm-up phase is over for thread #0.
+Main benchmark duration is started for thread #0.
+Application protocol: h2c
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
+Warm-up phase is over for thread #3.
+Main benchmark duration is started for thread #3.
+Warm-up phase is over for thread #5.
+Main benchmark duration is started for thread #5.
+Warm-up phase is over for thread #7.
+Main benchmark duration is started for thread #7.
+Warm-up phase is over for thread #6.
+Main benchmark duration is started for thread #6.
+Main benchmark duration is over for thread #4. Stopping all clients.
+Stopped all clients for thread #4
+Main benchmark duration is over for thread #2. Stopping all clients.
+Main benchmark duration is over for thread #Stopped all clients for thread #2
+0. Stopping all clients.
+Stopped all clients for thread #0
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
+Main benchmark duration is over for thread #3. Stopping all clients.
+Stopped all clients for thread #3
+Main benchmark duration is over for thread #5. Stopping all clients.
+Stopped all clients for thread #5
+Main benchmark duration is over for thread #7. Stopping all clients.
+Stopped all clients for thread #7
+Main benchmark duration is over for thread #6. Stopping all clients.
+Stopped all clients for thread #6
+
+finished in 2.00s, 2867336.00 req/s, 95.71MB/s
+requests: 5734672 total, 5735696 started, 5734672 done, 5734672 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 5734672 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 191.42MB (200722864) total, 21.88MB (22944512) headers (space savings 95.83%), 71.10MB (74550736) data
+                     min         max         mean         sd        +/- sd
+time for request:       43us      2.45ms       343us        63us    77.49%
+time for connect:       14us       143us        69us        32us    70.31%
+time to 1st byte:      269us      1.01ms       534us       192us    68.75%
+req/s           :   43771.08    45788.29    44799.13      564.39    54.69%

@@ -1,0 +1,126 @@
+round	host	commit	tree	scenario	rps	cpu_us	dg_out	dg_in	load1	quiet_before	quiet_after	fit_before	fit_after	qwen_before	qwen_after	strata_ms_s	other_ms_s	contended	contended_lost
+1	ubuntu-System-Product-Name	31754b09b	base	h1-keepalive	544542.00	7.35			6.59	present	present	inactive	inactive	active	active	0.0	24.5	no	no
+1	ubuntu-System-Product-Name	31754b09b	feat	h1-keepalive	544316.00	7.34			6.30	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+1	ubuntu-System-Product-Name	31754b09b	cur	h1-keepalive	506611.00	7.46			6.36	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+1	ubuntu-System-Product-Name	31754b09b	base	h1-pipelined	4064736.00	0.98			6.57	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+1	ubuntu-System-Product-Name	31754b09b	feat	h1-pipelined	4052344.00	0.99			6.57	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+1	ubuntu-System-Product-Name	31754b09b	cur	h1-pipelined	4960152.00	0.79			6.45	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+1	ubuntu-System-Product-Name	31754b09b	base	h2c	3103024.00	1.29			6.49	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	feat	h2c	3046048.00	1.31			6.69	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	cur	h2c	2830504.00	1.40			6.69	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	base	h3	715604		0.09	0.09	6.48	present	present	inactive	inactive	active	active	0.0	19.9	no	no
+1	ubuntu-System-Product-Name	31754b09b	feat	h3	720197		0.10	0.10	6.48	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	cur	h3	797423		0.06	0.07	6.12	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+1	ubuntu-System-Product-Name	31754b09b	base	h1-absolute	342721	12.91			6.12	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	feat	h1-absolute	337604	12.96			6.03	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	cur	h1-absolute	342202	12.90			6.03	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	base	h1-origin-control	345134	12.89			5.78	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	feat	h1-origin-control	346337	12.83			5.78	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+1	ubuntu-System-Product-Name	31754b09b	cur	h1-origin-control	349998	12.77			5.64	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	feat	h1-pipelined	4156880.00	0.97			5.64	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+2	ubuntu-System-Product-Name	31754b09b	cur	h1-pipelined	4941048.00	0.80			5.19	present	present	inactive	inactive	active	active	0.0	631.2	yes	no
+2	ubuntu-System-Product-Name	31754b09b	base	h1-pipelined	4006240.00	1.00			5.41	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+2	ubuntu-System-Product-Name	31754b09b	feat	h2c	3060584.00	1.31			5.62	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+2	ubuntu-System-Product-Name	31754b09b	cur	h2c	2875016.00	1.39			5.62	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	base	h2c	3096400.00	1.29			5.17	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	feat	h3	698105		0.09	0.09	5.08	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+2	ubuntu-System-Product-Name	31754b09b	cur	h3	807949		0.06	0.07	5.08	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+2	ubuntu-System-Product-Name	31754b09b	base	h3	690764		0.10	0.10	4.75	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+2	ubuntu-System-Product-Name	31754b09b	feat	h1-absolute	334340	13.07			4.75	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	cur	h1-absolute	344003	12.82			4.61	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	base	h1-absolute	345371	12.81			4.61	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	feat	h1-origin-control	344677	12.81			4.56	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	cur	h1-origin-control	348685	12.80			4.56	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	base	h1-origin-control	346301	12.85			4.52	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	feat	h1-keepalive	542881.50	7.37			4.52	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+2	ubuntu-System-Product-Name	31754b09b	cur	h1-keepalive	507696.00	7.47			4.39	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+2	ubuntu-System-Product-Name	31754b09b	base	h1-keepalive	545581.00	7.33			4.52	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+3	ubuntu-System-Product-Name	31754b09b	cur	h2c	2867336.00	1.39			4.24	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+3	ubuntu-System-Product-Name	31754b09b	base	h2c	3098992.00	1.29			4.24	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	feat	h2c	3017704.00	1.33			4.22	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	cur	h3	822354		0.06	0.07	4.44	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	base	h3	699403		0.10	0.10	4.44	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	feat	h3	672259		0.09	0.09	4.25	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	cur	h1-absolute	340887	12.97			4.25	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	base	h1-absolute	346419	12.87			4.23	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	feat	h1-absolute	337221	13.09			4.23	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	cur	h1-origin-control	351697	12.75			4.21	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	base	h1-origin-control	345622	12.80			4.21	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	feat	h1-origin-control	341920	12.91			4.27	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	cur	h1-keepalive	509246.50	7.45			4.27	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+3	ubuntu-System-Product-Name	31754b09b	base	h1-keepalive	540057.50	7.41			4.49	present	present	inactive	inactive	active	active	0.0	14.8	no	no
+3	ubuntu-System-Product-Name	31754b09b	feat	h1-keepalive	541511.00	7.40			4.85	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+3	ubuntu-System-Product-Name	31754b09b	cur	h1-pipelined	4959920.00	0.79			4.85	present	present	inactive	inactive	active	active	0.0	24.6	no	no
+3	ubuntu-System-Product-Name	31754b09b	base	h1-pipelined	4040248.00	1.00			4.78	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+3	ubuntu-System-Product-Name	31754b09b	feat	h1-pipelined	4031656.00	0.99			4.96	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+4	ubuntu-System-Product-Name	31754b09b	base	h3	699290		0.11	0.11	5.05	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	feat	h3	713856		0.10	0.10	5.05	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	cur	h3	822593		0.06	0.08	5.05	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+4	ubuntu-System-Product-Name	31754b09b	base	h1-absolute	343989	12.78			4.72	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	feat	h1-absolute	337766	13.06			4.72	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	cur	h1-absolute	337389	12.97			4.66	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	base	h1-origin-control	343236	12.88			4.66	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	feat	h1-origin-control	344549	12.77			4.53	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	cur	h1-origin-control	349887	12.76			4.53	present	present	inactive	inactive	active	active	0.0	16.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	base	h1-keepalive	544135.50	7.35			4.41	present	present	inactive	inactive	active	active	0.0	34.4	no	no
+4	ubuntu-System-Product-Name	31754b09b	feat	h1-keepalive	539804.00	7.41			4.86	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+4	ubuntu-System-Product-Name	31754b09b	cur	h1-keepalive	509962.50	7.49			4.86	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+4	ubuntu-System-Product-Name	31754b09b	base	h1-pipelined	4078288.00	0.98			4.47	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	feat	h1-pipelined	4049032.00	0.99			4.35	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	cur	h1-pipelined	5001664.00	0.79			4.48	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+4	ubuntu-System-Product-Name	31754b09b	base	h2c	3050968.00	1.31			4.48	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+4	ubuntu-System-Product-Name	31754b09b	feat	h2c	3096096.00	1.29			4.12	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+4	ubuntu-System-Product-Name	31754b09b	cur	h2c	2880752.00	1.38			4.11	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+5	ubuntu-System-Product-Name	31754b09b	feat	h1-absolute	347044	12.88			4.18	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	cur	h1-absolute	353746	12.76			4.18	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	base	h1-absolute	363537	12.41			4.09	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	feat	h1-origin-control	363491	12.32			4.09	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	cur	h1-origin-control	352383	12.61			4.08	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	base	h1-origin-control	353290	12.65			4.08	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	feat	h1-keepalive	544192.50	7.36			3.99	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+5	ubuntu-System-Product-Name	31754b09b	base	h1-keepalive	545968.50	7.33			4.39	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+5	ubuntu-System-Product-Name	31754b09b	feat	h1-pipelined	4072648.00	0.98			4.04	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+5	ubuntu-System-Product-Name	31754b09b	cur	h1-pipelined	5008200.00	0.79			3.96	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+5	ubuntu-System-Product-Name	31754b09b	base	h1-pipelined	4049464.00	0.99			4.36	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+5	ubuntu-System-Product-Name	31754b09b	feat	h2c	3062656.00	1.31			4.36	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	cur	h2c	2884832.00	1.38			4.01	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	base	h2c	3117160.00	1.28			3.93	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	feat	h3	708510		0.09	0.09	4.34	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+5	ubuntu-System-Product-Name	31754b09b	cur	h3	818488		0.06	0.07	4.34	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+5	ubuntu-System-Product-Name	31754b09b	base	h3	705389		0.11	0.11	4.15	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	cur	h1-origin-control	348334	12.85			4.15	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	base	h1-origin-control	345134	12.85			4.15	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	feat	h1-origin-control	344708	12.91			3.98	present	present	inactive	inactive	active	active	0.0	4.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	cur	h1-keepalive	499408.50	7.49			3.98	present	present	inactive	inactive	active	active	0.0	14.8	no	no
+6	ubuntu-System-Product-Name	31754b09b	base	h1-keepalive	547907.00	7.31			3.66	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+6	ubuntu-System-Product-Name	31754b09b	feat	h1-keepalive	543258.50	7.34			3.61	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+6	ubuntu-System-Product-Name	31754b09b	cur	h1-pipelined	4770816.00	0.80			3.96	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	31754b09b	base	h1-pipelined	4067904.00	0.98			4.28	present	present	inactive	inactive	active	active	0.0	14.8	no	no
+6	ubuntu-System-Product-Name	31754b09b	feat	h1-pipelined	4050064.00	0.99			4.28	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	cur	h2c	2888648.00	1.38			4.18	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	base	h2c	3127032.00	1.28			4.40	present	present	inactive	inactive	active	active	0.0	5.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	feat	h2c	3099576.00	1.29			4.61	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	cur	h3	833687		0.06	0.07	4.61	present	present	inactive	inactive	active	active	0.0	24.9	no	no
+6	ubuntu-System-Product-Name	31754b09b	base	h3	685252		0.10	0.10	4.40	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+6	ubuntu-System-Product-Name	31754b09b	feat	h3	688990		0.09	0.09	4.40	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	cur	h1-absolute	344967	12.83			4.21	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	base	h1-absolute	343902	12.94			4.21	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+6	ubuntu-System-Product-Name	31754b09b	feat	h1-absolute	338144	13.00			4.27	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	base	h1-keepalive	544108.50	7.36			4.27	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+7	ubuntu-System-Product-Name	31754b09b	feat	h1-keepalive	541804.50	7.38			4.57	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+7	ubuntu-System-Product-Name	31754b09b	cur	h1-keepalive	501530.00	7.43			4.93	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	base	h1-pipelined	4038688.00	0.99			4.93	present	present	inactive	inactive	active	active	0.0	19.7	no	no
+7	ubuntu-System-Product-Name	31754b09b	feat	h1-pipelined	4036088.00	0.99			4.77	present	present	inactive	inactive	active	active	0.0	9.8	no	no
+7	ubuntu-System-Product-Name	31754b09b	cur	h1-pipelined	4909896.00	0.79			4.95	present	present	inactive	inactive	active	active	0.0	4.9	no	no
+7	ubuntu-System-Product-Name	31754b09b	base	h2c	3125912.00	1.28			5.20	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+7	ubuntu-System-Product-Name	31754b09b	feat	h2c	2994416.00	1.34			5.20	present	present	inactive	inactive	active	active	0.0	24.8	no	no
+7	ubuntu-System-Product-Name	31754b09b	cur	h2c	2859856.00	1.39			4.78	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	base	h3	695689		0.10	0.10	5.12	present	present	inactive	inactive	active	active	0.0	14.9	no	no
+7	ubuntu-System-Product-Name	31754b09b	feat	h3	696025		0.09	0.09	5.12	present	present	inactive	inactive	active	active	0.0	9.9	no	no
+7	ubuntu-System-Product-Name	31754b09b	cur	h3	827066		0.06	0.07	4.87	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	base	h1-absolute	343000	12.81			4.87	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	feat	h1-absolute	337629	12.91			4.72	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	cur	h1-absolute	343549	12.88			4.72	present	present	inactive	inactive	active	active	0.0	12.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	base	h1-origin-control	345208	12.83			4.58	present	present	inactive	inactive	active	active	0.0	8.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	feat	h1-origin-control	346047	12.93			4.58	present	present	inactive	inactive	active	active	0.0	0.0	no	no
+7	ubuntu-System-Product-Name	31754b09b	cur	h1-origin-control	346419	12.90			4.53	present	present	inactive	inactive	active	active	0.0	12.0	no	no

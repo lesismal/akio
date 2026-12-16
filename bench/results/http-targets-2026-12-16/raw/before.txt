@@ -1,0 +1,14 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  458G  385G   50G  89% /
+               total        used        free      shared  buff/cache   available
+Mem:            61Gi        51Gi       2.2Gi        11Gi        31Gi        10Gi
+Swap:             0B          0B          0B
+ 18:28:03 up 10 days, 34 min,  6 users,  load average: 0.04, 1.35, 1.50
+0.04 1.35 1.50 1/795 2889602
+active
+active
+2
+net.ipv4.ip_local_port_range = 1024	65535
+net.ipv4.tcp_tw_reuse = 1
+2000500
+h2load nghttp2/1.59.0

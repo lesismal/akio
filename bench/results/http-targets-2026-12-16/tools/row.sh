@@ -36,7 +36,7 @@ proc_jiffies() {
 strata_ticks() {
   awk '{
     if ($0 ~ /^strata/) {
-      pid = FILENAME; sub(/^.*\//, "", pid); sub(/\/comm$/, "", pid)
+      pid = FILENAME; sub(/\/comm$/, "", pid); sub(/^.*\//, "", pid)
       stat = "/proc/" pid "/stat"
       if ((getline line < stat) > 0) {
         match(line, /.*\) /); rest = substr(line, RLENGTH + 1); split(rest, f, " ")
