@@ -1,0 +1,19 @@
+# window 2026-12-16T00:25:12Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 0.96 0.53 0.24, commit 46d9c0fc, pinned to CPUs 2-9, fit-llm inactive, qwen4 active, df 49G free
+# tracker-bench <round> <mode> [200000] [200]: base = the tree before A285 (8f165a952603d9fcfa838dc6cbfaf06d06750545), new = the tree with A285 (branch), the SAME tracker-bench.rs source for both, no hooks set; modes udp, udp-churn, http-compact, http-noncompact, http-default, http-churn; one process per (mode, tree) per round, tree order alternating by round; announces/s and answer bytes per announce
+# tracker-store-bench (new tree only) <round> <variant> [200000] [200]: baseline against variant in one process — hooks (allow_fn + authorize set), bound (max_total_peers 100 against 500000, max_peers_per_swarm 100000 both), settings (set_config swapped by a thread every 200 us); a, b = baseline and variant announces/s, c, d = evidence (hooks: hook calls, 0; bound: peers() base and variant; settings: peers() before and after)
+# CONTENDED when fit-llm is active, or qwen4 is active and strata over 2% of a core, or another process used over 50 ms a second (other-ms/s)
+# round 1 start load 0.96 0.53 0.24 fit-llm inactive qwen4 active
+# round 1 done load 0.97 0.55 0.26 fit-llm inactive qwen4 active strata-cpu-pct 0.10 other-ms/s 8.8 wall-ms 10191
+# round 2 start load 0.97 0.55 0.26 fit-llm inactive qwen4 active
+# round 2 done load 0.97 0.57 0.27 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 5.0 wall-ms 10094
+# round 3 start load 0.97 0.57 0.27 fit-llm inactive qwen4 active
+# round 3 done load 0.98 0.59 0.28 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 8.9 wall-ms 10083
+# round 4 start load 0.98 0.59 0.28 fit-llm inactive qwen4 active
+# round 4 done load 0.98 0.60 0.29 fit-llm inactive qwen4 active strata-cpu-pct 0.10 other-ms/s 11.8 wall-ms 10130
+# round 5 start load 0.98 0.60 0.29 fit-llm inactive qwen4 active
+# round 5 done load 0.99 0.62 0.30 fit-llm inactive qwen4 active strata-cpu-pct 0.00 other-ms/s 9.9 wall-ms 10119
+# round 6 start load 0.99 0.62 0.30 fit-llm inactive qwen4 active
+# round 6 done load 0.99 0.64 0.31 fit-llm inactive qwen4 active strata-cpu-pct 0.10 other-ms/s 8.0 wall-ms 10052
+# round 7 start load 0.99 0.64 0.31 fit-llm inactive qwen4 active
+# round 7 done load 0.99 0.66 0.32 fit-llm inactive qwen4 active strata-cpu-pct 0.10 other-ms/s 7.9 wall-ms 10065
+# window done 2026-12-16T00:26:39Z: load 0.99 0.66 0.32

@@ -10,6 +10,28 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: tracker store — a bound of all peers, settings in place, hooks, fib's answers (M15-T36)
+
+- **akio-bittorrent**: measured on the quiet host in one window, `tracker-bench` (new example,
+  the same source for both trees, `handle_udp`/`handle_http` in-process, default config, no
+  hooks set, one process per (mode, tree) per round, tree order alternating, CPUs 2-9, 7
+  rounds, 200,000 announces × 200 peers). A285 is in main (`d6240cd62`) and the tracker code
+  is unchanged since, so base = the tree before it (`8f165a95`, `d6240cd62~1`) and new = the
+  branch tree — neither is called main. Announces/s base -> new: udp 1,057,348 -> 1,025,072
+  (0.969; same-round 0.952-0.988; 320 B both), udp-churn 2,799,882 -> 2,648,510 (0.946;
+  0.965; 20 B), http-compact 708,890 -> 649,785 (0.917; 0.903-0.923; 360 -> 380 B),
+  http-noncompact 68,842 -> 69,398 (1.008; 0.987-1.041; 1,508 -> 1,528 B), http-default
+  1,057,179 -> 681,303 (0.644; 58 -> 380 B — the old tree answered no peers for a missing
+  `left`, the new 50: fib's answers), http-churn 1,220,771 -> 1,020,378 (0.836; 0.828-0.849;
+  56 -> 76 B). New-tree variants: hooks 631,664 -> 586,752 (0.929; 400,400 calls = one
+  `allow_fn` + one `authorize` per announce + 400 warm-up), bound full at 100 peers 634,114
+  -> 629,127 (0.992; `peers()` 100,000 baseline, its per-swarm cap, vs 100), `set_config`
+  swapped every ~200 µs 628,518 -> 628,729 (1.000; `peers()` 200/200, the swarms kept).
+  Optimized: no further pass — the A285 per-request work costs 3-8% of announces/s on the
+  like-for-like paths (http-default is the fib's-answers content change, not a like-for-like
+  cost) and no measured win shows. Report in `bench/results/tracker-store-2026-12-16`;
+  DEV-PLAN row yes/yes.
+
 ### Benchmarks: a torrent's trackers, peer sources, web seeds, recheck; a build of chosen files (M15-T35)
 
 - **akio-bittorrent**: `bt-state-bench` (new example): state reads 0.02-0.19 us a call at 8
