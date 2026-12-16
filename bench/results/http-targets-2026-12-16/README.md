@@ -62,6 +62,12 @@ round, CPUs pinned, one `quiet.sh` window, 7 rounds:
   process CPU per request (both ends).
 - **h1-origin-control**: the same harness in `origin` mode — the control for the absolute row
   (same server, clients and fallback; only the request target differs).
+- **Which scenarios exercise A200**: `h1-keepalive`, `h1-pipelined` and `h1-origin-control` are
+  HTTP/1.1 origin-form requests — the head parser's one-byte test on the target and the 16-byte
+  `Request` growth (no change expected); `h2c` and `h3` are origin-form `:path` requests — the
+  one-byte check in the HTTP/2 and HTTP/3 request heads (no change expected); `h1-absolute` is
+  the rare absolute-form request — the split and one allocation, the one path A200 adds work
+  to. A cur/base difference on any row is later drift, not attributed to A200.
 - The h2load rows run a 1 s warm-up (unmeasured) after the server starts (0.7 s wait) and then
   the 2 s timed load, with a fresh server per row; the in-process harnesses warm up 500 ms
   (`abs-form-bench`) or one request (`quic-bench h3`) first.
