@@ -5999,7 +5999,10 @@ knowledge), HTTP/3 (`quic-bench h3 2 64`), the absolute-form HTTP/1.1 request
 order rotating, one short process per row under a resumable driver (rows appended at once,
 126/126, no retry, none lost). The origin-form and `:path` rows exercise A200's one-byte test
 (and, for HTTP/1, the 16-byte `Request`); the absolute-form row is the split and one allocation
-the row's note named. `cur`/base differences are later work, not A200.
+the row's note named. `cur`/base differences are later work, not A200; A200 is the only commit
+touching the absolute-form request-target parse (`git log -S'fn absolute_form'` = 59800be97; the
+later 90d702c38 `absolute_form` hit is the client proxy test name
+`http_through_a_proxy_uses_the_absolute_form`, not this parse).
 
 | Scenario | base req/s | feat req/s | cur req/s | feat/base ratio of medians | feat/base same-round median (min-max) | CPU us/req base / feat / cur |
 |---|---:|---:|---:|---:|---|---:|
@@ -6012,7 +6015,8 @@ the row's note named. `cur`/base differences are later work, not A200.
 
 The origin form and the `:path` checks show no measurable cost of A200: keep-alive 0.998
 (same-round 0.997, 0.965-1.014), pipelined 1.001 (1.002, 0.989-1.008), h2c 0.995 (0.996,
-0.988-1.003), HTTP/3 1.023 (1.012, 0.968-1.092, ranges overlap; 0.09/0.09 datagrams per request),
+0.988-1.003), HTTP/3 1.023 (1.012, 0.968-1.092, ranges overlap; 0.09/0.09/0.06 datagrams out and
+0.09/0.09/0.07 in per request, base/feat/cur),
 origin control 1.005 (0.998, 0.987-1.027); the server CPU per request is equal for h1/h2c
 (7.37/7.37, 0.99/0.99, 1.29/1.29 us). The absolute form costs 2.6% by req/s (ratio of medians
 0.974, same-round 0.974, 0.971-0.984; all seven rounds below 1) and +1.5% CPU per request

@@ -27,6 +27,13 @@ locally in `/tmp/t42-first-window-raw` and is **not** pooled (see the end).
   target and the 16-byte `Request`; no change expected); `h2c` and `h3` are origin-form `:path`
   requests (the one-byte check in the HTTP/2 and HTTP/3 request heads; no change expected).
   `cur`/base differences on any row are later work, not A200.
+- **A200 is the only commit touching the absolute-form request-target parse** (the scope is that
+  parse, not every `absolute_form` string): the parse function is A200's; `git log -S'fn
+  absolute_form'` returns only `59800be97`. The later `absolute_form` hits are test names —
+  `90d702c38` adds the client proxy test `http_through_a_proxy_uses_the_absolute_form`
+  (`crates/only-http/tests/client_features.rs`), and this task's own `437880d6d` names the
+  routing test `absolute_form_targets_are_routed_by_their_path` in its README — so no later
+  commit changes the parse.
 - Same harness source in every tree it runs on: the branch's `http-target-server.rs` and
   `abs-form-bench.rs` copied into base and feat; the base tree's `quic-bench.rs` (identical in
   base and feat) copied into cur; `h2load` nghttp2/1.59.0 for the h1/h2c rows. `http-bench` was
@@ -71,7 +78,8 @@ CPU.
   one-byte test on the target and the 16-byte `Request` are below the measurement here.
 - **The `:path` rows also show no clear cost**: h2c 0.995 (0.996, 0.988-1.003), CPU 1.29/1.29;
   HTTP/3 1.023 by the ratio of medians but 1.012 (0.968-1.092) by the same-round median, the
-  ranges overlap (datagrams per request 0.09/0.09 out and in). The one-byte `:path` check is
+  ranges overlap (datagrams per request base/feat/cur: 0.09/0.09/0.06 out, 0.09/0.09/0.07 in).
+  The one-byte `:path` check is
   below the measurement.
 - **The absolute form is the one row with a measured cost**: 0.974 by the ratio of medians and
   0.974 (0.971-0.984) by the same-round median — all seven rounds below 1 — and the in-process
@@ -82,8 +90,9 @@ CPU.
 - **cur/base drift (later work, not A200)**: keep-alive 0.924, pipelined 1.236, h2c 0.925,
   HTTP/3 1.182, origin control 1.013, absolute form 0.994, with the server CPU per request
   7.47 vs 7.37 (keep-alive), 0.79 vs 0.99 (pipelined), 1.38 vs 1.29 (h2c) us/req. Mixed
-  direction; the later changes to the same files (ADR-215, ADR-242, …) are the likely source.
-  None of it is attributed to A200.
+  direction; the later changes to the same files (ADR-215, ADR-242, …) are the likely source,
+  and none touches the absolute-form request-target parse (above). None of it is attributed to
+  A200.
 - **Decision**: produced no win and no cost on the origin-form and `:path` rows; the absolute
   form costs 2.6% (throughput) / 1.5% (CPU), as the note expected. No production change, no
   optimisation; the row is benchmarked **yes**, optimized **yes (checked, no further pass)**.

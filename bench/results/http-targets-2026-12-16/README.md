@@ -24,6 +24,14 @@ changes touch the same files, so the A/B is:
 - **cur**: the branch tree (main + this harness), to see later drift. None of the three is
   called main.
 
+**A200 is the only commit touching the absolute-form request-target parse** (the scope is that
+parse, not every `absolute_form` string): the parse function is A200's; `git log -S'fn
+absolute_form'` returns only `59800be97`. The later `absolute_form` hits are test names —
+`90d702c38` adds the client proxy test `http_through_a_proxy_uses_the_absolute_form`
+(`crates/only-http/tests/client_features.rs`), and this task's own `437880d6d` names the
+routing test `absolute_form_targets_are_routed_by_their_path` in its README. The `cur`/base
+differences are later work on other parts of the same files, not a change to this parse.
+
 Harness sources, the same file in every tree it runs on:
 
 - `crates/akio-http/examples/http-target-server.rs` (new in the branch, copied into base and
