@@ -30,7 +30,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use akio::tls::{Certificate, ClientConfig as TlsClientConfig, PrivateKey, RootCerts, ServerConfig as TlsServerConfig, Tls};
+use akio::tls::{
+    Certificate, ClientConfig as TlsClientConfig, PrivateKey, RootCerts,
+    ServerConfig as TlsServerConfig, Tls,
+};
 use akio::{Backend, Engine, Listener};
 use akio_http::{
     Context, Router,
@@ -181,7 +184,10 @@ fn main() {
         let server = if tls {
             let ck = akio_x509::generate_simple_self_signed(["localhost"]).expect("certificate");
             let cert = Certificate::from_der(ck.0.as_der().to_vec());
-            let sb = TlsServerConfig::builder(vec![cert.clone()], PrivateKey::from_pkcs8_der(ck.1.to_pkcs8_der()));
+            let sb = TlsServerConfig::builder(
+                vec![cert.clone()],
+                PrivateKey::from_pkcs8_der(ck.1.to_pkcs8_der()),
+            );
             let sb = if h2 { sb.alpn(["h2", "http/1.1"]) } else { sb };
             tls_server = Some(sb.build().expect("server cfg"));
             let mut roots = RootCerts::empty();
@@ -189,7 +195,10 @@ fn main() {
             let cb = TlsClientConfig::builder().roots(roots);
             let cb = if h2 { cb.alpn(["h2"]) } else { cb };
             tls_client = Some(cb.build().expect("client cfg"));
-            Engine::builder().listen(listener.serve(Tls::server(tls_server.clone().expect("server cfg"), serve(router))))
+            Engine::builder().listen(listener.serve(Tls::server(
+                tls_server.clone().expect("server cfg"),
+                serve(router),
+            )))
         } else {
             Engine::builder().listen(listener.serve(serve(router)))
         }
@@ -226,7 +235,11 @@ fn main() {
         }
     };
     let driver = if h2 {
-        let tls_cfg = if tls { tls_client.take().map(|c| (c, "localhost")) } else { None };
+        let tls_cfg = if tls {
+            tls_client.take().map(|c| (c, "localhost"))
+        } else {
+            None
+        };
         let conns = (0..threads)
             .map(|_| {
                 H2Client::dial_blocking(

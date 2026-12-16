@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：TLS 下客户端响应上的服务器证书链（M15-T43）
+
+- **akio-tls、akio-http**：明文 A/B（ADR-193，A277；0.998-1.005 倍）补上了 TLS 路径：base `932474df2`（写就时对照的树）对
+  feat `d299b1823`，两棵树同一个 `client-bench.rs` 加 TLS 模式（`AKIO_CLIENT_TLS=1`），4 轮 × 8 个组合（h1/h2 × epoll/uring ×
+  明文/TLS）：明文 1.004/0.957/0.999/0.993，TLS 0.999/1.010/0.996/0.936（64 行中 14 行受干扰已排除；n=2-4）；CPU ns/req
+  0.991-1.011。每响应的 `Arc` clone 在 TLS 上看不出来；TLS h2 io_uring 的 0.936（n=2）已报告、未归因；没有可测收益，无生产代码
+  改动。拒绝证书路径未测（这里每次握手都成功）；也未测 TLS 1.2、kTLS、恢复/0-RTT、后量子、客户端证书、其他套件/证书/服务端、大
+  响应、HTTP/3/WebSocket/代理。报告在 `bench/results/akio-client-chain-tls-2026-12-16/report.md`，DEV-PLAN 行 optimized
+  为“否（没有可测收益）”。
+
 ### 基准：绝对形式的 HTTP/1 请求目标；`:path` 形式检查（M15-T42）
 
 - **akio-http、akio-h3**：在安静主机上一个窗口（10:38:24-10:44:57Z）测量，base `fdd95418c`
