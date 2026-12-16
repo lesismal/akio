@@ -6,6 +6,7 @@
 # one invocation stop the driver (STOP); ALLDONE when every row is in.
 set -u
 O=$1
+mkdir -p "$O"
 HERE=$(cd "$(dirname "$0")" && pwd)
 DIR=${DIR:-/root/t44}
 ROUNDS=${ROUNDS:-7}
@@ -68,4 +69,4 @@ for r in $(seq 1 "$ROUNDS"); do
   done
 done
 echo "[$(date +%T)] driver done ($(($(wc -l < "$O/rows.tsv") - 1)) rows)" >>"$O/driver.log"
-touch "$O/ALLDONE"
+: >"$O/ALLDONE"
