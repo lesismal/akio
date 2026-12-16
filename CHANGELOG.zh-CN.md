@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：种子的 tracker、peer 来源、web seed、重新校验；按所选文件构建（M15-T35）
+
+- **akio-bittorrent**：`bt-state-bench`（新示例）：8 个 tracker/web seed/已连接对端下状态读取 0.02-0.19 µs/次，
+  `PeerInfo` 112 字节、`PeerSource` 1 字节；8 个 32 MiB 文件的构建 2,170 MiB/s，停止标志永不置位 2,166（比值 0.9982，
+  0.988-1.0037），20 ms 时置位后 36.3 µs 返回 `Stopped`（一次 64 KiB 读）；`recheck()` 就地 64 MiB 28.6 ms，对移除后重加
+  28.2 ms（比值 0.983）。这一行都不需要改动：按需读取、每条对端记录一个字节、每 64 KiB 读一次 relaxed load。无生产代码改动；
+  报告在 `bench/results/bittorrent-state-2026-12-16`，DEV-PLAN 行 benchmarked 是、optimized 不适用（无便宜收益）。
+
 ### 基准：种子自己的存储目录或 opener（M15-T34）
 
 - **akio-bittorrent**：在安静主机上一个窗口用 `bt-storage-bench`（新示例）测量，一个内存里的 seeder，文件
