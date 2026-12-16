@@ -71,12 +71,25 @@ round, CPUs pinned, one `quiet.sh` window, 7 rounds:
 - The h2load rows run a 1 s warm-up (unmeasured) after the server starts (0.7 s wait) and then
   the 2 s timed load, with a fresh server per row; the in-process harnesses warm up 500 ms
   (`abs-form-bench`) or one request (`quic-bench h3`) first.
-- **Hygiene**: each row records the host, the commit, the 1-minute load, the `fit-llm` and
-  `qwen4` service states, the strata processes' CPU (ms/s), every other process's CPU (ms/s:
-  every process alive across the row except the benchmark/load processes and the harness
-  shell, so it includes the strata processes as in T40), and whether the row is CONTENDED by
-  the fixed rule: `fit-llm` active, or `qwen4` active and strata over 2% of a core (20 ms/s),
-  or another process over 50 ms/s. Rows stay, labels kept; no row is dropped.
+- **Hygiene**: each row records the host, the commit, the 1-minute load, the `quiet.state`
+  presence and the `fit-llm` and `qwen4` service states **before and after the row**, the
+  strata processes' CPU (ms/s), every other process's CPU (ms/s: every process alive across
+  the row except the benchmark/load processes and the harness shell, so it includes the
+  strata processes as in T40), whether the row is CONTENDED by the fixed rule (`fit-llm`
+  active, or `qwen4` active and strata over 2% of a core (20 ms/s), or another process over
+  50 ms/s), and whether it is CONTENDED_lost (the quiet window was not held: `quiet.state`
+  missing before or after, or `fit-llm` active before or after). Rows stay, labels kept; no
+  row is dropped.
+- **Runner**: a resumable split driver (`tools/go.sh` under `setsid nohup`, `window.sh`,
+  `driver.sh`, `row.sh`): each row is its own short process, printed on stdout and appended
+  to `raw/rows.tsv` at once; a row with no rate or with errors is retried up to twice (3
+  attempts) and, if it still fails, recorded in `raw/failed.txt` (4 failed rows stop the
+  driver, `raw/STOP`); rows already in `rows.tsv` are skipped on a resume. `go.sh` opens a
+  `quiet.sh run` window (normally one) and restarts the driver/window until `ALLDONE`
+  (`raw/ALLDONE`), so a killed row, driver or window resumes from the rows on disk. The
+  per-row logs are `raw/load-<scenario>-<tree>-<round>.log` (h2load), `raw/server-…`,
+  `raw/warm-…`, `raw/h3-…` / `raw/h1-absolute-…` / `raw/h1-origin-control-…` (in-process),
+  `raw/row.log`, `raw/driver.log`, `raw/run.log`.
 - **Metric**: medians and min-max over the rounds; the ratio of the medians (median of one
   side over the median of the other) and the median (min-max) of the same-round ratios, both
   labelled; CPU per request (server CPU for the h1/h2c h2load rows, process CPU both ends for
@@ -103,30 +116,40 @@ bench/results/http-targets-2026-12-16/tools/run.sh clean
 
 It extracts base and feat from git (`git archive`), syncs both and the worktree, builds
 `http-target-server` and `abs-form-bench` and `quic-bench` for the three trees (the same
-source in each), runs the rounds inside one `quiet.sh run`, fetches `raw/rows.tsv`,
-`raw/run.log`, the load/server/harness logs, `raw/before.txt` / `raw/after.txt` /
-`raw/env.txt`, and writes the medians tables (`tools/medians.py`) to `raw/summary.md`. Locally
+source in each), launches the runner detached on the host (`setsid nohup bash go.sh`), polls
+it until `ALLDONE`/`STOP` (resuming/relaunching it if it dies and the rows are not all in),
+fetches `raw/rows.tsv`, `raw/failed.txt`, `raw/driver.log` / `raw/row.log` / `raw/run.log`,
+the load/server/harness logs, `raw/before.txt` / `raw/after.txt` / `raw/env.txt`, and writes
+the medians tables (`tools/medians.py`) to `raw/summary.md`. `run.sh fetch` fetches without
+setting up or launching; `run.sh clean` removes `/root/t42`. Locally
 (akio only): `cargo run --release -p akio-http --example abs-form-bench -- absolute 2 32 epoll 2`
 and `cargo run --release -p akio-http --example http-target-server -- 127.0.0.1:8080 4 epoll`.
 
 `quiet.sh` stops `fit-llm.service` and `gnome-remote-desktop` only: `qwen4.service` and its
-`strata*` processes (the external LLM campaign) are not stopped. `on-host.sh` records per row
-the load, the `fit-llm` and `qwen4` states, the strata processes' CPU and every other
-process's CPU; a row is marked CONTENDED when `fit-llm` is active, or `qwen4` is active and
-the strata processes used more than 2% of a core, or another process used more than 50 ms a
-second. The host build is kept at `$DIR` for a rerun until `run.sh clean`.
+`strata*` processes (the external LLM campaign) are not stopped. `row.sh` records per row the
+load, `quiet.state` and the `fit-llm` and `qwen4` states before and after, the strata
+processes' CPU and every other process's CPU; a row is marked CONTENDED when `fit-llm` is
+active, or `qwen4` is active and the strata processes used more than 2% of a core, or another
+process used more than 50 ms a second, and CONTENDED_lost when `quiet.state` was missing
+before or after or `fit-llm` was active before or after. The host build is kept at `$DIR` for
+a rerun until `run.sh clean`.
 
 Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host under `quiet.sh`
 (docs/rules.md rule 17), never from a macOS or loaded host.
 
 ## Files
 
-- `tools/run.sh`: extracts base/feat, syncs, builds on the host, runs the window, fetches the
-  raw data, writes the medians.
+- `tools/run.sh`: extracts base/feat, syncs, builds on the host, launches and polls the
+  resumable runner, fetches the raw data, writes the medians; `fetch` and `clean` subcommands.
 - `tools/on-host-build.sh`: builds the three harnesses for base, feat and cur from the one
   source each.
-- `tools/on-host.sh`: the rounds, the per-row load/CPU hygiene and the `rows.tsv` rows and
-  logs.
+- `tools/row.sh`: one row as its own short process (the measurement, the load/quiet/CPU
+  hygiene and the `rows.tsv` line).
+- `tools/driver.sh`: the resumable row walk (skips rows in `rows.tsv`, retries a no-rate row
+  up to twice, `STOP` after four failed rows, `ALLDONE`).
+- `tools/window.sh`: restarts the driver until `ALLDONE`/`STOP`.
+- `tools/go.sh`: opens `quiet.sh run` windows until `ALLDONE`/`STOP` (detached with
+  `setsid nohup` by `run.sh`).
 - `tools/medians.py`: the tables.
 - `raw/`: the window's data and logs (added by the run).
 
