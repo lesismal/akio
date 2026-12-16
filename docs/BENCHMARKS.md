@@ -6032,3 +6032,25 @@ none CONTENDED_lost; load 3.86-5.64 (the benchmark's own). The reported window i
 trial window (125/126, one `AddrInUse` row from an h2load ephemeral port colliding with the
 server port, a broken strata sum) is kept locally and not pooled. No production change;
 optimized: checked, no further pass. Report: [report.md](../bench/results/http-targets-2026-12-16/report.md).
+
+## A client response's server chain over TLS, the refused-certificate path (M15-T43, 2026-12-16)
+
+The row (ADR-193, akit A277) was benchmarked plaintext (2026-11-29: `client-bench` h1/h2, epoll/
+io_uring, 0.998-1.005x); its left said the A/B is plaintext, where a response clones an `Option`,
+while over TLS it clones an `Arc` per response, not measured on its own. Both measured now: base
+`932474df2` (the tree ADR-193 was written against, not main) against feat `d299b1823` (on main),
+the same `client-bench.rs` in both trees plus a TLS mode (`AKIO_CLIENT_TLS=1`: self-signed ECDSA
+P-256 cert for localhost, `Tls::server` in-process, `Client::with_tls` for h1, `H2Client::dial_blocking`
+with ALPN h2 for h2; TLS 1.3, default suites, no tickets/early data, the handshake in the
+unmeasured warm-up; plaintext default unchanged), 4 rounds x 8 combinations (h1/h2 x epoll/uring x
+plaintext/TLS) = 64 rows, short per-row processes with the resumable split driver, one quiet
+window; 14 of 64 rows contended (other 85-19,792 ms/s, an external session) and excluded. Per-round
+feat/base medians (n=2-4): plaintext h1 epoll **1.0039**, h1 io_uring **0.9565**, h2 epoll
+**0.9993**, h2 io_uring **0.9927**; TLS h1 epoll **0.9985**, h1 io_uring **1.0097**, h2 epoll
+**0.9963**, h2 io_uring **0.9355**; CPU ns/req 0.991-1.015. The `Arc` clone per response is not
+visible over TLS (three TLS cells 0.996-1.010); the two cells away from 1 — plaintext h1 io_uring
+0.9565 (n=3) and TLS h2 io_uring 0.9355 (n=2) — are reported, not attributed; no measured win, no production change. Not measured: the refused-certificate path
+(`RefusedCertificate`, `ClientError::Tls`, a pin mismatch, a refused OCSP staple -- every handshake
+here succeeds); TLS 1.2, kTLS, resumption/0-RTT, post-quantum, client certs, other suites/certs and
+servers; large responses; HTTP/3/WebSocket/proxies. Report:
+`bench/results/akio-client-chain-tls-2026-12-16/report.md`.

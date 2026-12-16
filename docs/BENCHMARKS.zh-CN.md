@@ -5136,3 +5136,18 @@ active，strata 0.0-5.0 ms/s（除两行 strata 进程集合变化 —— 退出
 3.86-5.64（基准自身的负载）。报告窗口是第二个；试验窗口（125/126，一行因 h2load 临时端口与服务器端口
 相撞 `AddrInUse`，strata 求和有 bug）只保留在本地、不合并。无生产代码改动；优化：已核查，不再有下一轮。
 报告：[report.md](../bench/results/http-targets-2026-12-16/report.md)。
+
+## TLS 下客户端响应上的服务器证书链、拒绝证书路径（M15-T43，2026-12-16）
+
+该行（ADR-193，akit A277）此前只测了明文（2026-11-29：`client-bench` h1/h2、epoll/io_uring，0.998-1.005 倍）；其 left 说
+A/B 是明文（响应 clone 一个 `Option`），而 TLS 下每响应 clone 一个 `Arc`，没有单独测过。现在两者都测了：base
+`932474df2`（ADR-193 写就时对照的树，不是 main）对 feat `d299b1823`（已在 main 上），两棵树同一个 `client-bench.rs` 外加一个
+TLS 模式（`AKIO_CLIENT_TLS=1`：为 localhost 的自签名 ECDSA P-256 证书、进程内 `Tls::server`、h1 用 `Client::with_tls`、h2 用
+`H2Client::dial_blocking` 加 ALPN h2；TLS 1.3、默认套件、无票据/早数据，握手在不计时的预热里；明文默认不变），4 轮 × 8 个组合
+（h1/h2 × epoll/uring × 明文/TLS）= 64 行，逐行短进程加可续跑驱动，一个安静窗口；64 行中 14 行受干扰（其他进程 85-19,792 ms/s，
+另一个会话）已排除。每轮 feat/base 中位（n=2-4）：明文 h1 epoll **1.0039**、h1 io_uring **0.9565**、h2 epoll **0.9993**、
+h2 io_uring **0.9927**；TLS h1 epoll **0.9985**、h1 io_uring **1.0097**、h2 epoll **0.9963**、h2 io_uring **0.9355**；CPU
+ns/req 0.991-1.015。每响应的 `Arc` clone 在 TLS 上看不出来（TLS 三个格 0.996-1.010）；两个偏离 1 的格 —— 明文 h1 io_uring 0.9565（n=3）与 TLS h2 io_uring 0.9355（n=2）—— 已报告、
+未归因；没有可测收益，无生产代码改动。未测：拒绝证书路径（`RefusedCertificate`、`ClientError::Tls`、pin 不匹配、被拒的 OCSP
+staple —— 这里每次握手都成功）；TLS 1.2、kTLS、恢复/0-RTT、后量子、客户端证书、其他套件/证书与服务端；大响应；
+HTTP/3/WebSocket/代理。报告在 `bench/results/akio-client-chain-tls-2026-12-16/report.md`。

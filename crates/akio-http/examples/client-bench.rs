@@ -30,6 +30,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use akio::tls::{
+    Certificate, ClientConfig as TlsClientConfig, PrivateKey, RootCerts,
+    ServerConfig as TlsServerConfig, Tls,
+};
 use akio::{Backend, Engine, Listener};
 use akio_http::{
     Context, Router,
@@ -146,6 +150,10 @@ fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let external = args.next();
+    // M15-T43: a TLS run — the server's certificate chain is carried on each response
+    // (Option<Arc<..>>, cloned once per response when there is one), the path the plaintext A/B
+    // of ADR-193 could not exercise.
+    let tls = std::env::var_os("AKIO_CLIENT_TLS").is_some_and(|v| v != "0");
     if h2 && external.is_some() {
         eprintln!("client-bench: an external url drives h1 only");
         std::process::exit(2);
@@ -157,6 +165,8 @@ fn main() {
             Backend::Epoll
         }
     };
+    let mut tls_server: Option<TlsServerConfig> = None;
+    let mut tls_client: Option<TlsClientConfig> = None;
     let server = if external.is_none() {
         let router = if body_bytes > 0 {
             let payload: Arc<Vec<u8>> = Arc::new(vec![b'a'; body_bytes]);
@@ -168,15 +178,32 @@ fn main() {
                 ctx.text(200, "Hello, World!");
             })
         };
-        let server = Engine::builder()
-            .listen(
-                Listener::tcp("127.0.0.1:0".parse().expect("addr"))
-                    .backend(backend())
-                    .threads(threads)
-                    .serve(serve(router)),
-            )
-            .build()
-            .expect("server");
+        let listener = Listener::tcp("127.0.0.1:0".parse().expect("addr"))
+            .backend(backend())
+            .threads(threads);
+        let server = if tls {
+            let ck = akio_x509::generate_simple_self_signed(["localhost"]).expect("certificate");
+            let cert = Certificate::from_der(ck.0.as_der().to_vec());
+            let sb = TlsServerConfig::builder(
+                vec![cert.clone()],
+                PrivateKey::from_pkcs8_der(ck.1.to_pkcs8_der()),
+            );
+            let sb = if h2 { sb.alpn(["h2", "http/1.1"]) } else { sb };
+            tls_server = Some(sb.build().expect("server cfg"));
+            let mut roots = RootCerts::empty();
+            roots.add(&cert).expect("root");
+            let cb = TlsClientConfig::builder().roots(roots);
+            let cb = if h2 { cb.alpn(["h2"]) } else { cb };
+            tls_client = Some(cb.build().expect("client cfg"));
+            Engine::builder().listen(listener.serve(Tls::server(
+                tls_server.clone().expect("server cfg"),
+                serve(router),
+            )))
+        } else {
+            Engine::builder().listen(listener.serve(serve(router)))
+        }
+        .build()
+        .expect("server");
         server.start().expect("start");
         Some(server)
     } else {
@@ -198,21 +225,35 @@ fn main() {
     ce.start().expect("start");
     let url: Arc<str> = match external {
         Some(url) => url.into(),
-        None => format!("http://{}/plaintext", addr.expect("in-process server")).into(),
+        None => {
+            let a = addr.expect("in-process server");
+            if tls {
+                format!("https://localhost:{}/plaintext", a.port()).into()
+            } else {
+                format!("http://{a}/plaintext").into()
+            }
+        }
     };
     let driver = if h2 {
+        let tls_cfg = if tls {
+            tls_client.take().map(|c| (c, "localhost"))
+        } else {
+            None
+        };
         let conns = (0..threads)
             .map(|_| {
                 H2Client::dial_blocking(
                     &ce,
                     addr.expect("in-process server"),
-                    None,
+                    tls_cfg.clone(),
                     H2Options::default(),
                 )
             })
             .collect::<std::io::Result<Vec<_>>>()
             .expect("h2 connect");
         Driver::H2(Arc::new(conns), Arc::new(AtomicUsize::new(0)))
+    } else if tls {
+        Driver::H1(Client::new(ce).with_tls(tls_client.take().expect("client cfg")))
     } else {
         Driver::H1(Client::new(ce))
     };
