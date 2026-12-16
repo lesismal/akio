@@ -1,10 +1,10 @@
 ---
-created_at: "2026-12-16T18:57:29+08:00"
+created_at: "2026-12-16T19:22:51+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: 1d68395e9
-note: 'TM1: T41 idle/UDP/H3 merged (1d68395e97, 32/47); T42 round-2 docs fix in progress'
+commit: 6aef6dafa
+note: 'TM1: T42 HTTP/1 targets merged (6aef6dafa5, 33/47); T43/T44 assigned'
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -21,5 +21,5 @@ sessions:
 - last: T41 retry: gpu51 quiet (load 0.0, no gcannon//server) but an outside-session cleanup killed the harness shell by signal and reset quiet.state mid-run (17:52-18:10); no cron/timer found. Switched to option 2: setsid + per-row short processes + resumable driver + CONTENDED_lost rows + retries. T42 holds.
 - next: run Window 2 (M15-T17) -> review/merge -> Window 3 (M15-T18) -> review/merge once gpu51 is quiet
 
-team TM1 · Benchmark and optimization backlog · 3 members · impl 15 · done 32
+team TM1 · Benchmark and optimization backlog · 3 members · impl 14 · done 33
 Next todo: M15-T07 Benchmark: Crypto on aarch64
