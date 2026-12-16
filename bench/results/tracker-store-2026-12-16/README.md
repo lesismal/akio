@@ -1,7 +1,8 @@
 # Tracker store: a bound of all peers, settings in place, hooks, fib's answers (M15-T36)
 
-**Status: method and harness — the timed window runs after impl-a's T35 window; the numbers
-are in [report.md](report.md) once it exists.**
+**Status: measured 2026-12-16 on the benchmark host in one quiet window; the numbers, the
+window hygiene and the decision are in [report.md](report.md).** This file is the method and
+the reproduction.
 
 ## What is compared
 
@@ -79,8 +80,12 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 
 ## What the row needs
 
-The row says **benchmarked: no**, **optimized: no**, with the same-run A/B named in its left.
-This run measures announces/s through `handle_udp` and `handle_http` (base before A285 against
-the tree with it, no hooks set), the fib's answers by mode, and the bound, settings-in-place
-and hooks variants on the new tree; what the cells become is decided by the numbers and
-stated in the report.
+The row said **benchmarked: no**, **optimized: no**, with the same-run A/B named in its left.
+This run measured announces/s through `handle_udp` and `handle_http` (base `8f165a95`, the
+tree before A285, against the branch tree with it, no hooks set): udp 0.969, udp-churn 0.946,
+http-compact 0.917, http-noncompact 1.008, http-default 0.644 (fib's answers: the old answer
+had no peers, the new 50), http-churn 0.836; the new-tree variants: hooks 0.929 (400,400
+calls), bound 0.992 (peers() 100,000 vs 100), settings 1.000 (peers() 200/200). The row is
+yes/yes: benchmarked from this run, optimized "no further pass" — the A285 per-request work
+costs 3-8% of announces/s and no measured win shows for a further change; the not-measured
+list is in the left.

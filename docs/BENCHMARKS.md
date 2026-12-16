@@ -5785,3 +5785,41 @@ live trackers, failing web seeds, other `PeerSource` values); the tracker/DHT/LS
 network paths; disk-backed recheck and builds, other sizes, a stopped build waiting on I/O, a
 recheck with peers or readers; the 1.5% in-place vs readd difference. Report:
 `bench/results/bittorrent-state-2026-12-16/report.md`.
+
+## Tracker store: a bound of all peers, settings in place, hooks, fib's answers (M15-T36, 2026-12-16)
+
+The row's feature (ADR-196, akit A285): the tracker store's `max_total_peers` bound, settings
+changed in place behind `RwLock<Arc<TrackerConfig>>`, the `allow_fn`/`authorize` hooks, and
+answers that follow fib's tracker. A285 is in main (`d6240cd62`) and the tracker code is
+unchanged since, so the A/B is the tree before it (`8f165a95`, `d6240cd62~1`) against the tree
+with it (the branch tree) — neither side is called main. `tracker-bench` (new example) is the
+same source for both trees and calls `handle_udp`/`handle_http` in-process, one fresh server
+per run, default config, no hooks set, one process per (mode, tree) per round, the tree order
+alternating, CPUs 2-9, 7 rounds: `udp` (200 leecher peers re-announcing, num_want 50),
+`udp-churn` (new and stopped peers alternating), `http-compact` (`compact=1`, `numwant=50`),
+`http-noncompact` (`compact=0`), `http-default` (the bare announce: fib's answers) and
+`http-churn`; 200,000 announces. Report with medians, ranges and the answer bytes:
+[report.md](../bench/results/tracker-store-2026-12-16/report.md).
+
+| Mode | base announces/s | new announces/s | medians new/base | same-round new/base | answer bytes |
+|---|---:|---:|---:|---:|---:|
+| udp | 1,057,348 | 1,025,072 | 0.969 | 0.967 (0.952-0.988) | 320 -> 320 |
+| udp-churn | 2,799,882 | 2,648,510 | 0.946 | 0.965 (0.939-1.316) | 20 -> 20 |
+| http-compact | 708,890 | 649,785 | 0.917 | 0.917 (0.903-0.923) | 360 -> 380 |
+| http-noncompact | 68,842 | 69,398 | 1.008 | 1.009 (0.987-1.041) | 1,508 -> 1,528 |
+| http-default | 1,057,179 | 681,303 | 0.644 | 0.643 (0.624-0.660) | 58 -> 380 |
+| http-churn | 1,220,771 | 1,020,378 | 0.836 | 0.837 (0.828-0.849) | 56 -> 76 |
+
+The tree with A285 is slower on the per-request path: the cost of the `RwLock<Arc<TrackerConfig>>`
+read and `Arc` clone per request, the stricter fib's-answers parser, the `external ip` field
+(360 -> 380 bytes), the `max_total_peers` atomic per new or leaving peer and the hook checks —
+3-8% of announces/s on the like-for-like paths, 16% on the tiny-answer churn, within noise
+where the answer building dominates (http-noncompact 1.008). `http-default` 0.644 is the
+fib's-answers content: the old tree treated a missing `left` as a seeder and answered no peers
+(58 bytes) where the new one treats it as a leecher and answers 50 (380 bytes), not a
+like-for-like cost. New-tree variants (the old tree has none; baseline against variant in one
+process): hooks 0.929 (400,400 calls = one `allow_fn` and one `authorize` per announce plus
+the warm-up's 400), the bound full at 100 peers 0.992 (`peers()` 100,000 baseline — its
+per-swarm cap — vs 100), settings swapped every ~200 µs 1.000 (`peers()` 200 before and after:
+the swarms kept). Optimized: no further pass — no measured win for a change, the per-request
+work is the minimal one the row's left names.

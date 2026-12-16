@@ -10,6 +10,22 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：tracker 存储——peer 总上限、就地修改设置、钩子、与 fib 一致的应答（M15-T36）
+
+- **akio-bittorrent**：在安静主机上一个窗口用 `tracker-bench`（新示例，两棵树同一份源码，在进程内调用
+  `handle_udp`/`handle_http`，默认配置、不设钩子，每轮每个（模式, 树）一个进程，树顺序轮换，CPU 2-9，7 轮，
+  200,000 次 announce × 200 个 peer）测量。A285 已在 main（`d6240cd62`），tracker 代码自那以后未变，所以 base =
+  它之前的树（`8f165a95`，`d6240cd62~1`），new = 分支树——都不叫 main。announce/s base -> new：udp 1,057,348 ->
+  1,025,072（0.969；同轮 0.952-0.988；两边 320 B），udp-churn 2,799,882 -> 2,648,510（0.946；0.965；20 B），
+  http-compact 708,890 -> 649,785（0.917；0.903-0.923；360 -> 380 B），http-noncompact 68,842 -> 69,398（1.008；
+  0.987-1.041；1,508 -> 1,528 B），http-default 1,057,179 -> 681,303（0.644；58 -> 380 B——旧树把缺 `left` 当
+  seeder 不给 peer，新树给 50 个：fib 的应答），http-churn 1,220,771 -> 1,020,378（0.836；0.828-0.849；56 -> 76 B）。
+  新树变体：钩子 631,664 -> 586,752（0.929；400,400 次调用 = 每次 announce 一次 `allow_fn` + 一次 `authorize` +
+  预热 400），总上限在 100 个 peer 处满 634,114 -> 629,127（0.992；`peers()` 基线 100,000——其每 swarm 上限——对
+  100），每 ~200 µs 换设置 628,518 -> 628,729（1.000；`peers()` 200/200，swarm 保留）。优化：无需再做——A285 的
+  每请求工作在可比路径上的代价是 announce/s 的 3-8%（http-default 是 fib 应答内容的变化，不是可比代价），没有可采纳
+  的实测收益。报告在 `bench/results/tracker-store-2026-12-16`；DEV-PLAN 行 yes/yes。
+
 ### 基准：种子的 tracker、peer 来源、web seed、重新校验；按所选文件构建（M15-T35）
 
 - **akio-bittorrent**：`bt-state-bench`（新示例）：8 个 tracker/web seed/已连接对端下状态读取 0.02-0.19 µs/次，
