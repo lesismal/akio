@@ -1,10 +1,10 @@
 ---
-created_at: "2026-12-17T00:56:07+08:00"
+created_at: "2026-12-17T01:34:33+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: 5f050baed
-note: 'TM1: T44 media roles merged (5f050baed8, 35/47); T45/T50 assigned'
+commit: 9c44f8cda
+note: 'TM1: T45 hub slot merged (9c44f8cdaf, 36/47); T50 waiting for host (external HttpArena/builds)'
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -23,5 +23,5 @@ sessions:
 - next: staff T45 (hub stream slot) and T50 (instance pool job) next
 - next: T19/T20 eBPF/DPDK and T05/T07 NUMA/aarch64 stay deferred on hardware
 
-team TM1 · Benchmark and optimization backlog · 3 members · impl 12 · done 35
+team TM1 · Benchmark and optimization backlog · 3 members · impl 11 · done 36
 Next todo: M15-T07 Benchmark: Crypto on aarch64
