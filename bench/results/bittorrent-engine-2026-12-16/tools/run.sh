@@ -5,7 +5,7 @@
 #   own    = bt-bench of the branch, the client's own engine (default)
 #   caller = bt-bench of the branch, BT_BENCH_ENGINE=1 (the client on a caller's engine)
 #
-#   quiet.sh run tools/run.sh     # TCP: bt-bench 256 5; uTP: bt-bench 32 3 (uTP here is ~14 MiB/s)
+#   quiet.sh run tools/run.sh     # TCP: bt-bench 256 5; uTP: bt-bench 16 3 (uTP is slow here)
 set -euo pipefail
 trap 'echo "run.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 W=${W:-/root/m15t37}
@@ -14,7 +14,7 @@ CPUS=${CPUS:-2-9}
 B0=${B0:-$W/tb/release/examples/bt-bench}
 B1=${B1:-$W/t/release/examples/bt-bench}
 TCP_ARGS=${TCP_ARGS:-"256 5"}
-UTP_ARGS=${UTP_ARGS:-"32 3"}
+UTP_ARGS=${UTP_ARGS:-"16 3"}
 O=$W/run-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$O"
 cd "$W"

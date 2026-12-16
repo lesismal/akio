@@ -5833,7 +5833,7 @@ tree the feature commit `55a687f10`, ADR-196 akit A283, was written against; the
 not main). 7 rotating rounds, CPUs 2-9, `quiet.sh`. **TCP** (`256 5`): base 2,489.2, own 2,473.7,
 caller 2,488.5 MiB/s — caller/own **1.014** (0.962-1.033), base/own **0.995** (0.993-1.056): the
 caller's engine costs nothing measurable and the default path did not move. **uTP** (`16 3`; uTP at
-256 MiB ran at ~13 MiB/s and was stopped): base 3.9, own 7.8, caller 5.2 MiB/s (2.6-15.3) —
+256 MiB ran at ~13 MiB/s and was stopped): base 3.9, own 7.8, caller 5.2 MiB/s (own 2.6-15.3, caller 3.5-10.3) —
 caller/own 0.825 (0.340-3.0), base/own 0.757 (0.190-2.42): uTP is slow and too variable here to
 resolve a difference. The uTP rows ran through the caller engine's bound socket: `Client::join_engine`
 adds the TCP listener (`Engine::add_listener`) and binds the UDP socket (`Engine::bind_udp`) with

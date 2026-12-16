@@ -11,8 +11,8 @@ through the peer's connection as before)."
 **Answer. TCP: the caller's engine costs nothing measurable — the client on a caller's engine
 2,488.5 MiB/s against 2,473.7 on its own, per-round ratio **1.014** (0.962–1.033); the pre-feature
 tree against the branch's own engine: 2,489.2 against 2,473.7, **0.995** (0.993–1.056). uTP: both
-paths are slow and so variable here (2.6–15.3 MiB/s over the rounds) that the comparison is not
-resolvable — own engine 7.8 MiB/s (2.6–15.3), caller's engine 5.2 (3.5–10.2), per-round ratio
+paths are slow and so variable here (2.6–15.3 MiB/s over all three binaries' rounds) that the comparison is not
+resolvable — own engine 7.8 MiB/s (2.6–15.3), caller's engine 5.2 (3.5–10.3), per-round ratio
 **0.825** (0.340–3.0); the pre-feature 3.9 (2.9–10.4), 0.757 (0.190–2.42). The uTP rows did run
 through the caller engine's bound socket (`engine=true`, data transferred, no failure). No
 production change; the harness got one switch.**
@@ -32,8 +32,9 @@ production change; the harness got one switch.**
     `start()` — passed as `ClientConfig::engine` to the seeder and to every leecher (the round's
     client). `udp_client_threads` so the client's `Engine::bind_udp` works; `client_threads` for
     its dials — the same thread counts as a client's own engine. This is the branch's only change
-    to `bt-bench.rs` (2 env read, the engine built once, `c.engine = Some(engine)`); the default
-    run is unchanged.
+    to `bt-bench.rs`: one env read (`BT_BENCH_ENGINE`), the engine built once, `c.engine =
+    Some(engine)`; the default run's behaviour and numbers are unchanged (its printed switch line
+    gains `engine=false`).
 - **What the client does on the caller's engine** (`Client::join_engine`, in the code):
   `Engine::add_listener` (its TCP listener, 2 threads), `Engine::bind_udp` (its UDP socket on the
   same port number) and `UdpPort::attach_binding(engine, binding)`; its dials, tracker client and
@@ -73,7 +74,7 @@ production change; the harness got one switch.**
 |---|---:|---:|
 | `base` (its own engine) | 3.9 (2.9–10.4) | vs `own`: 0.757 (0.190–2.42) |
 | `own` (the client's own engine) | 7.8 (2.6–15.3) | – |
-| `caller` (`BT_BENCH_ENGINE=1`) | 5.2 (3.5–10.2) | vs `own`: 0.825 (0.340–3.0) |
+| `caller` (`BT_BENCH_ENGINE=1`) | 5.2 (3.5–10.3) | vs `own`: 0.825 (0.340–3.0) |
 
 ## Reading
 
@@ -114,7 +115,7 @@ production change; the harness got one switch.**
 ## Reproducing
 
 `bench/results/bittorrent-engine-2026-12-16/tools/run.sh` runs the 7 rounds under `quiet.sh`
-(`ROUNDS=7`, TCP `256 5`, uTP `16 3`, the three binaries `$W/tb`, `$W/t`; `BT_BENCH_ENGINE=1` for
+(`ROUNDS=7`, the script's defaults TCP `256 5` and uTP `16 3`, the three binaries `$W/tb`, `$W/t`; `BT_BENCH_ENGINE=1` for
 `caller`). The raw rows ([raw/rows.tsv](raw/rows.tsv): round, load average, variant, transport,
 median MiB/s, other ms/s, engine ms/s, contended), the environment
 ([raw/env.txt](raw/env.txt): host, kernel, CPUs, load, df, commit, the two binaries' hashes), the

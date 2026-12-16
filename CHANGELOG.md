@@ -17,7 +17,7 @@ All notable changes to `akio` are documented here. The format follows
   run, and `bt-bench` of `55a687f10^` (the tree the feature is written against) as base, 7 rotating
   rounds, CPUs 2-9: TCP `256 5` base 2,489.2, own 2,473.7, caller 2,488.5 MiB/s (caller/own 1.014,
   0.962-1.033; base/own 0.995, 0.993-1.056) — no measurable cost; uTP `16 3` base 3.9, own 7.8, caller
-  5.2 MiB/s (2.6-15.3; caller/own 0.825, 0.340-3.0) — too slow and variable to resolve. The uTP rows
+  5.2 MiB/s (own 2.6-15.3, caller 3.5-10.3; caller/own 0.825, 0.340-3.0) — too slow and variable to resolve. The uTP rows
   ran through the caller engine's bound socket (`UdpBinding::send_to` for the first datagram, the
   peer's connection after; by code reading plus the rows running). No production change; report in
   `bench/results/bittorrent-engine-2026-12-16`, DEV-PLAN row benchmarked yes, optimized n/a (no cheap

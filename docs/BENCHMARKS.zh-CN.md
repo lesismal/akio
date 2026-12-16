@@ -4981,7 +4981,7 @@ announce 一次 `allow_fn` 和一次 `authorize` + 预热的 400），总上限�
 `55a687f10`，ADR-196 akit A283 写就时的树；同一个基准文件，不是 main）。7 轮轮换，CPU 2-9，`quiet.sh`。**TCP**（`256 5`）：
 base 2,489.2、own 2,473.7、caller 2,488.5 MiB/s —— caller/own **1.014**（0.962-1.033）、base/own **0.995**（0.993-1.056）：
 调用方引擎没有可测代价，默认路径也没有变化。**uTP**（`16 3`；uTP 在 256 MiB 时约 13 MiB/s，已停止）：base 3.9、own 7.8、
-caller 5.2 MiB/s（2.6-15.3）—— caller/own 0.825（0.340-3.0）、base/own 0.757（0.190-2.42）：uTP 太慢且波动大，分辨不出差别。
+caller 5.2 MiB/s（own 2.6-15.3，caller 3.5-10.3）—— caller/own 0.825（0.340-3.0）、base/own 0.757（0.190-2.42）：uTP 太慢且波动大，分辨不出差别。
 uTP 行跑在调用方引擎绑定的套接字上：`Client::join_engine` 加 TCP listener（`Engine::add_listener`）并绑定 UDP 套接字
 （`Engine::bind_udp`）与 `UdpPort::attach_binding`，对端首包走 `UdpBinding::send_to`，其余与以前一样走对端连接 —— 由代码阅读与行
 跑通佐证，没有逐包计数。其他进程 3.4-20.2 ms/s，qwen/strata 引擎 0.0-3.4 ms/s，没有一行超过 50 ms/s 阈值；负载 0.10-0.96。

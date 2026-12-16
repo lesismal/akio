@@ -20,7 +20,7 @@
 
 TCP: `base` 2,489.2, `own` 2,473.7, `caller` 2,488.5 MiB/s — caller/own **1.014** (0.962–1.033),
 base/own **0.995** (0.993–1.056): the caller's engine costs nothing measurable, the default path
-did not move. uTP: `base` 3.9, `own` 7.8, `caller` 5.2 MiB/s (ranges 2.6–15.3) — caller/own 0.825
+did not move. uTP: `base` 3.9, `own` 7.8, `caller` 5.2 MiB/s (`base` 2.9–10.4, `own` 2.6–15.3, `caller` 3.5–10.3) — caller/own 0.825
 (0.340–3.0), base/own 0.757 (0.190–2.42): uTP is slow and too variable here to resolve a
 difference; the uTP rows ran through the caller engine's bound socket (`UdpBinding::send_to` first
 datagram, the peer's connection after; by code reading plus the rows running, no per-datagram
@@ -37,7 +37,7 @@ production change; details in [report.md](report.md).
 
 ```sh
 W=/root/m15t37 /root/akio-bench/quiet.sh run bash -c \
-    'cd /root/m15t37 && ROUNDS=7 UTP_ARGS="16 3" bash tools/run.sh'
+    'cd /root/m15t37 && ROUNDS=7 bash tools/run.sh'
 ```
 
 Launch detached (`setsid nohup … < /dev/null`) and leave the host alone while it runs.
