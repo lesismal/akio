@@ -82,15 +82,19 @@ fan-out), far from filling the table.
   `qwen4` states before and after the row, the strata CPU (ms/s) and every other process's CPU
   (ms/s; includes the strata processes as in T40), CONTENDED by the fixed rule (`fit-llm` active,
   or `qwen4` active and strata over 2% of a core, or another process over 50 ms/s) and
-  CONTENDED_lost (quiet window not held). Rows stay; no row is dropped.
+  CONTENDED_lost (quiet window not held). Rows stay in `raw` with their labels; CONTENDED and
+  CONTENDED_lost rows are excluded from the medians and the ratios, and n per cell is the clean
+  rows (the same rule as the T43 report's excluded rows).
 - **Runner**: the T41 split driver (`tools/run.sh` → `go.sh` → `window.sh` → `driver.sh` →
   `row.sh`): short per-row processes, rows appended to `raw/rows.tsv` at once, a no-result row
   retried up to twice (then `raw/failed.txt`; four failed rows stop the driver), rows already on
   disk skipped on a resume, `setsid nohup` and quiet.sh windows restarted until `ALLDONE`.
-- **Metric**: medians and min-max over the rounds; the ratio of the medians and the median
-  (min-max) of the same-round ratios, both labelled; base/feat/cur for the seven base-API rows,
-  feat/cur (cur/feat ratio) for the five new-API rows. `raw/summary.md` also lists the settings of
-  each row from its extras.
+- **Metric**: medians and min-max over the clean (uncontended) rows, n per cell; the ratio of the
+  medians and the median (min-max) of the same-round ratios, both labelled; base/feat/cur for the
+  seven base-API rows, feat/cur (cur/feat ratio) for the five new-API rows. Contended rows are
+  kept in `raw` and excluded; if a cell's clean n is below 2 the full window is rerun fresh
+  rather than pooling a thin set. `raw/summary.md` also lists the settings of each row from its
+  extras.
 
 ## Reproduce
 

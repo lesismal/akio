@@ -8,9 +8,11 @@ cur can build.
 rows.tsv: `round<TAB>host<TAB>commit<TAB>tree<TAB>scenario<TAB>rate<TAB>cpu_us<TAB>
 server_cpu_us<TAB>load_cpu_us<TAB>units<TAB>errors<TAB>load1<TAB>quiet_before<TAB>
 quiet_after<TAB>fit_before<TAB>fit_after<TAB>qwen_before<TAB>qwen_after<TAB>strata_ms_s<TAB>
-other_ms_s<TAB>contended<TAB>contended_lost<TAB>extras`. Medians with (min-max); the ratio of
-the medians and the median (min-max) of the same-round ratios, both labelled; the per-row
-quiet/load/CPU hygiene and the CONTENDED / CONTENDED_lost counts.
+other_ms_s<TAB>contended<TAB>contended_lost<TAB>extras`. Medians with (min-max) over the clean
+rows: CONTENDED and CONTENDED_lost rows stay in raw with their labels and are excluded from the
+medians and the ratios; n is the clean rows per cell. The ratio of the medians and the median
+(min-max) of the same-round ratios, both labelled; the per-row quiet/load/CPU hygiene and the
+CONTENDED / CONTENDED_lost counts.
 """
 import collections
 import statistics as st
@@ -40,6 +42,8 @@ def med(vals, digits=0):
 
 
 def ratio_of_medians(num, den):
+    if not num or not den:
+        return None
     n = st.median(list(num.values()))
     d = st.median(list(den.values()))
     return None if not d else n / d
@@ -86,15 +90,19 @@ def main():
             "extras": p[22],
         }
 
-    def series(sc, tree, key):
+    def clean(sc, tree):
+        """The rows of a cell that count: not CONTENDED and not CONTENDED_lost."""
         return {
-            r: rows[sc][(tree, r)][key]
-            for (t, r) in rows[sc]
-            if t == tree
+            r: v
+            for (t, r), v in rows[sc].items()
+            if t == tree and v["contended"] != "yes" and v["lost"] != "yes"
         }
 
-    print("| Scenario | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/unit base / feat / cur |")
-    print("|---|---:|---:|---:|---:|---|---:|---|---:|---|")
+    def series(sc, tree, key):
+        return {r: v[key] for r, v in clean(sc, tree).items()}
+
+    print("| Scenario | n (base/feat/cur) | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/unit base / feat / cur |")
+    print("|---|---:|---:|---:|---:|---:|---|---:|---|---:|---|")
     for sc, label, runs_on in SCENARIOS:
         if runs_on != "bfc" or not rows.get(sc):
             continue
@@ -104,15 +112,22 @@ def main():
         cb = ratio_of_medians(rates["cur"], rates["base"])
         fr = same_round(rates["feat"], rates["base"])
         cr = same_round(rates["cur"], rates["base"])
-        cpu_txt = " / ".join(f"{st.median(list(cpus[t].values())):.2f}" for t in TREES)
+        ns = "/".join(str(len(rates[t])) for t in TREES)
+        rt = [
+            "--" if not rates[t] else med(list(rates[t].values()))
+            for t in TREES
+        ]
+        cpu_txt = " / ".join(
+            "--" if not cpus[t] else f"{st.median(list(cpus[t].values())):.2f}" for t in TREES
+        )
         print(
-            f"| {label} | {med(list(rates['base'].values()))} | {med(list(rates['feat'].values()))} | "
-            f"{med(list(rates['cur'].values()))} | {'--' if fb is None else f'{fb:.3f}'} | {spread(*fr)} | "
+            f"| {label} | {ns} | {rt[0]} | {rt[1]} | {rt[2]} | "
+            f"{'--' if fb is None else f'{fb:.3f}'} | {spread(*fr)} | "
             f"{'--' if cb is None else f'{cb:.3f}'} | {spread(*cr)} | {cpu_txt} |"
         )
     print()
-    print("| Scenario (new API; feat/cur only) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/unit feat / cur |")
-    print("|---|---:|---:|---:|---|---:|---|")
+    print("| Scenario (new API; feat/cur only) | n (feat/cur) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/unit feat / cur |")
+    print("|---|---:|---:|---:|---:|---|---:|---|")
     for sc, label, runs_on in SCENARIOS:
         if runs_on != "fc" or not rows.get(sc):
             continue
@@ -120,21 +135,30 @@ def main():
         cpus = {t: series(sc, t, "cpu") for t in ("feat", "cur")}
         cf = ratio_of_medians(rates["cur"], rates["feat"])
         cr = same_round(rates["cur"], rates["feat"])
-        cpu_txt = " / ".join(f"{st.median(list(cpus[t].values())):.2f}" for t in ("feat", "cur"))
+        ns = "/".join(str(len(rates[t])) for t in ("feat", "cur"))
+        rt = [
+            "--" if not rates[t] else med(list(rates[t].values()))
+            for t in ("feat", "cur")
+        ]
+        cpu_txt = " / ".join(
+            "--" if not cpus[t] else f"{st.median(list(cpus[t].values())):.2f}" for t in ("feat", "cur")
+        )
         print(
-            f"| {label} | {med(list(rates['feat'].values()))} | {med(list(rates['cur'].values()))} | "
+            f"| {label} | {ns} | {rt[0]} | {rt[1]} | "
             f"{'--' if cf is None else f'{cf:.3f}'} | {spread(*cr)} | {cpu_txt} |"
         )
     print()
     print(
-        "Rates are units/s: delivered packets (fan-out), messages the server hub received (RTMP "
-        "push), SRT packets sent (SRT push), HTTP playlist+segment requests (HLS), RTSP DESCRIBE "
-        "requests, publish starts, WHEP 201s, RTMPS messages the server hub received (both ends in "
-        "one process), MP4 probes (in one process). CPU us/unit is the server process's CPU for "
-        "fan-out / HLS / RTSP / RTMP start / WHEP, the load process's CPU for RTMP push / SRT push "
-        "/ RTMPS (both ends) and MP4 (this process's threads). A row that failed after 3 attempts "
-        "is in raw/failed.txt and absent here; the feat/cur-only rows have no base counterpart "
-        "(the new fields do not exist there)."
+        "Rates and CPU us/unit use only the clean rows: CONTENDED and CONTENDED_lost rows stay in "
+        "raw with their labels and are excluded; n is the clean rows per cell. Rates are units/s: "
+        "delivered packets (fan-out), messages the server hub received (RTMP push), SRT packets "
+        "sent (SRT push), HTTP playlist+segment requests (HLS), RTSP DESCRIBE requests, publish "
+        "starts, WHEP 201s, RTMPS messages the server hub received (both ends in one process), MP4 "
+        "probes (in one process). CPU us/unit is the server process's CPU for fan-out / HLS / RTSP "
+        "/ RTMP start / WHEP, the load process's CPU for RTMP push / SRT push / RTMPS (both ends) "
+        "and MP4 (this process's threads). A row that failed after 3 attempts is in raw/failed.txt "
+        "and absent here; the feat/cur-only rows have no base counterpart (the new fields do not "
+        "exist there)."
     )
     print()
     print("| Scenario | rows (base/feat/cur) | other ms/s (min-max) | strata ms/s (min-max) | quiet present | fit-llm active | qwen4 active | CONTENDED rows (base/feat/cur) | CONTENDED_lost rows (base/feat/cur) | errors |")
@@ -174,8 +198,24 @@ def main():
         "the benchmark server/load processes and the harness shell (it includes the strata "
         "processes as in T40); strata-ms/s is the strata processes alone (a negative value means "
         "the strata process set changed during the row). CONTENDED_lost marks a row whose quiet "
-        "window was not held. Rows stay, labels kept; no row is dropped."
+        "window was not held. Rows stay in raw with their labels; CONTENDED and CONTENDED_lost "
+        "rows are excluded from the medians and ratios, and n per cell is the clean rows."
     )
+    low = []
+    for sc, label, runs_on in SCENARIOS:
+        if not rows.get(sc):
+            continue
+        for t in TREES:
+            if not any(tt == t for (tt, r) in rows[sc]):
+                continue
+            n = len(clean(sc, t))
+            if n < 2:
+                low.append(f"{label} / {t}: n={n}")
+    if low:
+        print()
+        print("WARN clean rows below 2 per cell (rerun the full window if this persists):")
+        for w in low:
+            print(f"- {w}")
     if any(sc in rows for sc in ("rtmp-fanout", "hls-root", "mp4-probe")):
         print()
         print("Settings from the first row of each scenario (extras):")
