@@ -6054,3 +6054,79 @@ visible over TLS (three TLS cells 0.996-1.010); the two cells away from 1 — pl
 here succeeds); TLS 1.2, kTLS, resumption/0-RTT, post-quantum, client certs, other suites/certs and
 servers; large responses; HTTP/3/WebSocket/proxies. Report:
 `bench/results/akio-client-chain-tls-2026-12-16/report.md`.
+
+## akio-media for akit's streaming roles: RTMP start deadline and preamble, RTMP client counters and state hook, SRT push hooks, HLS of two formats, WHEP play wait (M15-T44, 2026-12-17)
+
+Same-run A/B on the quiet host, one quiet window resumed after external interference: base
+`90815d1e` (the tree before the batch), feat `d92490d83` (the batch tip, in main), cur the
+branch tree (main `7eb0e71a1` + this harness; runner `74d6a1c56`). The batch: A265, A263, A297,
+A298, A266, A267, A295, A264. The base-compatible harness (`media-roles-server`/`-bench`) is
+the same source in every tree; the new-API harness (`media-roles-feat-server`/`-bench`) is
+feat/cur only because base lacks the fields (`RtmpConfig`
+`start_timeout`/`max_message_bytes`, `RtmpClientConfig` `on_state`/`stats`/`tls`, `HlsConfig`
+`prefix`/`formats`, `WhipConfig` `play_wait`/`max_play_waiters`, `RtspConfig`
+`on_request`/`idle_timeout`, SRT `push_with`/hooks, `mp4::Prober`) — the one harness
+difference. 12 scenarios × the trees each runs on × 7 rounds, server CPUs 0-3 and load 4-11,
+in-process 2-9, 2 s loads (the sans-io MP4 probe is a 200,000-probe count row), warm-up
+unmeasured, one short process per row under a resumable driver. Scenarios: RTMP fan-out to 100
+players (source 2,000/s; delivered packets/s, server CPU/packet), RTMP push (unpaced; hub
+messages/s, load CPU/message), SRT push (unpaced; SRT packets/s, load CPU/packet), HLS root
+(`ts`) and HLS `/hls` (`ts`+`fmp4`, feat/cur), RTSP DESCRIBE default and `on_request` set
+(feat/cur), RTMP publish starts (start deadline armed), WHEP offers live and `play_wait`
+(feat/cur), RTMPS push over TLS (feat/cur, both ends in one process), MP4 Prober (feat/cur).
+The first part reached 102 rows and was stopped by the external `ha-ws-run`/`gcannon`
+containers (46 CONTENDED rows, kept in raw and excluded); the resumed window ran the remaining
+115 rows clean. 217/217 rows, 0 failed/zero-rate, 0 retries, 171 clean, 0 CONTENDED_lost,
+n per cell 4-7 (min 4; no rerun); quiet.state present and fit-llm inactive before/after every
+row, qwen4 inactive in the first 102 and active in the resumed 115, strata 0.0-4.0 ms/s, clean
+other 0.0-44.4 ms/s. Rows and logs: [raw/rows.tsv](../bench/results/media-roles-2026-12-16/raw/rows.tsv).
+
+| Scenario | n (base/feat/cur) | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/unit base / feat / cur |
+|---|---:|---:|---:|---:|---:|---|---:|---|---:|---|
+| RTMP fan-out, 100 players (delivered packets/s) | 6/4/7 | 199,973 (199,849-200,013) | 199,987 (199,982-199,998) | 199,978 (199,958-200,000) | 1.000 | 1.000 (1.000-1.001) | 1.000 | 1.000 (1.000-1.001) | 4.90 / 4.95 / 4.90 |
+| RTMP push send rate (messages/s in the server hub) | 6/6/6 | 228,320 (226,727-231,107) | 228,208 (227,595-229,631) | 229,288 (228,251-230,371) | 1.000 | 1.003 (0.996-1.006) | 1.004 | 1.007 (0.988-1.012) | 4.38 / 4.38 / 4.36 |
+| SRT push (SRT packets sent/s) | 4/5/6 | 88,500 (85,128-94,695) | 92,677 (81,405-94,486) | 87,306 (79,093-95,690) | 1.047 | 0.986 (0.928-1.089) | 0.987 | 1.015 (0.945-1.124) | 13.36 / 12.68 / 13.35 |
+| HLS playlist+segment requests/s (root, ts) | 7/6/4 | 94,454 (91,622-99,424) | 94,170 (92,040-98,978) | 98,703 (96,205-99,974) | 0.997 | 0.992 (0.980-0.999) | 1.045 | 1.020 (0.985-1.044) | 10.59 / 10.62 / 9.78 |
+| RTSP DESCRIBE requests/s (default config) | 4/5/7 | 105,754 (104,954-107,509) | 102,005 (96,847-105,239) | 107,229 (100,485-108,963) | 0.965 | 0.945 (0.923-1.001) | 1.014 | 0.984 (0.956-1.016) | 9.55 / 9.85 / 9.37 |
+| RTMP publish starts/s (start deadline armed) | 6/6/5 | 3,680 (3,666-3,682) | 3,680 (3,673-3,685) | 3,672 (3,665-3,681) | 1.000 | 1.001 (0.997-1.003) | 0.998 | 0.997 (0.995-1.003) | 161.66 / 158.98 / 137.77 |
+| WHEP offers/s (publisher live) | 6/5/6 | 155,956 (150,483-159,564) | 158,000 (150,368-159,277) | 157,805 (151,596-162,280) | 1.013 | 1.000 (0.980-1.043) | 1.012 | 1.012 (0.950-1.062) | 20.12 / 19.87 / 19.64 |
+
+| Scenario (new API; feat/cur only) | n (feat/cur) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/unit feat / cur |
+|---|---:|---:|---:|---:|---|---:|---|
+| HLS playlist+segment requests/s (/hls, ts+fmp4) | 4/5 | 102,821 (101,279-103,965) | 103,377 (97,488-103,487) | 1.005 | 1.004 (0.993-1.021) | 9.75 / 9.47 |
+| WHEP offers/s (play_wait, publisher after 1.5 s) | 7/6 | 80,026 (76,013-82,301) | 80,282 (79,606-82,362) | 1.003 | 1.002 (0.978-1.063) | 19.78 / 19.27 |
+| RTSP DESCRIBE requests/s (on_request set) | 6/6 | 106,380 (103,186-106,666) | 105,630 (99,576-108,930) | 0.993 | 1.005 (0.936-1.030) | 9.49 / 9.52 |
+| RTMPS push over TLS (messages/s, CPU both ends) | 4/6 | 221,864 (221,047-222,320) | 213,137 (212,493-214,035) | 0.961 | 0.960 (0.956-0.966) | 8.65 / 11.06 |
+| MP4 probe (probes/s, CPU in-process) | 5/5 | 813,021 (805,746-817,204) | 803,487 (791,045-828,276) | 0.988 | 0.995 (0.971-1.019) | 1.20 / 1.20 |
+
+Rates are units/s: delivered packets, hub messages, SRT packets, HTTP requests, DESCRIBE
+requests, publish starts, WHEP 201s, RTMPS hub messages (both ends), MP4 probes. CPU us/unit is
+the server process's CPU for fan-out / HLS / RTSP / RTMP start / WHEP, the load process's CPU
+for RTMP push / SRT push / RTMPS (both ends) and MP4 (this process's threads). Medians and
+ratios use the clean rows; n is the clean rows per cell; the 46 CONTENDED rows are excluded.
+
+The left's fan-out, push and HLS rows show no measurable cost: fan-out 1.000 (same-round 1.000,
+1.000-1.001; CPU 4.90/4.95 us/packet), push 1.000 (1.003, 0.996-1.006; 4.38/4.38), HLS root
+0.997 (0.992, 0.980-0.999; 10.59/10.62), HLS prefix+formats feat/cur 1.005 (1.004, 0.993-1.021;
+9.75/9.47). SRT push is noise-bound by its unpaced rate: 1.047 by the ratio of medians but
+0.986 (0.928-1.089) by the same-round median, cur/base 0.987 (1.015, 0.945-1.124), CPU
+13.36/12.68. The RTSP default path is the one measured cost: 0.965 by the ratio of medians,
+0.945 (0.923-1.001) same-round, CPU 9.55 → 9.85 us/request (+3%), cur/base 1.014; the
+per-request `on_request` check and query handling are visible at ~100k DESCRIBE/s, and the
+`on_request`-set row (both feat and cur have it) is 0.993 (1.005, 0.936-1.030; 9.49/9.52).
+RTMP start 1.000 (1.001, 0.997-1.003; 161.66/158.98; the timer never fired), WHEP offers 1.013
+(1.000, 0.980-1.043; 20.12/19.87), WHEP wait feat/cur 1.003 (1.002, 0.978-1.063; wait-max
+998.73 ms). RTMPS feat/cur 0.961 (0.960, 0.956-0.966; CPU 8.65/11.06 both ends) and MP4
+feat/cur 0.988 (0.995, 0.971-1.019; 813,021 probes/s, 1.20 us/probe, 52 reads and 1,182 read
+bytes per probe on the 7,040,852-byte, 86,401-sample file vs 1,038.0 us full parse) are
+feat/cur-only; their difference is later cur drift, not the batch. cur/base drift (later work):
+fan-out 1.000, push 1.004, SRT 0.987, HLS root 1.045, RTSP 1.014, start 0.998, WHEP 1.012.
+No production change; optimized: checked, no further pass.
+
+Hygiene: 217/217 rows, no failed or zero-rate row, no retry; 46 CONTENDED rows (all in the
+first 102-row part, other 72.7-15,590.7 ms/s; `ha-ws-run`/`gcannon`), 0 CONTENDED_lost, 171
+clean rows, n 4-7 per cell; quiet.state present and fit-llm inactive before/after every row,
+qwen4 inactive in the first 102 and active in the resumed 115, strata 0.0-4.0 ms/s; clean other
+0.0-44.4 ms/s. The first part's 102 rows with 46 CONTENDED are kept in raw and excluded; the
+reported window is the resumed run. Services restored, `/root/t44` cleaned, df 50G after the
+clean. Report: [report.md](../bench/results/media-roles-2026-12-16/report.md).

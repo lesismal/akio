@@ -10,6 +10,31 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: akio-media for akit's streaming roles: RTMP start deadline and preamble, RTMP client counters and state hook, SRT push hooks, HLS of two formats, WHEP play wait (M15-T44)
+
+- **akio-media**: measured on the quiet host in one resumed window, base `90815d1e` (the tree
+  before the batch), feat `d92490d83` (the batch tip, in main), cur = the branch tree (main
+  `7eb0e71a1` + this harness; runner `74d6a1c56`), 12 scenarios × the trees each runs on × 7
+  rounds, 217/217 rows, no failed/zero-rate row, no retry; the first window reached 102 rows and
+  was stopped by the external `ha-ws-run`/`gcannon` containers (46 CONTENDED rows, kept in `raw`
+  and excluded), the resumed window ran the remaining 115 rows clean; 171 clean rows, n per cell
+  4-7 (min 4; no rerun), 0 CONTENDED_lost; quiet.state present and fit-llm inactive before/after
+  every row, qwen4 inactive in the first 102 and active in the resumed 115, strata 0.0-4.0 ms/s,
+  clean other 0.0-44.4 ms/s. The left's fan-out (feat/base 1.000; same-round 1.000, 1.000-1.001;
+  CPU 4.90/4.95 us/packet), push (1.000; 1.003, 0.996-1.006; 4.38/4.38), HLS root (0.997;
+  0.992, 0.980-0.999) and HLS prefix+formats (feat/cur 1.005; 1.004, 0.993-1.021) show no
+  measurable cost; SRT push is noise-bound (1.047; 0.986, 0.928-1.089; CPU 13.36/12.68), and the
+  RTSP default path costs ~3.5-5.5% by rate (0.965; 0.945, 0.923-1.001) and +3% CPU per request
+  (9.55 → 9.85 us) from the new per-request `on_request`/query handling; RTMP start 1.000 (1.001,
+  0.997-1.003; 161.66/158.98), WHEP offers 1.013 (1.000, 0.980-1.043; 20.12/19.87), WHEP wait
+  (feat/cur 1.003, 1.002, 0.978-1.063; wait-max 998.73 ms), RTSP hook (feat/cur 0.993, 1.005,
+  0.936-1.030), RTMPS (feat/cur 0.961, 0.960, 0.956-0.966; CPU 8.65/11.06 both ends) and the MP4
+  probe (feat/cur 0.988, 0.995, 0.971-1.019; 813,021 probes/s, 1.20 us/probe, 52 reads and 1,182
+  read bytes per probe on the 7,040,852-byte, 86,401-sample file vs a 1,038.0 us full parse).
+  cur/base drift (later work, not the batch): fan-out 1.000, push 1.004, SRT 0.987, HLS root
+  1.045, RTSP 1.014, start 0.998, WHEP 1.012. No production change; optimized: checked, no
+  further pass. Report: [report](../bench/results/media-roles-2026-12-16/report.md).
+
 ### Benchmarks: a client response's server chain over TLS (M15-T43)
 
 - **akio-tls, akio-http**: the plaintext A/B (ADR-193, A277; 0.998-1.005x) completed on the TLS path:

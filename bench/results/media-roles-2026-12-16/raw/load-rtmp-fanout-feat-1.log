@@ -1,0 +1,1 @@
+media-roles-bench mode=rtmp-fanout units=380791 seconds=2.000 rate=190354.1 server-cpu-us=5.305 load-cpu-us=5.200 errors=0 players=100 source-rate=2000

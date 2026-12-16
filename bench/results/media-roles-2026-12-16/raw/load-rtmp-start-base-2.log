@@ -1,0 +1,1 @@
+media-roles-bench mode=rtmp-start units=7064 seconds=2.000 rate=3531.3 server-cpu-us=192.525 load-cpu-us=179.785 errors=0 workers=4
