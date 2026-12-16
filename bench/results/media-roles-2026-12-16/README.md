@@ -1,8 +1,12 @@
 # M15-T44: akio-media for akit's streaming roles: RTMP start deadline and preamble, RTMP client counters and state hook, SRT push hooks, HLS of two formats, WHEP play wait
 
-**Status: the harness is ready; the measurements, the numbers and the decision go in
-[report.md](report.md) (run on the benchmark host under `quiet.sh`, in one quiet window).**
-This file is the method and the reproduction.
+**Status: run and reported in [report.md](report.md) (2026-12-16/17 on the benchmark host
+under `quiet.sh`): 217/217 rows, 0 failed/zero-rate rows, 0 retries, 46 rows CONTENDED (all in
+the first 102-row part, from the external `ha-ws-run`/`gcannon` containers; kept in `raw`, labels
+kept, excluded from the medians/ratios with n per cell), 0 CONTENDED_lost, 171 clean rows, clean
+n 4-7 per cell, no rerun. The first part was stopped at row 102 and resumed after the host was
+quiet for the remaining 115 rows. The row is benchmarked **yes**, optimized **yes (checked, no
+further pass; no production change)**.** This file is the method and the reproduction.
 
 ## What is compared
 
@@ -118,8 +122,13 @@ media-roles-feat-server --example media-roles-feat-bench`.
 
 `quiet.sh` stops `fit-llm.service` and `gnome-remote-desktop` only; `qwen4.service` and its
 `strata*` helpers are not stopped (per-row hygiene above). `/root/ha-*`, `/root/akio-bench` and
-`/root/m15t41` are not touched. The baseline `df` is 49G; the host build is kept at `$DIR` for a
-rerun until `run.sh clean`.
+`/root/m15t41` are not touched. The baseline `df` is 50G at the handoff (49G while the build was there, 50G after the clean);
+the host build is kept at `$DIR` for a rerun until `run.sh clean`.
+
+The reported run was resumed: the first window reached 102 rows and was stopped by `STOP` when
+the external `ha-ws-run`/`gcannon` containers appeared (46 CONTENDED rows kept in `raw` and
+excluded); after the host was quiet the remaining 115 rows ran (all clean). The 171 clean rows
+give n 4-7 per cell, so the full 217-row rerun was not needed; see the report's window section.
 
 ## Files
 
@@ -134,16 +143,18 @@ rerun until `run.sh clean`.
 - `tools/window.sh`: restarts the driver until `ALLDONE`/`STOP`.
 - `tools/go.sh`: opens `quiet.sh run` windows until `ALLDONE`/`STOP`.
 - `tools/medians.py`: the tables.
-- `raw/`: the window's data and logs (added by the run).
+- `raw/`: the run's data and logs (rows, failed.txt absent, the window and per-row logs, before/after, host-after-clean).
 
 ## What the row needs
 
-The row says **benchmarked: no**, **optimized: no**. The run measures the left's four (RTMP
-fan-out 100 players, RTMP push send rate, SRT push, HLS prefix+formats; the default-path A/B for
-HLS is base/feat/cur, the prefix+formats row is feat/cur because base has no fields), plus RTSP
-defaults and the new-API RTMPS push and MP4 probe; the title's other modes are in the table with
-what each does and does not exercise. The numbers, the window hygiene and the decision go in
-[report.md](report.md).
+The row is **benchmarked: yes**, **optimized: yes (checked, no further pass; no production
+change)**. The run measured the left's four (RTMP fan-out 100 players, RTMP push send rate, SRT
+push, HLS prefix+formats; the default-path A/B for HLS is base/feat/cur, the prefix+formats row
+is feat/cur because base has no fields), plus RTSP defaults and the new-API RTMPS push, MP4 probe
+and WHEP wait; the title's other modes are in the table with what each does and does not
+exercise. The fan-out, push and HLS rows show no measurable cost, SRT push is noise-bound, and
+the RTSP default path costs ~3.5-5.5% by rate and +3% CPU (the new per-request hook/query path);
+the numbers, the window hygiene and the decision are in [report.md](report.md).
 
 ## Not measured
 

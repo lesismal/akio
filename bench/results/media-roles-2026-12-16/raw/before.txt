@@ -1,0 +1,14 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  458G  385G   50G  89% /
+               total        used        free      shared  buff/cache   available
+Mem:            61Gi       2.8Gi        59Gi       5.3Mi       497Mi        59Gi
+Swap:             0B          0B          0B
+ 19:40:35 up 10 days,  1:47,  6 users,  load average: 2.72, 2.57, 1.97
+2.72 2.57 1.97 1/801 3168827
+active
+inactive
+0
+net.ipv4.ip_local_port_range = 1024	65535
+net.ipv4.tcp_tw_reuse = 1
+2000500
+ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers

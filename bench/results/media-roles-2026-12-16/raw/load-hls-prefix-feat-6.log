@@ -1,0 +1,1 @@
+media-roles-bench mode=hls units=207950 seconds=2.000 rate=103965.4 server-cpu-us=9.618 load-cpu-us=8.848 errors=0 prefix=/hls formats=ts,fmp4 threads=2 playlists=103978 segments=103978

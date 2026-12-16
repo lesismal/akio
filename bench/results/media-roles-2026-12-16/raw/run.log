@@ -1,0 +1,11 @@
+[19:41:37] window 1
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane
+[19:46:17] GO-DONE
+[00:13:34] window 1
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane

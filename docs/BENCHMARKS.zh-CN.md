@@ -5151,3 +5151,72 @@ ns/req 0.991-1.015。每响应的 `Arc` clone 在 TLS 上看不出来（TLS 三�
 未归因；没有可测收益，无生产代码改动。未测：拒绝证书路径（`RefusedCertificate`、`ClientError::Tls`、pin 不匹配、被拒的 OCSP
 staple —— 这里每次握手都成功）；TLS 1.2、kTLS、恢复/0-RTT、后量子、客户端证书、其他套件/证书与服务端；大响应；
 HTTP/3/WebSocket/代理。报告在 `bench/results/akio-client-chain-tls-2026-12-16/report.md`。
+
+## akio-media 支撑 akit 流媒体角色：RTMP 开始期限与前导、RTMP 客户端计数与状态钩子、SRT push 钩子、两种格式的 HLS、WHEP 播放等待（M15-T44，2026-12-17）
+
+在安静主机上同次 A/B，一个安静窗口在外部干扰后恢复：base `90815d1e`（批次之前的树），
+feat `d92490d83`（批次 tip，已在 main），cur 分支树（main `7eb0e71a1` + 本 harness；runner
+`74d6a1c56`）。批次：A265、A263、A297、A298、A266、A267、A295、A264。base 兼容 harness
+（`media-roles-server`/`-bench`）在每棵树同一份源码；新 API harness
+（`media-roles-feat-server`/`-bench`）只在 feat/cur 构建，因为 base 没有这些字段（`RtmpConfig`
+`start_timeout`/`max_message_bytes`、`RtmpClientConfig` `on_state`/`stats`/`tls`、`HlsConfig`
+`prefix`/`formats`、`WhipConfig` `play_wait`/`max_play_waiters`、`RtspConfig`
+`on_request`/`idle_timeout`、SRT `push_with`/钩子、`mp4::Prober`）——唯一的 harness 差异。
+12 个场景 × 各自树集合 × 7 轮，服务端 CPU 0-3、负载 4-11，进程内 2-9，2 s 负载（sans-io 的
+MP4 探针是 200,000 次计数的行），预热不计入，每行一个短进程、可续跑 driver。场景：RTMP 向 100
+个播放者扇出（源 2,000/s；投递包/s、服务端每包 CPU）、RTMP push（不限速；hub 消息/s、负载每消息
+CPU）、SRT push（不限速；SRT 包/s、负载每包 CPU）、HLS 根（`ts`）与 HLS `/hls`（`ts`+`fmp4`，
+feat/cur）、RTSP DESCRIBE 默认与 `on_request` 已设置（feat/cur）、RTMP 发布开始（已武装开始
+期限）、WHEP offer 实时与 `play_wait`（feat/cur）、RTMPS push over TLS（feat/cur，两端同进程）、
+MP4 Prober（feat/cur）。前半段到 102 行后被外部 `ha-ws-run`/`gcannon` 容器打断（46 行
+CONTENDED，保留在 raw 并从比值中排除）；恢复窗口跑完剩余 115 行，全部干净。217/217 行，0
+失败/零速率，0 重试，171 行干净，0 行 CONTENDED_lost，每格 n 4-7（最小 4；未重跑）；每行前后
+`quiet.state` 都在、fit-llm 都 inactive，qwen4 在前 102 行 inactive、恢复段 115 行 active，
+strata 0.0-4.0 ms/s，干净行 other 0.0-44.4 ms/s。行与日志：
+[raw/rows.tsv](../bench/results/media-roles-2026-12-16/raw/rows.tsv)。
+
+| Scenario | n (base/feat/cur) | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/unit base / feat / cur |
+|---|---:|---:|---:|---:|---:|---|---:|---|---:|---|
+| RTMP fan-out, 100 players (delivered packets/s) | 6/4/7 | 199,973 (199,849-200,013) | 199,987 (199,982-199,998) | 199,978 (199,958-200,000) | 1.000 | 1.000 (1.000-1.001) | 1.000 | 1.000 (1.000-1.001) | 4.90 / 4.95 / 4.90 |
+| RTMP push send rate (messages/s in the server hub) | 6/6/6 | 228,320 (226,727-231,107) | 228,208 (227,595-229,631) | 229,288 (228,251-230,371) | 1.000 | 1.003 (0.996-1.006) | 1.004 | 1.007 (0.988-1.012) | 4.38 / 4.38 / 4.36 |
+| SRT push (SRT packets sent/s) | 4/5/6 | 88,500 (85,128-94,695) | 92,677 (81,405-94,486) | 87,306 (79,093-95,690) | 1.047 | 0.986 (0.928-1.089) | 0.987 | 1.015 (0.945-1.124) | 13.36 / 12.68 / 13.35 |
+| HLS playlist+segment requests/s (root, ts) | 7/6/4 | 94,454 (91,622-99,424) | 94,170 (92,040-98,978) | 98,703 (96,205-99,974) | 0.997 | 0.992 (0.980-0.999) | 1.045 | 1.020 (0.985-1.044) | 10.59 / 10.62 / 9.78 |
+| RTSP DESCRIBE requests/s (default config) | 4/5/7 | 105,754 (104,954-107,509) | 102,005 (96,847-105,239) | 107,229 (100,485-108,963) | 0.965 | 0.945 (0.923-1.001) | 1.014 | 0.984 (0.956-1.016) | 9.55 / 9.85 / 9.37 |
+| RTMP publish starts/s (start deadline armed) | 6/6/5 | 3,680 (3,666-3,682) | 3,680 (3,673-3,685) | 3,672 (3,665-3,681) | 1.000 | 1.001 (0.997-1.003) | 0.998 | 0.997 (0.995-1.003) | 161.66 / 158.98 / 137.77 |
+| WHEP offers/s (publisher live) | 6/5/6 | 155,956 (150,483-159,564) | 158,000 (150,368-159,277) | 157,805 (151,596-162,280) | 1.013 | 1.000 (0.980-1.043) | 1.012 | 1.012 (0.950-1.062) | 20.12 / 19.87 / 19.64 |
+
+| Scenario (new API; feat/cur only) | n (feat/cur) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/unit feat / cur |
+|---|---:|---:|---:|---:|---|---:|---|
+| HLS playlist+segment requests/s (/hls, ts+fmp4) | 4/5 | 102,821 (101,279-103,965) | 103,377 (97,488-103,487) | 1.005 | 1.004 (0.993-1.021) | 9.75 / 9.47 |
+| WHEP offers/s (play_wait, publisher after 1.5 s) | 7/6 | 80,026 (76,013-82,301) | 80,282 (79,606-82,362) | 1.003 | 1.002 (0.978-1.063) | 19.78 / 19.27 |
+| RTSP DESCRIBE requests/s (on_request set) | 6/6 | 106,380 (103,186-106,666) | 105,630 (99,576-108,930) | 0.993 | 1.005 (0.936-1.030) | 9.49 / 9.52 |
+| RTMPS push over TLS (messages/s, CPU both ends) | 4/6 | 221,864 (221,047-222,320) | 213,137 (212,493-214,035) | 0.961 | 0.960 (0.956-0.966) | 8.65 / 11.06 |
+| MP4 probe (probes/s, CPU in-process) | 5/5 | 813,021 (805,746-817,204) | 803,487 (791,045-828,276) | 0.988 | 0.995 (0.971-1.019) | 1.20 / 1.20 |
+
+速率单位是 units/s：投递包、hub 消息、SRT 包、HTTP 请求、DESCRIBE 请求、发布开始、WHEP 201、
+RTMPS hub 消息（两端）、MP4 探针。CPU us/unit：扇出 / HLS / RTSP / RTMP 开始 / WHEP 是服务端
+进程的 CPU，RTMP push / SRT push / RTMPS（两端）/ MP4（本进程线程）是负载进程的 CPU。中位数与
+比值只用干净行；n 是每格干净行数；46 行 CONTENDED 排除。
+
+左侧的扇出、push 与 HLS 行没有可测代价：扇出 1.000（同轮 1.000，1.000-1.001；CPU 4.90/4.95
+us/包）、push 1.000（1.003，0.996-1.006；4.38/4.38）、HLS 根 0.997（0.992，0.980-0.999；
+10.59/10.62）、HLS 前缀+formats（feat/cur）1.005（1.004，0.993-1.021；9.75/9.47）。SRT push
+受其不限速速率的噪声支配：中位数之比 1.047，但同轮中位 0.986（0.928-1.089），cur/base 0.987
+（1.015，0.945-1.124），CPU 13.36/12.68。RTSP 默认路径是唯一测到的代价：中位数之比 0.965，
+同轮 0.945（0.923-1.001），CPU 9.55 → 9.85 us/请求（+3%），cur/base 1.014；约 100k
+DESCRIBE/s 下能看到每请求的 `on_request` 检查与查询处理，`on_request` 已设置的行（feat 与 cur
+都有）是 0.993（1.005，0.936-1.030；9.49/9.52）。RTMP 开始 1.000（1.001，0.997-1.003；
+161.66/158.98；期限从未触发）、WHEP offer 1.013（1.000，0.980-1.043；20.12/19.87）、WHEP 等待
+feat/cur 1.003（1.002，0.978-1.063；wait-max 998.73 ms）。RTMPS feat/cur 0.961（0.960，
+0.956-0.966；CPU 8.65/11.06 两端）与 MP4 feat/cur 0.988（0.995，0.971-1.019；813,021 探针/s、
+1.20 us/探针、每次探针 52 次读与 1,182 读字节，7,040,852 字节、86,401 采样的文件对比
+1,038.0 us 完整解析）只测 feat/cur；它们的差异是后续 cur 漂移，不是本批。cur/base 漂移（后续
+工作）：扇出 1.000、push 1.004、SRT 0.987、HLS 根 1.045、RTSP 1.014、开始 0.998、WHEP 1.012。
+无生产代码改动；优化：已核查，不再有下一轮。
+
+卫生：217/217 行，无失败或零速率行，无重试；46 行 CONTENDED（全在前半段 102 行，other
+72.7-15,590.7 ms/s；`ha-ws-run`/`gcannon`），0 行 CONTENDED_lost，171 行干净，每格 n 4-7；
+每行前后 `quiet.state` 都在、fit-llm 都 inactive，qwen4 在前 102 行 inactive、恢复段 115 行
+active，strata 0.0-4.0 ms/s；干净行 other 0.0-44.4 ms/s。前半段 102 行及其中 46 行 CONTENDED
+保留在 raw 并排除；报告的窗口是恢复后的运行。服务已恢复、`/root/t44` 已清理、清理后 df 50G。
+报告：[report.md](../bench/results/media-roles-2026-12-16/report.md)。
