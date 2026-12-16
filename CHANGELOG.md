@@ -16,8 +16,9 @@ All notable changes to `akio` are documented here. The format follows
   base `932474df2` (the tree it was written against) against feat `d299b1823`, same
   `client-bench.rs` with a TLS mode (`AKIO_CLIENT_TLS=1`), 4 rounds x 8 combinations (h1/h2 x
   epoll/uring x plaintext/TLS): plaintext 1.004/0.957/0.999/0.993, TLS 0.999/1.010/0.996/0.936
-  (14 of 64 rows contended, excluded; n=2-4); CPU ns/req 0.991-1.011. The `Arc` clone per response
-  is not visible over TLS; TLS h2 io_uring 0.936 (n=2) reported, not attributed; no measured win
+  (14 of 64 rows contended, excluded; n=2-4); CPU ns/req 0.991-1.015. The `Arc` clone per response
+  is not visible over TLS; the two cells away from 1 — plaintext h1 io_uring 0.9565 (n=3) and TLS h2
+  io_uring 0.9355 (n=2) — reported, not attributed; no measured win
   and no production change. The refused-certificate path is not measured (every handshake
   succeeds); not measured also TLS 1.2, kTLS, resumption/0-RTT, post-quantum, client certs, other
   suites/certs/servers, large responses, HTTP/3/WebSocket/proxies. Report:

@@ -5147,7 +5147,7 @@ TLS 模式（`AKIO_CLIENT_TLS=1`：为 localhost 的自签名 ECDSA P-256 证书
 （h1/h2 × epoll/uring × 明文/TLS）= 64 行，逐行短进程加可续跑驱动，一个安静窗口；64 行中 14 行受干扰（其他进程 85-19,792 ms/s，
 另一个会话）已排除。每轮 feat/base 中位（n=2-4）：明文 h1 epoll **1.0039**、h1 io_uring **0.9565**、h2 epoll **0.9993**、
 h2 io_uring **0.9927**；TLS h1 epoll **0.9985**、h1 io_uring **1.0097**、h2 epoll **0.9963**、h2 io_uring **0.9355**；CPU
-ns/req 0.991-1.011。每响应的 `Arc` clone 在 TLS 上看不出来（TLS 三个格 0.996-1.010）；TLS h2 io_uring 的 0.936（n=2）已报告、
+ns/req 0.991-1.015。每响应的 `Arc` clone 在 TLS 上看不出来（TLS 三个格 0.996-1.010）；两个偏离 1 的格 —— 明文 h1 io_uring 0.9565（n=3）与 TLS h2 io_uring 0.9355（n=2）—— 已报告、
 未归因；没有可测收益，无生产代码改动。未测：拒绝证书路径（`RefusedCertificate`、`ClientError::Tls`、pin 不匹配、被拒的 OCSP
 staple —— 这里每次握手都成功）；TLS 1.2、kTLS、恢复/0-RTT、后量子、客户端证书、其他套件/证书与服务端；大响应；
 HTTP/3/WebSocket/代理。报告在 `bench/results/akio-client-chain-tls-2026-12-16/report.md`。

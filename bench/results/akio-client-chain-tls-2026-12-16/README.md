@@ -23,8 +23,8 @@ measured.
 
 No measured win: plaintext feat/base 1.004 / 0.957 / 0.999 / 0.993 and TLS 0.999 / 1.010 / 0.996 /
 0.936 (h1/h2 × epoll/uring; n=2–4). The `Arc` clone per response is not visible over TLS (three of
-four TLS cells 0.996–1.010; CPU ns/req 0.991–1.011); the TLS h2 io_uring 0.936 (n=2) is reported,
-not attributed. The refused-certificate path is not measured (every handshake succeeds). No
+four TLS cells 0.996–1.010; CPU ns/req 0.991–1.015); the two cells away from 1 — plaintext h1
+io_uring 0.9565 (n=3) and TLS h2 io_uring 0.9355 (n=2) — are reported, not attributed. The refused-certificate path is not measured (every handshake succeeds). No
 production change; details and the unmeasured list in [report.md](report.md).
 
 ## Files

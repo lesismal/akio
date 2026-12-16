@@ -9,9 +9,10 @@ not measured on its own."
 **Answer. Both paths measured now, and the TLS `Arc` clone is not visible: plaintext
 `feat`/`base` 1.004 / 0.957 / 0.999 / 0.993 and with TLS 0.999 / 1.010 / 0.996 / 0.936 (h1/h2 ×
 epoll/io_uring; n=2–4 after 14 of 64 rows were contended and excluded). No measured win to
-optimise — nothing changed. The one cell away from 1, TLS h2 on io_uring at 0.936 (0.923–0.948,
-n=2), is not what an `Arc` clone per response would produce (an atomic increment at ~0.9M req/s
-is well under 1% of CPU) and its plaintext neighbour is 0.993; reported, not attributed.**
+optimise — nothing changed. The two cells away from 1 — plaintext h1 on io_uring at 0.9565 (0.892–0.969, n=3) and TLS h2
+on io_uring at 0.9355 (0.923–0.948, n=2) — are not what an `Arc` clone per response would produce
+(an atomic increment at ~0.9M req/s is well under 1% of CPU); the TLS cell's epoll neighbour is
+0.996 and its plaintext counterpart 0.993; both reported, not attributed.**
 
 ## What is compared
 
@@ -36,7 +37,7 @@ is well under 1% of CPU) and its plaintext neighbour is 0.993; reported, not att
 - **Rounds**: 4 rounds × 2 trees × 8 combinations = 64 rows (h1/h2 × epoll/io_uring × plaintext/
   TLS), tree order alternating per round, each row its own short process (~3 s) run by the
   resumable split driver (`tools/row.sh`, `driver.sh`, `window.sh`, `go.sh`), one quiet window
-  (`/root/akio-bench/quiet.sh run`), 79→64 rows all on attempt 1, no failed row.
+  (`/root/akio-bench/quiet.sh run`), all 64 rows on attempt 1, no failed row.
 - **Contention, plain**: **14 of 64 rows were contended** (other processes 85–19,792 ms/s — another
   session's load on the host during rounds 1–3) and are **excluded** from the numbers below (kept
   in [raw/rows.tsv](raw/rows.tsv), `contended` column); the ratios use the remaining 50 rows
@@ -64,8 +65,9 @@ is well under 1% of CPU) and its plaintext neighbour is 0.993; reported, not att
 | TLS | h2 | io_uring | 906,558 | 870,086 | **0.9355** (0.9227–0.9483), 2 | 1.0109 |
 
 The plaintext baseline repeats the earlier A/B's levels (≈286k h1-epoll, ≈1.01M h2-uring req/s; the
-earlier 0.998–1.005 was on the tree of the day). TLS costs ~5–20% of the request rate against
-plaintext (h1 epoll 276.8k vs 286.6k; h2 uring 906.6k vs 1,013.9k) — the TLS record layer's own
+earlier 0.998–1.005 was on the tree of the day). TLS costs ~3–11% of the request rate against
+plaintext (h1 epoll 276.8k vs 286.6k, 3.4%; h1 io_uring 304.4k vs 324.0k, 6.1%; h2 epoll 289.7k vs
+303.1k, 4.4%; h2 io_uring 906.6k vs 1,013.9k, 10.6%) — the TLS record layer's own
 work, not this row's.
 
 ## Reading
@@ -73,7 +75,7 @@ work, not this row's.
 - **The `Arc` clone per response is not visible over TLS**: three of the four TLS cells sit at
   0.996–1.010, the same band as the plaintext `Option` cells (0.993–1.004). An `Arc` clone is an
   atomic increment and a drop; at these rates it would be a fraction of a percent of the CPU
-  (`CPU ns/req` moves 0.991–1.011 as well).
+  (`CPU ns/req` moves 0.991–1.015 as well).
 - **The two cells away from 1** — plaintext h1 on io_uring 0.9565 (n=3, range 0.892–0.969) and TLS
   h2 on io_uring 0.9355 (n=2) — are reported, not attributed: the same cells with epoll are 1.004
   and 0.996, and with 14 of 64 rows contended the remaining ranges are wide. They do not point to

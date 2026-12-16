@@ -6047,9 +6047,9 @@ plaintext/TLS) = 64 rows, short per-row processes with the resumable split drive
 window; 14 of 64 rows contended (other 85-19,792 ms/s, an external session) and excluded. Per-round
 feat/base medians (n=2-4): plaintext h1 epoll **1.0039**, h1 io_uring **0.9565**, h2 epoll
 **0.9993**, h2 io_uring **0.9927**; TLS h1 epoll **0.9985**, h1 io_uring **1.0097**, h2 epoll
-**0.9963**, h2 io_uring **0.9355**; CPU ns/req 0.991-1.011. The `Arc` clone per response is not
-visible over TLS (three TLS cells 0.996-1.010); the TLS h2 io_uring 0.936 (n=2) is reported, not
-attributed; no measured win, no production change. Not measured: the refused-certificate path
+**0.9963**, h2 io_uring **0.9355**; CPU ns/req 0.991-1.015. The `Arc` clone per response is not
+visible over TLS (three TLS cells 0.996-1.010); the two cells away from 1 — plaintext h1 io_uring
+0.9565 (n=3) and TLS h2 io_uring 0.9355 (n=2) — are reported, not attributed; no measured win, no production change. Not measured: the refused-certificate path
 (`RefusedCertificate`, `ClientError::Tls`, a pin mismatch, a refused OCSP staple -- every handshake
 here succeeds); TLS 1.2, kTLS, resumption/0-RTT, post-quantum, client certs, other suites/certs and
 servers; large responses; HTTP/3/WebSocket/proxies. Report:
