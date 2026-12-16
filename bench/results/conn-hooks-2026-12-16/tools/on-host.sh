@@ -22,15 +22,55 @@ CONNS=${CONNS:-16}
 CPUS=${CPUS:-2-9}
 MEM_CONNS=${MEM_CONNS:-100000}
 SRC_IPS=${SRC_IPS:-256}
+CT_NEED=${CT_NEED:-350000}
+CT_MEM_NEED=${CT_MEM_NEED:-$((MEM_CONNS + 50000))}
+RUN_MAX_MS=${RUN_MAX_MS:-15000}
 COMMIT=${COMMIT:-unknown}
 BASE=${BASE:-f1f7aa619}
 FEAT=${FEAT:-7fc1db893}
 systemctl stop fit-llm.service >/dev/null 2>&1 || true
 ulimit -n 1048576 2>/dev/null || true
 mkdir -p "$DIR/$RAW"
-printf 'scenario\ttree\tround\trate\tcpu\taccepted\tclosed\terrors\n' >"$DIR/$RAW/rows.tsv"
-printf 'tree\tmode\tround\tconns\trss_before\trss_after\tper_conn\n' >"$DIR/$RAW/mem.tsv"
+printf 'scenario\ttree\tround\trate\tcpu\taccepted\tclosed\terrors\tctfull\n' >"$DIR/$RAW/rows.tsv"
+printf 'tree\tmode\tround\tconns\trss_before\trss_after\tper_conn\tctfull\n' >"$DIR/$RAW/mem.tsv"
 HZ=$(getconf CLK_TCK 2>/dev/null || echo 100)
+# Room in the kernel's conntrack table before a burst of short connections. At a high rate the
+# table fills (nf_conntrack_max entries, TIME_WAIT 120 s) and the kernel drops SYNs, which made
+# the first attempt's next runs meaningless (ADR-104's slow-churn note); wait until `need`
+# entries are free, before every run and memory measurement.
+CONNTRACK_MAX=/proc/sys/net/netfilter/nf_conntrack_max
+CONNTRACK_COUNT=/proc/sys/net/netfilter/nf_conntrack_count
+conntrack_wait() {
+  local need=$1 count max tries=0
+  [ -r "$CONNTRACK_MAX" ] && [ -r "$CONNTRACK_COUNT" ] || return 0
+  max=$(cat "$CONNTRACK_MAX")
+  if [ "$need" -gt $((max / 2)) ]; then
+    echo "# conntrack wait: need $need exceeds half of max $max, using $((max / 2))" >>"$DIR/$RAW/run.log"
+    need=$((max / 2))
+  fi
+  while :; do
+    count=$(cat "$CONNTRACK_COUNT")
+    [ $((max - count)) -ge "$need" ] && break
+    if [ "$tries" -eq 0 ]; then
+      echo "# conntrack wait $(date -u +%FT%TZ): $count of $max used, $need free needed" >>"$DIR/$RAW/run.log"
+    fi
+    tries=$((tries + 1))
+    if [ "$tries" -gt 7200 ]; then
+      echo "conntrack: no room for $need after 60 min (count $count, max $max)" >&2
+      return 1
+    fi
+    sleep 0.5
+  done
+}
+# The kernel's "nf_conntrack: table full, dropping packet" lines between two epoch-nanosecond
+# timestamps (padded by a second each way). A non-zero count means SYNs were being dropped
+# during the run, which a rate alone would not show.
+full_table_lines() {
+  local s u
+  s=$(awk -v n="$1" 'BEGIN { printf "%.3f", n / 1e9 - 1 }')
+  u=$(awk -v n="$2" 'BEGIN { printf "%.3f", n / 1e9 + 1 }')
+  journalctl -k --since "@$s" --until "@$u" --no-pager 2>/dev/null | grep -c "nf_conntrack: table full" || true
+}
 strata_ticks() {
   local sum=0 p comm t
   for p in /proc/[0-9]*; do
@@ -77,16 +117,18 @@ field() {
   echo "# window $(date -u +%FT%TZ): $(hostname), $(uname -sr), $(nproc) CPUs, $(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo | sed 's/^ *//'), load $(cut -d' ' -f1-3 /proc/loadavg), commit $COMMIT, pinned to CPUs $CPUS, fit-llm $(systemctl is-active fit-llm.service 2>/dev/null || true), qwen4 $(systemctl is-active qwen4.service 2>/dev/null || true), df $(df -h / | tail -1 | awk '{print $4}') free, ONLY $ONLY, ulimit -n $(ulimit -n), port range $(sysctl -n net.ipv4.ip_local_port_range 2>/dev/null || echo '?'), tcp_tw_reuse $(sysctl -n net.ipv4.tcp_tw_reuse 2>/dev/null || echo '?'), CONN_SRC_IPS $SRC_IPS"
   echo "# conn-plain-bench churn|http plain $SECS $CONNS epoll 2 (base, feat, cur) and conn-hook-bench churn|http hooks|deadline $SECS $CONNS epoll 2 (feat, cur): an in-process TCP echo server (churn: each client connects, sends 64 B, shuts its send direction and reads the echo to the server's close) or HTTP/1.1 server (http: GET /plaintext -> Hello, World! with Connection: close, read to the server's close) on 2 epoll I/O threads, $CONNS blocking clients over and over; 500 ms warm-up then $SECS s; base = the tree before A232 ($BASE), feat = the A232 commit ($FEAT), cur = the branch tree (main + this harness); rate = connections/s, cpu-us = the whole machine's busy CPU per connection; accepted/closed = the listener's on_accept/on_close calls (0 without hooks); still-open = connections accepted but not closed after the clients stop (waited up to 2 s); connect-errors = client dials that failed (retried)"
   echo "# conn-plain-bench / conn-hook-bench mem-server <mode> / mem-client <addr> $MEM_CONNS: the TCP echo server holds $MEM_CONNS idle connections from mem-client (4 client threads, source addresses from $SRC_IPS loopback addresses, 127.0.0.1 and up; CONN_SRC_IPS=0 would dial unbound), epoll, 2 I/O threads; deadline = close_after(1 h) per connection; VmRSS of the server before and after, per connection; tree/mode list: base plain, feat/cur plain, hooks, deadline; $MEM_ROUNDS rounds"
+  echo "# conntrack: max $(cat "$CONNTRACK_MAX" 2>/dev/null || echo '?'), tcp_timeout_time_wait $(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null || echo '?') s; before every timed run and memory measurement the script waits until $CT_NEED ($CT_MEM_NEED for memory) entries are free, so the short connections' TIME_WAIT entries do not drop SYNs (ADR-104); a timed run over $RUN_MAX_MS ms fails the window"
   echo "# CONTENDED when fit-llm is active, or qwen4 is active and strata over 2% of a core, or another process used over 50 ms a second (other-ms/s)"
 } >"$DIR/$RAW/run.log"
 if [ "$ONLY" = all ] || [ "$ONLY" = timed ]; then
   for r in $(seq "$ROUNDS"); do
     fit=$(systemctl is-active fit-llm.service 2>/dev/null || true)
     qwen=$(systemctl is-active qwen4.service 2>/dev/null || true)
-    echo "# timed round $r start load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen" >>"$DIR/$RAW/run.log"
+    echo "# timed round $r start load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen conntrack $(cat "$CONNTRACK_COUNT" 2>/dev/null || echo -)/$(cat "$CONNTRACK_MAX" 2>/dev/null || echo -)" >>"$DIR/$RAW/run.log"
     s0=$(strata_ticks)
     all_cpu >"$DIR/$RAW/cpu-$r-before.txt"
     t0=$(date +%s%N)
+    maxrun=0
     for j in 0 1 2 3 4 5; do
       s=$(printf '%s\n' churn-plain churn-hooks churn-deadline http-plain http-hooks http-deadline |
         sed -n "$(((j + r - 1) % 6 + 1))p")
@@ -109,7 +151,16 @@ if [ "$ONLY" = all ] || [ "$ONLY" = timed ]; then
           bin=$DIR/bin/conn-hook-bench-$tree
         fi
         log=$DIR/$RAW/$s-$tree-$r.log
+        conntrack_wait "$CT_NEED"
+        rt0=$(date +%s%N)
         run_one "$log" taskset -c "$CPUS" "$bin" "$kind" "$mode" "$SECS" "$CONNS" epoll 2
+        rt1=$(date +%s%N)
+        rdur=$(( (rt1 - rt0) / 1000000 ))
+        [ "$rdur" -gt "$maxrun" ] && maxrun=$rdur
+        if [ "$rdur" -gt "$RUN_MAX_MS" ]; then
+          echo "$s tree $tree round $r took ${rdur} ms (limit $RUN_MAX_MS; conntrack full or a host stall?)" >&2
+          exit 1
+        fi
         grep -aq "^$kind mode=$mode " "$log" || {
           echo "$s tree $tree round $r: no result line" >&2
           exit 1
@@ -120,11 +171,16 @@ if [ "$ONLY" = all ] || [ "$ONLY" = timed ]; then
         closed=$(field "$log" closed)
         still=$(field "$log" still-open)
         err=$(field "$log" connect-errors)
+        ctfull=$(full_table_lines "$rt0" "$rt1")
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$tree" "$r" "$rate" "$cpu" "$acc" "$closed" "$err" "$ctfull" >>"$DIR/$RAW/rows.tsv"
         if [ "$acc" != "$closed" ] || [ "$still" != 0 ]; then
           echo "$s tree $tree round $r: on_accept $acc, on_close $closed, still-open $still (on_close must be once per connection)" >&2
           exit 1
         fi
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$tree" "$r" "$rate" "$cpu" "$acc" "$closed" "$err" >>"$DIR/$RAW/rows.tsv"
+        if [ "$err" != 0 ] || [ "$ctfull" != 0 ]; then
+          echo "$s tree $tree round $r: connect-errors $err, conntrack table-full kernel lines $ctfull (failed run)" >&2
+          exit 1
+        fi
       done
     done
     t1=$(date +%s%N)
@@ -145,7 +201,7 @@ if [ "$ONLY" = all ] || [ "$ONLY" = timed ]; then
       mark=" CONTENDED"
     fi
     rm -f "$DIR/$RAW/cpu-$r-before.txt" "$DIR/$RAW/cpu-$r-after.txt"
-    echo "# timed round $r done load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen strata-cpu-pct $pct other-ms/s $other_per_s wall-ms $wall_ms$mark" >>"$DIR/$RAW/run.log"
+    echo "# timed round $r done load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen strata-cpu-pct $pct other-ms/s $other_per_s wall-ms $wall_ms max-run-ms $maxrun conntrack $(cat "$CONNTRACK_COUNT" 2>/dev/null || echo -)/$(cat "$CONNTRACK_MAX" 2>/dev/null || echo -)$mark" >>"$DIR/$RAW/run.log"
   done
 fi
 if [ "$ONLY" = all ] || [ "$ONLY" = mem ]; then
@@ -156,10 +212,11 @@ if [ "$ONLY" = all ] || [ "$ONLY" = mem ]; then
   for m in $(seq "$MEM_ROUNDS"); do
     fit=$(systemctl is-active fit-llm.service 2>/dev/null || true)
     qwen=$(systemctl is-active qwen4.service 2>/dev/null || true)
-    echo "# mem round $m start load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen" >>"$DIR/$RAW/run.log"
+    echo "# mem round $m start load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen conntrack $(cat "$CONNTRACK_COUNT" 2>/dev/null || echo -)/$(cat "$CONNTRACK_MAX" 2>/dev/null || echo -)" >>"$DIR/$RAW/run.log"
     ms0=$(strata_ticks)
     all_cpu >"$DIR/$RAW/cpum-$m-before.txt"
     mt0=$(date +%s%N)
+    maxmem=0
     for j in 0 1 2 3 4 5 6; do
       c=$(printf '%s\n' base:plain feat:plain feat:hooks feat:deadline cur:plain cur:hooks cur:deadline |
         sed -n "$(((j + m - 1) % 7 + 1))p")
@@ -187,6 +244,8 @@ if [ "$ONLY" = all ] || [ "$ONLY" = mem ]; then
       addr=$(awk '/^READY / { print $2; exit }' "$log")
       fd0=$(ls "/proc/$spid/fd" | wc -l | tr -d ' ')
       rss0=$(awk '/^VmRSS:/ { print $2; exit }' "/proc/$spid/status")
+      conntrack_wait "$CT_MEM_NEED"
+      mc0=$(date +%s%N)
       CONN_SRC_IPS=$SRC_IPS taskset -c "$CPUS" "$bin" mem-client "$addr" "$MEM_CONNS" >"$clog" 2>&1 &
       cpid=$!
       connected=0
@@ -213,12 +272,20 @@ if [ "$ONLY" = all ] || [ "$ONLY" = mem ]; then
       sleep 2
       rss1=$(awk '/^VmRSS:/ { print $2; exit }' "/proc/$spid/status")
       fds1=$(ls "/proc/$spid/fd" | wc -l | tr -d ' ')
+      mc1=$(date +%s%N)
+      mdur=$(( (mc1 - mc0) / 1000000 ))
+      [ "$mdur" -gt "$maxmem" ] && maxmem=$mdur
+      mctfull=$(full_table_lines "$mc0" "$mc1")
       kill "$cpid" "$spid" 2>/dev/null || true
       wait "$cpid" 2>/dev/null || true
       wait "$spid" 2>/dev/null || true
       per=$(( (rss1 - rss0) * 1024 / MEM_CONNS ))
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$tree" "$mode" "$m" "$MEM_CONNS" "$rss0" "$rss1" "$per" >>"$DIR/$RAW/mem.tsv"
-      echo "# mem $tree $mode round $m accepted $((fds1 - fd0)) $MEM_CONNS rss-before $rss0 KiB rss-after $rss1 KiB per-conn $per B" >>"$DIR/$RAW/run.log"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$tree" "$mode" "$m" "$MEM_CONNS" "$rss0" "$rss1" "$per" "$mctfull" >>"$DIR/$RAW/mem.tsv"
+      echo "# mem $tree $mode round $m accepted $((fds1 - fd0)) $MEM_CONNS rss-before $rss0 KiB rss-after $rss1 KiB per-conn $per B conntrack-full-table-lines $mctfull" >>"$DIR/$RAW/run.log"
+      if [ "$mctfull" != 0 ]; then
+        echo "mem $tree $mode round $m: conntrack table-full kernel lines $mctfull (failed measurement)" >&2
+        exit 1
+      fi
       sleep 1
     done
     mt1=$(date +%s%N)
@@ -239,7 +306,7 @@ if [ "$ONLY" = all ] || [ "$ONLY" = mem ]; then
       mark=" CONTENDED"
     fi
     rm -f "$DIR/$RAW/cpum-$m-before.txt" "$DIR/$RAW/cpum-$m-after.txt"
-    echo "# mem round $m done load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen strata-cpu-pct $mpct other-ms/s $mother_per_s wall-ms $mwall_ms$mark" >>"$DIR/$RAW/run.log"
+    echo "# mem round $m done load $(cut -d' ' -f1-3 /proc/loadavg) fit-llm $fit qwen4 $qwen strata-cpu-pct $mpct other-ms/s $mother_per_s wall-ms $mwall_ms max-mem-ms $maxmem conntrack $(cat "$CONNTRACK_COUNT" 2>/dev/null || echo -)/$(cat "$CONNTRACK_MAX" 2>/dev/null || echo -)$mark" >>"$DIR/$RAW/run.log"
   done
 fi
 echo "# window done $(date -u +%FT%TZ): load $(cut -d' ' -f1-3 /proc/loadavg)" >>"$DIR/$RAW/run.log"

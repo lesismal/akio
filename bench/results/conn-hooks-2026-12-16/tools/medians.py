@@ -6,9 +6,10 @@ against the same tree's plain run; and the memory per connection at 100,000 idle
     bench/results/conn-hooks-2026-12-16/tools/medians.py raw/rows.tsv raw/mem.tsv
 
 rows.tsv: `scenario<TAB>tree<TAB>round<TAB>rate<TAB>cpu-us/conn<TAB>accepted<TAB>closed<TAB>
-connect-errors`; mem.tsv: `tree<TAB>mode<TAB>round<TAB>conns<TAB>rss-before KiB<TAB>rss-after
-KiB<TAB>per-connection bytes`. Medians with (min-max) over the rounds; the ratio of the medians
-and the median (min-max) of the same-round ratios.
+connect-errors<TAB>conntrack-full-table-lines`; mem.tsv: `tree<TAB>mode<TAB>round<TAB>conns<TAB>
+rss-before KiB<TAB>rss-after KiB<TAB>per-connection bytes<TAB>conntrack-full-table-lines`.
+Medians with (min-max) over the rounds; the ratio of the medians and the median (min-max) of
+the same-round ratios.
 """
 import collections
 import statistics as st
@@ -40,10 +41,17 @@ def main():
     rows = collections.defaultdict(dict)  # scenario -> (tree, round) -> (rate, cpu, acc, closed, err)
     for line in open(sys.argv[1]):
         p = line.rstrip("\n").split("\t")
-        if len(p) != 8 or p[0] == "scenario":
+        if len(p) != 9 or p[0] == "scenario":
             continue
         sc, tree, r = p[0], p[1], int(p[2])
-        rows[sc][(tree, r)] = (float(p[3]), float(p[4]), int(p[5]), int(p[6]), int(p[7]))
+        rows[sc][(tree, r)] = (
+            float(p[3]),
+            float(p[4]),
+            int(p[5]),
+            int(p[6]),
+            int(p[7]),
+            int(p[8]),
+        )
 
     def series(sc, tree, idx):
         return {r: rows[sc][(tree, r)][idx] for (t, r) in rows[sc] if t == tree}
@@ -109,21 +117,24 @@ def main():
     if hook_rows:
         plain_ok = all(v[2] == 0 and v[3] == 0 for v in plain_rows)
         hooks_ok = all(v[2] == v[3] and v[2] > 0 for v in hook_rows)
+        all_rows = plain_rows + hook_rows
         print(
             f"on_accept / on_close: plain has no hooks (counts 0: {'yes' if plain_ok else 'NO'}); "
             f"every hooks/deadline row has closed = accepted > 0 (on_close once per connection): "
             f"{'yes' if hooks_ok else 'NO'}; accepted in the hooks rows: "
-            f"{sum(v[2] for v in hook_rows):,}."
+            f"{sum(v[2] for v in hook_rows):,}; connect errors: "
+            f"{sum(v[4] for v in all_rows):,}; conntrack table-full kernel lines during the "
+            f"timed runs: {sum(v[5] for v in all_rows):,}."
         )
         print()
 
     mem = collections.defaultdict(dict)  # (tree, mode) -> round -> (conns, before, after, per)
     for line in open(sys.argv[2]):
         p = line.rstrip("\n").split("\t")
-        if len(p) != 7 or p[0] == "tree":
+        if len(p) != 8 or p[0] == "tree":
             continue
         tree, mode, r = p[0], p[1], int(p[2])
-        mem[(tree, mode)][r] = (int(p[3]), int(p[4]), int(p[5]), int(p[6]))
+        mem[(tree, mode)][r] = (int(p[3]), int(p[4]), int(p[5]), int(p[6]), int(p[7]))
     if mem:
         print("| Tree | Mode | connections | VmRSS before MiB | VmRSS after MiB | per connection B | over plain B |")
         print("|---|---|---:|---:|---:|---:|---:|")
@@ -148,6 +159,12 @@ def main():
                     f"{st.median([v[1] for v in vv]) / 1024:,.1f} | "
                     f"{st.median([v[2] for v in vv]) / 1024:,.1f} | {med(per)} | {over} |"
                 )
+        mem_ctfull = sum(v[4] for vals in mem.values() for v in vals.values())
+        print()
+        print(
+            f"connect errors in the memory measurements: not counted (mem-client retries); "
+            f"conntrack table-full kernel lines during the memory measurements: {mem_ctfull:,}."
+        )
 
 
 if __name__ == "__main__":

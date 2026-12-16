@@ -1,8 +1,10 @@
 # Connection handles, close deadlines, accept and close hooks (M15-T40)
 
-**Status: the harness is ready; the run, its numbers and the decision go in
-[report.md](report.md) (measured on the benchmark host under `quiet.sh`, in one window).** This
-file is the method and the reproduction.
+**Status: the first window (2026-12-16, 02:49:51-03:11:38Z) hit the host's conntrack table and
+its timed rows are invalid; they are kept in
+[attempt1-conntrack-full](attempt1-conntrack-full/conntrack.txt) for the record. The clean
+rerun, its numbers and the decision go in [report.md](report.md) (measured on the benchmark
+host under `quiet.sh`, in one window).** This file is the method and the reproduction.
 
 ## What is compared
 
@@ -70,6 +72,22 @@ exhausted. `run.sh` records the host's `net.ipv4.ip_local_port_range` and `tcp_t
 harness prints the source-address count it used; `CONN_SRC_IPS=0` dials unbound (for a host whose
 loopback has only 127.0.0.1, e.g. macOS without aliases).
 
+**The conntrack table.** The host's loopback connections are tracked by `nf_conntrack`
+(`nf_conntrack_max` 2,000,500; `nf_conntrack_tcp_timeout_time_wait` 120 s). Sixteen clients at
+30-100k connections a second for 2.5 s, 14 runs a round, create about 3M connections a round;
+the first attempt filled the table, the kernel logged `nf_conntrack: table full, dropping
+packet`, SYNs were dropped and runs came out at 0 or a fraction of their rate while the harness
+still reported 0 connect errors (connect retried through the SYN timeouts). This is the failure
+ADR-104 records for short-lived benchmarks ("wait until the kernel's conntrack table has room
+first ... at 200k connections a second it fills up (2M entries, 120 s each in TIME_WAIT) and
+then drops SYNs"). Following it, `on-host.sh` waits before every timed run and every memory
+measurement until `nf_conntrack_count` leaves `CT_NEED` (350,000) / `CT_MEM_NEED` (150,000)
+entries free, logs each wait and the count/max, and records per run the harness's
+`connect-errors` and the kernel's `nf_conntrack: table full` lines in that run's interval; a
+timed run over `RUN_MAX_MS` (15 s), with a connect error, or with a full-table line fails the
+window. No host sysctl or firewall setting is changed. The counts (rows.tsv `ctfull`, mem.tsv
+`ctfull`) and the waits are in `raw/run.log`.
+
 **Accept / close evidence.** `conn-hook-bench` counts the listener's `on_accept` and `on_close`
 calls, and after the clients stop it waits up to 2 s for `closed` to catch `accepted`, printing
 the number still open; `conn-plain-bench` has no hooks and prints 0 for all three. Every row
@@ -93,9 +111,11 @@ bench/results/conn-hooks-2026-12-16/tools/run.sh clean                    # free
 
 It extracts base and feat from git (`git archive`), syncs both and the worktree, builds
 `conn-plain-bench` for base, feat and cur and `conn-hook-bench` for feat and cur, runs the timed
-rounds and the memory measurement inside one `quiet.sh run`, fetches `raw/rows.tsv`,
-`raw/mem.tsv`, the logs and `raw/run.log`, `raw/before.txt` / `raw/after.txt` / `raw/env.txt`,
-and writes the medians tables (`tools/medians.py`) to `raw/summary.md`. Locally (akio only):
+rounds and the memory measurement inside one `quiet.sh run` (with the conntrack wait before
+every run), fetches `raw/rows.tsv`, `raw/mem.tsv`, the logs and `raw/run.log`, `raw/before.txt`
+/ `raw/after.txt` / `raw/env.txt`, and writes the medians tables (`tools/medians.py`) to
+`raw/summary.md`. Env `CT_NEED`, `CT_MEM_NEED`, `RUN_MAX_MS` set the wait and the fail limit.
+Locally (akio only):
 `cargo run --release -p akio-http --example conn-hook-bench -- churn deadline 2 16 epoll 2`;
 for the plain harness, copy `tools/conn-plain-bench.rs` into a tree's
 `crates/akio-http/examples/` and run
@@ -123,7 +143,9 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 - `tools/on-host.sh`: the timed rounds and the memory measurement, the per-round load/contention
   records, the `rows.tsv`/`mem.tsv` rows and the logs.
 - `tools/medians.py`: the tables.
-- `raw/`: the window's data and logs (added by the run).
+- `raw/`: the clean window's data and logs (added by the run).
+- `attempt1-conntrack-full/`: the first window's data and logs, invalid (the conntrack table
+  filled; see `conntrack.txt` there); not used in the report.
 
 ## What the row needs
 
@@ -138,6 +160,8 @@ scenario here); UDP listeners' `on_accept`/`on_close` and `serve_datagrams`; oth
 (io_uring) and scheduling modes (event loops, work stealing); other connection counts, client
 counts and I/O thread counts; deadlines that fire during the traffic, cancelled or replaced
 deadlines, and other deadline lengths; the hooks' own CPU split from the server's or the
-client's (CPU is the whole machine's); a real network; macOS and other platforms; repeated
-churn with TIME_WAIT deliberately full; HTTP/2 streams; and any production change (this row is
-a measurement of A232 as it is).
+client's (CPU is the whole machine's); a real network; macOS and other platforms; loopback
+without conntrack (the benchmark runs with the host's tracking on and waits for room in its
+table; a NOTRACK rule or other conntrack timeouts are not measured); repeated churn with
+TIME_WAIT deliberately full; HTTP/2 streams; and any production change (this row is a
+measurement of A232 as it is).
