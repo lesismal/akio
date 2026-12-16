@@ -5762,3 +5762,26 @@ mid-download), other torrent/reader shapes (multi-file, other piece/range sizes,
 reads, several readers, other readahead), the picker under a large swarm, the source of the
 current tree's 2.4%, a real network, uTP/encryption, a slow disk, memory. Report:
 `bench/results/bittorrent-reader-2026-12-16/report.md`.
+
+## A torrent's trackers, peer sources, web seeds, recheck; a build of chosen files (M15-T35, 2026-12-16)
+
+`bt-state-bench` (new example), 7 rounds of three invocations under `quiet.sh`, CPUs 2-9.
+**State reads on demand** (the median of 10,001 calls): `Torrent::trackers()` 0.18 us a call with
+8 trackers (0.17-0.22), `web_seeds()` 0.15 us with 8 web seeds (0.15-0.16), `peers()` (the
+connected peers) 0.19 us with 8 (0.19-0.21) and 0.02 us with none; `PeerInfo` is 112 bytes and
+`PeerSource` 1 byte (`TrackerState` 160, `WebSeedState` 88). **Builds** of 8 files of 32 MiB, 64 KiB
+pieces, page cache warm: `build_path` 2,177 MiB/s (2,168-2,187), `build_path_files` with all 8
+chosen 2,170 (2,156-2,171) and with 2 of 8 chosen 2,169 (2,032-2,173) over their 64 MiB; a
+`stop_flag` never set 2,166 (2,144-2,169) — per-round ratio **0.9982** (0.988-1.0037) against no
+flag; a flag set 20 ms into a 256 MiB build returns `Stopped` **36.3 us** later (29.8-45.5), the
+time of one 64 KiB read and its hash (30 us at this rate). **`Torrent::recheck()` in place**: 64
+MiB (1,024 pieces) in memory in **28.6 ms** (2,229 MiB/s) against removing the torrent and adding
+it again **28.2 ms** (per-round ratio 0.983, 0.9825-0.993) — the hashing work is the same, the
+recheck keeps the torrent, its peers and its resume state. Other processes 0.0-96.3 ms/s (2 of 21
+invocations over 50 ms/s, 11 rows marked contended, their values inside the ranges), the engine 0.0
+ms/s, load average 0.82-0.94 (the benchmark's threads plus the other processes). No production
+change. Not measured: more trackers/web seeds/peers and other states (hybrid per-hash entries,
+live trackers, failing web seeds, other `PeerSource` values); the tracker/DHT/LSD/PEX/web seed
+network paths; disk-backed recheck and builds, other sizes, a stopped build waiting on I/O, a
+recheck with peers or readers; the 1.5% in-place vs readd difference. Report:
+`bench/results/bittorrent-state-2026-12-16/report.md`.

@@ -10,6 +10,17 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: a torrent's trackers, peer sources, web seeds, recheck; a build of chosen files (M15-T35)
+
+- **akio-bittorrent**: `bt-state-bench` (new example): state reads 0.02-0.19 us a call at 8
+  trackers/web seeds/connected peers, `PeerInfo` 112 B and `PeerSource` 1 B; builds of 8 x 32 MiB
+  files at 2,170 MiB/s, a stop flag never set 2,166 (ratio 0.9982, 0.988-1.0037), a flag set 20 ms
+  in returning `Stopped` 36.3 us later (one 64 KiB read); `recheck()` in place 28.6 ms for 64 MiB
+  against remove-and-add 28.2 ms (ratio 0.983). Nothing in the row needs a change: a read on
+  demand, one byte per peer record, one relaxed load per 64 KiB read. No production change; report
+  in `bench/results/bittorrent-state-2026-12-16`, DEV-PLAN row benchmarked yes, optimized n/a (no
+  cheap win).
+
 ### Benchmarks: a torrent's own storage directory or opener (M15-T34)
 
 - **akio-bittorrent**: measured on the quiet host in one window with `bt-storage-bench` (new

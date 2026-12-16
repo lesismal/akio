@@ -1,0 +1,84 @@
+[1/state] state trackers n=8 med_us=0.180
+state web_seeds n=8 med_us=0.150
+state peers n=0 med_us=0.020
+state peers_connected n=8 med_us=0.190
+state sizes peer_info=112 peer_source=1 tracker_state=160 web_seed_state=88
+[1/build] build path_all mib=256 ms=117.3 mibps=2183 files=8
+build files_all mib=256 ms=118.0 mibps=2170 files=8
+build files_chosen2 mib=64 ms=29.6 mibps=2159 files=2
+build files_all_stopflag mib=256 ms=118.0 mibps=2169 files=8
+build stopped_after_us=32.9
+[1/recheck] recheck inplace ms=28.7 mibps=2229 pieces=1024
+recheck readd ms=28.2 mibps=2268 pieces=1024
+[2/state] state trackers n=8 med_us=0.210
+state web_seeds n=8 med_us=0.160
+state peers n=0 med_us=0.020
+state peers_connected n=8 med_us=0.190
+state sizes peer_info=112 peer_source=1 tracker_state=160 web_seed_state=88
+[2/build] build path_all mib=256 ms=117.8 mibps=2174 files=8
+build files_all mib=256 ms=118.1 mibps=2168 files=8
+build files_chosen2 mib=64 ms=29.5 mibps=2169 files=2
+build files_all_stopflag mib=256 ms=118.1 mibps=2168 files=8
+build stopped_after_us=32.9
+[2/recheck] recheck inplace ms=28.6 mibps=2234 pieces=1024
+recheck readd ms=28.1 mibps=2278 pieces=1024
+[3/state] state trackers n=8 med_us=0.170
+state web_seeds n=8 med_us=0.150
+state peers n=0 med_us=0.030
+state peers_connected n=8 med_us=0.210
+state sizes peer_info=112 peer_source=1 tracker_state=160 web_seed_state=88
+[3/build] build path_all mib=256 ms=117.6 mibps=2177 files=8
+build files_all mib=256 ms=118.0 mibps=2170 files=8
+build files_chosen2 mib=64 ms=29.5 mibps=2169 files=2
+build files_all_stopflag mib=256 ms=118.2 mibps=2166 files=8
+build stopped_after_us=36.3
+[3/recheck] recheck inplace ms=28.7 mibps=2233 pieces=1024
+recheck readd ms=28.2 mibps=2270 pieces=1024
+[4/state] state trackers n=8 med_us=0.180
+state web_seeds n=8 med_us=0.150
+state peers n=0 med_us=0.020
+state peers_connected n=8 med_us=0.190
+state sizes peer_info=112 peer_source=1 tracker_state=160 web_seed_state=88
+[4/build] build path_all mib=256 ms=118.1 mibps=2168 files=8
+build files_all mib=256 ms=118.0 mibps=2170 files=8
+build files_chosen2 mib=64 ms=29.5 mibps=2173 files=2
+build files_all_stopflag mib=256 ms=119.4 mibps=2144 files=8
+build stopped_after_us=43.3
+[4/recheck] recheck inplace ms=28.6 mibps=2234 pieces=1024
+recheck readd ms=28.2 mibps=2266 pieces=1024
+[5/state] state trackers n=8 med_us=0.220
+state web_seeds n=8 med_us=0.150
+state peers n=0 med_us=0.020
+state peers_connected n=8 med_us=0.190
+state sizes peer_info=112 peer_source=1 tracker_state=160 web_seed_state=88
+[5/build] build path_all mib=256 ms=117.6 mibps=2177 files=8
+build files_all mib=256 ms=118.0 mibps=2170 files=8
+build files_chosen2 mib=64 ms=29.5 mibps=2169 files=2
+build files_all_stopflag mib=256 ms=118.2 mibps=2166 files=8
+build stopped_after_us=45.2
+[5/recheck] recheck inplace ms=28.6 mibps=2234 pieces=1024
+recheck readd ms=28.3 mibps=2265 pieces=1024
+[6/state] state trackers n=8 med_us=0.180
+state web_seeds n=8 med_us=0.150
+state peers n=0 med_us=0.020
+state peers_connected n=8 med_us=0.200
+state sizes peer_info=112 peer_source=1 tracker_state=160 web_seed_state=88
+[6/build] build path_all mib=256 ms=117.1 mibps=2187 files=8
+build files_all mib=256 ms=118.7 mibps=2156 files=8
+build files_chosen2 mib=64 ms=29.5 mibps=2169 files=2
+build files_all_stopflag mib=256 ms=118.3 mibps=2164 files=8
+build stopped_after_us=29.8
+[6/recheck] recheck inplace ms=28.7 mibps=2233 pieces=1024
+recheck readd ms=28.2 mibps=2266 pieces=1024
+[7/state] state trackers n=8 med_us=0.180
+state web_seeds n=8 med_us=0.150
+state peers n=0 med_us=0.020
+state peers_connected n=8 med_us=0.190
+state sizes peer_info=112 peer_source=1 tracker_state=160 web_seed_state=88
+[7/build] build path_all mib=256 ms=117.5 mibps=2179 files=8
+build files_all mib=256 ms=117.9 mibps=2171 files=8
+build files_chosen2 mib=64 ms=31.5 mibps=2032 files=2
+build files_all_stopflag mib=256 ms=118.2 mibps=2166 files=8
+build stopped_after_us=45.5
+[7/recheck] recheck inplace ms=28.5 mibps=2242 pieces=1024
+recheck readd ms=28.3 mibps=2262 pieces=1024
