@@ -19,8 +19,11 @@ for t in base feat cur; do
   cp "$DIR/target-$t/release/examples/conn-plain-bench" "$DIR/bin/conn-plain-bench-$t"
 done
 for t in feat cur; do
-  cp "$DIR/src-cur/crates/akio-http/examples/conn-hook-bench.rs" \
-    "$DIR/src-$t/crates/akio-http/examples/conn-hook-bench.rs"
+  # cur has the example in its tree and in the branch; feat gets the same file from cur.
+  if [ "$t" != cur ]; then
+    cp "$DIR/src-cur/crates/akio-http/examples/conn-hook-bench.rs" \
+      "$DIR/src-$t/crates/akio-http/examples/conn-hook-bench.rs"
+  fi
   (cd "$DIR/src-$t" && CARGO_TARGET_DIR="$DIR/target-$t" flock -s /root/bench.lock \
     cargo build --release -p akio-http --example conn-hook-bench)
   cp "$DIR/target-$t/release/examples/conn-hook-bench" "$DIR/bin/conn-hook-bench-$t"
