@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：在调用方引擎上运行的 BitTorrent 客户端（M15-T37）
+
+- **akio-bittorrent**：`bt-bench` 加 `BT_BENCH_ENGINE=1`（一个已启动的引擎，`udp_client_threads(2)`、`client_threads(2)`，
+  作为 `ClientConfig::engine` 给 seeder 与每个 leecher）对自有引擎，再加 `55a687f10^`（特性写就时的树）的 `bt-bench` 作 base，
+  7 轮轮换，CPU 2-9：TCP `256 5` base 2,489.2、own 2,473.7、caller 2,488.5 MiB/s（caller/own 1.014，0.962-1.033；base/own
+  0.995，0.993-1.056）—— 没有可测代价；uTP `16 3` base 3.9、own 7.8、caller 5.2 MiB/s（2.6-15.3；caller/own 0.825，
+  0.340-3.0）—— 太慢且波动大，分辨不出。uTP 行跑在调用方引擎绑定的套接字上（首包 `UdpBinding::send_to`，其余走对端连接；由代码
+  阅读与行跑通佐证）。无生产代码改动；报告在 `bench/results/bittorrent-engine-2026-12-16`，DEV-PLAN 行 benchmarked 是、
+  optimized 不适用（无便宜收益）。
+
 ### 基准：tracker 存储——peer 总上限、就地修改设置、钩子、与 fib 一致的应答（M15-T36）
 
 - **akio-bittorrent**：在安静主机上一个窗口用 `tracker-bench`（新示例，两棵树同一份源码，在进程内调用

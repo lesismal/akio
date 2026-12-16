@@ -17,6 +17,10 @@
 //! and filter are replaced every 10 ms while the round's transfer runs (`Client::set_limits`,
 //! `Client::set_filter`).
 //!
+//! The client on the caller's engine (ADR-196, akit A283) is `BT_BENCH_ENGINE=1`: one started engine
+//! (two UDP client threads and two client threads, as a client's own engine) for the seeder and the
+//! leechers; with it uTP's first datagram to a peer goes through `UdpBinding::send_to`.
+//!
 //! The sequential download (ADR-199, akit A320) is measured the same way: `BT_BENCH_SEQUENTIAL=1`
 //! adds the leecher with `AddOptions::sequential` (in-order pick) instead of rarest first, and
 //! `BT_BENCH_FILES=<n>` makes the torrent `n` equal files (each file's bytes had are then
@@ -29,6 +33,8 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use akio::Engine;
 
 use akio_bittorrent::client::{
     AddOptions, Client, ClientConfig, EventFn, MemoryStorage, PeerFilter, TorrentEvent,
@@ -93,13 +99,29 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok());
     let seq = env_on("BT_BENCH_SEQUENTIAL");
+    // The client on a caller's engine (ADR-196, akit A283): one started engine for the seeder and
+    // the leechers, instead of each client's own; `udp_client_threads` so the client's
+    // `Engine::bind_udp` (its uTP socket) works, `client_threads` for its dials, as the client's
+    // own engine has.
+    let caller_engine = env_on("BT_BENCH_ENGINE");
+    let engine: Option<Arc<Engine>> = if caller_engine {
+        let e = Engine::builder()
+            .udp_client_threads(2)
+            .client_threads(2)
+            .build()
+            .expect("caller engine");
+        e.start().expect("start caller engine");
+        Some(Arc::new(e))
+    } else {
+        None
+    };
     let files: usize = std::env::var("BT_BENCH_FILES")
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 1)
         .unwrap_or(1);
     println!(
-        "filter={filter_on} bounds={bounds_on} inplace={inplace} disk_queue={disk_queue:?} sequential={seq} files={files}"
+        "filter={filter_on} bounds={bounds_on} inplace={inplace} disk_queue={disk_queue:?} sequential={seq} files={files} engine={caller_engine}"
     );
     let filter_calls = Arc::new(AtomicU64::new(0));
     let mi = if files > 1 {
@@ -148,6 +170,9 @@ fn main() {
             c.disk_queue_bytes = n;
         }
         c.on_event = events;
+        if let Some(e) = &engine {
+            c.engine = Some(e.clone());
+        }
         c
     };
     let seed = Client::new(cfg(None)).expect("seeder");
