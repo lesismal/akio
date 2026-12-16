@@ -5823,3 +5823,25 @@ the warm-up's 400), the bound full at 100 peers 0.992 (`peers()` 100,000 baselin
 per-swarm cap — vs 100), settings swapped every ~200 µs 1.000 (`peers()` 200 before and after:
 the swarms kept). Optimized: no further pass — no measured win for a change, the per-request
 work is the minimal one the row's left names.
+
+## A BitTorrent client on the caller's engine (M15-T37, 2026-12-16)
+
+`bt-bench` with one new env switch (`BT_BENCH_ENGINE=1`): one started engine
+(`udp_client_threads(2)`, `client_threads(2)`) passed as `ClientConfig::engine` to the seeder and
+every leecher, against the client's own engine; a third binary is `bt-bench` of `55a687f10^` (the
+tree the feature commit `55a687f10`, ADR-196 akit A283, was written against; the same harness file,
+not main). 7 rotating rounds, CPUs 2-9, `quiet.sh`. **TCP** (`256 5`): base 2,489.2, own 2,473.7,
+caller 2,488.5 MiB/s — caller/own **1.014** (0.962-1.033), base/own **0.995** (0.993-1.056): the
+caller's engine costs nothing measurable and the default path did not move. **uTP** (`16 3`; uTP at
+256 MiB ran at ~13 MiB/s and was stopped): base 3.9, own 7.8, caller 5.2 MiB/s (own 2.6-15.3, caller 3.5-10.3) —
+caller/own 0.825 (0.340-3.0), base/own 0.757 (0.190-2.42): uTP is slow and too variable here to
+resolve a difference. The uTP rows ran through the caller engine's bound socket: `Client::join_engine`
+adds the TCP listener (`Engine::add_listener`) and binds the UDP socket (`Engine::bind_udp`) with
+`UdpPort::attach_binding`, the first datagram to a peer going through `UdpBinding::send_to` and the
+rest through the peer's connection as before — by code reading plus the rows running, no
+per-datagram count. Other processes 3.4-20.2 ms/s, the qwen/strata engine 0.0-3.4 ms/s, no row over
+the 50 ms/s threshold; load 0.10-0.96. No production change. Not measured: other engine configs
+(thread counts, a UDP listener instead of `udp_client_threads`, other backends, an engine with its
+own listeners or other traffic, more clients), uTP's rate and its cause, other swarms/payloads/
+RC4/DHT/trackers/web seeds on the caller's engine, a real network, close/join timing. Report:
+`bench/results/bittorrent-engine-2026-12-16/report.md`.
