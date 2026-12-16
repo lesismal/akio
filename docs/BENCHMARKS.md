@@ -5963,3 +5963,25 @@ change; the no-hooks movement is within the rounds' spread (medians 1.005 / 0.99
 0.998 / 0.995), the hooks show no cost on TCP churn (medians 1.014 / 1.049; same-round 1.003 /
 1.023) and are not separable on HTTP (medians 1.000 / 0.995; same-round 1.000 / 0.990; clean
 0.956 / 0.947), and the deadline's 3.2-6.0% (same-round) is the per-connection timer's price. Report: [report.md](../bench/results/conn-hooks-2026-12-16/report.md).
+
+## Idle timeout per connection; UDP listener removal; HTTP/3 GOAWAY (M15-T41, 2026-12-16)
+
+Same-run A/B, base `5a9580286^` (the tree the batch was written against, not main) against feat
+`9a8c13f94` (ADR-155, akit A78/A22: idle timeout per connection, UDP listeners added/removed/
+drained at run time, H3 GOAWAY when the server's UDP socket drains), 10 combinations × both trees
+× 4 alternating rounds, server 0-3, load 4-11, quic-bench 0-7, 2 s loads, short per-row processes
+with a resumable driver. The one harness difference: feat's `bench-server.rs` gains `AKIO_IDLE_MS`
+→ `Config::idle_timeout` (absent in base). Per-round feat/base medians: HTTP/1.1 plaintext
+keep-alive **0.9997** (epoll), **0.9933** (io_uring); pipelined × 16 **0.9924** / **0.9845**; TCP
+echo 64 B × 256 with the idle timer armed (60000 ms, not firing) **0.9897** (epoll), **1.0197**
+(io_uring, n=3), **1.0089** (work stealing); 64 B per-peer UDP echo **1.0072** (epoll), **1.0582**
+(io_uring); HTTP/3 requests (`quic-bench h3 2 32`) **0.9778** — 0.978–1.058 overall, six within
+±1.5%. One row of 80 (`2 feat echo uring`) gave no rate in three attempts and is excluded from its
+ratio. `quiet.state` present and fit-llm inactive before/after every row (no row lost); other
+processes 0.0-29.6 ms/s, the qwen/strata engine 0.0-5.0 ms/s, no row over the 50 ms/s threshold.
+No production change. Not exercised/measured: runtime UDP listener removal/drain and the
+drain-triggered H3 GOAWAY (quic-bench h3 is a steady request run; the UDP echo uses a listener
+created with the engine); the memory per connection (16 bytes is the struct's size); a shorter
+idle timeout that fires; HTTP/1.1 with idle_timeout armed; large sends/file sends, other sizes/
+threads/CPUs, DPDK, kTLS, real networks, other QUIC/H3 configurations. Report:
+`bench/results/akio-idle-udp-h3-2026-12-16/report.md`.

@@ -10,6 +10,16 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：每个连接的空闲超时；UDP listener 移除；HTTP/3 GOAWAY（M15-T41）
+
+- **akio-core、akio-epoll、akio-uring、akio-quic、akio-h3**：同轮 A/B，base `5a9580286^`（这一批写就时对照的树）对
+  feat `9a8c13f94`（每连接空闲超时、UDP listener 运行时新增/移除/排空、H3 GOAWAY），10 个组合 × 两棵树 × 4 轮交替：HTTP/1.1 明文
+  keep-alive 0.9997/0.9933、流水线 0.9924/0.9845（epoll/uring）；TCP 回显 64 B × 256，空闲计时器已启用 0.9897/1.0197/1.0089
+  （epoll/uring/work stealing；uring n=3）；64 B 每对端 UDP 回显 1.0072/1.0582；HTTP/3 请求 0.9778 —— 0.978-1.058，6 个在 ±1.5%
+  内；80 行中 1 行（`2 feat echo uring`）三次尝试没有速率，已从该比值中排除。没有可测代价；无生产代码改动；运行时移除/排空 UDP
+  listener 与排空触发的 GOAWAY 未行使（列为未测）；报告在 `bench/results/akio-idle-udp-h3-2026-12-16`，DEV-PLAN 行 benchmarked 是、
+  optimized 不适用（无便宜收益）。
+
 ### 基准：连接句柄、关闭期限、接受与关闭钩子（M15-T40）
 
 - **akio-core、akio、akio-http**：在安静主机上一个窗口（03:22:02-03:48:55Z）测量，base `f1f7aa619`

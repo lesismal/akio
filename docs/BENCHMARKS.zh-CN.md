@@ -5082,3 +5082,17 @@ base plain 723 B，feat plain 739（+16，关闭代数），hooks 803（+64）�
 在各轮波动范围内（中位数之比 1.005 / 0.999；同轮 0.998 / 0.995），钩子在 TCP churn 上不显示代价（中位数之比
 1.014 / 1.049；同轮 1.003 / 1.023）、在 HTTP 上无法与噪声区分（中位数之比 1.000 / 0.995；同轮 1.000 /
 0.990；干净轮 0.956 / 0.947），期限的 3.2-6.0%（同轮）是每连接定时器的价格。报告在 [report.md](../bench/results/conn-hooks-2026-12-16/report.md)。
+
+## 每个连接的空闲超时；UDP listener 移除；HTTP/3 GOAWAY（M15-T41，2026-12-16）
+
+同轮 A/B，base `5a9580286^`（这一批写就时对照的树，不是 main）对 feat `9a8c13f94`（ADR-155，akit A78/A22：每连接空闲超时、UDP
+listener 运行时新增/移除/排空、服务端 UDP 套接字排空时的 H3 GOAWAY），10 个组合 × 两棵树 × 4 轮交替，服务端 0-3、负载 4-11、
+quic-bench 0-7，2 s 负载，逐行短进程加可续跑驱动。唯一的基准差别：feat 的 `bench-server.rs` 多 `AKIO_IDLE_MS` → `Config::idle_timeout`
+（base 没有）。每轮 feat/base 中位：HTTP/1.1 明文 keep-alive **0.9997**（epoll）、**0.9933**（io_uring）；流水线 ×16 **0.9924** /
+**0.9845**；TCP 回显 64 B × 256，空闲计时器已启用（60000 ms，未触发）**0.9897**（epoll）、**1.0197**（io_uring，n=3）、**1.0089**
+（work stealing）；64 B 每对端 UDP 回显 **1.0072**（epoll）、**1.0582**（io_uring）；HTTP/3 请求（`quic-bench h3 2 32`）**0.9778** ——
+总体 0.978-1.058，6 个在 ±1.5% 内。80 行中 1 行（`2 feat echo uring`）三次尝试都没有速率，已从该比值中排除。每行前后 quiet.state 存在、
+fit-llm inactive（没有丢行）；其他进程 0.0-29.6 ms/s，qwen/strata 引擎 0.0-5.0 ms/s，没有一行超过 50 ms/s 阈值。无生产代码改动。
+未行使/未测：运行时移除/排空 UDP listener 与排空触发的 H3 GOAWAY（quic-bench h3 是稳定请求流；UDP 回显用的是随引擎建好的 listener）；
+每连接内存（16 字节是结构体大小）；更短的会触发的空闲超时；HTTP/1.1 启用 idle_timeout；大发送/文件发送、其他大小/线程数/CPU、DPDK、
+kTLS、真实网络、其他 QUIC/H3 配置。报告在 `bench/results/akio-idle-udp-h3-2026-12-16/report.md`。

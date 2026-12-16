@@ -10,6 +10,20 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: idle timeout per connection; UDP listener removal; HTTP/3 GOAWAY (M15-T41)
+
+- **akio-core, akio-epoll, akio-uring, akio-quic, akio-h3**: same-run A/B, base `5a9580286^` (the
+  tree the batch was written against) against feat `9a8c13f94` (idle timeout per connection, UDP
+  listeners added/removed/drained, H3 GOAWAY), 10 combinations × both trees × 4 alternating rounds:
+  HTTP/1.1 plaintext keep-alive 0.9997/0.9933 and pipelined 0.9924/0.9845 (epoll/uring); TCP echo
+  64 B × 256 with the idle timer armed 0.9897/1.0197/1.0089 (epoll/uring/work stealing; uring n=3);
+  64 B per-peer UDP echo 1.0072/1.0582; HTTP/3 requests 0.9778 — 0.978-1.058, six within ±1.5%;
+  one row of 80 (`2 feat echo uring`) gave no rate in three attempts, excluded from its ratio. No
+  cost measurable; no production change; runtime UDP listener removal/drain and the
+  drain-triggered GOAWAY not exercised (listed not measured); report in
+  `bench/results/akio-idle-udp-h3-2026-12-16`, DEV-PLAN row benchmarked yes, optimized n/a (no
+  cheap win).
+
 ### Benchmarks: connection handles, close deadlines, accept and close hooks (M15-T40)
 
 - **akio-core, akio, akio-http**: measured on the quiet host in one window (03:22:02-03:48:55Z),
