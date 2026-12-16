@@ -17,7 +17,7 @@ with none; **a peer's source** — `PeerSource` is 1 byte and the record `peers(
 flag and 2,166 MiB/s with one never set (per-round ratio **0.9982**, 0.988–1.0037), and a flag set
 20 ms in stops the build in **36.3 µs** (29.8–45.5) — one 64 KiB read (64 KiB at 2,170 MiB/s is
 30 µs); **`build_path_files`** — 8 files chosen 2,170 MiB/s, 2 of 8 chosen 2,169 MiB/s over their
-64 MiB; **`recheck()` in place** — 64 MiB rechecked in 28.6 ms (2,229 MiB/s), against removing the
+64 MiB; **`recheck()` in place** — 64 MiB rechecked in 28.6 ms (2,234 MiB/s, the median of the seven printed rates; 64 MiB / 28.6 ms is 2,237), against removing the
 torrent and adding it again 28.2 ms (per-round ratio 0.983, 0.9825–0.993). No production change.
 
 ## What is measured
@@ -106,8 +106,10 @@ torrent and adding it again 28.2 ms (per-round ratio 0.983, 0.9825–0.993). No 
 
 - **State reads at scale and in other states**: more than 8 trackers / web seeds / 8 connected
   peers, a hybrid torrent's per-hash tracker entries, a live tracker's announce bookkeeping and a
-  failing web seed's backoff state; `PeerSource` values other than `Manual` for the peers counted
-  (`Tracker`, `Dht`, `Pex`, `Lsd`, `Incoming`); the internal address entry's size (not public).
+  failing web seed's backoff state; `PeerSource` values other than the counted `Incoming` (the 8
+  connected peers are the holder's inbound leechers; the paused torrent's 512 added peers are
+  `Manual` and unconnected) — `Tracker`, `Dht`, `Pex`, `Lsd` were not exercised; the internal
+  address entry's size (not public).
 - **The tracker, DHT, LSD, PEX and web seed network paths themselves** (announces, peer discovery,
   web seed downloads): their speed was not measured here, only the state reads and the harness's
   peer setup.

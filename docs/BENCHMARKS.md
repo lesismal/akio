@@ -5775,7 +5775,7 @@ chosen 2,170 (2,156-2,171) and with 2 of 8 chosen 2,169 (2,032-2,173) over their
 `stop_flag` never set 2,166 (2,144-2,169) — per-round ratio **0.9982** (0.988-1.0037) against no
 flag; a flag set 20 ms into a 256 MiB build returns `Stopped` **36.3 us** later (29.8-45.5), the
 time of one 64 KiB read and its hash (30 us at this rate). **`Torrent::recheck()` in place**: 64
-MiB (1,024 pieces) in memory in **28.6 ms** (2,229 MiB/s) against removing the torrent and adding
+MiB (1,024 pieces) in memory in **28.6 ms** (2,234 MiB/s — the median of the seven printed rates; 64 MiB / 28.6 ms is 2,237) against removing the torrent and adding
 it again **28.2 ms** (per-round ratio 0.983, 0.9825-0.993) — the hashing work is the same, the
 recheck keeps the torrent, its peers and its resume state. Other processes 0.0-96.3 ms/s (2 of 21
 invocations over 50 ms/s, 11 rows marked contended, their values inside the ranges), the engine 0.0
