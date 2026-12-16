@@ -5876,3 +5876,36 @@ drops 3,994/s delivered, 151,518/s accepted, 295,046 dropped; queue 3,991/s deli
 refused sends, peak 140.5 MiB (107.5 before). Optimized: checked, no further pass — no
 measurable data-path cost, and the pacing delivers every message at the sink's pace with 0
 drops and bounded memory.
+
+## A connection's own send-queue bound (M15-T39, 2026-12-16)
+
+Same-run A/B, base `d9434ee3e^` (the tree the feature was written against, not main) against feat
+`d9434ee3e` (ADR-181, akit A234: every send reads the connection's own bound, an `Option` in
+`WriteState` (+16 bytes) under the write lock it already takes, before the engine's live value),
+the same harness sources in both (`bench-server`, `http-bench`, `echo-bench`), 9 combinations a
+round, the order alternating, server CPUs 0-3, load 4-11, 4 complete paired rounds of 5 planned
+(the run stopped during round 5; 5 zero-rate runs reported and excluded). TCP echo 64 B × 256
+(`bench-server tcp … 4 <epoll|uring> echo` + `echo-bench … 256 64 2 8 tcp`; event loops with
+`AKIO_DEFAULT_SCHEDULING=event-loops`, work stealing with the default epoll scheduling); HTTP/1.1
+plaintext keep-alive and pipelined 16 (`http-bench … 4 <epoll|uring|work-stealing>` + `h2load -D 2
+-t 8 --h1 -c 256` and `-m 16`):
+
+| scenario | epoll (event loops) | io_uring | work stealing |
+|---|---:|---:|---:|
+| TCP echo 64 B × 256 | 1.0019 (0.9670-1.0213) | 1.0039 (0.9950-1.0515) | 0.9902 (0.9741-1.0109) |
+| HTTP/1.1 keep-alive plaintext | 1.0027 (0.9962-1.0150) | 0.9978 (0.9938-1.0035) | 0.9974 (0.9923-1.0148) |
+| HTTP/1.1 pipelined × 16 | 1.0016 (0.9923-1.0146) | **1.0270 (1.0257-1.0427)** | 0.9989 (0.9971-1.0255) |
+
+feat/base req/s per-round ratio, median (range); base/feat medians: echo 630,140/633,259 (epoll),
+710,873/716,362 (uring), 629,483/627,285 (ws); keep-alive 545,659/547,504, 599,758/598,664,
+484,883/486,002; pipelined 4,124,960/4,120,532, 4,608,432/4,727,184, 3,845,120/3,870,848. The
+bound read costs nothing measurable on 8 of 9 combinations; pipelined on io_uring is 1.027 (feat
+faster) — reported, not an optimisation, not seen on the other pipelined or io_uring rows. Other
+processes 0.0-44.2 ms/s, the qwen/strata engine 0.0-5.0 ms/s, no row over the 50 ms/s threshold;
+load 0.18-4.56 (the benchmark's servers and load tools plus other processes). No production
+change. Not measured: the memory per connection at 100k idle connections (16 bytes is the
+struct's size), a connection that sets its own bound (`None` everywhere here), raising/lowering it
+under load and the `Overloaded` path, large sends/file sends/held-back ordered responses, other
+payload sizes/connection counts/threads/CPUs, io_uring options, DPDK, kTLS, real networks; the
+zero-rate runs' and the shortened run's causes. Report:
+`bench/results/akio-queue-bound-2026-12-16/report.md`.

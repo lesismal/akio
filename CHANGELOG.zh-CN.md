@@ -10,6 +10,15 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：连接自己的发送队列上限（M15-T39）
+
+- **akio-core**：同轮 A/B，base `d9434ee3e^`（特性写就时对照的树）对 feat `d9434ee3e`（ADR-181，akit A234：每次发送在本来就
+  持有的写锁下先读连接自己的上限（`WriteState` 里的 `Option`，+16 字节）），两边同一份基准源码，每轮 9 个组合（TCP 回显 64 B × 256；
+  HTTP/1.1 明文 keep-alive 与流水线 16，各在 epoll 事件循环、io_uring、work stealing 上），服务端 CPU 0-3、负载 4-11，计划 5 轮中
+  4 个完整配对轮：9 个中 8 个的每轮 feat/base 比值在 0.990-1.004，流水线 + io_uring 为 1.027（1.026-1.043，feat 更快）—— 已报告，
+  不是优化。无生产代码改动；报告在 `bench/results/akio-queue-bound-2026-12-16`，DEV-PLAN 行 benchmarked 是、optimized 不适用
+  （无便宜收益）。
+
 ### 基准：WebSocket 的读取暂停、排空通知与对端地址（M15-T38）
 
 - **akio-ws、akio-http、akio-h3**：在安静主机上两个窗口用 `wsq-bench ws h1|h2|h3 2 32 64 epoll 2`
