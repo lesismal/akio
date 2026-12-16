@@ -49,13 +49,14 @@ A/B is base (before A232) against feat (A232), with cur = the branch tree; none 
 
 ## Results: the no-hooks A/B
 
-Medians (min-max) of the 7 rounds; the ratio of the medians and the median (min-max) of the 7
-same-round ratios; CPU per connection. The plain modes have no hooks (accepted/closed 0).
+Medians (min-max) of the 7 rounds; the ratio of the medians (median of one side over the median
+of the other) and the median (min-max) of the 7 same-round ratios, both labelled; CPU per
+connection. The plain modes have no hooks (accepted/closed 0).
 
-| Load | base conns/s | feat conns/s | cur conns/s | feat/base | same-round | cur/base | same-round | CPU us/conn base / feat / cur |
+| Load | base conns/s | feat conns/s | cur conns/s | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/conn base / feat / cur |
 |---|---:|---:|---:|---:|---|---:|---|---:|
-| TCP churn | 76,519 (75,884-79,558) | 76,885 (76,041-79,425) | 78,229 (76,365-82,714) | **1.000** | 0.998 (0.997-1.013) | 1.029 | 1.029 (0.998-1.052) | 73.66 / 73.00 / 79.27 |
-| HTTP/1.1 short | 85,819 (85,392-92,219) | 85,718 (62,639-91,402) | 89,780 (88,265-96,510) | **1.000** | 0.995 (0.734-1.001) | 1.046 | 1.046 (1.030-1.051) | 75.50 / 76.58 / 74.85 |
+| TCP churn | 76,519 (75,884-79,558) | 76,885 (76,041-79,425) | 78,229 (76,365-82,714) | **1.005** | 0.998 (0.997-1.013) | 1.022 | 1.029 (0.998-1.052) | 73.66 / 73.00 / 79.27 |
+| HTTP/1.1 short | 85,819 (85,392-92,219) | 85,718 (62,639-91,402) | 89,780 (88,265-96,510) | **0.999** | 0.995 (0.734-1.001) | 1.046 | 1.046 (1.030-1.051) | 75.50 / 76.58 / 74.85 |
 
 **The clean round** (round 5 was the one timed round the fixed rule did not mark CONTENDED:
 fit-llm inactive, qwen4 active, strata 0.07%, other 37.0 ms/s): TCP churn base 79,533 / feat
@@ -65,41 +66,48 @@ CONTENDED (other 144.9-530.5 ms/s) and are kept in the all-round numbers; their 
 ratios are listed in `raw/summary.md`.
 
 The 8-byte `ConnInner` growth (the close generation) does not move the no-hooks accept rate:
-feat/base 1.000 by medians, same-round 0.998 (churn) and 0.995 (HTTP); the clean round 0.997
-and 0.995. cur is 2.9% (churn) / 4.6% (HTTP) faster than base from changes between A232 and
-cur (the current tree is faster; not attributed to A232).
+the ratio of the medians is 1.005 on churn and 0.999 on HTTP, the same-round median 0.998
+(0.997-1.013) and 0.995 (0.734-1.001); the clean round 0.997 and 0.995. The two estimators sit
+on opposite sides of 1.000 by half a percent or less, inside the rounds' spread. cur is 2.2%
+faster than base by the medians on churn (1.022; same-round 1.029, 0.998-1.052) and 4.6% on
+HTTP (1.046; same-round 1.046, 1.030-1.051) from changes between A232 and cur (the current tree
+is faster; not attributed to A232).
 
 ## Results: hooks and deadlines
 
 Medians (min-max) of the 7 rounds; hooks/plain and deadline/plain are the ratio of the medians
-and the median (min-max) of the same-round ratios, each against the same tree's plain run of
-that round.
+(the ratio of the two sides' medians) and the median (min-max) of the 7 same-round ratios, each
+against the same tree's plain run of that round; both columns are labelled.
 
-| Load | tree | plain conns/s | hooks conns/s | hooks/plain | same-round | deadline conns/s | deadline/plain | same-round | CPU us/conn plain / hooks / deadline |
+| Load | tree | plain conns/s | hooks conns/s | hooks/plain ratio of medians | hooks/plain same-round median (min-max) | deadline conns/s | deadline/plain ratio of medians | deadline/plain same-round median (min-max) | CPU us/conn plain / hooks / deadline |
 |---|---|---:|---:|---:|---|---:|---:|---|---:|
-| TCP churn | feat | 76,885 (76,041-79,425) | 77,951 (75,662-79,564) | 1.000 | 1.003 (0.982-1.034) | 73,744 (69,823-76,774) | 0.963 | 0.963 (0.879-0.999) | 73.00 / 73.12 / 76.34 |
-| TCP churn | cur | 78,229 (76,365-82,714) | 82,090 (79,447-82,852) | 1.000 | 1.023 (0.994-1.061) | 76,774 (74,905-79,325) | 0.968 | 0.968 (0.919-1.005) | 79.27 / 70.96 / 73.66 |
-| HTTP/1.1 short | feat | 85,718 (62,639-91,402) | 85,751 (68,430-90,954) | 1.000 | 1.000 (0.956-1.092) | 82,827 (82,263-87,901) | 0.962 | 0.962 (0.927-1.403) | 76.58 / 75.91 / 75.88 |
-| HTTP/1.1 short | cur | 89,780 (88,265-96,510) | 89,364 (37,519-95,519) | 1.000 | 0.990 (0.425-1.005) | 84,680 (83,917-90,947) | 0.940 | 0.940 (0.898-1.030) | 74.85 / 74.91 / 75.32 |
+| TCP churn | feat | 76,885 (76,041-79,425) | 77,951 (75,662-79,564) | 1.014 | 1.003 (0.982-1.034) | 73,744 (69,823-76,774) | 0.959 | 0.963 (0.879-0.999) | 73.00 / 73.12 / 76.34 |
+| TCP churn | cur | 78,229 (76,365-82,714) | 82,090 (79,447-82,852) | 1.049 | 1.023 (0.994-1.061) | 76,774 (74,905-79,325) | 0.981 | 0.968 (0.919-1.005) | 79.27 / 70.96 / 73.66 |
+| HTTP/1.1 short | feat | 85,718 (62,639-91,402) | 85,751 (68,430-90,954) | 1.000 | 1.000 (0.956-1.092) | 82,827 (82,263-87,901) | 0.966 | 0.962 (0.927-1.403) | 76.58 / 75.91 / 75.88 |
+| HTTP/1.1 short | cur | 89,780 (88,265-96,510) | 89,364 (37,519-95,519) | 0.995 | 0.990 (0.425-1.005) | 84,680 (83,917-90,947) | 0.943 | 0.940 (0.898-1.030) | 74.85 / 74.91 / 75.32 |
 
-**The clean round** (round 5): hooks/plain churn feat **1.003** / cur **1.000**, HTTP feat
-**0.956** / cur **0.947**; deadline/plain churn feat **0.966** / cur **0.961**, HTTP feat
-**0.927** / cur **0.898**.
+**The clean round** (round 5; single-round ratios): hooks/plain churn feat **1.003** / cur
+**1.000**, HTTP feat **0.956** / cur **0.947**; deadline/plain churn feat **0.966** / cur
+**0.961**, HTTP feat **0.927** / cur **0.898**.
 
-The hooks cost nothing measurable on TCP churn (all-round 1.000 / 1.000; clean 1.003 / 1.000)
-and no CPU per connection (73.00 -> 73.12, 79.27 -> 70.96 us/conn). On HTTP/1.1 the all-round
-medians are 1.000 / 1.000 (same-round medians 1.000 / 0.990), while the one clean round reads
-0.956 / 0.947: a ~5% dip in that round that is not accompanied by a higher CPU per connection
-(76.58 -> 75.91, 74.85 -> 74.91 us/conn) and is not repeated in round 7, where the plain rates
-were as high (91,402 / 96,510) and hooks/plain read 0.995 / 0.990. With one clean round it
-cannot be separated from within-round noise; the all-round same-round medians are 1.000 and
-0.990.
+**The hooks.** TCP churn: the ratio of the medians is 1.014 (feat) and 1.049 (cur), the
+same-round median 1.003 (0.982-1.034) and 1.023 (0.994-1.061); the clean round 1.003 / 1.000.
+The hook runs are not slower; the median ratios above 1 are not a claimed speedup from the
+hooks (the same-round bands straddle 1.0 and the window was contended). CPU per connection
+73.00 -> 73.12 (feat), 79.27 -> 70.96 (cur) us/conn. HTTP/1.1: the ratio of the medians is
+1.000 (feat; 85,751/85,718 = 1.0004) and 0.995 (cur), the same-round median 1.000 (0.956-1.092)
+and 0.990 (0.425-1.005); the one clean round reads 0.956 / 0.947: a ~5% dip in that round that
+is not accompanied by a higher CPU per connection (76.58 -> 75.91, 74.85 -> 74.91 us/conn) and
+is not repeated in round 7, where the plain rates were as high (91,402 / 96,510) and
+hooks/plain read 0.995 / 0.990. With one clean round it cannot be separated from within-round
+noise.
 
-The deadline costs 3.2-6.0% of the connection rate in the all-round medians (churn 0.963 /
-0.968, HTTP 0.962 / 0.940) and 3.4-10.2% in the clean round (churn 0.966 / 0.961, HTTP 0.927 /
-0.898); the CPU per connection is about the same (76.34 / 73.66 churn, 75.88 / 75.32 HTTP,
-against 73.00 / 79.27 and 76.58 / 74.85 plain). The per-connection deadline (a posted task and
-a wheel timer) is the cost.
+**The deadline.** The deadline costs 3.2-6.0% of the connection rate by the all-round
+same-round medians (churn 0.963 / 0.968, HTTP 0.962 / 0.940) and 3.4-10.2% in the clean round
+(churn 0.966 / 0.961, HTTP 0.927 / 0.898); the ratios of the medians are 0.959 / 0.981 (churn)
+and 0.966 / 0.943 (HTTP), a 1.9-5.7% cost. The CPU per connection is about the same (76.34 /
+73.66 churn, 75.88 / 75.32 HTTP, against 73.00 / 79.27 and 76.58 / 74.85 plain). The
+per-connection deadline (a posted task and a wheel timer) is the cost.
 
 **on_accept / on_close**: every hooks and deadline row has `closed = accepted > 0` and
 `still-open = 0` (11,309,099 accepted over the hooks/deadline rows); the plain rows print 0 for
@@ -132,22 +140,28 @@ from changes between A232 and cur), its hooks +64 B and its deadline +136 B over
 ## Reading the numbers
 
 - **The no-hooks path does not move** (the row's `ConnInner` is 8 bytes larger): TCP churn
-  feat/base 1.000 (same-round 0.998, 0.997-1.013), HTTP/1.1 1.000 (0.995, 0.734-1.001), clean
-  round 0.997 / 0.995. The 8 bytes show as +16 B per held connection at 100k.
-- **cur** is faster than base on the same loads (churn 1.029, HTTP 1.046; clean 1.038 / 1.050)
-  and 194 B per connection larger idle; both from changes between A232 and cur, not A232.
-- **Hooks**: TCP churn no measurable cost (1.000 / 1.000 all-round; clean 1.003 / 1.000); HTTP
-  all-round 1.000 / 1.000 (same-round 1.000 / 0.990), the one clean round 0.956 / 0.947, not
-  accompanied by a CPU-per-connection increase and not repeated at the same plain rates
-  (round 7: 0.995 / 0.990). Memory +64 B per connection.
-- **Deadline**: costs 3.2-6.0% of the connection rate by the all-round medians (3.4-10.2% in the
-  clean round), about +71 B per connection over the hooks. The posted task and wheel timer per
+  feat/base 1.005 by the ratio of the medians (same-round 0.998, 0.997-1.013), HTTP/1.1 0.999
+  (same-round 0.995, 0.734-1.001), clean round 0.997 / 0.995 — the two estimators within half a
+  percent of 1.000 on either side. The 8 bytes show as +16 B per held connection at 100k.
+- **cur** is faster than base on the same loads (ratio of the medians 1.022 churn / 1.046 HTTP;
+  same-round 1.029 / 1.046; clean 1.038 / 1.050) and 194 B per connection larger idle; both from
+  changes between A232 and cur, not A232.
+- **Hooks**: TCP churn no cost — ratios of the medians 1.014 / 1.049, same-round 1.003 / 1.023,
+  clean 1.003 / 1.000 (the hook runs are not slower); HTTP ratios of the medians 1.000 / 0.995
+  (same-round 1.000 / 0.990), the one clean round 0.956 / 0.947, not accompanied by a
+  CPU-per-connection increase and not repeated at the same plain rates (round 7: 0.995 / 0.990).
+  Memory +64 B per connection.
+- **Deadline**: costs 3.2-6.0% of the connection rate by the all-round same-round medians
+  (ratios of the medians 0.959 / 0.981 churn and 0.966 / 0.943 HTTP, a 1.9-5.7% cost; clean
+  3.4-10.2%), about +71 B per connection over the hooks. The posted task and wheel timer per
   connection are the cost.
-- **Optimized: checked, no further pass — no production change.** The no-hooks cost is zero
-  within the rounds' spread (the 8-byte field does not move the accept rate); the hooks'
-  rate cost is not measurable on TCP churn and not separable from the noise on HTTP; the
-  deadline's 3-6% rate cost is the per-connection timer's price and no cheaper form was
-  measured; nothing here is a measured win to land.
+- **Optimized: checked, no further pass — no production change.** The no-hooks rate does not
+  move measurably (ratios of the medians 1.005 / 0.999; same-round 0.998 / 0.995; clean 0.997 /
+  0.995); the hooks show no cost on TCP churn (medians 1.014 / 1.049; same-round 1.003 / 1.023)
+  and are not separable from the noise on HTTP (medians 1.000 / 0.995; same-round 1.000 /
+  0.990; clean 0.956 / 0.947); the deadline's 3.2-6.0% (same-round; medians 0.959 / 0.981 and
+  0.966 / 0.943) is the per-connection timer's price and no cheaper form was measured; nothing
+  here is a measured win to land.
 
 ## Window hygiene
 

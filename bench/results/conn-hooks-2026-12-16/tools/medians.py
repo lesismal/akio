@@ -8,8 +8,9 @@ against the same tree's plain run; and the memory per connection at 100,000 idle
 rows.tsv: `scenario<TAB>tree<TAB>round<TAB>rate<TAB>cpu-us/conn<TAB>accepted<TAB>closed<TAB>
 connect-errors<TAB>conntrack-full-table-lines`; mem.tsv: `tree<TAB>mode<TAB>round<TAB>conns<TAB>
 rss-before KiB<TAB>rss-after KiB<TAB>per-connection bytes<TAB>conntrack-full-table-lines`.
-Medians with (min-max) over the rounds; the ratio of the medians and the median (min-max) of
-the same-round ratios.
+Medians with (min-max) over the rounds; the ratio of the medians (median of one side over the
+median of the other) and the median (min-max) of the same-round ratios, both labelled in every
+table.
 """
 import collections
 import statistics as st
@@ -27,7 +28,14 @@ def spread(ratio, lo, hi):
 
 
 def ratio_of_medians(num, den):
-    return None if not st.median(den) else st.median(num) / st.median(den)
+    """The ratio of the two sides' medians: median(num.values()) / median(den.values()).
+
+    Both sides are round -> value maps. (st.median on a dict takes the median of its keys, which
+    made every ratio read 1.000 when the rounds were 1..7; take the values.)
+    """
+    n = st.median(list(num.values()))
+    d = st.median(list(den.values()))
+    return None if not d else n / d
 
 
 def same_round(num, den):
@@ -56,7 +64,7 @@ def main():
     def series(sc, tree, idx):
         return {r: rows[sc][(tree, r)][idx] for (t, r) in rows[sc] if t == tree}
 
-    print("| Load | base conns/s | feat conns/s | cur conns/s | feat/base | same-round | cur/base | same-round | CPU us/conn base / feat / cur | connect errors base / feat / cur |")
+    print("| Load | base conns/s | feat conns/s | cur conns/s | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/conn base / feat / cur | connect errors base / feat / cur |")
     print("|---|---:|---:|---:|---:|---|---:|---|---:|---|")
     for kind in ("churn", "http"):
         sc = f"{kind}-plain"
@@ -79,7 +87,7 @@ def main():
             f"{errs['base']:,} / {errs['feat']:,} / {errs['cur']:,} |"
         )
     print()
-    print("| Load | tree | plain conns/s | hooks conns/s | hooks/plain | same-round | deadline conns/s | deadline/plain | same-round | CPU us/conn plain / hooks / deadline |")
+    print("| Load | tree | plain conns/s | hooks conns/s | hooks/plain ratio of medians | hooks/plain same-round median (min-max) | deadline conns/s | deadline/plain ratio of medians | deadline/plain same-round median (min-max) | CPU us/conn plain / hooks / deadline |")
     print("|---|---|---:|---:|---:|---|---:|---:|---|---:|")
     for kind in ("churn", "http"):
         plain_sc = f"{kind}-plain"

@@ -14,13 +14,16 @@ All notable changes to `akio` are documented here. The format follows
 
 - **akio-core, akio, akio-http**: measured on the quiet host in one window (03:22:02-03:48:55Z),
   base `f1f7aa619` (the tree before A232), feat `7fc1db893` (A232, in main), cur = the branch
-  tree, 7 timed rounds + 3 memory rounds, 16 clients, CPUs 2-9: plain feat/base TCP churn 1.000
-  (same-round 0.998, 0.997-1.013) and HTTP/1.1 1.000 (0.995, 0.734-1.001) — the 8-byte
-  `ConnInner` growth does not move the accept rate; hooks (`on_accept` + `on_close`: one boxed
-  wrapper per connection) 1.000 / 1.000 churn and 1.000 / 1.000 HTTP all-round (clean round 5:
-  1.003 / 1.000 and 0.956 / 0.947); deadline (`close_after(60 s)` in `on_accept`: a posted task
-  and a wheel timer per connection) 0.963 / 0.968 churn and 0.962 / 0.940 HTTP (clean 0.966 /
-  0.961 and 0.927 / 0.898); memory per connection at 100k idle connections (1 h deadline): base
+  tree, 7 timed rounds + 3 memory rounds, 16 clients, CPUs 2-9 (each pair as the ratio of the
+  medians, then the same-round median): plain feat/base TCP churn 1.005 (same-round 0.998,
+  0.997-1.013) and HTTP/1.1 0.999 (0.995, 0.734-1.001) — the 8-byte `ConnInner` growth does not
+  move the accept rate; hooks (`on_accept` + `on_close`: one boxed wrapper per connection) churn
+  1.014 (feat) / 1.049 (cur) by the medians (same-round 1.003 / 1.023) and HTTP 1.000 (feat;
+  85,751/85,718 = 1.0004) / 0.995 (cur) (same-round 1.000 / 0.990), clean round 5 1.003 / 1.000
+  and 0.956 / 0.947; deadline (`close_after(60 s)` in `on_accept`: a posted task and a wheel
+  timer per connection) churn 0.959 / 0.981 by the medians (same-round 0.963 / 0.968) and HTTP
+  0.966 / 0.943 (same-round 0.962 / 0.940; clean 0.966 / 0.961 and 0.927 / 0.898); memory per
+  connection at 100k idle connections (1 h deadline): base
   plain 723 B, feat plain 739 (+16), hooks 803 (+64), deadline 874 (+135), cur plain 933, hooks
   997, deadline 1,069. Six of the seven timed rounds and all three memory rounds were CONTENDED
   by the fixed rule (other 144.9-883.6 ms/s; the external qwen4 campaign's helpers; fit-llm
@@ -28,9 +31,11 @@ All notable changes to `akio` are documented here. The format follows
   (1,003 full-table lines, 17 stalled rows) and is kept in `attempt1-conntrack-full`; the clean
   rerun waits for conntrack room before each run (12 waits, no full-table lines). accepted =
   closed, still-open 0, connect-errors 0. No production change; optimized checked, no further
-  pass (the no-hooks cost is zero within the spread, the hooks' rate cost is not measurable on
-  TCP and not separable on HTTP, the deadline's 3-6% is the timer's price). Report in
-  `bench/results/conn-hooks-2026-12-16`, DEV-PLAN row yes/yes.
+  pass (the no-hooks movement is within the rounds' spread — medians 1.005 / 0.999, same-round
+  0.998 / 0.995; the hooks show no cost on TCP churn — medians 1.014 / 1.049, same-round 1.003 /
+  1.023 — and are not separable on HTTP — medians 1.000 / 0.995, same-round 1.000 / 0.990, clean
+  0.956 / 0.947; the deadline's 3.2-6.0% by the same-round medians (1.9-5.7% by the medians) is
+  the timer's price). Report in `bench/results/conn-hooks-2026-12-16`, DEV-PLAN row yes/yes.
 
 ### Benchmarks: a connection's own send-queue bound (M15-T39)
 

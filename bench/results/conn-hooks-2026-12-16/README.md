@@ -151,17 +151,21 @@ Numbers go into docs/BENCHMARKS.md and the DEV-PLAN row only from that host unde
 ## What the row needs
 
 The row said **benchmarked: no**, **optimized: no**, with the same-run A/B, the hooks, the
-deadline and the 100k memory named in its left. The run measured all of them: no-hooks
-feat/base **1.000** on TCP churn (same-round 0.998) and **1.000** on HTTP/1.1 (0.995); hooks
-1.000 / 1.000 (churn clean round 1.003 / 1.000, HTTP clean 0.956 / 0.947 in the one clean
-round, not separable from the noise); deadline 0.963 / 0.968 churn and 0.962 / 0.940 HTTP
-(clean 0.966 / 0.961 and 0.927 / 0.898); memory at 100k idle connections 723 -> 739 B plain
-(+16 B, the 8-byte close generation), +64 B hooks, +135 B deadline (feat; cur plain 933,
-+64 / +136). Six of the seven timed rounds and all three memory rounds were CONTENDED by the
-fixed rule (the external qwen4 campaign's helpers); round 5 is the clean round, and both the
-all-round and clean-round ratios are in the report. The row becomes **benchmarked: yes,
-optimized: yes (checked, no further pass; the costs named, no production change)**; the
-not-measured list is in [report.md](report.md) and below.
+deadline and the 100k memory named in its left. The run measured all of them (both estimators
+are labelled in the report and `raw/summary.md`: the ratio of the medians and the same-round
+median): no-hooks feat/base **1.005** by the ratio of the medians on TCP churn (same-round
+0.998) and **0.999** on HTTP/1.1 (same-round 0.995), clean round 0.997 / 0.995; hooks churn
+1.014 (feat) / 1.049 (cur) by the medians, same-round 1.003 / 1.023, clean 1.003 / 1.000, and
+HTTP 1.000 (feat; 85,751/85,718 = 1.0004) / 0.995 (cur) by the medians, same-round 1.000 /
+0.990, clean 0.956 / 0.947 in the one clean round (not separable from the noise); deadline
+churn 0.959 / 0.981 and HTTP 0.966 / 0.943 by the medians, same-round 0.963 / 0.968 and
+0.962 / 0.940 (3.2-6.0%), clean 0.966 / 0.961 and 0.927 / 0.898; memory at 100k idle
+connections 723 -> 739 B plain (+16 B, the 8-byte close generation), +64 B hooks, +135 B
+deadline (feat; cur plain 933, +64 / +136). Six of the seven timed rounds and all three memory
+rounds were CONTENDED by the fixed rule (the external qwen4 campaign's helpers); round 5 is the
+clean round, and both the all-round and clean-round ratios are in the report. The row becomes
+**benchmarked: yes, optimized: yes (checked, no further pass; the costs named, no production
+change)**; the not-measured list is in [report.md](report.md) and below.
 
 ## Not measured
 

@@ -5928,17 +5928,17 @@ scenario order rotating, CPUs 2-9, 7 rounds. Before every run the script waits u
 `nf_conntrack` table has 350,000 entries free (the first window filled it; see
 [report.md](../bench/results/conn-hooks-2026-12-16/report.md)).
 
-| Scenario | base conns/s | feat conns/s | cur conns/s | feat/base | same-round feat/base |
+| Scenario | base conns/s | feat conns/s | cur conns/s | feat/base ratio of medians | feat/base same-round median (min-max) |
 |---|---:|---:|---:|---:|---|
-| TCP churn, plain | 76,519 | 76,885 | 78,229 | 1.000 | 0.998 (0.997-1.013) |
-| HTTP/1.1 short, plain | 85,819 | 85,718 | 89,780 | 1.000 | 0.995 (0.734-1.001) |
+| TCP churn, plain | 76,519 | 76,885 | 78,229 | 1.005 | 0.998 (0.997-1.013) |
+| HTTP/1.1 short, plain | 85,819 | 85,718 | 89,780 | 0.999 | 0.995 (0.734-1.001) |
 
-| Scenario | tree | plain conns/s | hooks conns/s | hooks/plain (same-round) | deadline conns/s | deadline/plain (same-round) |
+| Scenario | tree | plain conns/s | hooks conns/s | hooks/plain ratio of medians (same-round median, min-max) | deadline conns/s | deadline/plain ratio of medians (same-round median, min-max) |
 |---|---|---:|---:|---|---:|---|
-| TCP churn | feat | 76,885 | 77,951 | 1.000 (1.003, 0.982-1.034) | 73,744 | 0.963 (0.963, 0.879-0.999) |
-| TCP churn | cur | 78,229 | 82,090 | 1.000 (1.023, 0.994-1.061) | 76,774 | 0.968 (0.968, 0.919-1.005) |
-| HTTP/1.1 short | feat | 85,718 | 85,751 | 1.000 (1.000, 0.956-1.092) | 82,827 | 0.962 (0.962, 0.927-1.403) |
-| HTTP/1.1 short | cur | 89,780 | 89,364 | 1.000 (0.990, 0.425-1.005) | 84,680 | 0.940 (0.940, 0.898-1.030) |
+| TCP churn | feat | 76,885 | 77,951 | 1.014 (1.003, 0.982-1.034) | 73,744 | 0.959 (0.963, 0.879-0.999) |
+| TCP churn | cur | 78,229 | 82,090 | 1.049 (1.023, 0.994-1.061) | 76,774 | 0.981 (0.968, 0.919-1.005) |
+| HTTP/1.1 short | feat | 85,718 | 85,751 | 1.000 (1.000, 0.956-1.092) | 82,827 | 0.966 (0.962, 0.927-1.403) |
+| HTTP/1.1 short | cur | 89,780 | 89,364 | 0.995 (0.990, 0.425-1.005) | 84,680 | 0.943 (0.940, 0.898-1.030) |
 
 The clean round (round 5; the other six timed rounds and all three memory rounds are
 CONTENDED by the 50 ms/s other-process rule — the external qwen4 campaign's helpers; fit-llm
@@ -5946,17 +5946,20 @@ inactive every round): plain feat/base 0.997 (churn) and 0.995 (HTTP), cur/base 
 1.050; hooks/plain 1.003 / 1.000 churn and 0.956 / 0.947 HTTP; deadline/plain 0.966 / 0.961
 churn and 0.927 / 0.898 HTTP.
 
-The 8-byte `ConnInner` growth does not move the no-hooks accept rate; the hooks cost nothing
-measurable on TCP churn (1.000 / 1.000 all-round; clean 1.003 / 1.000) and on HTTP 1.000 /
-1.000 all-round (same-round 1.000 / 0.990) with the one clean round 0.956 / 0.947, no more CPU
-per connection; the per-connection deadline costs 3.2-6.0% of the connection rate at about the
-same CPU per connection. Memory per connection at 100k idle connections (1 h deadline): base
+The 8-byte `ConnInner` growth does not move the no-hooks accept rate (ratio of medians 1.005
+churn / 0.999 HTTP; same-round 0.998 / 0.995; clean 0.997 / 0.995); the hooks show no cost on
+TCP churn (ratios of medians 1.014 / 1.049; same-round 1.003 / 1.023; clean 1.003 / 1.000) and
+are not separable from the noise on HTTP (medians 1.000 / 0.995; same-round 1.000 / 0.990; clean
+0.956 / 0.947), no more CPU per connection; the per-connection deadline costs 3.2-6.0% by the
+same-round medians (medians 0.959 / 0.981 churn and 0.966 / 0.943 HTTP; clean 0.966 / 0.961 and
+0.927 / 0.898) at about the same CPU per connection. Memory per connection at 100k idle connections (1 h deadline): base
 plain 723 B, feat plain 739 (+16, the close generation), hooks 803 (+64), deadline 874 (+135),
 cur plain 933 (later changes), hooks 997 (+64), deadline 1,069 (+136); all 100,000 accepted
 (server fds +100,000). accepted = closed, still-open 0, connect-errors 0, conntrack table-full
 lines 0 in every run. The first window (02:49:51-03:11:38Z) filled the host's conntrack table
 (1,003 full-table lines, 17 stalled rows) and is kept in `attempt1-conntrack-full`; the clean
 rerun made 12 conntrack waits and saw none. Optimized: checked, no further pass — no production
-change; the no-hooks cost is zero within the rounds' spread, the hooks' rate cost is not
-measurable on TCP and not separable on HTTP, and the deadline's 3-6% is the per-connection
-timer's price. Report: [report.md](../bench/results/conn-hooks-2026-12-16/report.md).
+change; the no-hooks movement is within the rounds' spread (medians 1.005 / 0.999; same-round
+0.998 / 0.995), the hooks show no cost on TCP churn (medians 1.014 / 1.049; same-round 1.003 /
+1.023) and are not separable on HTTP (medians 1.000 / 0.995; same-round 1.000 / 0.990; clean
+0.956 / 0.947), and the deadline's 3.2-6.0% (same-round) is the per-connection timer's price. Report: [report.md](../bench/results/conn-hooks-2026-12-16/report.md).
