@@ -30,7 +30,8 @@ listeners added/removed/drained at run time, H3 GOAWAY when the server's UDP soc
 No cost measurable: per-round feat/base medians 0.978–1.058, seven within ±1.6% (h1pi io_uring
 0.9845 is 1.55% under 1: HTTP/1.1 keep-alive 0.9997/0.9933, pipelined 0.9924/0.9845, TCP echo
 0.9897/1.0197/1.0089, UDP echo
-1.0072/1.0582, HTTP/3 0.9778 — epoll/uring/ws as applicable). One row of 80 (`2 feat echo uring`)
+1.0072/1.0582, HTTP/3 0.9778 — epoll/uring/ws as applicable); the other three within their own
+spread (echo io_uring 1.020 n=3, UDP io_uring 1.058, HTTP/3 0.978). One row of 80 (`2 feat echo uring`)
 gave no rate in three attempts and is excluded from its ratio (n=3). No row lost to interference;
 other processes 0.0–29.6 ms/s, strata 0.0–5.0 ms/s, no row contended; load 0.09–6.06. No
 production change; details, the which-scenario-exercises-which-change mapping and the not-measured
