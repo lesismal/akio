@@ -10,6 +10,18 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: a connection's own send-queue bound (M15-T39)
+
+- **akio-core**: same-run A/B, base `d9434ee3e^` (the tree the feature was written against) against
+  feat `d9434ee3e` (ADR-181, akit A234: every send reads the connection's own bound, an `Option` in
+  `WriteState` (+16 bytes), under the write lock it already holds), same harness sources,
+  9 combinations a round (TCP echo 64 B x 256; HTTP/1.1 plaintext keep-alive and pipelined 16 on
+  epoll event loops, io_uring, work stealing), server CPUs 0-3, load 4-11, 4 complete paired rounds
+  of 5 planned: per-round feat/base ratios 0.990-1.004 on 8 of 9, pipelined on io_uring 1.027
+  (1.026-1.043, feat faster) — reported, not an optimisation. No production change; report in
+  `bench/results/akio-queue-bound-2026-12-16`, DEV-PLAN row benchmarked yes, optimized n/a (no
+  cheap win).
+
 ### Benchmarks: a WebSocket's reads held, its drain heard, its peer's address (M15-T38)
 
 - **akio-ws, akio-http, akio-h3**: measured on the quiet host in two windows, `wsq-bench ws
