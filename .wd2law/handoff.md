@@ -1,10 +1,10 @@
 ---
-created_at: "2026-12-16T20:06:48+08:00"
+created_at: "2026-12-17T00:56:07+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: 291a9b847
-note: 'TM1: T43 client chain TLS merged (291a9b847f, 34/47); T44 partial 102 rows kept, waiting for external ha-ws-run to end'
+commit: 5f050baed
+note: 'TM1: T44 media roles merged (5f050baed8, 35/47); T45/T50 assigned'
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -18,8 +18,10 @@ sessions:
 
 ## S20261210-011256 [open] lead TM1: Benchmark and optimization backlog
 - by lesismal (agent:dsh) [main], since 12-10 01:12, tasks 
-- last: T41 retry: gpu51 quiet (load 0.0, no gcannon//server) but an outside-session cleanup killed the harness shell by signal and reset quiet.state mid-run (17:52-18:10); no cron/timer found. Switched to option 2: setsid + per-row short processes + resumable driver + CONTENDED_lost rows + retries. T42 holds.
-- next: run Window 2 (M15-T17) -> review/merge -> Window 3 (M15-T18) -> review/merge once gpu51 is quiet
+- last: resumed 00:13: T43 merged (34/47); T44 resumed after external ha-ws-run ended (gpu51 quiet, /root/t44 kept with 102 rows; option 1: remaining 115, CONTENDED excluded with n; full rerun if clean n<2)
+- next: T44 resume window -> review -> merge
+- next: staff T45 (hub stream slot) and T50 (instance pool job) next
+- next: T19/T20 eBPF/DPDK and T05/T07 NUMA/aarch64 stay deferred on hardware
 
-team TM1 · Benchmark and optimization backlog · 3 members · impl 13 · done 34
+team TM1 · Benchmark and optimization backlog · 3 members · impl 12 · done 35
 Next todo: M15-T07 Benchmark: Crypto on aarch64
