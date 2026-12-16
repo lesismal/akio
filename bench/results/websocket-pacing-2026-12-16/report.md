@@ -58,7 +58,7 @@ same-round ratios; CPU per message and the stalled/send-error counts over the 7 
 | h2 | 202,329 (201,184-204,265) | 202,351 (200,094-202,589) | 210,409 (209,307-211,633) | **1.000** | 0.998 (0.988-1.004) | 1.040 | 1.041 (1.028-1.047) | 19.25 / 19.23 / 18.91 | 0 / 0 / 0 |
 | h3 | 306,163 (302,635-308,524) | 305,204 (304,008-307,336) | 304,966 (301,227-309,198) | **0.997** | 0.997 (0.994-1.005) | 0.996 | 0.995 (0.987-1.009) | 12.49 / 12.65 / 12.61 | 0 / 0 / 0 |
 | h1, like-for-like (`on_message` client) | 381,007 (376,054-390,653) | 380,225 (377,263-390,702) | 377,787 (376,275-393,126) | **0.998** | 1.000 (0.992-1.005) | 0.992 | 0.998 (0.985-1.032) | 10.51 / 10.53 / 10.51 | 0 / 0 / 0 |
-| h1, wsq-bench fast path — the A236 handler-dispatch fix | 0 (0-0), 32 stalled every round | 379,674 (376,590-383,331) | 377,451 (366,684-390,947) | -- | -- | -- | -- | 30000.00 / 10.56 / 10.50 | 224 / 0 / 0 |
+| h1, wsq-bench fast path — the A236 handler-dispatch fix | 0 (0-0), 32 stalled every round | 379,674 (376,590-383,331) | 377,451 (366,684-390,947) | -- | -- | -- | -- | -- / 10.56 / 10.50 | 224 / 0 / 0 |
 
 The h1 fast-path row is the fix, not a throughput ratio: base cannot count a message with that
 harness (the client handler implements `on_message_ref` only). The like-for-like h1 control is
@@ -87,14 +87,16 @@ Medians (min-max) of the 7 rounds. `dropped` and `send errors` are counts over t
   `dial_blocking` `on_message_ref` forwarding fix; there is no pre-A236 throughput to compare.
 - **cur drift**: h2 +4.0% (1.041, 1.028-1.047) from later changes; h1m 0.992 (same-round
   0.998, 0.985-1.032) and h3 0.996 (same-round 0.995) — h1 and h3 did not move.
-- **The paced relay's mechanism ran, and what the count implies**: 72 holds = 72 drains per
-  round, 0 drops, 0 send errors. 3,993 delivered/s × 2 s = 7,986 messages; 7,986 / 72 =
+- **The paced relay's mechanism ran, and what the count implies**: 72 holds = 72 drains in six
+  of the seven rounds (71/71 in round 5; the table gives the median), 0 drops, 0 send errors
+  in every round. 3,993 delivered/s × 2 s = 7,986 messages; 7,986 / 72 =
   **110.9 messages (1.73 MiB) delivered per hold**. The watermark is 128 KiB = 8 messages, so
   each cycle drains the ~8 messages in the destination's queue plus **~103 messages (~1.6
   MiB) already in flight** when the reads were held — the relay's read batch and the source
-  link's buffers — at the sink's pace (3,993 × 16 KiB = 63.9 MiB/s): 1.73 MiB / 63.9 MiB/s =
-  27.1 ms per cycle, and 2 s / 72 holds = 27.8 ms. The watermark's own 128 KiB is ~7% of the
-  bytes each cycle drains; the rest is the in-flight backlog at the moment of the hold.
+  link's buffers — at the sink's pace (3,993 × 16 KiB = 63,888 KiB/s = 62.4 MiB/s): 1.73 MiB /
+  62.4 MiB/s = 27.7 ms per cycle, against 2 s / 72 holds = 27.8 ms. The watermark's own 128 KiB
+  is ~7% of the bytes each cycle drains; the rest is the in-flight backlog at the moment of the
+  hold.
   Accepted 4,029/s against delivered 3,993/s: the window-edge queues (the source's 256 KiB
   link, the destination's ≤176 KiB queue, the sink's read buffer) hold the same messages at
   both ends.
@@ -163,8 +165,8 @@ and the not-measured list.
 - `raw/` (window 1): `ws.tsv`, `relay.tsv`, the per-run logs, `run.log` (per round the load,
   `fit-llm`/`qwen4` states, strata CPU percent, other-process ms/s, wall ms, CONTENDED
   marks), `before.txt` / `after.txt`, `env.txt`, `window.log`, `summary.md`; `raw-h1m/`
-  (window 2): `ws.tsv` (proto h1m), the per-run logs, `run.log`, `before.txt` / `after.txt`,
-  `env.txt`, `window.log`, `summary.md`.
+  (window 2): `ws.tsv` (proto h1m), `relay.tsv` (header only: no relay in this window), the
+  per-run logs, `run.log`, `before.txt` / `after.txt`, `env.txt`, `window.log`, `summary.md`.
 - One command per window: `bench/results/websocket-pacing-2026-12-16/tools/run.sh 7`, then
   `RAW=raw-h1m ONLY=h1m bench/results/websocket-pacing-2026-12-16/tools/run.sh 7`. The numbers
   are summarized in the "A WebSocket's reads held" section of [docs/BENCHMARKS.md](../../../docs/BENCHMARKS.md).
