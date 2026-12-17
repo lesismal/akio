@@ -10,6 +10,27 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：单独停止实例池中的一个作业（`JobHandle`，M15-T50）
+
+- **akio-wasm**：在安静主机（`gpu51`）上一个 `quiet.sh` 窗口（2026-12-17 14:42:47-14:45:07 本地 /
+  06:42:47-06:45:07 UTC）测量，base `2d7698620`（`bf36e27d7` 的父提交，ADR-218 之前）、feat
+  `fabefd7a9`（ADR-218 批次 tip，已在 main）、cur = 分支树（main `efbb5f58c` + 本 harness；runner
+  `0b90aa094`），6 个场景 × 各自树集合 × 7 轮，CPU 2-9，105/105 行，0 失败/零速率行，0 重试，3 行
+  CONTENDED 保留在 `raw` 并排除（102 行干净，每格干净 n 6-7），0 行 CONTENDED_lost；每行前后
+  `quiet.state` 都在、fit-llm 都 inactive，qwen4 active，干净行 other 0.0-20.6 ms/s，非负 strata
+  0.0-4.5 ms/s。fit `headers` 池交接没有测出 ADR-218 的代价：`pool` feat/base 1.007（同轮 1.013，
+  1.002-1.022；CPU 14.29/14.24 us/调用；cur/base 1.029，CPU 13.84），`pool-busy` 1.021（1.010，
+  0.990-1.048；CPU 8.70/8.64；cur/base 1.051，CPU 8.43 —— cur 的提升来自后续 M15-T11 漂移）。
+  裸 `accept` 隔离出 ADR-218 的每作业代价：feat/base 0.577（0.576，0.568-0.609；20,163,830 →
+  11,635,266 accepts/s，约 +36 ns/accept，CPU 0.04 → 0.06/0.08），常驻堆 40.0 → 80.0 B/作业
+  （`Queued` 内 +16 B + 24 B `Arc<AtomicBool>`），分配 1.00 → 2.00 次/作业；淹没在约 6-11 us 真实
+  guest 调用内。新 API 行（仅 feat/cur）：`queue-hold` 10,796,587/10,762,055 accepts/s（cur/feat
+  0.997；80.0 B/作业，2.00 次分配/作业，`JobHandle` 内联 32 B），`stop-run` 40,673/46,742 stops/s
+  （cur/feat 1.149；CPU 31.66/27.86；停止延迟 p50 17.98/15.04、p99 21.38/18.34、max
+  273.17/172.48 us；cur 提升来自 M15-T11 实例重建），`stop-queue` 871,305/874,192 撤回/s
+  （cur/feat 1.003；p50 1.13/1.12、p99 1.45/1.45、max 5.59/6.02 us）。无生产代码改动；优化：已核查，
+  不再有下一轮。报告：[report](bench/results/wasm-jobhandle-2026-12-17/report.md)。
+
 ### 基准：集线器在流的槽位空出时通知（M15-T45）
 
 - **akio-media**：`hub-bench`（在 1024 条路径上 publish + remove 循环），base `59b5b1ef2^`（该 hook 写就时对照的树）对 feat

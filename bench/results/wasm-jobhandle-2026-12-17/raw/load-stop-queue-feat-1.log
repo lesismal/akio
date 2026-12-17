@@ -1,0 +1,1 @@
+wasm-pool-job-bench mode=stop-queue units=2048 seconds=0.002 rate=901596.9 cpu-us=0.000 errors=0 guest=spin queue=4096 interrupted=2048 withdrawn=2048 ran=2048 done-interrupted=2048 done-ok=2048 stop-p50-us=1.08 stop-p99-us=1.37 stop-max-us=5.45 witness-ok=1

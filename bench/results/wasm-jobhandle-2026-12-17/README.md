@@ -1,7 +1,11 @@
 # M15-T50: One job of an instance pool stopped alone (`JobHandle`) (ADR-218, akit A327)
 
-**Status: the harness, the runner and the method are ready; the measurements, the numbers and the
-decision go in [report.md](report.md) (run on the benchmark host under `quiet.sh`, one window).**
+**Status: run and reported in [report.md](report.md) (2026-12-17 14:42:47-14:45:07 local /
+06:42:47-06:45:07 UTC on `gpu51` under `quiet.sh`, one window): 105/105 rows, 0
+failed/zero-rate rows, 0 retries, 3 rows CONTENDED (kept in `raw`, labels kept, excluded from
+the medians/ratios with clean n per cell), 0 CONTENDED_lost, 102 clean rows, clean n 6-7 per
+cell, no rerun. The row is benchmarked **yes**, optimized **yes (checked, no further pass; no
+production change)**.** This file is the method and the reproduction.
 
 ## What is compared
 
