@@ -6197,3 +6197,39 @@ and fit-llm inactive before/after every row, qwen4 active, clean other 0.0-20.6 
 non-neg strata 0.0-4.5 ms/s (one clean row `r=3 cur pool` had strata -12,820.1 ms/s from a
 strata process exit, other 8.4 ms/s). Services restored, `/root/t50` cleaned, df 49G after clean.
 Report: [report.md](../bench/results/wasm-jobhandle-2026-12-17/report.md).
+
+## RSA encryption with OAEP against OpenSSL and Go (M15-T46, 2026-12-17)
+
+`rsa-oaep-bench` (`crates/akio-crypto/examples/rsa-oaep-bench.rs`, akio `81cb26231`) against
+OpenSSL 3.0.13 `libcrypto` (`EVP_PKEY_encrypt`/`decrypt` with `RSA_PKCS1_OAEP_PADDING`,
+`PEM_read_bio_PUBKEY`) and Go 1.27.4 `crypto/rsa` (`rsa.EncryptOAEP`/`DecryptOAEP`,
+`GOMAXPROCS(1)`, what `fit`'s MySQL client uses) on the quiet host (AMD Ryzen 7 7800X3D,
+AVX-512 IFMA, SHA-NI), CPUs 2–9, 500 ms/row, 5 rounds × 31 rows = 155 rows in one `quiet.sh`
+window; 19 contended rows (`other_ms_s > 50`) kept in raw and excluded, 136 valid rows, 0 lost,
+`n = 3–5` per cell, valid load 0.42–1.12, other 0.0–39.7 ms/s, engine 0.0 ms/s. Same PKCS#8 test
+keys (`rsa2048_test_key.pem`, `rsa4096_test_key.pem`, `e = 65537`), 32-byte payload, empty
+label; all three passed `--check` against Go 1.27 ciphertexts (`tests/data/go_rsa_oaep.txt`) and
+matched `spki_pem_sha256` byte for byte.
+
+| Case | akio ops/s (µs) | OpenSSL 3.0.13 ops/s (µs) | Go 1.27.4 ops/s (µs) | akio / OpenSSL | akio / Go |
+|---|---:|---:|---:|---:|---:|
+| `rsa2048_enc_sha1` | 158,681.7 (6.3 µs) | 71,262.7 (14.0 µs) | 43,580.4 (22.9 µs) | **2.23×** | **3.63×** |
+| `rsa2048_enc_sha256` | 165,244.2 (6.1 µs) | 72,942.9 (13.7 µs) | 44,275.8 (22.6 µs) | **2.26×** | **3.72×** |
+| `rsa2048_dec_sha1` | 5,464.7 (183.0 µs) | 5,058.7 (197.7 µs) | 1,413.0 (707.7 µs) | **1.08×** | **3.86×** |
+| `rsa2048_dec_sha256` | 5,469.9 (182.8 µs) | 5,066.7 (197.4 µs) | 1,421.8 (703.3 µs) | **1.08×** | **3.86×** |
+| `rsa4096_enc_sha1` | 56,760.9 (17.6 µs) | 21,052.4 (47.5 µs) | 6,204.7 (161.2 µs) | **2.70×** | **9.14×** |
+| `rsa4096_enc_sha256` | 58,460.7 (17.1 µs) | 21,340.7 (46.9 µs) | 6,229.2 (160.5 µs) | **2.74×** | **9.38×** |
+| `rsa4096_dec_sha1` | 899.2 (1,112.1 µs) | 846.7 (1,181.2 µs) | 236.8 (4,222.8 µs) | **1.06×** | **3.80×** |
+| `rsa4096_dec_sha256` | 900.0 (1,111.1 µs) | 847.0 (1,180.6 µs) | 236.6 (4,226.7 µs) | **1.06×** | **3.80×** |
+| `rsa2048_pem_enc_sha1` (MySQL full-auth) | 116,783.1 (8.6 µs) | 4,902.0 (204.0 µs) | 40,326.9 (24.8 µs) | **23.86×** | **2.90×** |
+
+Ratios are same-round medians (`n = 3–5`). Against `akio-crypto`'s own PKCS#1 v1.5 baselines on
+the same keys (`rsa2048_verify_sha256` 201,216.4/s / 5.0 µs, `rsa2048_sign_sha256` 5,504.9/s /
+181.7 µs, `rsa4096_verify_sha256` 65,126.1/s / 15.4 µs, `rsa4096_sign_sha256` 902.6/s /
+1,107.9 µs), prepared OAEP encryption runs at 0.79–0.82× verify at 2048 bits and 0.87–0.90× at
+4096 bits, and OAEP decryption runs at 0.99–1.00× sign. `akio` leads both references on every
+row; no production code change. Not measured: 3072/8192-bit keys, non-65537 exponents,
+SHA-224/384/512, non-empty labels, empty/max-length payloads, PKCS#1 PEM or `from_spki_der`
+alone, error/rejection paths, first-call blinding init, non-IFMA/aarch64 CPUs, multi-threaded
+blinding mutex contention, full MySQL I/O. Report:
+[report.md](../bench/results/rsa-oaep-2026-12-17/report.md).

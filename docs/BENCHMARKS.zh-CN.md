@@ -5278,3 +5278,36 @@ other 367.5 ms/s、`r=7 feat accept` other 161.3 ms/s、`r=7 cur stop-run` strat
 qwen4 active，干净行 other 0.0-20.6 ms/s，干净行非负 strata 0.0-4.5 ms/s（一行干净行 `r=3 cur pool`
 因 strata 进程退出记录 strata -12,820.1 ms/s，other 8.4 ms/s）。服务已恢复、`/root/t50` 已清理、清理后
 df 49G。报告：[report.md](../bench/results/wasm-jobhandle-2026-12-17/report.md)。
+
+## 使用 OAEP 的 RSA 加密对比 OpenSSL 与 Go（M15-T46，2026-12-17）
+
+`rsa-oaep-bench`（`crates/akio-crypto/examples/rsa-oaep-bench.rs`，akio `81cb26231`）在安静主机
+（AMD Ryzen 7 7800X3D，AVX-512 IFMA、SHA-NI）上同轮对比 OpenSSL 3.0.13 `libcrypto`
+（`EVP_PKEY_encrypt`/`decrypt` + `RSA_PKCS1_OAEP_PADDING`、`PEM_read_bio_PUBKEY`）与 Go 1.27.4
+`crypto/rsa`（`rsa.EncryptOAEP`/`DecryptOAEP`，`GOMAXPROCS(1)`，`fit` 的 MySQL 客户端所用），
+CPU 2–9，每行 500 ms，一个 `quiet.sh` 窗口 5 轮 × 31 行 = 155 行；19 行受干扰（`other_ms_s > 50`）
+保留在 raw 并排除，136 行有效，0 行 lost，每格 `n = 3–5`，有效行 load 0.42–1.12、other
+0.0–39.7 ms/s、engine 0.0 ms/s。三方使用相同 PKCS#8 测试密钥（`rsa2048_test_key.pem`、
+`rsa4096_test_key.pem`，`e = 65537`）、32 字节载荷、空标签，并在 `--check` 阶段全部解出
+Go 1.27 密文向量（`tests/data/go_rsa_oaep.txt`）且 `spki_pem_sha256` 逐字节一致。
+
+| 用例 | akio ops/s (µs) | OpenSSL 3.0.13 ops/s (µs) | Go 1.27.4 ops/s (µs) | akio / OpenSSL | akio / Go |
+|---|---:|---:|---:|---:|---:|
+| `rsa2048_enc_sha1` | 158,681.7 (6.3 µs) | 71,262.7 (14.0 µs) | 43,580.4 (22.9 µs) | **2.23×** | **3.63×** |
+| `rsa2048_enc_sha256` | 165,244.2 (6.1 µs) | 72,942.9 (13.7 µs) | 44,275.8 (22.6 µs) | **2.26×** | **3.72×** |
+| `rsa2048_dec_sha1` | 5,464.7 (183.0 µs) | 5,058.7 (197.7 µs) | 1,413.0 (707.7 µs) | **1.08×** | **3.86×** |
+| `rsa2048_dec_sha256` | 5,469.9 (182.8 µs) | 5,066.7 (197.4 µs) | 1,421.8 (703.3 µs) | **1.08×** | **3.86×** |
+| `rsa4096_enc_sha1` | 56,760.9 (17.6 µs) | 21,052.4 (47.5 µs) | 6,204.7 (161.2 µs) | **2.70×** | **9.14×** |
+| `rsa4096_enc_sha256` | 58,460.7 (17.1 µs) | 21,340.7 (46.9 µs) | 6,229.2 (160.5 µs) | **2.74×** | **9.38×** |
+| `rsa4096_dec_sha1` | 899.2 (1,112.1 µs) | 846.7 (1,181.2 µs) | 236.8 (4,222.8 µs) | **1.06×** | **3.80×** |
+| `rsa4096_dec_sha256` | 900.0 (1,111.1 µs) | 847.0 (1,180.6 µs) | 236.6 (4,226.7 µs) | **1.06×** | **3.80×** |
+| `rsa2048_pem_enc_sha1`（MySQL 完整认证） | 116,783.1 (8.6 µs) | 4,902.0 (204.0 µs) | 40,326.9 (24.8 µs) | **23.86×** | **2.90×** |
+
+比值为同轮中位数（`n = 3–5`）。对比 `akio-crypto` 自身在相同密钥上的 PKCS#1 v1.5 基线
+（`rsa2048_verify_sha256` 201,216.4/s / 5.0 µs、`rsa2048_sign_sha256` 5,504.9/s / 181.7 µs、
+`rsa4096_verify_sha256` 65,126.1/s / 15.4 µs、`rsa4096_sign_sha256` 902.6/s / 1,107.9 µs），
+预加载 OAEP 加密在 2048 位为验签的 0.79–0.82 倍、4096 位为 0.87–0.90 倍，OAEP 解密为签名的
+0.99–1.00 倍。`akio` 在每一行都领先两个参考实现；无生产代码改动。未测：3072/8192 位密钥、
+非 65537 公钥指数、SHA-224/384/512、非空标签、空/最大长度载荷、PKCS#1 PEM 或单独
+`from_spki_der`、错误/拒绝路径、首次盲化初始化、非 IFMA/aarch64 CPU、多线程盲化锁竞争、
+完整 MySQL I/O。报告：[report.md](../bench/results/rsa-oaep-2026-12-17/report.md)。
