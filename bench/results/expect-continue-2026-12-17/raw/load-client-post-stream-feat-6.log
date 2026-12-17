@@ -1,0 +1,1 @@
+expect-continue-bench mode=client-post-stream units=537155 seconds=2.000 rate=268569.4 cpu-us=13.609 errors=0 conc=64 threads=2 body-bytes=1024

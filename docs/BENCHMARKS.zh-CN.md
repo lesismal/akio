@@ -5368,3 +5368,39 @@ Vec<u8>` 抵消 24 B），0 额外分配；在 `cur` 上 6 格 RSS 均低于 `ba
 HTTP `CONNECT` 在 `feat` 上为 30.5k-35.2k、在 `cur` 上为 25.0k-28.1k（后续 `cur` 漂移）。无生产
 代码改动；优化：已核查，不再有下一轮。服务已恢复、`/root/t47` 已清理、df 49G。报告：
 [report.md](../bench/results/socks-halfclose-2026-12-17/report.md)。
+
+## HTTP/1 客户端的 `Expect: 100-continue` 与服务端按顺序发送 `100 Continue`（M15-T49，2026-12-17）
+
+ADR-209（akit A332，`915182c53` + `6c62a3566`）在 `gpu51`（AMD Ryzen 7 7800X3D，Linux
+`7.0.0-44-generic`，`rustc 1.100.0`）上一个 `quiet.sh` 窗口（本地 `17:58:20–18:03:18`）实测，
+CPU 2–9，回环 TCP，2 客户端 + 2 服务端 epoll 线程，7 轮 × 20 行 = 140 行（3 行 `CONTENDED`
+排除，137 行干净，0 行 `CONTENDED_lost`，0 错误，每格 `n = 6–7`；干净行 `other`
+`0.0–30.4 ms/s`，非负 `strata` `0.0–4.3 ms/s`）。使用相同的 `expect-continue-bench.rs` 对
+`base`（`54b9c44ff`，`915182c53^`）、`feat`（`6c62a3566`）与 `cur`（`67e07105d`，`c50b6bf92`
++ harness）做同轮 A/B，并使用 `expect-continue-feat-bench.rs` 对比 `feat` 与 `cur` 上的
+ADR-209 新 API 路径：
+
+| 场景 | n (base/feat/cur) | base | feat | cur | feat/base（同轮） | cur/base（同轮） | CPU µs/请求 (b / f / c) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 客户端 GET /plaintext，无 Expect (req/s) | 7/6/7 | 297,792 | 294,925 | 295,129 | 0.990 (0.998) | 0.991 (0.996) | 12.76 / 12.75 / 12.67 |
+| 客户端 POST /echo 1 KiB，无 Expect (req/s) | 7/7/7 | 275,922 | 273,988 | 273,593 | 0.993 (0.994) | 0.992 (1.002) | 13.37 / 13.45 / 13.29 |
+| 客户端 POST /stream 1 KiB，无 Expect (req/s) | 7/7/7 | 275,558 | 270,763 | 272,412 | 0.983 (0.982) | 0.989 (0.984) | 13.44 / 13.61 / 13.43 |
+| 原始客户端 POST /echo 1 KiB + Expect: 100-continue (req/s) | 7/7/7 | 170,339 | 170,406 | 173,770 | 1.000 (0.996) | 1.020 (1.019) | 25.69 / 25.69 / 25.24 |
+
+| 场景（新 API；仅 feat/cur） | n (feat/cur) | feat | cur | cur/feat（同轮） | CPU µs/请求 (f / c) |
+|---|---:|---:|---:|---:|---|
+| 客户端 + 缓冲服务端 Expect: 100-continue 1 KiB (req/s) | 7/6 | 155,899 | 154,998 | 0.994 (1.001) | 25.12 / 25.13 |
+| 客户端 + 流式处理 Expect: 100-continue 1 KiB (req/s) | 7/7 | 155,062 | 154,934 | 0.999 (0.996) | 25.24 / 25.16 |
+| 客户端 + detach 流式处理 Expect: 100-continue 1 KiB (req/s) | 7/7 | 155,067 | 154,696 | 0.998 (1.000) | 25.27 / 25.27 |
+| 客户端 + 流式提前 417 拒绝，跳过 64 KiB (req/s) | 7/6 | 42,908 | 42,517 | 0.991 (0.989) | 60.00 / 65.00 |
+
+将 `100 Continue` 经由独立响应位置槽按顺序发出没有可测开销（`server-expect-buf` `feat/base`
+`1.000`，CPU `25.69 / 25.69 µs/请求`；`cur` 因后续 HTTP/1 与运行时改进快 `+2.0%`、CPU
+`-1.8%`）。三条非 `Expect` 快路径无持续退化（同轮比值均跨越 `1.000`；`cur` 的 CPU 在三项上
+均持平或低于 `base`：`-0.75%`、`-0.64%`、`-0.04%`）。流式（`154,934 req/s`）与 detach 流式
+（`154,696 req/s`）的 `100 Continue` 与缓冲路径（`154,998 req/s`）相差在 `0.2%` 以内，提前
+`417` 拒绝（`42,517 req/s`，每次拒绝新建 TCP 连接；约 47 ms 内 `getrusage` 按 `5 µs/请求`
+步长量化）在 `14/14` 行中均验证 `server-body-bytes=0`（全部跳过 64 KiB 请求体）。无生产代码
+改动。未测：超时后仍发送请求体、`307` 重定向携带暂存请求体、流水线先于 `100 Continue` 的响应
+顺序、`ctx.suspend()` 挂起流式处理、TLS/`io_uring`/事件循环、HTTP/2、流式客户端请求体、其他
+大小/并发/CPU、真实网络。报告：[report.md](../bench/results/expect-continue-2026-12-17/report.md)。
