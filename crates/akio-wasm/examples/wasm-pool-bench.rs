@@ -215,7 +215,7 @@ fn accept(jobs: u64) {
         errors,
         &format!(
             "guest=spin bytes-per-job={bytes_per_job:.1} allocs-per-job={allocs_per_job:.2} ran-before={ran_before} ran-after-teardown={ran_after} witness-ok={} queue={jobs}",
-            (!witness_completed) as u8
+            u8::from(!witness_completed)
         ),
     );
 }

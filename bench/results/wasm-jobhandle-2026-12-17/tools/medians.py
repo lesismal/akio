@@ -96,7 +96,7 @@ def main():
         return {r: v[key] for r, v in clean(sc, tree).items()}
 
     print("| Scenario | n (base/feat/cur) | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/unit base / feat / cur |")
-    print("|---|---:|---:|---:|---:|---:|---|---:|---|---:|---|")
+    print("|---|---:|---:|---:|---:|---:|---|---:|---|---|")
     for sc, label, runs_on in SCENARIOS:
         if runs_on != "bfc" or not rows.get(sc):
             continue
@@ -121,7 +121,7 @@ def main():
         )
     print()
     print("| Scenario (new API; feat/cur only) | n (feat/cur) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/unit feat / cur |")
-    print("|---|---:|---:|---:|---:|---|---:|---|")
+    print("|---|---:|---:|---:|---:|---|---|")
     for sc, label, runs_on in SCENARIOS:
         if runs_on != "fc" or not rows.get(sc):
             continue

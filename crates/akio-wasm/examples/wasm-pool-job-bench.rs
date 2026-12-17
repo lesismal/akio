@@ -146,7 +146,7 @@ fn queue_hold(jobs: u64) {
     }
     let bytes_per_job = (live1 - live0) as f64 / jobs as f64;
     let allocs_per_job = (allocs1 - allocs0) as f64 / jobs as f64;
-    let handle_size = std::mem::size_of::<JobHandle>();
+    let handle_size = size_of::<JobHandle>();
     w.release(&mut errors);
     drop(handles);
     drop(pool);
@@ -160,7 +160,7 @@ fn queue_hold(jobs: u64) {
         errors,
         &format!(
             "guest=spin bytes-per-job={bytes_per_job:.1} allocs-per-job={allocs_per_job:.2} handle-size={handle_size} ran-before={ran_before} ran-after-teardown={ran_after} witness-ok={} queue={jobs}",
-            witness_ok as u8
+            u8::from(witness_ok)
         ),
     );
 }
@@ -204,12 +204,9 @@ fn stop_run(secs: f64) {
             let (lock, _) = &*signal;
             *lock.lock().unwrap()
         };
-        let handle = match pool.submit(job, done) {
-            Ok(h) => h,
-            Err(_) => {
-                *errors += 1;
-                return None;
-            }
+        let Ok(handle) = pool.submit(job, done) else {
+            *errors += 1;
+            return None;
         };
         // The main thread sleeps in the condition variable until the guest's host call.
         {
@@ -285,7 +282,7 @@ fn stop_run(secs: f64) {
         errors,
         &format!(
             "guest=spin stop-p50-us={p50:.2} stop-p99-us={p99:.2} stop-max-us={max:.2} traps={traps} remade={remade} withdrawn={withdrawn} witness-ok={}",
-            witness_ok as u8
+            u8::from(witness_ok)
         ),
     );
 }
@@ -373,7 +370,7 @@ fn stop_queue(queue: u64, interrupt: u64) {
             "guest=spin queue={queue} interrupted={m} withdrawn={withdrawn} ran={ran_after} done-interrupted={} done-ok={} stop-p50-us={p50:.2} stop-p99-us={p99:.2} stop-max-us={max:.2} witness-ok={}",
             done_interrupted.get(),
             done_ok.get(),
-            witness_ok as u8
+            u8::from(witness_ok)
         ),
     );
 }
@@ -391,7 +388,7 @@ fn main() {
             "--jobs" => jobs = args.next().and_then(|s| s.parse().ok()).expect("--jobs N"),
             "--queue" => queue = args.next().and_then(|s| s.parse().ok()).expect("--queue N"),
             "--interrupt" => {
-                interrupt = args.next().and_then(|s| s.parse().ok()).expect("--interrupt M")
+                interrupt = args.next().and_then(|s| s.parse().ok()).expect("--interrupt M");
             }
             _ => which.push(a),
         }

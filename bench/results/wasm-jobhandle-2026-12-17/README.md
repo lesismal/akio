@@ -21,7 +21,7 @@ against main if akit's `wasm` scenario moves: each accepted job now allocates it
 `Arc<AtomicBool>`) and takes a `Weak` of the pool; the meter's check per slice is unchanged."
 
 Later main work is **cur drift, not the batch**: M15-T11's wasm benchmark and interpreter
-optimizations (`0de5cdd2` + `a8774b95`), T25, T44, T45 and the rest of main through `efbb5f58c`. The
+optimizations (`50b8e563a` + `813748a81`, merged in `476286970`), T25, T44, T45 and the rest of main through `efbb5f58c`. The
 change is found with `git log -S'pub struct JobHandle' -- crates/akio-wasm/src/pool.rs` =
 `bf36e27d7`; its parent is `2d7698620`.
 

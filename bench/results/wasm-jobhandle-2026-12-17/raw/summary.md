@@ -1,11 +1,11 @@
 | Scenario | n (base/feat/cur) | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/unit base / feat / cur |
-|---|---:|---:|---:|---:|---:|---|---:|---|---:|---|
+|---|---:|---:|---:|---:|---:|---|---:|---|---|
 | fit headers through a 1-instance pool (calls/s) | 7/7/7 | 90,737 (87,960-91,162) | 91,393 (89,855-92,665) | 93,378 (92,277-94,752) | 1.007 | 1.013 (1.002-1.022) | 1.029 | 1.035 (1.024-1.050) | 14.29 / 14.24 / 13.84 |
 | fit headers, 8 in flight, 1 instance (calls/s) | 7/7/7 | 160,116 (157,440-163,336) | 163,549 (158,275-164,956) | 168,284 (162,582-169,357) | 1.021 | 1.010 (0.990-1.048) | 1.051 | 1.040 (0.998-1.069) | 8.70 / 8.64 / 8.43 |
 | accept path, one held instance (accepts/s) | 7/6/7 | 20,163,830 (19,432,402-20,532,374) | 11,635,266 (11,367,379-11,843,061) | 11,600,390 (11,407,910-11,912,358) | 0.577 | 0.576 (0.568-0.609) | 0.575 | 0.576 (0.556-0.613) | 0.04 / 0.06 / 0.08 |
 
 | Scenario (new API; feat/cur only) | n (feat/cur) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/unit feat / cur |
-|---|---:|---:|---:|---:|---|---:|---|
+|---|---:|---:|---:|---:|---|---|
 | accept + held JobHandles (accepts/s) | 7/7 | 10,796,587 (10,565,087-11,066,366) | 10,762,055 (10,039,215-10,852,032) | 0.997 | 0.993 (0.930-1.023) | 0.08 / 0.08 |
 | running job interrupted beside a witness (stops/s) | 6/6 | 40,673 (39,223-42,555) | 46,742 (46,475-46,956) | 1.149 | 1.141 (1.103-1.191) | 31.66 / 27.86 |
 | queued jobs withdrawn from the back (withdrawals/s) | 7/7 | 871,305 (830,116-901,597) | 874,192 (852,664-889,016) | 1.003 | 0.994 (0.970-1.071) | 0.00 / 0.00 |

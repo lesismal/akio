@@ -29,21 +29,25 @@ use crate::test_common::{Builder, Code, I32};
 // ---------------------------------------------------------------------------------------------
 // A counting allocator (live bytes and new blocks).
 
-pub struct Counting;
+pub(crate) struct Counting;
 
 static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
 static DEALLOCATED: AtomicUsize = AtomicUsize::new(0);
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 
+// SAFETY: Every GlobalAlloc method delegates directly to `std::alloc::System` with the same
+// pointers, layouts, and sizes, updating only relaxed atomic counters.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
         ALLOCATED.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: Caller upholds GlobalAlloc::alloc preconditions; delegates directly to System.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         DEALLOCATED.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: Caller upholds GlobalAlloc::dealloc preconditions for pointers from System.
         unsafe { System.dealloc(ptr, layout) }
     }
 
@@ -53,30 +57,32 @@ unsafe impl GlobalAlloc for Counting {
         } else {
             DEALLOCATED.fetch_add(layout.size() - new_size, Ordering::Relaxed);
         }
+        // SAFETY: Caller upholds GlobalAlloc::realloc preconditions for pointers from System.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
         ALLOCATED.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: Caller upholds GlobalAlloc::alloc_zeroed preconditions; delegates to System.
         unsafe { System.alloc_zeroed(layout) }
     }
 }
 
 /// The live bytes allocated through the counting allocator.
-pub fn live() -> i64 {
+pub(crate) fn live() -> i64 {
     ALLOCATED.load(Ordering::Relaxed) as i64 - DEALLOCATED.load(Ordering::Relaxed) as i64
 }
 
 /// New blocks allocated through the counting allocator.
-pub fn allocs() -> u64 {
+pub(crate) fn allocs() -> u64 {
     ALLOCS.load(Ordering::Relaxed) as u64
 }
 
 // ---------------------------------------------------------------------------------------------
 // CPU ticks of every thread of this process (USER_HZ = 100), as T41/T44's harnesses use.
 
-pub fn self_ticks() -> u64 {
+pub(crate) fn self_ticks() -> u64 {
     let mut sum = 0u64;
     if let Ok(tasks) = std::fs::read_dir("/proc/self/task") {
         for t in tasks.flatten() {
@@ -88,13 +94,13 @@ pub fn self_ticks() -> u64 {
 }
 
 fn ticks_of(stat: &str) -> u64 {
-    let after = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
+    let after = stat.rsplit_once(')').map_or("", |(_, r)| r);
     let f: Vec<u64> = after.split_whitespace().map(|x| x.parse().unwrap_or(0)).collect();
     f.get(11).copied().unwrap_or(0) + f.get(12).copied().unwrap_or(0)
 }
 
 /// Microseconds of CPU per unit (USER_HZ = 100).
-pub fn us_per(units: u64, ticks: u64) -> f64 {
+pub(crate) fn us_per(units: u64, ticks: u64) -> f64 {
     if units == 0 {
         0.0
     } else {
@@ -107,7 +113,7 @@ pub fn us_per(units: u64, ticks: u64) -> f64 {
 
 /// Runs `f` for `secs` after a warm-up of a tenth of it; returns (runs, wall, CPU ticks) over
 /// the measured part. The warm-up is the rows' "warm-up unmeasured".
-pub fn measure(secs: f64, mut f: impl FnMut()) -> (u64, Duration, u64) {
+pub(crate) fn measure(secs: f64, mut f: impl FnMut()) -> (u64, Duration, u64) {
     let warm = Instant::now();
     while warm.elapsed().as_secs_f64() < secs / 10.0 {
         f();
@@ -131,7 +137,7 @@ pub fn measure(secs: f64, mut f: impl FnMut()) -> (u64, Duration, u64) {
 
 /// Prints the one line the runner parses:
 /// `<prefix> mode=<m> units=<n> seconds=<s> rate=<n/s> cpu-us=<x> errors=<e> [extras]`.
-pub fn print_line(
+pub(crate) fn print_line(
     prefix: &str,
     mode: &str,
     units: u64,
@@ -157,7 +163,7 @@ pub fn print_line(
 
 /// One request, as fit's ABI sees it.
 #[derive(Default)]
-pub struct Host {
+pub(crate) struct Host {
     method: String,
     path: String,
     config: Vec<u8>,
@@ -169,7 +175,7 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.request.clear();
         self.request.push(("X-Secret".into(), "s3cret".into()));
         self.request.push(("User-Agent".into(), "bench".into()));
@@ -179,7 +185,7 @@ impl Host {
     }
 }
 
-pub fn new_host() -> Host {
+pub(crate) fn new_host() -> Host {
     let mut h = Host {
         method: "GET".into(),
         path: "/a".into(),
@@ -201,7 +207,7 @@ fn give(c: &mut Caller<'_, Host>, buf: u32, cap: u32, v: &[u8]) -> Result<i32, T
 }
 
 /// WASI, and fit's ABI as the tests' linker has it (`tests/guests.rs`).
-pub fn linker() -> Linker<Host> {
+pub(crate) fn linker() -> Linker<Host> {
     type C<'a, 'b> = &'a mut Caller<'b, Host>;
     let mut l = Linker::new();
     l.wasi_preview1(WasiConfig::new().output(|_, _| {}))
@@ -304,7 +310,7 @@ pub fn linker() -> Linker<Host> {
     l
 }
 
-pub fn headers_module() -> Arc<Module> {
+pub(crate) fn headers_module() -> Arc<Module> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/guests/headers-go.wasm.gz");
     let gz = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let bytes = akio_deflate::decompress(akio_deflate::Format::Gzip, &gz, 64 << 20).unwrap();
@@ -316,7 +322,7 @@ pub fn headers_module() -> Arc<Module> {
 // built with the tests' module builder.
 
 /// A module with one page of memory, `bump` (i32 at 0 + 1) and `spin` (loop br 0).
-pub fn spin_module() -> Arc<Module> {
+pub(crate) fn spin_module() -> Arc<Module> {
     let mut b = Builder::default();
     let unit = b.ty(&[], &[]);
     let ret = b.ty(&[], &[I32]);
@@ -345,7 +351,7 @@ pub fn spin_module() -> Arc<Module> {
 /// A module whose `spin` calls the imported `bench.signal` host function once, then loops: the
 /// host call wakes the main thread while the guest is inside the call, and the interrupt then
 /// stops it at the next instruction slice's meter check (the check ADR-218 leaves unchanged).
-pub fn spin_signal_module() -> Arc<Module> {
+pub(crate) fn spin_signal_module() -> Arc<Module> {
     let mut b = Builder::default();
     let unit = b.ty(&[], &[]);
     let signal = b.import_func("bench", "signal", unit);
@@ -365,7 +371,7 @@ pub fn spin_signal_module() -> Arc<Module> {
 /// The linker for `spin_signal_module`: `bench.signal` bumps the shared count and notifies the
 /// main thread's condition variable. The main thread sleeps in the condition variable until the
 /// guest is inside the call; the stop latency is then measured from the interrupt.
-pub fn spin_signal_linker(state: Arc<(Mutex<u64>, Condvar)>) -> Linker<()> {
+pub(crate) fn spin_signal_linker(state: Arc<(Mutex<u64>, Condvar)>) -> Linker<()> {
     let mut l: Linker<()> = Linker::new();
     l.func_wrap(
         "bench",
@@ -383,18 +389,18 @@ pub fn spin_signal_linker(state: Arc<(Mutex<u64>, Condvar)>) -> Linker<()> {
 }
 
 /// A thread-safe counter for errors and events (the harness's `errors`).
-pub struct Counter(AtomicU64);
+pub(crate) struct Counter(AtomicU64);
 
 impl Counter {
-    pub fn new() -> Counter {
+    pub(crate) fn new() -> Counter {
         Counter(AtomicU64::new(0))
     }
 
-    pub fn add(&self, n: u64) {
+    pub(crate) fn add(&self, n: u64) {
         self.0.fetch_add(n, Ordering::Relaxed);
     }
 
-    pub fn get(&self) -> u64 {
+    pub(crate) fn get(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }
 }
