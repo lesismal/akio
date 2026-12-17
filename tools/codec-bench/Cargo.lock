@@ -107,6 +107,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "akio-lz4"
+version = "1.0.0-rc.1"
+
+[[package]]
 name = "akio-mux"
 version = "1.0.0-rc.1"
 dependencies = [
@@ -122,6 +126,10 @@ dependencies = [
 
 [[package]]
 name = "akio-regex"
+version = "1.0.0-rc.1"
+
+[[package]]
+name = "akio-snappy"
 version = "1.0.0-rc.1"
 
 [[package]]
@@ -213,13 +221,18 @@ version = "0.0.0"
 dependencies = [
  "akio-brotli",
  "akio-http",
+ "akio-lz4",
  "akio-regex",
+ "akio-snappy",
  "akio-ws",
  "akio-zstd",
  "brotlic-sys",
  "httparse",
  "loona-hpack",
+ "lz4-sys",
+ "lz4_flex",
  "regex",
+ "snap",
  "zstd",
 ]
 
@@ -309,6 +322,25 @@ checksum = "3ce904bae9ecfd9b658b0be156ad278d4b2432f171472f1f0289aed75eed02a3"
 dependencies = [
  "thiserror",
  "tracing",
+]
+
+[[package]]
+name = "lz4-sys"
+version = "1.11.1+lz4-1.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bd8c0d6c6ed0cd30b3652886bb8711dc4bb01d637a68105a3d5158039b418e6"
+dependencies = [
+ "cc",
+ "libc",
+]
+
+[[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]
@@ -440,6 +472,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -539,6 +577,12 @@ dependencies = [
  "tracing-core",
  "tracing-log",
 ]
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "unicode-ident"

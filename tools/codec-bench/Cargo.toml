@@ -6,7 +6,8 @@ license = "MIT"
 publish = false
 
 # Its own workspace (excluded from the root one), so the reference crates it measures against
-# (httparse, loona-hpack, regex, libbrotli, libzstd) stay out of the libraries' dependency graph and Cargo.lock.
+# (httparse, loona-hpack, regex, libbrotli, libzstd, liblz4, lz4_flex, snap) stay out of the
+# libraries' dependency graph and Cargo.lock.
 [workspace]
 
 [dependencies]
@@ -15,12 +16,18 @@ akio-ws = { path = "../../crates/akio-ws" }
 akio-regex = { path = "../../crates/akio-regex" }
 akio-brotli = { path = "../../crates/akio-brotli" }
 akio-zstd = { path = "../../crates/akio-zstd" }
+akio-lz4 = { path = "../../crates/akio-lz4" }
+akio-snappy = { path = "../../crates/akio-snappy" }
 httparse = "1"
 loona-hpack = "0.4"
 regex = "1"
 # The C reference libraries, built from their bundled sources.
 brotlic-sys = "0.2"
 zstd = { version = "0.13", default-features = false }
+lz4-sys = "1.11"
+# Pure-Rust reference implementations (same crates as `fuzz/` differential targets).
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-decode", "safe-encode", "frame"] }
+snap = "1"
 
 [profile.release]
 codegen-units = 1
