@@ -10,6 +10,23 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: `Expect: 100-continue` in HTTP/1 client and server (M15-T49)
+
+- **akio-http**: same-run A/B of ADR-209 (akit A332, `915182c53` + `6c62a3566`) comparing `base`
+  (`54b9c44ff`), `feat` (`6c62a3566`), and `cur` (`67e07105d`, `c50b6bf92` + harness) across
+  7 rounds × 20 rows = 140 rows on `gpu51` under `quiet.sh` (3 `CONTENDED` excluded, 137 clean,
+  0 `CONTENDED_lost`, 0 errors, `n = 6–7` per cell): server `100 Continue` through an ordered
+  response slot adds zero measurable cost (`server-expect-buf` `feat/base` `1.000`, CPU
+  `25.69 / 25.69 µs/req`; `cur/base` `1.020`, CPU `25.24 µs/req`); non-`Expect` fast paths show
+  no sustained regression (`client-get` `0.990` / paired `0.998`, `client-post` `0.993` / paired
+  `0.994`, `client-post-stream` `0.983` / paired `0.982`, all crossing `1.000`, with `cur` CPU
+  `-0.75%` / `-0.64%` / `-0.04%` vs `base`); on the new ADR-209 APIs (`feat` vs `cur`), streaming
+  (`154,934 req/s`) and detached streaming (`154,696 req/s`) match buffered `100 Continue`
+  (`154,998 req/s`) within `0.2%`, and early `417` rejection (`42,517 req/s`, fresh connection
+  per reject) skips all `64 KiB` of body (`server-body-bytes=0` on `14/14` rows). No production
+  code change; DEV-PLAN row yes/yes. Report:
+  `bench/results/expect-continue-2026-12-17/report.md`.
+
 ### Benchmarks: `akio-socks` tunnels pass half-close on; early data forwarded on upstream open (M15-T47)
 
 - **akio-socks, akio-http**: measured on the quiet host (`gpu51`) in one `quiet.sh` window

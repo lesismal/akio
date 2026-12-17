@@ -1,8 +1,9 @@
 # M15-T49: `Expect: 100-continue` in the HTTP/1 client; the server's `100 Continue` in its turn (ADR-209, akit A332)
 
-**Status: the harness, the runner and the method are ready; the measurements, the numbers and the
-decision go in [report.md](report.md) (run on the benchmark host under `quiet.sh`, one window;
-host run held pending the `gpu51` token).**
+**Status: measured on `gpu51` under `quiet.sh` (one window, `2026-12-17 17:58:20–18:03:18` local,
+140/140 rows, 137 clean, 3 `CONTENDED` excluded, 0 `CONTENDED_lost`, 0 errors; `/root/t49` cleaned
+and services restored). See [report.md](report.md) for the numbers and decision (no production code
+change; DEV-PLAN row `yes` / `yes`).**
 
 ## What is compared
 

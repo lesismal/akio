@@ -6292,3 +6292,41 @@ SOCKS5 ws +25.3 B and el +35.7 B remain above `base`). On the new early-data + h
 30.5k-35.2k on `feat` vs 25.0k-28.1k on `cur` (later `cur` drift). No production change;
 optimized: checked, no further pass. Services restored, `/root/t47` cleaned, df 49G. Report:
 [report.md](../bench/results/socks-halfclose-2026-12-17/report.md).
+
+## `Expect: 100-continue` in the HTTP/1 client and ordered server `100 Continue` (M15-T49, 2026-12-17)
+
+ADR-209 (akit A332, `915182c53` + `6c62a3566`) measured on `gpu51` (AMD Ryzen 7 7800X3D, Linux
+`7.0.0-44-generic`, `rustc 1.100.0`) in one `quiet.sh` window (`17:58:20–18:03:18` local), CPUs
+2–9, loopback TCP, 2 client + 2 server epoll threads, 7 rounds × 20 rows = 140 rows (3 `CONTENDED`
+excluded, 137 clean, 0 `CONTENDED_lost`, 0 errors, `n = 6–7` per cell; clean `other`
+`0.0–30.4 ms/s`, non-negative `strata` `0.0–4.3 ms/s`). Same-run A/B of `base` (`54b9c44ff`,
+`915182c53^`), `feat` (`6c62a3566`), and `cur` (`67e07105d`, `c50b6bf92` + harness) using
+identical `expect-continue-bench.rs`, plus `feat` vs `cur` on the new ADR-209 APIs using
+`expect-continue-feat-bench.rs`:
+
+| Scenario | n (base/feat/cur) | base | feat | cur | feat/base (paired) | cur/base (paired) | CPU µs/req (b / f / c) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Client GET /plaintext, no Expect (req/s) | 7/6/7 | 297,792 | 294,925 | 295,129 | 0.990 (0.998) | 0.991 (0.996) | 12.76 / 12.75 / 12.67 |
+| Client POST /echo 1 KiB, no Expect (req/s) | 7/7/7 | 275,922 | 273,988 | 273,593 | 0.993 (0.994) | 0.992 (1.002) | 13.37 / 13.45 / 13.29 |
+| Client POST /stream 1 KiB, no Expect (req/s) | 7/7/7 | 275,558 | 270,763 | 272,412 | 0.983 (0.982) | 0.989 (0.984) | 13.44 / 13.61 / 13.43 |
+| Raw client POST /echo 1 KiB + Expect: 100-continue (req/s) | 7/7/7 | 170,339 | 170,406 | 173,770 | 1.000 (0.996) | 1.020 (1.019) | 25.69 / 25.69 / 25.24 |
+
+| Scenario (new API; feat/cur only) | n (feat/cur) | feat | cur | cur/feat (paired) | CPU µs/req (f / c) |
+|---|---:|---:|---:|---:|---|
+| Client + buffered server Expect: 100-continue 1 KiB (req/s) | 7/6 | 155,899 | 154,998 | 0.994 (1.001) | 25.12 / 25.13 |
+| Client + Streaming handler Expect: 100-continue 1 KiB (req/s) | 7/7 | 155,062 | 154,934 | 0.999 (0.996) | 25.24 / 25.16 |
+| Client + detached Streaming Expect: 100-continue 1 KiB (req/s) | 7/7 | 155,067 | 154,696 | 0.998 (1.000) | 25.27 / 25.27 |
+| Client + Streaming early 417 reject, 64 KiB skipped (req/s) | 7/6 | 42,908 | 42,517 | 0.991 (0.989) | 60.00 / 65.00 |
+
+Routing `100 Continue` through its own response position slot adds zero measurable cost
+(`server-expect-buf` `feat/base` `1.000`, CPU `25.69 / 25.69 µs/req`; `cur` `+2.0%` / `-1.8%` CPU
+from later HTTP/1 & runtime improvements). Non-`Expect` fast paths show no sustained cost
+(same-round ratios cross `1.000` on all three; `cur` CPU is equal to or below `base` on all three:
+`-0.75%`, `-0.64%`, `-0.04%`). Streaming (`154,934 req/s`) and detached streaming
+(`154,696 req/s`) `100 Continue` match buffered (`154,998 req/s`) within `0.2%`, and early `417`
+rejection (`42,517 req/s`, fresh connection per reject; CPU quantized to `5 µs/req` `getrusage`
+ticks across ~47 ms) skipped all `65,536 B` of body (`server-body-bytes=0` on `14/14` rows). No
+production code change. Not measured: timeout fallback sending the body, `307` redirect carrying
+the held body, pipelined responses ahead of `100 Continue`, suspended (`ctx.suspend()`) streaming
+handlers, TLS/`io_uring`/event-loops, HTTP/2, streamed client bodies, other sizes/concurrencies/CPUs,
+real networks. Report: [report.md](../bench/results/expect-continue-2026-12-17/report.md).

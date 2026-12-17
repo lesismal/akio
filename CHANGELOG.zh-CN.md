@@ -10,6 +10,21 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：HTTP/1 客户端与服务端的 `Expect: 100-continue`（M15-T49）
+
+- **akio-http**：ADR-209（akit A332，`915182c53` + `6c62a3566`）在 `gpu51` `quiet.sh` 下做
+  `base`（`54b9c44ff`）、`feat`（`6c62a3566`）与 `cur`（`67e07105d`，`c50b6bf92` + harness）
+  同轮 A/B，共 7 轮 × 20 行 = 140 行（3 行 `CONTENDED` 排除，137 行干净，0 行
+  `CONTENDED_lost`，0 错误，每格 `n = 6–7`）：服务端经由独立响应位置槽按序发送 `100 Continue`
+  无显著开销（`server-expect-buf` `feat/base` `1.000`，CPU `25.69 / 25.69 µs/请求`；`cur/base`
+  `1.020`，CPU `25.24 µs/请求`）；三条非 `Expect` 快路径无持续退化（`client-get` `0.990` / 同轮
+  `0.998`，`client-post` `0.993` / 同轮 `0.994`，`client-post-stream` `0.983` / 同轮 `0.982`，均跨越
+  `1.000`，`cur` CPU 较 `base` 为 `-0.75%` / `-0.64%` / `-0.04%`）；在 ADR-209 新 API（`feat` 对
+  `cur`）上，流式（`154,934 req/s`）与 detach 流式（`154,696 req/s`）与缓冲 `100 Continue`
+  （`154,998 req/s`）相差在 `0.2%` 以内，提前 `417` 拒绝（`42,517 req/s`，每次拒绝新建连接）
+  跳过全部 `64 KiB` 请求体（`14/14` 行 `server-body-bytes=0`）。无生产代码改动；DEV-PLAN 行 是/是。
+  报告在 `bench/results/expect-continue-2026-12-17/report.md`。
+
 ### 基准：`akio-socks` 隧道传递半关闭；上游连上时发出早到数据（M15-T47）
 
 - **akio-socks、akio-http**：在安静主机（`gpu51`）上一个 `quiet.sh` 窗口（2026-12-17

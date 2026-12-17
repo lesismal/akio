@@ -1,0 +1,1 @@
+expect-continue-bench mode=server-expect-buf units=345311 seconds=2.000 rate=172650.8 cpu-us=25.629 errors=0 conc=32 threads=2 body-bytes=1024

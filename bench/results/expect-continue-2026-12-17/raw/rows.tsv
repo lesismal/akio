@@ -1,0 +1,141 @@
+round	host	commit	tree	scenario	rate	cpu_us	server_cpu_us	load_cpu_us	units	errors	load1	quiet_before	quiet_after	fit_before	fit_after	qwen_before	qwen_after	strata_ms_s	other_ms_s	contended	contended_lost	extras
+1	ubuntu-System-Product-Name	67e07105d	base	client-get	298756.1	12.702	0	12.702	597530	0	3.45	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=0
+1	ubuntu-System-Product-Name	67e07105d	feat	client-get	293304.6	12.768	0	12.768	586614	0	3.50	present	present	inactive	inactive	active	active	4.3	4.3	no	no	conc=64 threads=2 body-bytes=0
+1	ubuntu-System-Product-Name	67e07105d	cur	client-get	296720.3	12.554	0	12.554	593456	0	3.50	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=0
+1	ubuntu-System-Product-Name	67e07105d	base	client-post	278863.4	13.268	0	13.268	557733	0	3.54	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	feat	client-post	277295.7	13.325	0	13.325	554603	0	3.54	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	cur	client-post	272121.7	13.284	0	13.284	544262	0	3.50	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	base	client-post-stream	272073.8	13.452	0	13.452	544166	0	3.50	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	feat	client-post-stream	273218.2	13.560	0	13.560	546455	0	3.38	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	cur	client-post-stream	272412.2	13.417	0	13.417	544828	0	3.38	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	base	server-expect-buf	171624.8	25.549	0	25.549	343259	0	3.38	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	feat	server-expect-buf	170426.4	25.553	0	25.553	340862	0	3.35	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	cur	server-expect-buf	174545.8	25.236	0	25.236	349101	0	3.35	present	present	inactive	inactive	active	active	0.0	21.7	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	feat	expect-buf	155068.2	25.182	0	25.182	310147	0	3.32	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	cur	expect-buf	155482.2	25.083	0	25.083	310973	0	3.32	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	feat	expect-stream	155062.5	25.215	0	25.215	310135	0	3.37	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	cur	expect-stream	154150.5	25.137	0	25.137	308311	0	3.37	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	feat	expect-detached	154686.0	25.309	0	25.309	309379	0	3.42	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	cur	expect-detached	154695.6	25.178	0	25.178	309401	0	3.42	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+1	ubuntu-System-Product-Name	67e07105d	feat	expect-reject	42290.2	65.000	0	65.000	2000	0	3.47	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+1	ubuntu-System-Product-Name	67e07105d	cur	expect-reject	42636.2	65.000	0	65.000	2000	0	3.47	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+2	ubuntu-System-Product-Name	67e07105d	feat	client-post	277897.9	13.314	0	13.314	555814	0	3.47	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	cur	client-post	273311.1	13.300	0	13.300	546630	0	3.47	present	present	inactive	inactive	active	active	0.0	21.7	no	no	conc=64 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	base	client-post	275921.7	13.373	0	13.373	551857	0	3.43	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	feat	client-post-stream	277073.6	13.372	0	13.372	554162	0	3.43	present	present	inactive	inactive	active	active	4.3	13.0	no	no	conc=64 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	cur	client-post-stream	271099.8	13.482	0	13.482	542205	0	3.48	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	base	client-post-stream	275557.9	13.445	0	13.445	551133	0	3.48	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	feat	server-expect-buf	170406.4	25.585	0	25.585	340822	0	3.52	present	present	inactive	inactive	active	active	0.0	30.4	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	cur	server-expect-buf	175130.3	25.152	0	25.152	350270	0	3.52	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	base	server-expect-buf	172650.8	25.629	0	25.629	345311	0	3.52	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	cur	expect-buf	158513.6	24.792	0	24.792	317038	0	3.48	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	feat	expect-buf	156877.5	24.923	0	24.923	313761	0	3.48	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	cur	expect-stream	155648.4	25.088	0	25.088	311307	0	3.52	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	feat	expect-stream	155842.2	25.185	0	25.185	311695	0	3.52	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	cur	expect-detached	155596.0	25.193	0	25.193	311202	0	3.56	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	feat	expect-detached	155145.0	25.201	0	25.201	310299	0	3.56	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+2	ubuntu-System-Product-Name	67e07105d	cur	expect-reject	42682.1	65.000	0	65.000	2000	0	3.59	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+2	ubuntu-System-Product-Name	67e07105d	feat	expect-reject	43132.2	60.000	0	60.000	2000	0	3.59	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+2	ubuntu-System-Product-Name	67e07105d	feat	client-get	295121.5	12.740	0	12.740	590261	0	3.59	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=0
+2	ubuntu-System-Product-Name	67e07105d	cur	client-get	290550.8	12.717	0	12.717	581113	0	3.59	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=0
+2	ubuntu-System-Product-Name	67e07105d	base	client-get	294111.6	12.767	0	12.767	588243	0	3.63	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=0
+3	ubuntu-System-Product-Name	67e07105d	cur	client-post-stream	272074.5	13.434	0	13.434	544152	0	3.63	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	base	client-post-stream	285856.4	13.275	0	13.275	571732	0	3.58	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	feat	client-post-stream	267910.7	13.642	0	13.642	535837	0	3.58	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	cur	server-expect-buf	173769.8	25.234	0	25.234	347549	0	3.61	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	base	server-expect-buf	169942.8	25.949	0	25.949	339895	0	3.61	present	present	inactive	inactive	active	active	4.3	21.7	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	feat	server-expect-buf	170598.8	25.703	0	25.703	341207	0	3.64	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	feat	expect-buf	155644.3	25.121	0	25.121	311298	0	3.64	present	present	inactive	inactive	active	active	-16892.4	0.0	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	cur	expect-buf	150720.3	25.444	0	25.444	301449	0	3.83	present	present	inactive	inactive	active	active	16892.4	4.3	yes	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	feat	expect-stream	154706.2	25.241	0	25.241	309418	0	3.83	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	cur	expect-stream	153263.3	25.380	0	25.380	306537	0	3.83	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	feat	expect-detached	154819.9	25.222	0	25.222	309649	0	3.84	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	cur	expect-detached	153771.8	25.394	0	25.394	307552	0	3.84	present	present	inactive	inactive	active	active	0.0	26.0	no	no	conc=32 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	feat	expect-reject	42921.8	60.000	0	60.000	2000	0	3.86	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+3	ubuntu-System-Product-Name	67e07105d	cur	expect-reject	41323.5	60.000	0	60.000	2000	0	3.86	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+3	ubuntu-System-Product-Name	67e07105d	cur	client-get	314239.3	12.395	0	12.395	628492	0	3.86	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=0
+3	ubuntu-System-Product-Name	67e07105d	base	client-get	301372.8	12.675	0	12.675	602766	0	3.86	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=0
+3	ubuntu-System-Product-Name	67e07105d	feat	client-get	292286.6	12.795	0	12.795	584593	0	3.79	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=0
+3	ubuntu-System-Product-Name	67e07105d	cur	client-post	277391.1	13.266	0	13.266	554801	0	3.79	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	base	client-post	276448.8	13.329	0	13.329	552910	0	3.80	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+3	ubuntu-System-Product-Name	67e07105d	feat	client-post	269944.7	13.577	0	13.577	539901	0	3.80	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	base	server-expect-buf	170487.4	25.602	0	25.602	340984	0	3.82	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	feat	server-expect-buf	168182.9	26.042	0	26.042	336375	0	3.82	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	cur	server-expect-buf	172426.3	25.633	0	25.633	344862	0	3.84	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	cur	expect-buf	156192.2	24.968	0	24.968	312395	0	3.84	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	feat	expect-buf	156175.3	25.099	0	25.099	312361	0	3.69	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	cur	expect-stream	154934.2	25.203	0	25.203	309879	0	3.69	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	feat	expect-stream	157503.8	25.014	0	25.014	315018	0	3.71	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	cur	expect-detached	155071.3	25.343	0	25.343	310147	0	3.71	present	present	inactive	inactive	active	active	4.3	8.7	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	feat	expect-detached	155066.8	25.182	0	25.182	310144	0	3.74	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	cur	expect-reject	41305.5	60.000	0	60.000	2000	0	3.74	present	present	inactive	inactive	active	active	0.0	188.7	yes	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+4	ubuntu-System-Product-Name	67e07105d	feat	expect-reject	42874.5	60.000	0	60.000	2000	0	3.74	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+4	ubuntu-System-Product-Name	67e07105d	base	client-get	294603.5	12.763	0	12.763	589211	0	3.74	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=0
+4	ubuntu-System-Product-Name	67e07105d	feat	client-get	297085.5	12.723	0	12.723	594178	0	3.76	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=0
+4	ubuntu-System-Product-Name	67e07105d	cur	client-get	293505.6	12.657	0	12.657	587024	0	3.76	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=0
+4	ubuntu-System-Product-Name	67e07105d	base	client-post	273002.6	13.443	0	13.443	546016	0	3.76	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	feat	client-post	270661.1	13.485	0	13.485	541341	0	3.78	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	cur	client-post	273593.3	13.341	0	13.341	547203	0	3.78	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	base	client-post-stream	282518.6	13.326	0	13.326	565050	0	3.80	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	feat	client-post-stream	268033.5	13.617	0	13.617	536085	0	3.80	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=1024
+4	ubuntu-System-Product-Name	67e07105d	cur	client-post-stream	272901.5	13.485	0	13.485	545810	0	3.81	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	feat	expect-buf	155898.8	25.112	0	25.112	311808	0	3.81	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	cur	expect-buf	153891.4	25.179	0	25.179	307793	0	3.83	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	feat	expect-stream	153740.7	25.301	0	25.301	307492	0	3.83	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	cur	expect-stream	159836.4	24.587	0	24.587	319675	0	3.84	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	feat	expect-detached	155343.7	25.330	0	25.330	310698	0	3.84	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	cur	expect-detached	154917.7	25.271	0	25.271	309846	0	3.85	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	feat	expect-reject	42907.5	65.000	0	65.000	2000	0	3.85	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+5	ubuntu-System-Product-Name	67e07105d	cur	expect-reject	42398.6	65.000	0	65.000	2000	0	3.85	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+5	ubuntu-System-Product-Name	67e07105d	feat	client-get	294729.0	12.740	0	12.740	589478	0	3.85	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=0
+5	ubuntu-System-Product-Name	67e07105d	cur	client-get	291889.9	12.676	0	12.676	583798	0	3.87	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=0
+5	ubuntu-System-Product-Name	67e07105d	base	client-get	291715.8	12.769	0	12.769	583441	0	3.87	present	present	inactive	inactive	active	active	4.3	8.7	no	no	conc=64 threads=2 body-bytes=0
+5	ubuntu-System-Product-Name	67e07105d	feat	client-post	268949.7	13.534	0	13.534	537918	0	3.80	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	cur	client-post	271413.1	13.319	0	13.319	542830	0	3.80	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	base	client-post	277300.6	13.325	0	13.325	554605	0	3.57	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=64 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	feat	client-post-stream	274065.4	13.464	0	13.464	548148	0	3.57	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	cur	client-post-stream	274243.4	13.400	0	13.400	548499	0	3.57	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	base	client-post-stream	275268.1	13.478	0	13.478	550546	0	3.61	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	feat	server-expect-buf	169705.3	25.691	0	25.691	339420	0	3.61	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	cur	server-expect-buf	173897.3	25.330	0	25.330	347804	0	3.64	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+5	ubuntu-System-Product-Name	67e07105d	base	server-expect-buf	170338.9	25.889	0	25.889	340687	0	3.64	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	cur	expect-stream	154824.8	25.157	0	25.157	309660	0	3.67	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	feat	expect-stream	155398.4	25.386	0	25.386	310800	0	3.67	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	cur	expect-detached	154151.4	25.364	0	25.364	308310	0	3.69	present	present	inactive	inactive	active	active	0.0	21.7	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	feat	expect-detached	153373.8	25.492	0	25.492	306758	0	3.69	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	cur	expect-reject	41991.4	70.000	0	70.000	2000	0	3.72	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+6	ubuntu-System-Product-Name	67e07105d	feat	expect-reject	43131.0	60.000	0	60.000	2000	0	3.72	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+6	ubuntu-System-Product-Name	67e07105d	cur	client-get	295129.0	12.723	0	12.723	590278	0	3.72	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=0
+6	ubuntu-System-Product-Name	67e07105d	base	client-get	297893.5	12.789	0	12.789	595804	0	3.72	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=0
+6	ubuntu-System-Product-Name	67e07105d	feat	client-get	295961.9	12.822	0	12.822	591944	0	3.74	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=0
+6	ubuntu-System-Product-Name	67e07105d	cur	client-post	279960.5	13.287	0	13.287	559940	0	3.74	present	present	inactive	inactive	active	active	4.3	4.3	no	no	conc=64 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	base	client-post	275055.0	13.379	0	13.379	550122	0	3.76	present	present	inactive	inactive	active	active	4.3	17.4	no	no	conc=64 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	feat	client-post	288324.0	13.231	0	13.231	576666	0	3.76	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	cur	client-post-stream	288010.4	13.281	0	13.281	576030	0	3.78	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=64 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	base	client-post-stream	273441.3	13.421	0	13.421	546893	0	3.78	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	feat	client-post-stream	268569.4	13.609	0	13.609	537155	0	3.78	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	cur	server-expect-buf	173657.7	25.221	0	25.221	347325	0	3.64	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	base	server-expect-buf	170097.3	25.690	0	25.690	340204	0	3.64	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	feat	server-expect-buf	171423.7	25.637	0	25.637	342858	0	3.59	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	cur	expect-buf	154514.0	25.240	0	25.240	309037	0	3.59	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+6	ubuntu-System-Product-Name	67e07105d	feat	expect-buf	153097.5	25.310	0	25.310	306200	0	3.62	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	feat	expect-detached	155695.5	25.273	0	25.273	311400	0	3.62	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	cur	expect-detached	154324.5	25.271	0	25.271	308658	0	3.65	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	feat	expect-reject	42596.6	65.000	0	65.000	2000	0	3.65	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+7	ubuntu-System-Product-Name	67e07105d	cur	expect-reject	42835.4	55.000	0	55.000	2000	0	3.65	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=16 threads=2 body-bytes=65536 server-body-bytes=0
+7	ubuntu-System-Product-Name	67e07105d	base	client-get	297791.8	12.710	0	12.710	595604	0	3.65	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=0
+7	ubuntu-System-Product-Name	67e07105d	feat	client-get	294852.2	12.871	0	12.871	589719	0	3.68	present	present	inactive	inactive	active	active	16902.4	8.7	yes	no	conc=64 threads=2 body-bytes=0
+7	ubuntu-System-Product-Name	67e07105d	cur	client-get	299597.3	12.667	0	12.667	599215	0	3.68	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=64 threads=2 body-bytes=0
+7	ubuntu-System-Product-Name	67e07105d	base	client-post	273536.1	13.398	0	13.398	547091	0	3.63	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=64 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	feat	client-post	273988.2	13.449	0	13.449	547995	0	3.63	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=64 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	cur	client-post	274736.7	13.285	0	13.285	549487	0	3.66	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	base	client-post-stream	276410.2	13.440	0	13.440	552839	0	3.66	present	present	inactive	inactive	active	active	4.3	8.7	no	no	conc=64 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	feat	client-post-stream	270762.7	13.609	0	13.609	541540	0	3.52	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=64 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	cur	client-post-stream	267343.5	13.671	0	13.671	534705	0	3.52	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=64 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	base	server-expect-buf	170107.0	25.748	0	25.748	340223	0	3.48	present	present	inactive	inactive	active	active	0.0	8.7	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	feat	server-expect-buf	169643.9	25.848	0	25.848	339297	0	3.48	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	cur	server-expect-buf	173306.9	25.330	0	25.330	346623	0	3.48	present	present	inactive	inactive	active	active	0.0	17.4	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	feat	expect-buf	156005.2	25.127	0	25.127	312021	0	3.44	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	cur	expect-buf	153070.6	25.184	0	25.184	306150	0	3.44	present	present	inactive	inactive	active	active	0.0	13.0	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	feat	expect-stream	151836.3	25.454	0	25.454	303683	0	3.41	present	present	inactive	inactive	active	active	0.0	0.0	no	no	conc=32 threads=2 body-bytes=1024
+7	ubuntu-System-Product-Name	67e07105d	cur	expect-stream	155427.1	25.156	0	25.156	310864	0	3.41	present	present	inactive	inactive	active	active	0.0	4.3	no	no	conc=32 threads=2 body-bytes=1024
