@@ -219,15 +219,6 @@ impl<T> InlineDeque<T> {
         h
     }
 
-    #[inline]
-    fn pop_back(&mut self) -> Option<T> {
-        if self.rest.is_empty() {
-            self.head.take()
-        } else {
-            self.rest.pop_back()
-        }
-    }
-
     fn iter(&self) -> impl Iterator<Item = &T> {
         self.head.iter().chain(self.rest.iter())
     }
@@ -3314,11 +3305,6 @@ impl ConnInner {
             }
             return;
         }
-        self.fill_with_queued(seq, hint, encode);
-    }
-
-    #[inline(never)]
-    fn fill_with_queued(&self, seq: u64, hint: usize, encode: impl FnOnce(&mut Vec<u8>) -> bool) {
         let mut v = akio_buf::get(hint);
         let close_after = encode(&mut v);
         self.fill(seq, v, close_after);
@@ -3352,31 +3338,19 @@ impl ConnInner {
         if let Err(e) = self.check_sendable(&w, hint) {
             return (Err(e), false);
         }
-        let tail = match w.queue.back_mut() {
+        let ring = w.ring;
+        let (close_after, n) = match w.queue.back_mut() {
+            // Room in the tail (the usual case from a batch's second answer on): append.
             Some(Chunk {
                 bytes: Bytes::Owned(v),
                 ..
-            }) if v.capacity() - v.len() >= hint => v,
-            _ => Self::prepare_tail(&mut w, hint),
-        };
-        let before = tail.len();
-        let close_after = encode(tail);
-        let n = tail.len() - before;
-        if n == 0 && tail.is_empty() {
-            Self::drop_empty_tail(&mut w);
-        }
-        w.add_queued(n);
-        (Ok(()), close_after)
-    }
-
-    /// Ensures the queue's back chunk is an owned `Vec<u8>` with at least `hint` bytes of spare
-    /// capacity for [`send_encoded`](Self::send_encoded): coalesces a small tail when not using
-    /// ring sends, or pushes a new `RING_TAIL` buffer otherwise. Out of line so `encode` is
-    /// monomorphized once per call site.
-    #[inline(never)]
-    fn prepare_tail(w: &mut WriteState, hint: usize) -> &mut Vec<u8> {
-        let ring = w.ring;
-        let coalesced = match w.queue.back_mut() {
+            }) if v.capacity() - v.len() >= hint => {
+                let before = v.len();
+                let c = encode(v);
+                (c, v.len() - before)
+            }
+            // A small tail (a batch's first answer, queued as it was): it moves into a tail of
+            // `RING_TAIL` with this one, as `push_copy_tail` does (not with ring sends).
             Some(Chunk {
                 bytes: Bytes::Owned(v),
                 off,
@@ -3384,38 +3358,31 @@ impl ConnInner {
                 let kept = v.len() - *off;
                 let mut t = akio_buf::get((kept + hint).max(RING_TAIL));
                 t.extend_from_slice(&v[*off..]);
+                let c = encode(&mut t);
+                let n = t.len() - kept;
                 akio_buf::put(std::mem::replace(v, t));
                 *off = 0;
-                true
+                (c, n)
             }
-            _ => false,
+            // Nothing queued, or a tail that cannot take it: a new tail, big enough for the
+            // batch's next answers too.
+            _ => {
+                let mut t = akio_buf::get(hint.max(RING_TAIL));
+                let c = encode(&mut t);
+                let n = t.len();
+                if n == 0 {
+                    akio_buf::put(t);
+                } else {
+                    w.queue.push_back(Chunk {
+                        bytes: Bytes::Owned(t),
+                        off: 0,
+                    });
+                }
+                (c, n)
+            }
         };
-        if !coalesced {
-            let t = akio_buf::get(hint.max(RING_TAIL));
-            w.queue.push_back(Chunk {
-                bytes: Bytes::Owned(t),
-                off: 0,
-            });
-        }
-        match w.queue.back_mut() {
-            Some(Chunk {
-                bytes: Bytes::Owned(v),
-                ..
-            }) => v,
-            _ => unreachable!(),
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn drop_empty_tail(w: &mut WriteState) {
-        if let Some(Chunk {
-            bytes: Bytes::Owned(t),
-            ..
-        }) = w.queue.pop_back()
-        {
-            akio_buf::put(t);
-        }
+        w.add_queued(n);
+        (Ok(()), close_after)
     }
 
     /// [`send_encoded`](Self::send_encoded) when the answer cannot go into the queue's tail: encoded
@@ -3701,23 +3668,16 @@ impl ConnInner {
 
     /// A response in the ordered stream could not be queued (over `max_queued_bytes`): it
     /// cannot be dropped without corrupting or stalling the stream, so the connection ends.
-    #[inline]
     fn ordered_sent(&self, r: Result<()>) {
         if let Err(Error::Overloaded) = r {
-            self.ordered_overloaded();
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn ordered_overloaded(&self) {
-        if self
-            .state
-            .compare_exchange(OPEN, CLOSING, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            let e = io::Error::other("ordered response over max_queued_bytes");
-            self.link.close_conn(self.id, Some(e));
+            if self
+                .state
+                .compare_exchange(OPEN, CLOSING, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                let e = io::Error::other("ordered response over max_queued_bytes");
+                self.link.close_conn(self.id, Some(e));
+            }
         }
     }
 
@@ -4617,7 +4577,6 @@ impl ResponseSlot {
     }
 
     /// Supplies the response bytes. Safe to call from any thread.
-    #[inline]
     pub fn fill(mut self, data: Vec<u8>) {
         if let Some(inner) = self.inner.take() {
             inner.fill(self.seq, data, false);
@@ -4630,7 +4589,6 @@ impl ResponseSlot {
     /// send queue's tail (see [`ConnInner::fill_with`]). Safe to call from any thread.
     /// Returns the connection, for what the caller does after (`None` if already filled).
     #[doc(hidden)]
-    #[inline]
     pub fn fill_with(
         mut self,
         hint: usize,
@@ -4643,7 +4601,6 @@ impl ResponseSlot {
 
     /// Like [`fill`](Self::fill), and the connection is closed once these bytes (and every
     /// earlier response) have been written. For `Connection: close` style endings.
-    #[inline]
     pub fn fill_close(mut self, data: Vec<u8>) {
         if let Some(inner) = self.inner.take() {
             inner.fill(self.seq, data, true);
@@ -4738,17 +4695,10 @@ impl Drop for ResponseStream {
     }
 }
 
-#[cold]
-#[inline(never)]
-fn close_unfilled_slot(inner: Arc<ConnInner>) {
-    inner.close();
-}
-
 impl Drop for ResponseSlot {
-    #[inline]
     fn drop(&mut self) {
         if let Some(inner) = self.inner.take() {
-            close_unfilled_slot(inner);
+            inner.close();
         }
     }
 }

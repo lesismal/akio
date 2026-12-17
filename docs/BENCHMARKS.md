@@ -6409,3 +6409,44 @@ quiet.state present and fit-llm inactive on 896/896, qwen4 active on 896/896, cl
 -152,142.9 to -21,184.4 ms/s from a strata process exit, other 0.0-10.7 ms/s). Services
 restored, `/root/t48` cleaned, df 48G after clean.
 Report: [report.md](../bench/results/lz4-snappy-2026-12-17/report.md).
+
+## HTTP/1 responses encoded straight into the send queue (M15-T54, 2026-12-17)
+
+ADR-223 (`HttpConfig::encode_into_send_queue`) measured on `gpu51` (`AMD Ryzen 7 7800X3D 8-Core
+Processor`, Linux `7.0.0-44-generic`, `h2load nghttp2/1.59.0`) in one `quiet.sh` window
+(`2026-12-17 18:54:09–19:04:29` local / `10:54:09–11:04:29` UTC), server CPUs `0-3` (4 threads),
+load `4-11` (`h2load --h1 -c 256`, `-m 16` for pipelined, 2 s timed after 1 s warm-up), and
+in-process CPUs `2-9` (`800,000` × depth 16 after 80k warm-up). 7 rounds × 7 workloads × 2 modes
+(`off`/`on`, flipped on even rounds) × 2 trees (`base` `c2e27e561` vs candidate Prototype 2A
+`cur` `0ec9d7d50`, alternating order) = `196/196` rows (`0` failed, `0` retries, `0` errors; `5`
+`CONTENDED` excluded, `191` clean rows, `n = 6–7` per cell, `0` `CONTENDED_lost`, clean `other`
+`0.0–39.4 ms/s`, clean `strata` `0.0–4.9 ms/s`):
+
+| Workload (`main` `c2e27e561` clean rows) | n (off/on) | off req/s | on req/s | on/off (paired) | off → on ns/req | CPU µs/req off → on |
+|---|---:|---:|---:|---:|---:|---|
+| In-proc 16-req pipeline (`encode_plain`) | 7/7 | 5,312,137 | 5,755,901 | 1.084 (1.081) | 188.2 → 173.7 | 0.188 → 0.174 |
+| In-proc 16-req pipeline (`Response::encode` + header) | 7/7 | 3,668,536 | 3,661,543 | 0.998 (1.051) | 272.6 → 273.1 | 0.273 → 0.273 |
+| Loopback epoll keep-alive (`-c 256`, `/plaintext`) | 6/7 | 501,807 | 502,276 | 1.001 (1.009) | 1,992.8 → 1,990.9 | 7.438 → 7.436 |
+| Loopback epoll pipelined (`-c 256 -m 16`, `/plaintext`) | 6/7 | 4,975,556 | 5,042,784 | 1.014 (1.018) | 200.9 → 198.3 | 0.788 → 0.775 |
+| Loopback work-stealing pipelined (`-c 256 -m 16`, `/plaintext`) | 6/7 | 4,980,984 | 5,071,456 | 1.018 (1.024) | 200.8 → 197.2 | 0.786 → 0.765 |
+| Loopback io_uring pipelined (`-c 256 -m 16`, `/plaintext`) | 7/7 | 5,942,290 | 6,101,327 | 1.027 (1.027) | 168.3 → 163.9 | 0.673 → 0.656 |
+| Loopback epoll pipelined (`-c 256 -m 16`, `/hdr`) | 7/6 | 4,417,224 | 4,484,216 | 1.015 (1.028) | 226.4 → 223.0 | 0.893 → 0.873 |
+
+| Candidate Prototype 2A (`cur` `0ec9d7d50` vs `base` `c2e27e561`) | n (base/cur) | base req/s | cur req/s | cur/base (paired) | CPU µs/req (b / c) |
+|---|---:|---:|---:|---:|---|
+| In-proc 16-req pipeline (`encode_plain`) (off / on) | 7/7 · 7/7 | 5,312,137 / 5,755,901 | 5,473,319 / 5,829,707 | 1.030 (1.029) / 1.013 (1.013) | 0.188/0.183 · 0.174/0.172 |
+| In-proc 16-req pipeline (`Response::encode` + hdr) (off / on) | 7/7 · 7/7 | 3,668,536 / 3,661,543 | 3,532,371 / 3,751,168 | 0.963 (0.971) / 1.024 (1.025) | 0.273/0.283 · 0.273/0.267 |
+| Loopback epoll keep-alive (`-c 256`) (off / on) | 6/7 · 7/7 | 501,807 / 502,276 | 501,694 / 503,922 | 1.000 (1.006) / 1.003 (1.008) | 7.438/7.405 · 7.436/7.425 |
+| Loopback epoll pipelined (`-c 256 -m 16`) (off / on) | 6/6 · 7/7 | 4,975,556 / 5,042,784 | 5,016,084 / 5,125,112 | 1.008 (1.001) / 1.016 (1.014) | 0.788/0.780 · 0.775/0.758 |
+| Loopback work-stealing pipelined (`-c 256 -m 16`) (off / on) | 6/7 · 7/7 | 4,980,984 / 5,071,456 | 4,962,272 / 5,133,080 | 0.996 (1.007) / 1.012 (1.006) | 0.786/0.778 · 0.765/0.758 |
+| Loopback io_uring pipelined (`-c 256 -m 16`) (off / on) | 7/7 · 7/7 | 5,942,290 / 6,101,327 | 5,982,288 / 6,131,206 | 1.007 (1.008) / 1.005 (1.005) | 0.673/0.668 · 0.656/0.654 |
+| Loopback epoll pipelined (`/hdr`) (off / on) | 7/7 · 6/7 | 4,417,224 / 4,484,216 | 4,394,512 / 4,513,080 | 0.995 (0.992) / 1.006 (1.001) | 0.893/0.891 · 0.873/0.874 |
+
+`main` (`c2e27e561`) already captures the available pipelined saving (~`14.5 ns/req` in-process,
+`1.084×` / `-7.4%` CPU; `1.014–1.027×` / `-1.6%` to `-2.7%` CPU on loopback `h2load --h1`), with
+`epoll` keep-alive unchanged (`1.001×`). Candidate Prototype 2A (`0ec9d7d50`) moved live socket
+`h2load` by only `0.995–1.016×` while regressing `inproc-hdr-off` `0.963×` (`paired 0.971×`,
+`272.6 → 283.1 ns/req`), so it was **not landed** and all three production files stay on
+`c2e27e561`. Not measured: TLS/kTLS fallback paths, deferred `ResponseSlot` fills, bodies over
+`RING_TAIL` (4 KiB), HTTP/2/3, non-loopback networks, PGO/LTO. Report:
+[report.md](../bench/results/h1-encode-sendq-2026-12-17/report.md).

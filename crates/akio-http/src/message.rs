@@ -851,38 +851,6 @@ impl Response {
     }
 }
 
-/// Exact upper bound on the byte length written by [`encode_plain`].
-#[inline]
-pub(crate) fn plain_hint(
-    status: u16,
-    content_type: &str,
-    body_len: usize,
-    version: Version,
-    keep_alive: bool,
-    head_only: bool,
-) -> usize {
-    let status_len = if status == 200 {
-        17
-    } else {
-        status_line(status).map_or_else(|| 17 + reason(status).len(), <[u8]>::len)
-    };
-    let bodyless = status < 200 || status == 204 || status == 304;
-    let cl_len = if bodyless { 0 } else { 38 };
-    let conn_len = if keep_alive && version != Version::Http10 {
-        0
-    } else if !keep_alive {
-        19
-    } else {
-        24
-    };
-    let payload = if !head_only && !bodyless {
-        body_len
-    } else {
-        0
-    };
-    status_len + 16 + content_type.len() + cl_len + 37 + conn_len + 2 + payload
-}
-
 /// Encodes what `Response::with_body(status, content_type, body)` would encode, from the parts
 /// themselves (ADR-242): the same bytes, with no `Response` built, moved and taken apart on the
 /// way. The response's only field, `Content-Type`, asks for neither close nor anything else.
@@ -896,45 +864,8 @@ pub(crate) fn encode_plain(
     head_only: bool,
     out: &mut Vec<u8>,
 ) {
-    if status == 200
-        && keep_alive
-        && version != Version::Http10
-        && !head_only
-        && (content_type == "text/plain" || content_type == "application/json")
-    {
-        if content_type == "text/plain" {
-            out.extend_from_slice(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ",
-            );
-        } else {
-            out.extend_from_slice(
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ",
-            );
-        }
-        push_uint_crlf(out, body.len() as u64);
-        with_http_date_end(|line| match line {
-            Ok(full) => out.extend_from_slice(full),
-            Err(d) => push_date_slow_end(out, d),
-        });
-        out.extend_from_slice(body);
-        return;
-    }
-    encode_plain_slow(status, content_type, body, version, keep_alive, head_only, out);
-}
-
-#[cold]
-#[inline(never)]
-fn encode_plain_slow(
-    status: u16,
-    content_type: &str,
-    body: &[u8],
-    version: Version,
-    keep_alive: bool,
-    head_only: bool,
-    out: &mut Vec<u8>,
-) {
     push_status_line(out, status);
-    push_content_type(out, content_type);
+    push_field(out, "Content-Type", content_type);
     let bodyless = status < 200 || status == 204 || status == 304;
     if !bodyless {
         push_content_length(out, body.len() as u64);
@@ -943,50 +874,6 @@ fn encode_plain_slow(
     if !head_only && !bodyless {
         out.extend_from_slice(body);
     }
-}
-
-#[cold]
-#[inline(never)]
-fn push_date_slow_end(out: &mut Vec<u8>, d: &str) {
-    out.extend_from_slice(b"Date: ");
-    out.extend_from_slice(d.as_bytes());
-    out.extend_from_slice(b"\r\n\r\n");
-}
-
-#[cold]
-#[inline(never)]
-fn push_content_type(out: &mut Vec<u8>, v: &str) {
-    out.extend_from_slice(b"Content-Type: ");
-    if v.bytes().any(|b| b == b'\r' || b == b'\n') {
-        out.extend(v.bytes().filter(|b| *b != b'\r' && *b != b'\n'));
-    } else {
-        out.extend_from_slice(v.as_bytes());
-    }
-    out.extend_from_slice(b"\r\n");
-}
-
-#[inline]
-fn push_uint_crlf(out: &mut Vec<u8>, mut n: u64) {
-    if n < 10 {
-        out.extend_from_slice(&[b'0' + n as u8, b'\r', b'\n']);
-        return;
-    }
-    if n < 100 {
-        out.extend_from_slice(&[b'0' + (n / 10) as u8, b'0' + (n % 10) as u8, b'\r', b'\n']);
-        return;
-    }
-    let mut b = [b'\r'; 22];
-    b[21] = b'\n';
-    let mut i = 20;
-    loop {
-        i -= 1;
-        b[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    out.extend_from_slice(&b[i..]);
 }
 
 /// A response's status line.
@@ -1041,34 +928,19 @@ fn push_head_end(
     has_conn: bool,
 ) {
     if !has_date {
-        if !has_conn && keep_alive && version != Version::Http10 {
-            with_http_date_end(|line| match line {
-                Ok(full) => out.extend_from_slice(full),
-                Err(d) => {
-                    out.extend_from_slice(b"Date: ");
-                    out.extend_from_slice(d.as_bytes());
-                    out.extend_from_slice(b"\r\n\r\n");
-                }
-            });
-            return;
-        }
-        with_http_date_end(|line| match line {
-            Ok(full) => out.extend_from_slice(&full[..37]),
-            Err(d) => {
-                out.extend_from_slice(b"Date: ");
-                out.extend_from_slice(d.as_bytes());
-                out.extend_from_slice(b"\r\n");
-            }
+        out.extend_from_slice(b"Date: ");
+        with_http_date(|d| match <&[u8; IMF_FIXDATE_LEN]>::try_from(d.as_bytes()) {
+            // The usual length: a copy of known size, done inline.
+            Ok(d) => out.extend_from_slice(d),
+            Err(_) => out.extend_from_slice(d.as_bytes()),
         });
+        out.extend_from_slice(b"\r\n");
     }
     if !has_conn {
         if !keep_alive {
-            out.extend_from_slice(b"Connection: close\r\n\r\n");
-            return;
-        }
-        if version == Version::Http10 {
-            out.extend_from_slice(b"Connection: keep-alive\r\n\r\n");
-            return;
+            out.extend_from_slice(b"Connection: close\r\n");
+        } else if version == Version::Http10 {
+            out.extend_from_slice(b"Connection: keep-alive\r\n");
         }
     }
     out.extend_from_slice(b"\r\n");
@@ -1176,7 +1048,6 @@ pub fn reason(status: u16) -> &'static str {
 struct DateCache {
     secs: u64,
     text: String,
-    end_line: [u8; 39],
     pinned: bool,
     checked: bool,
     /// The batch of loop timers ([`akio_core::timer::firing`]) the clock was last read in, or
@@ -1186,14 +1057,7 @@ struct DateCache {
 
 thread_local! {
     static DATE: std::cell::RefCell<DateCache> = const {
-        std::cell::RefCell::new(DateCache {
-            secs: 0,
-            text: String::new(),
-            end_line: *b"Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n",
-            pinned: false,
-            checked: false,
-            batch: 0,
-        })
+        std::cell::RefCell::new(DateCache { secs: 0, text: String::new(), pinned: false, checked: false, batch: 0 })
     };
 }
 
@@ -1202,56 +1066,27 @@ pub fn http_date_now() -> String {
     with_http_date(str::to_owned)
 }
 
-#[inline]
-fn ensure_date(c: &mut DateCache) {
-    if !c.checked {
-        refresh_date(c);
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn refresh_date(c: &mut DateCache) {
-    // Responses sent from one batch of loop timers (`Context::after` answers) share a
-    // reading too, as the requests of one read do under a pin.
-    let batch = akio_core::timer::firing();
-    if batch == 0 || batch != c.batch || c.text.is_empty() {
-        let secs = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        if c.secs != secs || c.text.is_empty() {
-            c.secs = secs;
-            c.text = format_http_date(secs);
-            if c.text.len() == IMF_FIXDATE_LEN {
-                c.end_line[6..6 + IMF_FIXDATE_LEN].copy_from_slice(c.text.as_bytes());
-            }
-        }
-        c.checked = c.pinned;
-        c.batch = batch;
-    }
-}
-
 /// Calls `f` with the current IMF-fixdate (cached per thread for the current second, so a
 /// response costs no formatting and no allocation for it). Under a [`DatePin`] the clock is read
 /// once for all the responses of the pin (ADR-211).
 pub(crate) fn with_http_date<R>(f: impl FnOnce(&str) -> R) -> R {
     DATE.with(|c| {
         let mut c = c.borrow_mut();
-        ensure_date(&mut c);
-        f(&c.text)
-    })
-}
-
-#[inline]
-fn with_http_date_end<R>(f: impl FnOnce(Result<&[u8; 39], &str>) -> R) -> R {
-    DATE.with(|c| {
-        let mut c = c.borrow_mut();
-        ensure_date(&mut c);
-        if c.text.len() == IMF_FIXDATE_LEN {
-            f(Ok(&c.end_line))
-        } else {
-            f(Err(&c.text))
+        // Responses sent from one batch of loop timers (`Context::after` answers) share a
+        // reading too, as the requests of one read do under a pin.
+        let batch = akio_core::timer::firing();
+        if !c.checked && (batch == 0 || batch != c.batch || c.text.is_empty()) {
+            let secs = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            if c.secs != secs || c.text.is_empty() {
+                c.secs = secs;
+                c.text = format_http_date(secs);
+            }
+            c.checked = c.pinned;
+            c.batch = batch;
         }
+        f(&c.text)
     })
 }
 

@@ -1,0 +1,1 @@
+encode-sendq-bench mode=inproc-hdr-off reqs=12800000 seconds=3.723981 rate=3437182.3 ns=290.94 cpu-us=0.2909 bytes=1766400000 errors=0

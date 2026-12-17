@@ -51,6 +51,23 @@ All notable changes to `akio` are documented here. The format follows
   `+48.0-85.9%` reference decode (`1,144.0-3,946.5` MB/s, `0.790-0.874×` `snap`). Optimized:
   checked, no further pass. Report: [report](bench/results/lz4-snappy-2026-12-17/report.md).
 
+### Benchmarks: HTTP/1 responses encoded into the send queue (M15-T54)
+
+- **akio-http, akio-core**: measured `HttpConfig::encode_into_send_queue` (ADR-223) on `gpu51`
+  under `quiet.sh` (`2026-12-17 18:54:09–19:04:29` local / `10:54:09–11:04:29` UTC) comparing `off`
+  vs `on` and `base` (`c2e27e561`, `main`) vs candidate Prototype 2A (`0ec9d7d50`: single-site
+  `send_encoded`, exact `plain_hint`, `encode_plain` 200 fast path + `DateCache::end_line`,
+  `#[inline]` `ResponseSlot`) across 7 rounds × 28 rows = `196` rows (`5` `CONTENDED` excluded,
+  `191` clean, `0` `CONTENDED_lost`, `0` errors). On `c2e27e561`, `on` vs `off` saves `~14.5
+  ns/req` in-process (`188.2 → 173.7 ns/req`, `1.084×` / `-7.4%` CPU on `inproc-plain`),
+  improves pipelined loopback `h2load --h1` (`io_uring` `1.027×` / `-2.5%` CPU, `work stealing`
+  `1.018×` / paired `1.024×` / `-2.7%` CPU, `epoll` `/plaintext` `1.014×`, `epoll` `/hdr`
+  `1.015×`), and leaves keep-alive unchanged (`1.001×`). Candidate Prototype 2A shifted loopback
+  `h2load` by only `0.995–1.016×` while regressing `inproc-hdr-off` (`0.963×`, `272.6 → 283.1
+  ns/req`), so it was not landed; production code remains on `c2e27e561` (`encode-sendq-bench`
+  example added). DEV-PLAN row `yes` / `yes`. Report:
+  `bench/results/h1-encode-sendq-2026-12-17/report.md`.
+
 ### Benchmarks: `Expect: 100-continue` in HTTP/1 client and server (M15-T49)
 
 - **akio-http**: same-run A/B of ADR-209 (akit A332, `915182c53` + `6c62a3566`) comparing `base`
