@@ -766,15 +766,21 @@ impl Responder {
             );
         };
         if self.into_queue {
-            // `send_into_queue`'s hint: its field line is the name, the value and 4 bytes.
-            let hint = 192 + "Content-Type".len() + content_type.len() + 4 + body.len();
+            let hint = crate::message::plain_hint(status, content_type, body.len(), version, keep_alive, head_only);
             self.slot.fill_with(hint, |out| {
                 encode(out);
                 !keep_alive
             });
             return;
         }
-        let mut head = akio_buf::get(192 + body.len());
+        let mut head = akio_buf::get(crate::message::plain_hint(
+            status,
+            content_type,
+            body.len(),
+            version,
+            keep_alive,
+            head_only,
+        ));
         encode(&mut head);
         if keep_alive {
             self.slot.fill(head);
