@@ -6282,11 +6282,12 @@ excluded, 0 CONTENDED_lost, 0 failed/retries/errors, clean n 2-5/cell):
 | HTTP CONNECT early+half-close, io_uring (tunnels/s) | 3/3 | 35,239 (34,683-35,593) | 28,096 (27,768-28,335) | 0.797 | 0.789 (0.788-0.789) | 75.00 / 90.00 |
 
 All 12 SOCKS5 and HTTP `CONNECT` bulk and 64 B echo cells show no measurable cost from
-`ddeac74cd` (`feat/base` 0.996-1.010, CPU within ±1%; `cur/base` 0.987-1.020). Per idle tunnel,
+`ddeac74cd` (`feat/base` 0.996-1.010, CPU within ~1%; `cur/base` 0.987-1.020). Per idle tunnel,
 `Slot` grew by +48 B (`early: Mutex<Early>` + `half_close: bool`), giving +47-48 B RSS
 (+45.7-48.1 B heap) on SOCKS5 and +28-33 B RSS (+21.8-24.3 B heap, offset by removing
-`Tunnel::pending: Vec<u8>`) on HTTP `CONNECT`, with 0 extra allocations; later `cur` work
-brought every memory cell below `base`. On the new early-data + half-close rows (feat/cur only,
+`Tunnel::pending: Vec<u8>`) on HTTP `CONNECT`, with 0 extra allocations; in `cur`, RSS is below
+`base` on all 6 cells and live heap is below `feat` on all 6 cells (below `base` on 4 of 6;
+SOCKS5 ws +25.3 B and el +35.7 B remain above `base`). On the new early-data + half-close rows (feat/cur only,
 0 errors), SOCKS5 runs at 23.1k-26.3k tunnels/s (`cur/feat` 1.010-1.017) and HTTP `CONNECT` at
 30.5k-35.2k on `feat` vs 25.0k-28.1k on `cur` (later `cur` drift). No production change;
 optimized: checked, no further pass. Services restored, `/root/t47` cleaned, df 49G. Report:

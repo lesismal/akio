@@ -98,7 +98,7 @@ main through `ec09a8f2e`.
   backend.** Across all 12 `bulk` and `echo` cells (SOCKS5 and HTTP `CONNECT` × work stealing,
   event loops and io_uring), `feat/base` ratio of medians lies in **0.996-1.010** (same-round
   medians **0.993-1.014**), and process CPU (`s/GB` for bulk, `us/rt` for echo) stays within
-  ±1% (`0.442/0.444`, `0.449/0.449`, `0.810/0.818` s/GB on SOCKS5 bulk; `0.438/0.435`,
+  ~1% (`0.442/0.444`, `0.449/0.449`, `0.810/0.818` s/GB on SOCKS5 bulk; `0.438/0.435`,
   `0.434/0.437`, `0.810/0.814` s/GB on HTTP `CONNECT` bulk; `24.85/24.95`, `23.76/23.66`,
   `23.20/23.32` us/rt on SOCKS5 echo; `24.93/24.93`, `23.67/23.85`, `23.44/23.48` us/rt on HTTP
   `CONNECT` echo). On `base` and `feat` the hot relaying path still takes `Slot::conn`'s lock
@@ -114,9 +114,13 @@ main through `ec09a8f2e`.
     early data moved into `Slot::early`, so net live heap grows by **+21.8 to +24.3 B/tunnel**
     and RSS by **+28 to +33 B/tunnel** (+0.7-0.8% of ~4.0-4.2 KiB/tunnel), allocations unchanged
     (`35.23/35.20`, `26.03/26.03`, `33.57/33.53`).
-  - On **`cur`** (later main work: ADR-233 `LoopConn` shrinkage, M15-T18, etc.), both RSS and
-    heap sit **below `base`** on every cell (SOCKS5 RSS `3,908 / 3,703 / 3,844` B; HTTP
-    `CONNECT` RSS `4,081 / 3,850 / 4,078` B) with ~4 fewer allocations per tunnel.
+  - On **`cur`** (later main work: ADR-233 `LoopConn` shrinkage, M15-T18, etc.), RSS sits
+    **below `base`** on all 6 cells (`-2` to `-197` B; SOCKS5 RSS `3,908 / 3,703 / 3,844` B;
+    HTTP `CONNECT` RSS `4,081 / 3,850 / 4,078` B) and live heap sits **below `feat`** on all 6
+    cells (`-12.4` to `-221.7` B) and below `base` on 4 of 6 cells (SOCKS5 io_uring `-85.8` B
+    and all 3 HTTP `CONNECT` cells `-86.5 / -108.6 / -199.9` B), while SOCKS5 work stealing
+    (`+25.3` B, `3,718.0` vs `3,692.7`) and event loops (`+35.7` B, `3,494.5` vs `3,458.8`)
+    remain slightly above `base`, with ~4 fewer allocations per tunnel across all 6 cells.
 - **Early data + half-close (`feat/cur` only)**: every single row completed all 2,000 tunnels
   with 0 errors (early payload buffered in `Slot::early`, flushed on upstream open, client EOF
   forwarded via `Relay::eof`, full reply received). SOCKS5 runs at **23.1k-26.1k tunnels/s** on
@@ -132,7 +136,8 @@ main through `ec09a8f2e`.
   (`feat/base` 0.996-1.010 across all 12 cells), and adds only +47-48 B RSS (+46-48 B heap) per
   SOCKS5 tunnel and +28-33 B RSS (+22-24 B heap) per HTTP `CONNECT` tunnel with 0 extra
   allocations — inherent to holding `Slot::early: Mutex<Early>` + `half_close: bool` for early
-  data and half-close, and already offset below `base` in `cur`. No production change; no
+  data and half-close (in `cur`, RSS is below `base` on all 6 cells and live heap is below
+  `feat` on all 6 cells and below `base` on 4 of 6). No production change; no
   further pass. The DEV-PLAN row is benchmarked **yes**, optimized **yes (checked, no further
   pass)**.
 

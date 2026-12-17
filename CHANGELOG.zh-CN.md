@@ -19,10 +19,11 @@ akio 的所有重要变更都记录在这里。格式遵循
   `socks-halfclose-mem` 计数分配器），24 场景 × 各自树集合 × 5 轮，2 代理线程，CPU 2-9，330/330 行，
   0 失败/零速率/重试/错误，37 行 CONTENDED 排除（293 行干净，每格干净 n 2-5），0 行 CONTENDED_lost。
   SOCKS5 与 HTTP `CONNECT` 共 12 个大块传输和 64 B echo 格（工作窃取、事件循环、io_uring）上
-  `feat/base` 为 0.996-1.010、CPU 在 ±1% 内（无可测代价；`cur/base` 0.987-1.020）。每条空闲隧道
+  `feat/base` 为 0.996-1.010、CPU 在约 ±1% 内（无可测代价；`cur/base` 0.987-1.020）。每条空闲隧道
   （2,000 隧道）的 `Slot` 增 +48 B（`early: Mutex<Early>` + `half_close: bool`）：SOCKS5 +47-48 B
   RSS（堆 +45.7-48.1 B，+1.2-1.3%）、HTTP `CONNECT` +28-33 B RSS（堆 +21.8-24.3 B，因移除了
-  `Tunnel::pending: Vec<u8>` 抵消 24 B），0 额外分配；`cur` 在每个内存格均低于 `base`。早到数据 +
+  `Tunnel::pending: Vec<u8>` 抵消 24 B），0 额外分配；`cur` 上 6 格 RSS 均低于 `base`，常驻堆 6 格均
+  低于 `feat`（其中 4 格低于 `base`，SOCKS5 ws +25.3 B 与 el +35.7 B 仍略高于 `base`）。早到数据 +
   半关闭（仅 feat/cur，2,000 隧道）：SOCKS5 23.1k-26.3k 隧道/s（`cur/feat` 1.010-1.017），HTTP
   `CONNECT` feat 30.5k-35.2k 对 cur 25.0k-28.1k（后续 cur 漂移）。无生产代码改动；优化：已核查，
   不再有下一轮。报告：[report](bench/results/socks-halfclose-2026-12-17/report.md)。

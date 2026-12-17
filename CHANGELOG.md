@@ -20,11 +20,12 @@ All notable changes to `akio` are documented here. The format follows
   threads, CPUs 2-9, 330/330 rows, 0 failed/zero-rate/retries/errors, 37 CONTENDED excluded (293
   clean, clean n 2-5/cell), 0 CONTENDED_lost. Across all 12 SOCKS5 and HTTP `CONNECT` bulk and
   64 B echo cells (work stealing, event loops, io_uring), `feat/base` is 0.996-1.010 with CPU
-  within ±1% (no measurable cost; `cur/base` 0.987-1.020). Per idle tunnel (2,000 tunnels),
+  within ~1% (no measurable cost; `cur/base` 0.987-1.020). Per idle tunnel (2,000 tunnels),
   `Slot` adds +48 B (`early: Mutex<Early>` + `half_close: bool`): SOCKS5 +47-48 B RSS
   (+45.7-48.1 B heap, +1.2-1.3%), HTTP `CONNECT` +28-33 B RSS (+21.8-24.3 B heap, offset by
-  removing `Tunnel::pending: Vec<u8>`), 0 extra allocs; `cur` sits below `base` on every memory
-  cell. Early-data + half-close (feat/cur only, 2,000 tunnels): SOCKS5 23.1k-26.3k tunnels/s
+  removing `Tunnel::pending: Vec<u8>`), 0 extra allocs; in `cur`, RSS is below `base` on all 6
+  cells and live heap is below `feat` on all 6 cells (below `base` on 4 of 6; SOCKS5 ws +25.3 B
+  and el +35.7 B remain above `base`). Early-data + half-close (feat/cur only, 2,000 tunnels): SOCKS5 23.1k-26.3k tunnels/s
   (`cur/feat` 1.010-1.017), HTTP `CONNECT` 30.5k-35.2k on feat vs 25.0k-28.1k on cur (later cur
   drift). No production change; optimized: checked, no further pass. Report:
   [report](bench/results/socks-halfclose-2026-12-17/report.md).

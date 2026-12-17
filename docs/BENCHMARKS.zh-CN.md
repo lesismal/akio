@@ -5359,10 +5359,11 @@ n 2-5）：
 | HTTP CONNECT 早到+半关闭，io_uring（隧道/s） | 3/3 | 35,239 (34,683-35,593) | 28,096 (27,768-28,335) | 0.797 | 0.789 (0.788-0.789) | 75.00 / 90.00 |
 
 SOCKS5 与 HTTP `CONNECT` 共 12 个大块传输和 64 B echo 格均未见 `ddeac74cd` 的可测代价
-（`feat/base` 0.996-1.010，CPU 在 ±1% 内；`cur/base` 0.987-1.020）。每条空闲隧道的 `Slot` 增长
+（`feat/base` 0.996-1.010，CPU 在约 ±1% 内；`cur/base` 0.987-1.020）。每条空闲隧道的 `Slot` 增长
 +48 B（`early: Mutex<Early>` + `half_close: bool`），使 SOCKS5 增加 +47-48 B RSS（堆
 +45.7-48.1 B）、HTTP `CONNECT` 增加 +28-33 B RSS（堆 +21.8-24.3 B，因移除了 `Tunnel::pending:
-Vec<u8>` 抵消 24 B），0 额外分配；后续 `cur` 工作已将每个内存格压到低于 `base`。早到数据 +
+Vec<u8>` 抵消 24 B），0 额外分配；在 `cur` 上 6 格 RSS 均低于 `base`，常驻堆 6 格均低于 `feat`
+（其中 4 格低于 `base`，SOCKS5 ws +25.3 B 与 el +35.7 B 仍略高于 `base`）。早到数据 +
 半关闭新行为（仅 feat/cur，0 错误）下 SOCKS5 为 23.1k-26.3k 隧道/s（`cur/feat` 1.010-1.017），
 HTTP `CONNECT` 在 `feat` 上为 30.5k-35.2k、在 `cur` 上为 25.0k-28.1k（后续 `cur` 漂移）。无生产
 代码改动；优化：已核查，不再有下一轮。服务已恢复、`/root/t47` 已清理、df 49G。报告：
