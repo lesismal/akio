@@ -1,7 +1,11 @@
 # M15-T47: `akio-socks`'s tunnels pass a half-close on; early data passed on when the upstream opens (ADR-191 phase 3, akit A312)
 
-**Status: the harness, the runner and the method are ready; the measurements, the numbers and the
-decision go in [report.md](report.md) (run on the benchmark host under `quiet.sh`, one window).**
+**Status: run and reported in [report.md](report.md) (2026-12-17 16:41:28-16:50:47 local /
+08:41:28-08:50:47 UTC on `gpu51` under `quiet.sh`, one window): 330/330 rows, 0
+failed/zero-rate rows, 0 retries, 37 rows CONTENDED (kept in `raw`, labels kept, excluded from
+medians/ratios with clean n per cell), 0 CONTENDED_lost, 293 clean rows, clean n 2-5 per cell,
+no rerun. The row is benchmarked **yes**, optimized **yes (checked, no further pass; no
+production change)**.** This file is the method and the reproduction.
 
 ## What is compared
 

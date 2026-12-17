@@ -6233,3 +6233,61 @@ SHA-224/384/512, non-empty labels, empty/max-length payloads, PKCS#1 PEM or `fro
 alone, error/rejection paths, first-call blinding init, non-IFMA/aarch64 CPUs, multi-threaded
 blinding mutex contention, full MySQL I/O. Report:
 [report.md](../bench/results/rsa-oaep-2026-12-17/report.md).
+
+## `akio-socks` tunnels pass half-close on; early data forwarded on upstream open (M15-T47, 2026-12-17)
+
+Measured on the quiet host (`gpu51`, Ryzen 7 7800X3D, Linux 7.0) in one `quiet.sh` window
+(2026-12-17 16:41:28-16:50:47 local / 08:41:28-08:50:47 UTC): **base** = `575ab8fe0`
+(`ddeac74cd^`, right before ADR-191 phase 3 / A312), **feat** = `ddeac74cd`, **cur** = the
+branch tree (main `ec09a8f2e` + this harness; runner `795e69c6f`). None of the three is called
+`main`. Zero harness source difference across trees: `socks-halfclose-bench` (default System
+allocator) runs `bulk` (8 clients × 256 KiB upload, 2 s), `echo` (32 clients × 64 B round trips,
+2 s) and `halfclose` (feat/cur only: 2,000 tunnels sending pipelined handshake + 64 B early
+payload + `shutdown(Write)` before reading reply, answered in `on_eof`); `socks-halfclose-mem`
+(separate counting-allocator binary) measures 2,000 idle tunnels (RSS, live heap, allocations).
+2 proxy I/O threads over loopback, CPUs 2-9, 5 rounds, 330/330 rows (293 clean, 37 CONTENDED
+excluded, 0 CONTENDED_lost, 0 failed/retries/errors, clean n 2-5/cell):
+
+| Scenario | n (base/feat/cur) | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU (s/GB or us/rt) base / feat / cur |
+|---|---:|---:|---:|---:|---:|---|---:|---|---|
+| SOCKS5 bulk, work stealing (Gbit/s) | 5/4/3 | 64.36 (63.62-65.72) | 64.89 (63.68-65.95) | 63.52 (62.61-64.39) | 1.008 | 1.014 (0.969-1.027) | 0.987 | 0.983 (0.975-0.987) | 0.442 / 0.444 / 0.450 |
+| SOCKS5 bulk, event loops (Gbit/s) | 4/5/4 | 63.81 (63.59-64.38) | 63.70 (63.40-65.31) | 63.87 (62.98-65.03) | 0.998 | 0.996 (0.988-1.027) | 1.001 | 1.008 (0.998-1.018) | 0.449 / 0.449 / 0.447 |
+| SOCKS5 bulk, io_uring (Gbit/s) | 2/5/5 | 34.87 (34.75-34.99) | 34.80 (34.25-35.81) | 35.12 (34.44-36.22) | 0.998 | 1.007 (0.991-1.023) | 1.007 | 1.020 (1.006-1.035) | 0.810 / 0.818 / 0.812 |
+| SOCKS5 64 B echo, work stealing (rt/s) | 5/5/5 | 182,916 (182,218-185,679) | 182,945 (181,727-187,053) | 183,531 (182,938-187,082) | 1.000 | 1.000 (0.990-1.007) | 1.003 | 1.004 (1.002-1.009) | 24.85 / 24.95 / 24.59 |
+| SOCKS5 64 B echo, event loops (rt/s) | 5/5/5 | 189,171 (187,964-194,572) | 191,032 (189,471-196,245) | 191,066 (189,530-193,048) | 1.010 | 1.009 (1.004-1.016) | 1.010 | 1.004 (0.992-1.017) | 23.76 / 23.66 / 23.55 |
+| SOCKS5 64 B echo, io_uring (rt/s) | 5/5/5 | 205,064 (203,380-209,858) | 204,758 (203,696-208,736) | 203,304 (202,360-209,385) | 0.999 | 1.002 (0.995-1.004) | 0.991 | 0.997 (0.991-0.999) | 23.20 / 23.32 / 23.28 |
+| HTTP CONNECT bulk, work stealing (Gbit/s) | 5/5/5 | 65.00 (63.76-65.85) | 64.98 (63.01-66.71) | 64.18 (63.96-64.76) | 1.000 | 1.013 (0.957-1.016) | 0.987 | 0.986 (0.975-1.015) | 0.438 / 0.435 / 0.446 |
+| HTTP CONNECT bulk, event loops (Gbit/s) | 5/5/5 | 65.01 (63.75-66.66) | 64.88 (63.69-65.47) | 65.26 (64.74-66.43) | 0.998 | 0.993 (0.973-1.000) | 1.004 | 1.002 (0.991-1.016) | 0.434 / 0.437 / 0.433 |
+| HTTP CONNECT bulk, io_uring (Gbit/s) | 5/5/5 | 35.04 (34.49-35.88) | 34.91 (34.37-35.34) | 35.75 (34.56-36.09) | 0.996 | 0.996 (0.985-0.997) | 1.020 | 1.023 (0.982-1.030) | 0.810 / 0.814 / 0.794 |
+| HTTP CONNECT 64 B echo, work stealing (rt/s) | 5/5/5 | 182,274 (181,349-186,105) | 182,179 (181,346-185,630) | 183,416 (182,172-186,817) | 0.999 | 0.999 (0.997-1.003) | 1.006 | 1.004 (0.999-1.011) | 24.93 / 24.93 / 24.65 |
+| HTTP CONNECT 64 B echo, event loops (rt/s) | 5/5/5 | 188,843 (188,502-191,375) | 189,351 (188,126-192,995) | 190,586 (188,692-192,864) | 1.003 | 1.000 (0.998-1.022) | 1.009 | 1.006 (0.996-1.021) | 23.67 / 23.85 / 23.64 |
+| HTTP CONNECT 64 B echo, io_uring (rt/s) | 5/5/5 | 203,959 (202,464-206,775) | 203,172 (202,526-207,398) | 202,236 (201,218-205,074) | 0.996 | 0.997 (0.982-1.022) | 0.992 | 0.992 (0.977-1.003) | 23.44 / 23.48 / 23.42 |
+
+| Scenario | n (base/feat/cur) | RSS B/tunnel base / feat / cur | RSS feat-base (B) | Heap B/tunnel base / feat / cur | Heap feat-base (B) | Allocs/tunnel base / feat / cur |
+|---|---:|---|---:|---|---:|---|
+| SOCKS5 memory, work stealing (2,000 tunnels) | 5/4/5 | 3,910 / 3,957 / 3,908 | +47 | 3,692.7 / 3,740.4 / 3,718.0 | +47.7 | 27.90 / 27.90 / 23.36 |
+| SOCKS5 memory, event loops (2,000 tunnels) | 5/5/5 | 3,734 / 3,781 / 3,703 | +47 | 3,458.8 / 3,506.9 / 3,494.5 | +48.1 | 19.03 / 19.03 / 15.03 |
+| SOCKS5 memory, io_uring (2,000 tunnels) | 4/5/5 | 3,962 / 4,010 / 3,844 | +48 | 3,773.7 / 3,819.3 / 3,687.9 | +45.7 | 26.36 / 26.34 / 21.89 |
+| HTTP CONNECT memory, work stealing (2,000 tunnels) | 4/4/4 | 4,231 / 4,262 / 4,081 | +31 | 3,949.4 / 3,973.4 / 3,862.9 | +24.0 | 35.23 / 35.20 / 30.49 |
+| HTTP CONNECT memory, event loops (2,000 tunnels) | 5/5/5 | 4,047 / 4,080 / 3,850 | +33 | 3,714.6 / 3,738.9 / 3,606.0 | +24.3 | 26.03 / 26.03 / 22.03 |
+| HTTP CONNECT memory, io_uring (2,000 tunnels) | 4/5/5 | 4,228 / 4,256 / 4,078 | +28 | 3,989.4 / 4,011.2 / 3,789.5 | +21.8 | 33.57 / 33.53 / 29.04 |
+
+| Scenario (new behavior; feat/cur only) | n (feat/cur) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/tunnel feat / cur |
+|---|---:|---:|---:|---:|---|---|
+| SOCKS5 early+half-close, work stealing (tunnels/s) | 3/2 | 23,659 (23,615-23,718) | 23,996 (23,986-24,005) | 1.014 | 1.015 (1.015-1.015) | 105.00 / 107.50 |
+| SOCKS5 early+half-close, event loops (tunnels/s) | 3/4 | 23,146 (23,051-23,155) | 23,530 (23,493-23,635) | 1.017 | 1.019 (1.017-1.021) | 105.00 / 100.00 |
+| SOCKS5 early+half-close, io_uring (tunnels/s) | 3/4 | 26,057 (26,021-26,185) | 26,330 (26,262-26,495) | 1.010 | 1.010 (1.003-1.013) | 95.00 / 95.00 |
+| HTTP CONNECT early+half-close, work stealing (tunnels/s) | 3/3 | 30,497 (29,282-31,781) | 25,552 (25,472-25,633) | 0.838 | 0.821 (0.807-0.835) | 95.00 / 95.00 |
+| HTTP CONNECT early+half-close, event loops (tunnels/s) | 3/3 | 30,985 (30,764-31,168) | 24,979 (24,892-25,472) | 0.806 | 0.802 (0.799-0.806) | 90.00 / 95.00 |
+| HTTP CONNECT early+half-close, io_uring (tunnels/s) | 3/3 | 35,239 (34,683-35,593) | 28,096 (27,768-28,335) | 0.797 | 0.789 (0.788-0.789) | 75.00 / 90.00 |
+
+All 12 SOCKS5 and HTTP `CONNECT` bulk and 64 B echo cells show no measurable cost from
+`ddeac74cd` (`feat/base` 0.996-1.010, CPU within ±1%; `cur/base` 0.987-1.020). Per idle tunnel,
+`Slot` grew by +48 B (`early: Mutex<Early>` + `half_close: bool`), giving +47-48 B RSS
+(+45.7-48.1 B heap) on SOCKS5 and +28-33 B RSS (+21.8-24.3 B heap, offset by removing
+`Tunnel::pending: Vec<u8>`) on HTTP `CONNECT`, with 0 extra allocations; later `cur` work
+brought every memory cell below `base`. On the new early-data + half-close rows (feat/cur only,
+0 errors), SOCKS5 runs at 23.1k-26.3k tunnels/s (`cur/feat` 1.010-1.017) and HTTP `CONNECT` at
+30.5k-35.2k on `feat` vs 25.0k-28.1k on `cur` (later `cur` drift). No production change;
+optimized: checked, no further pass. Services restored, `/root/t47` cleaned, df 49G. Report:
+[report.md](../bench/results/socks-halfclose-2026-12-17/report.md).

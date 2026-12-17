@@ -10,6 +10,23 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 基准：`akio-socks` 隧道传递半关闭；上游连上时发出早到数据（M15-T47）
+
+- **akio-socks、akio-http**：在安静主机（`gpu51`）上一个 `quiet.sh` 窗口（2026-12-17
+  16:41:28-16:50:47 本地 / 08:41:28-08:50:47 UTC）测量，base `575ab8fe0`（`ddeac74cd^`）、feat
+  `ddeac74cd`（ADR-191 第三阶段，akit A312）、cur = 分支树（main `ec09a8f2e` + harness；runner
+  `795e69c6f`），三棵树零 harness 源码差异（`socks-halfclose-bench` 默认分配器 +
+  `socks-halfclose-mem` 计数分配器），24 场景 × 各自树集合 × 5 轮，2 代理线程，CPU 2-9，330/330 行，
+  0 失败/零速率/重试/错误，37 行 CONTENDED 排除（293 行干净，每格干净 n 2-5），0 行 CONTENDED_lost。
+  SOCKS5 与 HTTP `CONNECT` 共 12 个大块传输和 64 B echo 格（工作窃取、事件循环、io_uring）上
+  `feat/base` 为 0.996-1.010、CPU 在 ±1% 内（无可测代价；`cur/base` 0.987-1.020）。每条空闲隧道
+  （2,000 隧道）的 `Slot` 增 +48 B（`early: Mutex<Early>` + `half_close: bool`）：SOCKS5 +47-48 B
+  RSS（堆 +45.7-48.1 B，+1.2-1.3%）、HTTP `CONNECT` +28-33 B RSS（堆 +21.8-24.3 B，因移除了
+  `Tunnel::pending: Vec<u8>` 抵消 24 B），0 额外分配；`cur` 在每个内存格均低于 `base`。早到数据 +
+  半关闭（仅 feat/cur，2,000 隧道）：SOCKS5 23.1k-26.3k 隧道/s（`cur/feat` 1.010-1.017），HTTP
+  `CONNECT` feat 30.5k-35.2k 对 cur 25.0k-28.1k（后续 cur 漂移）。无生产代码改动；优化：已核查，
+  不再有下一轮。报告：[report](bench/results/socks-halfclose-2026-12-17/report.md)。
+
 ### 基准：使用 OAEP 的 RSA 加密（M15-T46）
 
 - **akio-crypto**：`rsa-oaep-bench`（ADR-203，akit A329）在安静主机上同轮对比 OpenSSL 3.0.13

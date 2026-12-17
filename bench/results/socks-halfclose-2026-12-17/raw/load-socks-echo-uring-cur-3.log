@@ -1,0 +1,1 @@
+socks-halfclose-bench mode=socks-echo units=418782 seconds=2.000 rate=209385.3 cpu-us=23.282 errors=0 proto=socks backend=uring threads=2 conns=32
