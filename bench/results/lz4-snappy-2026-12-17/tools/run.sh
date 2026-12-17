@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command for the M15-T48 LZ4 and Snappy comparison, from the working machine to the
-# benchmark host: extract `base` (ec09a8f2e, before the M15-T48 safe-Rust optimizations), sync
+# benchmark host: extract `base` (c2e27e561, main before the M15-T48 safe-Rust optimizations), sync
 # both `base` and the branch tree `cur`, copy `tools/codec-bench` into `base`, build both
 # binaries and prepare the corpus (Kafka-sized JSON batches + Silesia) on the host, then launch
 # the resumable split runner detached (tools/go.sh under setsid/nohup + quiet.sh), poll until
@@ -11,7 +11,7 @@
 #   bench/results/lz4-snappy-2026-12-17/tools/run.sh clean      # remove DIR on host and save host-after-clean.txt
 #
 # Env: HOST (root@192.168.1.3), KEY (~/.ssh/id_ed25519_llm51), DIR (/root/t48), ROUNDS (7),
-# MS (350), WARMUP_MS (40), CPUS (2-9), BASE (ec09a8f2e), RAW (raw), WAIT_S (3600).
+# MS (350), WARMUP_MS (40), CPUS (2-9), BASE (c2e27e561), RAW (raw), WAIT_S (3600).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 RES=$(cd "$HERE/.." && pwd)
@@ -23,7 +23,7 @@ ROUNDS=${ROUNDS:-7}
 MS=${MS:-350}
 WARMUP_MS=${WARMUP_MS:-40}
 CPUS=${CPUS:-2-9}
-BASE=${BASE:-ec09a8f2e}
+BASE=${BASE:-c2e27e561}
 RAW=${RAW:-raw}
 WAIT_S=${WAIT_S:-3600}
 BASE_SHA=$(git -C "$ROOT" rev-parse "$BASE")

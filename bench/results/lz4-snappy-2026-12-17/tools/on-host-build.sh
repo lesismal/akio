@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds codec-bench for `base` (ec09a8f2e, with the branch's tools/codec-bench copied in) and
+# Builds codec-bench for `base` (c2e27e561, main with the branch's tools/codec-bench copied in) and
 # `cur` (the branch tree), and builds the Kafka-sized JSON batches + Silesia corpus in $DIR/corpus.
 set -eu
 DIR=${DIR:-/root/t48}
