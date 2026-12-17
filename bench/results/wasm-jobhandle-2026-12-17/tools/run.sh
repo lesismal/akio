@@ -51,7 +51,7 @@ if [ "${1:-}" = fetch ]; then FETCH_ONLY=1; else ROUNDS=${1:-${ROUNDS:-7}}; fi
 fetch() {
   mkdir -p "$RES/$RAW"
   rsync -az --delete --exclude before.txt --exclude after.txt --exclude host-after-clean.txt -e "$RSH" "$HOST:$DIR/$RAW/" "$RES/$RAW/"
-  "${SSH[@]}" "uname -sr; nproc; grep -m1 'model name' /proc/cpuinfo; free -h; cat /proc/loadavg; sysctl net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse net.netfilter.nf_conntrack_max 2>/dev/null; ulimit -Hn; rustc --version; cargo --version; docker ps --format '{{.Names}}|{{.Image}}|{{.Status}}'; ls -l /root/bench.lock 2>/dev/null; sha256sum $DIR/bin/wasm-pool-bench-* $DIR/bin/wasm-pool-job-bench-* 2>/dev/null" >"$RES/$RAW/env.txt"
+  "${SSH[@]}" "source /root/.cargo/env 2>/dev/null; uname -sr; nproc; grep -m1 'model name' /proc/cpuinfo; free -h; cat /proc/loadavg; sysctl net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse net.netfilter.nf_conntrack_max 2>/dev/null; ulimit -Hn; rustc --version; cargo --version; docker ps --format '{{.Names}}|{{.Image}}|{{.Status}}'; ls -l /root/bench.lock 2>/dev/null; sha256sum $DIR/bin/wasm-pool-bench-* $DIR/bin/wasm-pool-job-bench-* 2>/dev/null" >"$RES/$RAW/env.txt"
   "${SSH[@]}" "df -h /; uptime; cat /proc/loadavg; systemctl is-active fit-llm.service qwen4.service 2>/dev/null; echo quiet=$([ -f /root/akio-bench/quiet.state ] && echo present || echo absent); cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null; docker ps --format '{{.Names}}|{{.Status}}'" >"$RES/$RAW/after.txt"
   "$HERE/medians.py" "$RES/$RAW/rows.tsv" | tee "$RES/$RAW/summary.md"
   echo "# rows: $(($(wc -l < "$RES/$RAW/rows.tsv") - 1)); failed: $([ -f "$RES/$RAW/failed.txt" ] && wc -l < "$RES/$RAW/failed.txt" || echo 0); ALLDONE: $([ -f "$RES/$RAW/ALLDONE" ] && echo yes || echo no); STOP: $([ -f "$RES/$RAW/STOP" ] && echo yes || echo no)"
@@ -74,7 +74,7 @@ echo "# remote state: $state"
 mkdir -p "$RES/$RAW"
 if [ "$state" = none ] || [ "$state" = partial ]; then
   echo "# local $HOST $COMMIT base $BASE_SHA feat $FEAT_SHA RAW $RAW $(date -u +%FT%TZ)"
-  "${SSH[@]}" "df -h /; free -h; uptime; cat /proc/loadavg; systemctl is-active fit-llm.service qwen4.service 2>/dev/null; pgrep -c strata || true; echo quiet=$([ -f /root/akio-bench/quiet.state ] && echo present || echo absent); docker ps --format '{{.Names}}|{{.Image}}|{{.Status}}'; ls -l /root/bench.lock 2>/dev/null; sysctl net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse 2>/dev/null; ulimit -Hn; rustc --version" >"$RES/$RAW/before.txt"
+  "${SSH[@]}" "source /root/.cargo/env 2>/dev/null; df -h /; free -h; uptime; cat /proc/loadavg; systemctl is-active fit-llm.service qwen4.service 2>/dev/null; pgrep -c strata || true; echo quiet=$([ -f /root/akio-bench/quiet.state ] && echo present || echo absent); docker ps --format '{{.Names}}|{{.Image}}|{{.Status}}'; ls -l /root/bench.lock 2>/dev/null; sysctl net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse 2>/dev/null; ulimit -Hn; rustc --version" >"$RES/$RAW/before.txt"
   TMP=$(mktemp -d)
   mkdir -p "$TMP/base" "$TMP/feat"
   git -C "$ROOT" archive "$BASE_SHA" | tar -x -C "$TMP/base"
