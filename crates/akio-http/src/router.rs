@@ -36,44 +36,65 @@ use crate::{
 const INLINE: usize = 6;
 
 /// Byte ranges of parameter values in the request path: a tiny small-vector.
+///
+/// Up to `INLINE` ranges whose end fits in `u16` stay inline; longer paths or further
+/// parameters spill lazily into a boxed `Vec<(u32, u32)>` (ADR-233).
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Ranges {
-    len: usize,
-    inline: [(u32, u32); INLINE],
-    spill: Vec<(u32, u32)>,
+    inline: [(u16, u16); INLINE],
+    // Boxed so the common unspilled `Ranges` carries 8 bytes on the stack, not 24 (ADR-233).
+    #[allow(clippy::box_collection)]
+    spill: Option<Box<Vec<(u32, u32)>>>,
+    len: u16,
+    /// Number of leading entries kept in `inline` (`0..=INLINE`); indices `inline_len..len`
+    /// live in `spill`.
+    inline_len: u8,
 }
 
 impl Ranges {
     fn push(&mut self, start: usize, end: usize) {
-        let r = (start as u32, end as u32);
-        if self.len < INLINE {
-            self.inline[self.len] = r;
+        let idx = self.len as usize;
+        if idx == self.inline_len as usize
+            && (self.inline_len as usize) < INLINE
+            && u16::try_from(end).is_ok()
+        {
+            self.inline[idx] = (start as u16, end as u16);
+            self.inline_len += 1;
         } else {
-            self.spill.push(r);
+            self.spill
+                .get_or_insert_with(|| Box::new(Vec::new()))
+                .push((start as u32, end as u32));
         }
         self.len += 1;
     }
 
     fn truncate(&mut self, n: usize) {
-        if n <= INLINE {
-            self.spill.clear();
-        } else {
-            self.spill.truncate(n - INLINE);
+        let n = n.min(self.len as usize);
+        let il = self.inline_len as usize;
+        if n <= il {
+            self.inline_len = n as u8;
+            if let Some(s) = &mut self.spill {
+                s.clear();
+            }
+        } else if let Some(s) = &mut self.spill {
+            s.truncate(n - il);
         }
-        self.len = self.len.min(n);
+        self.len = n as u16;
     }
 
     fn len(&self) -> usize {
-        self.len
+        self.len as usize
     }
 
     fn get(&self, i: usize) -> std::ops::Range<usize> {
-        let (a, b) = if i < INLINE {
-            self.inline[i]
+        let il = self.inline_len as usize;
+        if i < il {
+            let (a, b) = self.inline[i];
+            usize::from(a)..usize::from(b)
         } else {
-            self.spill[i - INLINE]
-        };
-        a as usize..b as usize
+            let (a, b) = self.spill.as_deref().expect("spilled parameter range")[i - il];
+            a as usize..b as usize
+        }
     }
 }
 
@@ -147,44 +168,91 @@ fn intern(names: Vec<Box<str>>) -> &'static [Box<str>] {
     leaked
 }
 
+/// Rare parameter state (spilled ranges past `INLINE` or past 64 KiB paths, percent-decoded
+/// values, or a pinned copy of the matched path after `Context::req_mut`), boxed so common
+/// routes carry 8 bytes instead of 64+ (ADR-233).
+#[derive(Default)]
+struct ParamsExtra {
+    spill: Vec<(u32, u32)>,
+    decoded: Vec<(usize, String)>,
+    matched: Option<Box<str>>,
+}
+
 /// The parameters of the route a request was dispatched to.
 #[derive(Default)]
 pub(crate) struct Params {
     /// Empty for a route without parameters.
     names: &'static [Box<str>],
-    ranges: Ranges,
-    /// Percent-decoded values, only for the parameters that contain an escape.
-    decoded: Vec<(usize, String)>,
-    /// The path the parameters were matched in, copied once the request's target may change
-    /// ([`Context::req_mut`](crate::Context::req_mut), ADR-126): the ranges keep reading it.
-    matched: Option<Box<str>>,
+    inline: [(u16, u16); INLINE],
+    extra: Option<Box<ParamsExtra>>,
+    inline_len: u8,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    size_of::<Ranges>() == 40 && size_of::<Params>() == 56,
+    "Ranges (40 B) and Params (56 B) stay compact on 64-bit targets"
+);
 
 impl Params {
     fn new(names: &'static [Box<str>], ranges: Ranges, path: &str) -> Params {
-        let mut decoded = Vec::new();
-        for i in 0..ranges.len() {
-            let raw = &path[ranges.get(i)];
+        let mut extra: Option<Box<ParamsExtra>> = ranges.spill.and_then(|s| {
+            let v = *s;
+            (!v.is_empty()).then(|| {
+                Box::new(ParamsExtra {
+                    spill: v,
+                    decoded: Vec::new(),
+                    matched: None,
+                })
+            })
+        });
+        let len = ranges.len as usize;
+        let inline_len = ranges.inline_len;
+        let inline = ranges.inline;
+        let p = Params {
+            names,
+            inline,
+            extra: None,
+            inline_len,
+        };
+        for i in 0..len {
+            let r = if i < inline_len as usize {
+                let (a, b) = p.inline[i];
+                usize::from(a)..usize::from(b)
+            } else {
+                let (a, b) = extra.as_deref().expect("spilled parameter range").spill
+                    [i - inline_len as usize];
+                a as usize..b as usize
+            };
+            let raw = &path[r];
             if raw.as_bytes().contains(&b'%') {
                 if let Some(d) = percent_decode(raw) {
-                    decoded.push((i, d));
+                    extra
+                        .get_or_insert_with(|| Box::new(ParamsExtra::default()))
+                        .decoded
+                        .push((i, d));
                 }
             }
         }
-        Params {
-            names,
-            ranges,
-            decoded,
-            matched: None,
-        }
+        Params { extra, ..p }
     }
 
     /// Keeps a copy of `path`, the one the parameters were matched in, for when the request's
     /// target changes; once, and only for a route with parameters.
     pub(crate) fn pin(&mut self, path: &str) {
-        if !self.names.is_empty() && self.matched.is_none() {
-            self.matched = Some(path.into());
+        if self.names.is_empty() {
+            return;
         }
+        if self
+            .extra
+            .as_deref()
+            .is_some_and(|e| e.matched.is_some())
+        {
+            return;
+        }
+        self.extra
+            .get_or_insert_with(|| Box::new(ParamsExtra::default()))
+            .matched = Some(path.into());
     }
 
     /// Moves the parameters to the heap, if there are any.
@@ -196,26 +264,39 @@ impl Params {
         self.names.iter().position(|n| &**n == name)
     }
 
+    fn range(&self, i: usize) -> std::ops::Range<usize> {
+        let il = self.inline_len as usize;
+        if i < il {
+            let (a, b) = self.inline[i];
+            usize::from(a)..usize::from(b)
+        } else {
+            let (a, b) = self.extra.as_deref().expect("spilled parameter range").spill[i - il];
+            a as usize..b as usize
+        }
+    }
+
+    fn matched<'a>(&'a self, path: &'a str) -> &'a str {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.matched.as_deref())
+            .unwrap_or(path)
+    }
+
     /// The value of `name` as sent, from the request path `path`.
     pub(crate) fn raw<'a>(&'a self, name: &str, path: &'a str) -> Option<&'a str> {
         let i = self.index(name)?;
-        self.matched
-            .as_deref()
-            .unwrap_or(path)
-            .get(self.ranges.get(i))
+        self.matched(path).get(self.range(i))
     }
 
     /// The percent-decoded value of `name` (the raw one when it has no valid escapes).
     pub(crate) fn get<'a>(&'a self, name: &str, path: &'a str) -> Option<&'a str> {
         let i = self.index(name)?;
-        match self.decoded.iter().find(|(j, _)| *j == i) {
-            Some((_, d)) => Some(d),
-            None => self
-                .matched
-                .as_deref()
-                .unwrap_or(path)
-                .get(self.ranges.get(i)),
+        if let Some(extra) = self.extra.as_deref() {
+            if let Some((_, d)) = extra.decoded.iter().find(|(j, _)| *j == i) {
+                return Some(d);
+            }
         }
+        self.matched(path).get(self.range(i))
     }
 }
 
@@ -1442,5 +1523,45 @@ mod tests {
         let r = Router::new().nest("/api/v1/", api);
         assert!(matched(&r, "/api/v1/users/9").is_some());
         assert!(matched(&r, "/users/9").is_none());
+    }
+
+    #[test]
+    fn compact_params_spill_decode_pin_and_long_paths() {
+        let nop = |_: &mut Context| {};
+        // 8 parameters (> INLINE=6) plus backtracking and percent-encoding.
+        let r = Router::new()
+            .get("/:a/:b/:c/:d/:e/:f/:g/:h/miss", nop)
+            .get("/:a/:b/:c/:d/:e/:f/:g/:h", nop);
+        let path = "/1/2/3/4/5/6/7/a%20b";
+        let mut ranges = Ranges::default();
+        let leaf = Router::find(&r.root, path, 0, &mut ranges).unwrap();
+        let mut params = Params::new(leaf.names, ranges, path);
+        assert_eq!(params.get("a", path), Some("1"));
+        assert_eq!(params.get("f", path), Some("6"));
+        assert_eq!(params.get("g", path), Some("7"));
+        assert_eq!(params.raw("h", path), Some("a%20b"));
+        assert_eq!(params.get("h", path), Some("a b"));
+        params.pin(path);
+        assert_eq!(params.get("g", "/mutated"), Some("7"));
+        assert_eq!(params.get("h", "/mutated"), Some("a b"));
+
+        // Path exceeding u16::MAX bytes spills the large-offset range cleanly.
+        let r_long = Router::new().get("/p/:big/:tail", nop);
+        let big = "x".repeat(70_000);
+        let long_path = format!("/p/{big}/end%21");
+        let mut ranges = Ranges::default();
+        let leaf = Router::find(&r_long.root, &long_path, 0, &mut ranges).unwrap();
+        let params = Params::new(leaf.names, ranges, &long_path);
+        assert_eq!(params.get("big", &long_path), Some(big.as_str()));
+        assert_eq!(params.raw("tail", &long_path), Some("end%21"));
+        assert_eq!(params.get("tail", &long_path), Some("end!"));
+
+        // Common route with <= 6 unescaped params keeps `extra == None` (zero extra heap).
+        let r_plain = Router::new().get("/delay/:ms", nop);
+        let mut ranges = Ranges::default();
+        let leaf = Router::find(&r_plain.root, "/delay/10", 0, &mut ranges).unwrap();
+        let params = Params::new(leaf.names, ranges, "/delay/10");
+        assert!(params.extra.is_none());
+        assert_eq!(params.get("ms", "/delay/10"), Some("10"));
     }
 }

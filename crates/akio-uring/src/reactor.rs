@@ -486,9 +486,13 @@ impl Drop for KernelBuf {
     }
 }
 
-/// Buffers a group starts with in circulation; it doubles up to `BUF_COUNT` as the load asks
-/// (ADR-233).
+/// Buffers a non-incremental group starts with in circulation; it doubles up to `BUF_COUNT` as
+/// the load asks (ADR-233).
 const LIVE_MIN: u16 = 64;
+/// Buffers an incremental group (`IOU_PBUF_RING_INC`, Linux 6.12+) starts with in circulation:
+/// many small reads share each 16 KiB buffer, so 16 buffers (256 KiB/loop, fitting inside L2)
+/// absorb typical batches and save 6 MiB across 8 loops while still doubling dynamically on load.
+const LIVE_MIN_INC: u16 = 16;
 /// Completion batches over which a group measures its deepest use before it may halve.
 const SHRINK_BATCHES: u32 = 4096;
 
@@ -524,27 +528,40 @@ pub(crate) struct BufGroup {
     /// after the last, and keeps it until it is used up (ADR-233). Then `used[bid]` is how much
     /// of buffer `bid` the kernel filled since it was given; empty when not incremental.
     incremental: bool,
+    /// No prior group's `live` was carried over: `install` picks the mode's floor (`LIVE_MIN_INC`
+    /// when incremental, `LIVE_MIN` otherwise).
+    fresh: bool,
     used: Vec<u32>,
 }
 
 impl BufGroup {
-    /// `BUF_COUNT` buffers of `size` bytes, `live` of them to circulate, for group `bgid` (not
-    /// registered yet).
-    fn alloc(size: usize, bgid: u16, live: u16) -> io::Result<BufGroup> {
+    /// `BUF_COUNT` buffers of `size` bytes for group `bgid` (not registered yet). With
+    /// `prev_live = None`, `install` picks the mode's floor (`LIVE_MIN_INC` when incremental,
+    /// `LIVE_MIN` otherwise); with `Some(n)`, a read-buffer reload keeps the old group's count.
+    fn alloc(size: usize, bgid: u16, prev_live: Option<u16>) -> io::Result<BufGroup> {
         Ok(BufGroup {
             ring: BufRing::new()?,
             bufs: KernelBuf::new(size * BUF_COUNT as usize)?,
             size,
             bgid,
             armed: 0,
-            live: live.clamp(LIVE_MIN, BUF_COUNT),
+            live: prev_live.map_or(LIVE_MIN, |l| l.clamp(LIVE_MIN_INC, BUF_COUNT)),
             given: [0; BUF_COUNT as usize / 64],
             batches: 0,
             peak: 0,
             grown: false,
             incremental: false,
+            fresh: prev_live.is_none(),
             used: Vec::new(),
         })
+    }
+
+    fn live_min(&self) -> u16 {
+        if self.incremental {
+            LIVE_MIN_INC
+        } else {
+            LIVE_MIN
+        }
     }
 
     /// Hands the group to the kernel with the buffers in circulation. On the ring's own thread.
@@ -559,6 +576,13 @@ impl BufGroup {
             }
             Err(e) => return Err(e),
         };
+        let min = self.live_min();
+        self.live = if self.fresh {
+            min
+        } else {
+            self.live.clamp(min, BUF_COUNT)
+        };
+        self.fresh = false;
         if self.incremental {
             self.used = vec![0; BUF_COUNT as usize];
         }
@@ -665,8 +689,9 @@ impl BufGroup {
         self.peak = self.peak.max(used);
         self.batches += 1;
         if self.batches >= SHRINK_BATCHES {
-            if self.live > LIVE_MIN && self.peak * 4 < self.live {
-                self.live /= 2;
+            let min = self.live_min();
+            if self.live > min && self.peak * 4 < self.live {
+                self.live = (self.live / 2).max(min);
             }
             self.batches = 0;
             self.peak = 0;
@@ -1077,105 +1102,107 @@ impl LoopLink for LoopShared {
     }
 }
 
-/// `LoopConn::held_in`: input kept while reads are paused, which few connections ever have, so
-/// it takes one word until they do (ADR-233).
-#[derive(Default)]
-#[allow(clippy::box_collection)] // one word while empty, which is the point
-struct HeldIn(Option<Box<Vec<u8>>>);
+/// A queued-bytes count as `LoopConn::q_hint` keeps it: 4 bytes (`u32::MAX` = none), a count
+/// past `u32::MAX - 1` saturating (it is only compared with the write watermarks) (ADR-233).
+#[derive(Clone, Copy)]
+struct QHint(u32);
 
-impl HeldIn {
-    fn is_empty(&self) -> bool {
-        self.0.as_ref().is_none_or(|v| v.is_empty())
+impl QHint {
+    const NONE: QHint = QHint(u32::MAX);
+
+    fn some(q: usize) -> QHint {
+        QHint(u32::try_from(q).unwrap_or(u32::MAX - 1).min(u32::MAX - 1))
     }
 
-    fn extend_from_slice(&mut self, data: &[u8]) {
-        self.0
-            .get_or_insert_with(Default::default)
-            .extend_from_slice(data);
+    fn get(self) -> Option<usize> {
+        (self.0 != u32::MAX).then_some(self.0 as usize)
     }
 
-    fn take(&mut self) -> Vec<u8> {
-        self.0.take().map(|v| *v).unwrap_or_default()
-    }
-
-    fn put(&mut self, data: Vec<u8>) {
-        self.0 = (!data.is_empty()).then(|| Box::new(data));
+    fn take(&mut self) -> Option<usize> {
+        let v = self.0;
+        self.0 = u32::MAX;
+        (v != u32::MAX).then_some(v as usize)
     }
 }
 
-/// A queued-bytes count as `LoopConn::q_hint` keeps it: 4 bytes, a count past `u32::MAX`
-/// saturating (it is only compared with the write watermarks) (ADR-233).
-fn q_hint(q: usize) -> Option<u32> {
-    Some(u32::try_from(q).unwrap_or(u32::MAX))
-}
+/// `LoopConn::lid` sentinel for a dialed connection (`NO_LISTENER`).
+const LID_NONE: u16 = u16::MAX;
+/// `LoopConn::lid` sentinel when a listener index exceeds `u16::MAX - 2` (stored in `Loop::overflow_lids`).
+const LID_OVERFLOW: u16 = u16::MAX - 1;
+
+/// A multishot recv is in flight (until a completion without `F_MORE` arrives).
+const F_RECV_ARMED: u16 = 1 << 0;
+/// A cancel for the recv was submitted.
+const F_CANCEL_SENT: u16 = 1 << 1;
+/// A `poll(POLLOUT)` is in flight.
+const F_POLL_ARMED: u16 = 1 << 2;
+/// Reads paused by backpressure.
+const F_BP: u16 = 1 << 3;
+/// Input arrived after the handler closed the connection (before `finalize`): never delivered,
+/// so the close resets the peer.
+const F_DROPPED_IN: u16 = 1 << 4;
+/// Peer sent EOF; we are only draining output.
+const F_EOF: u16 = 1 << 5;
+/// The peer's EOF arrived behind held input: it takes effect once that is delivered.
+const F_HELD_EOF: u16 = 1 << 6;
+/// Accepted while draining: `on_shutdown` runs after its first data, so the request that is
+/// already on its way is served (see `on_accept`).
+const F_SHUTDOWN_AFTER_DATA: u16 = 1 << 7;
+/// Kernel TLS: reads are stopped so that the transport's receive direction can move into the
+/// kernel (`ConnInner::offload_rx_now`) at a point where no recv is in flight.
+const F_RX_OFFLOAD: u16 = 1 << 8;
+/// A ring send is in flight (ADR-106): its completion flushes what was queued meanwhile.
+const F_SEND_ARMED: u16 = 1 << 9;
+/// That send is described but still waits in `Loop::unsent` (not submitted: the kernel has not
+/// seen it).
+const F_SEND_UNSENT: u16 = 1 << 10;
+/// Has a per-connection `IdleRule` in `Loop::own_idle` (ADR-155).
+const F_OWN_IDLE: u16 = 1 << 11;
+/// Has a pending write-timeout check in `Loop::write_timers`.
+const F_WRITE_TIMER: u16 = 1 << 12;
+/// Has a pending handshake deadline in `Loop::hs_timers`.
+const F_HS_TIMER: u16 = 1 << 13;
+/// Acceptor is stored in `Loop::extra_acceptors` (dialed or unregistered listener).
+const F_EXTRA_ACCEPTOR: u16 = 1 << 14;
+/// Input held while reads were paused lives in `Loop::held_in`.
+const F_HELD_IN: u16 = 1 << 15;
 
 struct LoopConn {
     inner: Arc<ConnInner>,
     handler: Box<dyn DynHandler>,
-    acceptor: Arc<dyn DynAcceptor>,
-    /// The listener it was accepted on (ADR-130), or `u32::MAX` when dialed: see `lid()`.
-    lid: u32,
-    /// A multishot recv is in flight (until a completion without `F_MORE` arrives).
-    recv_armed: bool,
-    /// The buffer group that recv takes its buffers from.
-    recv_bgid: u16,
-    /// A cancel for the recv was submitted.
-    cancel_sent: bool,
-    /// A `poll(POLLOUT)` is in flight.
-    poll_armed: bool,
-    /// Reads paused by backpressure.
-    bp: bool,
-    /// Input arrived after the handler closed the connection (before `finalize`): never
-    /// delivered, so the close resets the peer.
-    dropped_in: bool,
-    /// Peer sent EOF; we are only draining output.
-    eof: bool,
-    /// Input that arrived while reads were paused (backpressure, `hold_reads`): a multishot recv
-    /// keeps completing until its cancel lands, so what it read waits here for `on_data` until
-    /// reads resume (epoll simply stops reading instead).
-    held_in: HeldIn,
-    /// The peer's EOF arrived behind `held_in`: it takes effect once that is delivered.
-    held_eof: bool,
+    /// Header of multi-buffer ring sends, allocated on first use.
+    send_msg: Option<Box<SendMsg>>,
     last_active: u64,
     idle_timer: Option<TimerId>,
-    /// Its own idle timeout, if it set one (ADR-155); else the engine's.
-    idle: IdleRule,
-    /// Pending write-timeout check (`Config::write_timeout`), and the bytes written when it
-    /// was armed.
-    write_timer: Option<TimerId>,
-    write_mark: u64,
-    /// Pending handshake deadline of its transport (`Transport::handshake_timeout`).
-    hs_timer: Option<TimerId>,
-    /// Bytes queued as the last `uncork_flush` / `flush_queue` reported them, for the next
-    /// `refresh` (saves it a lock); taken by it.
-    q_hint: Option<u32>,
     /// Tick when it opened, and bytes read (connection table).
     opened: u64,
     bytes_in: u64,
-    /// Accepted while draining: `on_shutdown` runs after its first data, so the request that
-    /// is already on its way is served (see `on_accept`).
-    shutdown_after_data: bool,
-    /// Kernel TLS: reads are stopped so that the transport's receive direction can move into
-    /// the kernel (`ConnInner::offload_rx_now`) at a point where no recv is in flight.
-    rx_offload: bool,
-    /// Attempts at that so far (a stream that never pauses on a record boundary gives up).
+    /// Bytes queued as the last `uncork_flush` / `flush_queue` reported them, for the next
+    /// `refresh` (saves it a lock); taken by it.
+    q_hint: QHint,
+    /// Listener index (`0..LID_OVERFLOW`), `LID_OVERFLOW`, or `LID_NONE` when dialed.
+    lid: u16,
+    /// The buffer group that recv takes its buffers from.
+    recv_bgid: u16,
+    /// Bitflags (`F_*`).
+    flags: u16,
+    /// Attempts at kernel TLS rx offload so far (a stream that never pauses on a record boundary
+    /// gives up).
     rx_offload_tries: u8,
-    /// A ring send is in flight (ADR-106): its completion flushes what was queued meanwhile.
-    send_armed: bool,
-    /// That send is described but still waits in `Loop::unsent` (not submitted: the kernel has
-    /// not seen it).
-    send_unsent: bool,
-    /// Header of multi-buffer ring sends, allocated on first use.
-    send_msg: Option<Box<SendMsg>>,
 }
 
 impl LoopConn {
-    /// The listener it was accepted on, or `NO_LISTENER`.
-    fn lid(&self) -> usize {
-        if self.lid == u32::MAX {
-            NO_LISTENER
+    #[inline]
+    fn has(&self, bit: u16) -> bool {
+        self.flags & bit != 0
+    }
+
+    #[inline]
+    fn set(&mut self, bit: u16, on: bool) {
+        if on {
+            self.flags |= bit;
         } else {
-            self.lid as usize
+            self.flags &= !bit;
         }
     }
 }
@@ -1201,7 +1228,7 @@ fn prep_send(lc: &mut LoopConn, id: u64, rs: &mut RingSend) -> Option<Sqe> {
         Sqe::sendmsg(fd, &raw const m.hdr)
     };
     rs.clear();
-    lc.send_armed = true;
+    lc.set(F_SEND_ARMED, true);
     Some(e.user_data(ud(id, OP_SEND)))
 }
 
@@ -1219,6 +1246,12 @@ enum Slot {
         unix: bool,
     },
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    size_of::<LoopConn>() == 80 && size_of::<Slot>() == 80,
+    "io_uring LoopConn and Slot must fit in 80 bytes"
+);
 
 /// A listening socket of a loop, by its index in the group. `l` is `None` once the socket was
 /// handed on (or closed) while its multishot accept is still being cancelled: until that ends,
@@ -1266,6 +1299,14 @@ pub(crate) struct Loop {
     wake_buf: KernelBuf,
     wake_armed: bool,
     slots: akio_core::IdMap<Slot>,
+    /// Cold per-connection state kept out of `LoopConn` so each slot stays 80 B (ADR-233):
+    /// each map is touched only when its presence bit in `LoopConn::flags` is set.
+    own_idle: akio_core::IdMap<IdleRule>,
+    write_timers: akio_core::IdMap<(TimerId, u64)>,
+    hs_timers: akio_core::IdMap<TimerId>,
+    extra_acceptors: akio_core::IdMap<Arc<dyn DynAcceptor>>,
+    overflow_lids: akio_core::IdMap<usize>,
+    held_in: akio_core::IdMap<Vec<u8>>,
     cfg: Arc<Config>,
     draining: Option<Instant>,
     /// Connections finalized since the last submit. Entries already in the submission queue
@@ -1330,14 +1371,10 @@ enum Done {
 /// Whether `on_data` must wait: the handler held reads, or (unless relayed) the output queue
 /// reached `Config::write_high_watermark`, checked after every chunk as epoll does.
 fn reads_paused(lc: &LoopConn, high: usize) -> bool {
-    lc.bp
-        || lc.rx_offload
+    lc.has(F_BP | F_RX_OFFLOAD)
         || lc.inner.read_held()
         || (lc.inner.write_backpressure()
-            && lc
-                .q_hint
-                .map_or_else(|| lc.inner.queued_bytes(), |q| q as usize)
-                >= high)
+            && lc.q_hint.get().unwrap_or_else(|| lc.inner.queued_bytes()) >= high)
 }
 
 /// Runs `on_data` with `data`, then flushes what it queued.
@@ -1362,7 +1399,7 @@ fn feed(
     }
     match lc.inner.uncork_flush_ring(rs) {
         Ok(q) => {
-            lc.q_hint = q_hint(q);
+            lc.q_hint = QHint::some(q);
             Done::No
         }
         Err(e) => Done::Err(e),
@@ -1374,7 +1411,7 @@ fn feed(
 /// so a half-open connection notices a peer that went when it next sends, or idles out.
 #[cold]
 fn peer_eof(lc: &mut LoopConn) -> Done {
-    lc.eof = true;
+    lc.set(F_EOF, true);
     lc.inner.note_peer_eof();
     let (h, inner) = (&mut lc.handler, &lc.inner);
     if catch_unwind(AssertUnwindSafe(|| h.on_eof(inner))).is_err() {
@@ -1430,7 +1467,7 @@ impl Loop {
         let backlog = live.backlog();
         Ok(Loop {
             ring,
-            bufs: BufGroup::alloc(buf_size, BGID, LIVE_MIN)?,
+            bufs: BufGroup::alloc(buf_size, BGID, None)?,
             old_bufs: None,
             needs_enable,
             sq_cpu,
@@ -1456,6 +1493,12 @@ impl Loop {
             wake_buf: KernelBuf::new(8)?,
             wake_armed: false,
             slots: Default::default(),
+            own_idle: Default::default(),
+            write_timers: Default::default(),
+            hs_timers: Default::default(),
+            extra_acceptors: Default::default(),
+            overflow_lids: Default::default(),
+            held_in: Default::default(),
             cfg,
             draining: None,
             graveyard: Vec::new(),
@@ -1757,7 +1800,7 @@ impl Loop {
             }
             for slot in self.slots.values_mut() {
                 if let Slot::Conn(lc) = slot {
-                    if lc.send_armed && !lc.send_unsent {
+                    if lc.has(F_SEND_ARMED) && !lc.has(F_SEND_UNSENT) {
                         std::mem::forget(lc.inner.clone());
                         std::mem::forget(lc.send_msg.take());
                     }
@@ -1919,7 +1962,7 @@ impl Loop {
             if let Some(id) = self.open(stream, peer, acceptor, false, unix_local, sock.lid, ready)
             {
                 if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-                    lc.shutdown_after_data = true;
+                    lc.set(F_SHUTDOWN_AFTER_DATA, true);
                 }
             }
             return;
@@ -1971,7 +2014,7 @@ impl Loop {
             // serve its first request, then shut it down.
             if let Some(id) = self.open(stream, peer, acceptor, false, None, lid, ready) {
                 if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-                    lc.shutdown_after_data = true;
+                    lc.set(F_SHUTDOWN_AFTER_DATA, true);
                 }
             }
         } else if self.retiring {
@@ -1992,7 +2035,7 @@ impl Loop {
             return;
         }
         if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-            lc.poll_armed = false;
+            lc.set(F_POLL_ARMED, false);
             self.on_wake(id);
         }
     }
@@ -2016,16 +2059,15 @@ impl Loop {
         let mut fed = false;
         if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
             if !more {
-                lc.recv_armed = false;
-                lc.cancel_sent = false;
+                lc.set(F_RECV_ARMED | F_CANCEL_SENT, false);
             }
             if res > 0 {
                 let n = res as usize;
                 if !lc.inner.is_open() {
-                    lc.dropped_in = true;
+                    lc.set(F_DROPPED_IN, true);
                 }
                 if let Some(bid) = bid {
-                    if !lc.eof && !lc.held_eof && lc.inner.is_open() {
+                    if !lc.has(F_EOF | F_HELD_EOF) && lc.inner.is_open() {
                         let g = if self.bufs.bgid == bgid {
                             &self.bufs
                         } else if let Some(g) = self.old_bufs.as_ref().filter(|g| g.bgid == bgid) {
@@ -2044,12 +2086,12 @@ impl Loop {
                         // while `data` lives. `slice` bounds-checks the range.
                         let data = unsafe { g.bufs.slice(off, room) };
                         // `refresh` ran after the previous completion, so `bp` is current.
-                        if !lc.held_in.is_empty() || lc.bp || lc.rx_offload || lc.inner.read_held()
-                        {
+                        if lc.has(F_HELD_IN | F_BP | F_RX_OFFLOAD) || lc.inner.read_held() {
                             // Reads are paused, but the multishot recv runs until its cancel
                             // lands (it can complete many more buffers first): keep the data,
                             // in order, for when they resume (`replay`).
-                            lc.held_in.extend_from_slice(data);
+                            self.held_in.entry(id).or_default().extend_from_slice(data);
+                            lc.set(F_HELD_IN, true);
                         } else {
                             done = feed(lc, data, id, &self.cfg, st, &mut self.clock, &mut self.rs);
                             fed = true;
@@ -2057,30 +2099,34 @@ impl Loop {
                     }
                 }
             } else if res == 0 {
-                if !lc.eof && !lc.held_eof {
-                    if lc.held_in.is_empty() {
+                if !lc.has(F_EOF | F_HELD_EOF) {
+                    if !lc.has(F_HELD_IN) {
                         done = peer_eof(lc);
                     } else {
-                        lc.held_eof = true; // after the held input (`replay`)
+                        lc.set(F_HELD_EOF, true); // after the held input (`replay`)
                     }
                 }
-            } else if res == -ffi::EIO && lc.inner.kernel_rx() && !lc.eof && !lc.held_eof {
+            } else if res == -ffi::EIO && lc.inner.kernel_rx() && !lc.has(F_EOF | F_HELD_EOF) {
                 // Kernel TLS: a control record is next (an alert, a post-handshake message).
                 // Read it with its content type; the multishot recv ended, `refresh` re-arms.
                 let mut buf = vec![0u8; KERNEL_RECORD_BUF];
                 match lc.inner.kernel_read_record(&mut buf) {
                     Ok(akio_core::KernelRead::Data(0)) => {
                         // close_notify: the end of the peer's stream.
-                        if lc.held_in.is_empty() {
+                        if !lc.has(F_HELD_IN) {
                             done = peer_eof(lc);
                         } else {
-                            lc.held_eof = true;
+                            lc.set(F_HELD_EOF, true);
                         }
                     }
                     Ok(akio_core::KernelRead::Data(n)) => {
                         let st = &self.shared.stats;
-                        if !lc.held_in.is_empty() || reads_paused(lc, usize::MAX) {
-                            lc.held_in.extend_from_slice(&buf[..n]);
+                        if lc.has(F_HELD_IN) || reads_paused(lc, usize::MAX) {
+                            self.held_in
+                                .entry(id)
+                                .or_default()
+                                .extend_from_slice(&buf[..n]);
+                            lc.set(F_HELD_IN, true);
                         } else {
                             done = feed(
                                 lc,
@@ -2096,7 +2142,7 @@ impl Loop {
                     }
                     Ok(akio_core::KernelRead::Control) => {
                         match lc.inner.uncork_flush_ring(&mut self.rs) {
-                            Ok(q) => lc.q_hint = q_hint(q),
+                            Ok(q) => lc.q_hint = QHint::some(q),
                             Err(e) => done = Done::Err(e),
                         }
                     }
@@ -2141,7 +2187,12 @@ impl Loop {
         let mut done = Done::No;
         let mut fed = false;
         if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-            let mut data = lc.held_in.take();
+            let mut data = if lc.has(F_HELD_IN) {
+                lc.set(F_HELD_IN, false);
+                self.held_in.remove(&id).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let mut off = 0;
             while off < data.len() && lc.inner.is_open() && !reads_paused(lc, high) {
                 let end = data.len().min(off + chunk);
@@ -2161,9 +2212,11 @@ impl Loop {
                 }
             }
             data.drain(..off);
-            lc.held_in.put(data);
-            if matches!(done, Done::No) && lc.held_in.is_empty() && lc.held_eof {
-                lc.held_eof = false;
+            if !data.is_empty() {
+                self.held_in.insert(id, data);
+                lc.set(F_HELD_IN, true);
+            } else if matches!(done, Done::No) && lc.has(F_HELD_EOF) {
+                lc.set(F_HELD_EOF, false);
                 done = peer_eof(lc);
             }
         }
@@ -2175,12 +2228,34 @@ impl Loop {
     /// accepted while draining, then the follow-up for `done`.
     fn after_data(&mut self, id: u64, mut done: Done, fed: bool) {
         if matches!(done, Done::No) && fed {
-            if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-                if std::mem::take(&mut lc.shutdown_after_data) {
-                    let (acc, inner) = (lc.acceptor.clone(), lc.inner.clone());
-                    if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
-                        done = Done::Panic;
-                    }
+            let target = match self.slots.get_mut(&id) {
+                Some(Slot::Conn(lc)) if lc.has(F_SHUTDOWN_AFTER_DATA) => {
+                    lc.set(F_SHUTDOWN_AFTER_DATA, false);
+                    let inner = lc.inner.clone();
+                    let extra = lc.has(F_EXTRA_ACCEPTOR);
+                    let lid_u16 = lc.lid;
+                    let acc = if extra {
+                        self.extra_acceptors.get(&id).cloned()
+                    } else {
+                        let lid = match lid_u16 {
+                            LID_NONE => NO_LISTENER,
+                            LID_OVERFLOW => {
+                                self.overflow_lids.get(&id).copied().unwrap_or(NO_LISTENER)
+                            }
+                            l => usize::from(l),
+                        };
+                        self.ears
+                            .get(lid)
+                            .and_then(Option::as_ref)
+                            .map(|e| e.ear.acceptor.clone())
+                    };
+                    acc.map(|acc| (acc, inner))
+                }
+                _ => None,
+            };
+            if let Some((acc, inner)) = target {
+                if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
+                    done = Done::Panic;
                 }
             }
         }
@@ -2251,37 +2326,34 @@ impl Loop {
         let now = self.tick();
         let idle = self.cfg.telemetry.live().idle_ms();
         let idle_timer = self.arm_idle(id, now + idle);
+        let mut flags = 0u16;
+        let lid_u16 = if lid == NO_LISTENER {
+            LID_NONE
+        } else if lid < usize::from(LID_OVERFLOW) {
+            lid as u16
+        } else {
+            self.overflow_lids.insert(id, lid);
+            LID_OVERFLOW
+        };
+        if lid == NO_LISTENER || self.ears.get(lid).and_then(Option::as_ref).is_none() {
+            self.extra_acceptors.insert(id, acceptor);
+            flags |= F_EXTRA_ACCEPTOR;
+        }
         self.slots.insert(
             id,
             Slot::Conn(LoopConn {
                 inner,
                 handler,
-                acceptor,
-                lid: u32::try_from(lid).unwrap_or(u32::MAX),
-                recv_armed: false,
-                recv_bgid: 0,
-                cancel_sent: false,
-                poll_armed: false,
-                bp: false,
-                dropped_in: false,
-                eof: false,
-                held_in: HeldIn::default(),
-                held_eof: false,
+                send_msg: None,
                 last_active: now,
                 idle_timer,
-                idle: IdleRule::ENGINE,
-                write_timer: None,
-                write_mark: 0,
-                hs_timer: None,
-                q_hint: None,
                 opened: now,
                 bytes_in: 0,
-                shutdown_after_data: false,
-                rx_offload: false,
+                q_hint: QHint::NONE,
+                lid: lid_u16,
+                recv_bgid: 0,
+                flags,
                 rx_offload_tries: 0,
-                send_armed: false,
-                send_unsent: false,
-                send_msg: None,
             }),
         );
         self.arm_reset_watch(id, fd);
@@ -2390,7 +2462,7 @@ impl Loop {
                 if empty && lc.inner.close_after_send_requested() {
                     self.finalize(id, None);
                 } else {
-                    lc.q_hint = empty.then_some(0);
+                    lc.q_hint = if empty { QHint::some(0) } else { QHint::NONE };
                     self.refresh(id);
                 }
             }
@@ -2405,8 +2477,7 @@ impl Loop {
         }
         self.rs.clear();
         if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-            lc.send_armed = true;
-            lc.send_unsent = true;
+            lc.set(F_SEND_ARMED | F_SEND_UNSENT, true);
             self.unsent.push(id);
         }
         // (Cannot be missing: a flush that describes a send leaves the connection open.)
@@ -2423,9 +2494,10 @@ impl Loop {
             let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
                 continue; // finalized meanwhile: `finalize` released it
             };
-            if !std::mem::take(&mut lc.send_unsent) {
+            if !lc.has(F_SEND_UNSENT) {
                 continue;
             }
+            lc.set(F_SEND_UNSENT, false);
             let e = if lc.inner.ring_redescribe(&mut self.rs) > 0 {
                 prep_send(lc, id, &mut self.rs)
             } else {
@@ -2435,7 +2507,7 @@ impl Loop {
                 Some(e) => self.push(e),
                 None => {
                     // Nothing to send after all (cannot happen): back to the plain flush path.
-                    lc.send_armed = false;
+                    lc.set(F_SEND_ARMED, false);
                     lc.inner.ring_release();
                     self.rs.clear();
                     self.refresh(id);
@@ -2451,8 +2523,8 @@ impl Loop {
     /// A ring send of connection `id` completed with `res` (bytes sent, or `-errno`).
     fn on_send(&mut self, id: u64, res: i32) {
         let r = match self.slots.get_mut(&id) {
-            Some(Slot::Conn(lc)) if lc.send_armed => {
-                lc.send_armed = false;
+            Some(Slot::Conn(lc)) if lc.has(F_SEND_ARMED) => {
+                lc.set(F_SEND_ARMED, false);
                 lc.inner.ring_sent(res, &mut self.rs)
             }
             _ => {
@@ -2470,8 +2542,8 @@ impl Loop {
                 // The usual case: the answer is out. Interest changes only if reads were held
                 // back for the queue, or kernel TLS waits to move its receive direction.
                 if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-                    if lc.bp || lc.inner.offload_rx_waiting() {
-                        lc.q_hint = Some(0);
+                    if lc.has(F_BP) || lc.inner.offload_rx_waiting() {
+                        lc.q_hint = QHint::some(0);
                         self.refresh(id);
                     }
                 }
@@ -2492,29 +2564,29 @@ impl Loop {
         // The count the last flush on this thread reported, if nothing ran since: output
         // queued by another thread meanwhile either went out directly or woke the loop.
         let q = match lc.q_hint.take() {
-            Some(q) => q as usize,
+            Some(q) => q,
             None => lc.inner.queued_bytes(),
         };
-        let arm = q > 0 && lc.write_timer.is_none() && self.cfg.telemetry.live().write_ms() != 0;
+        let arm = q > 0 && !lc.has(F_WRITE_TIMER) && self.cfg.telemetry.live().write_ms() != 0;
         if q >= high && lc.inner.write_backpressure() {
-            if !lc.bp {
+            if !lc.has(F_BP) {
                 self.shared.stats.backpressure.add_local(1);
             }
-            lc.bp = true;
+            lc.set(F_BP, true);
         } else if q <= high / 4 || !lc.inner.write_backpressure() {
-            lc.bp = false;
+            lc.set(F_BP, false);
         }
         // Kernel TLS: the receive direction may follow the send direction into the kernel only
         // where no recv is in flight (it could hold records the transport has not seen): stop
         // reading, and once the multishot recv has ended with nothing held, move it.
-        if lc.inner.offload_rx_waiting() && !lc.eof && lc.inner.is_open() {
-            if !lc.rx_offload && lc.rx_offload_tries < RX_OFFLOAD_TRIES {
-                lc.rx_offload = true;
+        if lc.inner.offload_rx_waiting() && !lc.has(F_EOF) && lc.inner.is_open() {
+            if !lc.has(F_RX_OFFLOAD) && lc.rx_offload_tries < RX_OFFLOAD_TRIES {
+                lc.set(F_RX_OFFLOAD, true);
             }
-            if lc.rx_offload && !lc.recv_armed {
-                lc.rx_offload = false;
+            if lc.has(F_RX_OFFLOAD) && !lc.has(F_RECV_ARMED) {
+                lc.set(F_RX_OFFLOAD, false);
                 lc.rx_offload_tries += 1;
-                if lc.held_in.is_empty() && !lc.held_eof {
+                if !lc.has(F_HELD_IN | F_HELD_EOF) {
                     if let Err(e) = lc.inner.offload_rx_now() {
                         return self.finalize(id, Some(Error::Io(e)));
                     }
@@ -2527,34 +2599,41 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        let want_read =
-            !lc.inner.read_held() && !lc.bp && !lc.rx_offload && !lc.eof && lc.inner.is_open();
-        if want_read && (!lc.held_in.is_empty() || lc.held_eof) {
+        let want_read = !lc.inner.read_held()
+            && !lc.has(F_BP | F_RX_OFFLOAD | F_EOF)
+            && lc.inner.is_open();
+        if want_read && lc.has(F_HELD_IN | F_HELD_EOF) {
             // Input held while paused goes first; `replay` comes back here (once it is out, or
             // paused again, so this does not loop).
             return self.replay(id);
         }
         let fd = lc.inner.stream().as_raw_fd();
-        let mut entries: Vec<Sqe> = Vec::new();
-        if want_read && !lc.recv_armed {
-            lc.recv_armed = true;
+        let mut entries: [Option<Sqe>; 2] = [None, None];
+        let mut n_entries = 0usize;
+        if want_read && !lc.has(F_RECV_ARMED) {
+            lc.set(F_RECV_ARMED, true);
             lc.recv_bgid = self.bufs.bgid;
             self.bufs.armed += 1;
-            entries.push(
+            entries[n_entries] = Some(
                 Sqe::recv_multi(fd, self.bufs.bgid).user_data(ud(id, recv_op(self.bufs.bgid))),
             );
-        } else if !want_read && lc.recv_armed && !lc.cancel_sent {
-            lc.cancel_sent = true;
-            entries
-                .push(Sqe::async_cancel(ud(id, recv_op(lc.recv_bgid))).user_data(ud(id, OP_OTHER)));
+            n_entries += 1;
+        } else if !want_read && lc.has(F_RECV_ARMED) && !lc.has(F_CANCEL_SENT) {
+            lc.set(F_CANCEL_SENT, true);
+            entries[n_entries] = Some(
+                Sqe::async_cancel(ud(id, recv_op(lc.recv_bgid))).user_data(ud(id, OP_OTHER)),
+            );
+            n_entries += 1;
         }
-        if q > 0 && !lc.poll_armed && !lc.send_armed {
+        if q > 0 && !lc.has(F_POLL_ARMED | F_SEND_ARMED) {
             // (A ring send in flight goes on with the rest when it completes.)
-            lc.poll_armed = true;
-            entries.push(Sqe::poll_add(fd, ffi::POLLOUT as u32).user_data(ud(id, OP_POLL)));
+            lc.set(F_POLL_ARMED, true);
+            entries[n_entries] =
+                Some(Sqe::poll_add(fd, ffi::POLLOUT as u32).user_data(ud(id, OP_POLL)));
+            n_entries += 1;
         }
-        for e in entries {
-            self.push(e);
+        for e in entries[..n_entries].iter().flatten() {
+            self.push(*e);
         }
         if arm {
             self.arm_write(id);
@@ -2570,20 +2649,37 @@ impl Loop {
         if let Some(t) = lc.idle_timer.take() {
             self.wheel.cancel(t);
         }
-        if let Some(t) = lc.write_timer.take() {
-            self.wheel.cancel(t);
+        if lc.has(F_WRITE_TIMER) {
+            if let Some((t, _)) = self.write_timers.remove(&id) {
+                self.wheel.cancel(t);
+            }
         }
-        if let Some(t) = lc.hs_timer.take() {
-            self.wheel.cancel(t);
+        if lc.has(F_HS_TIMER) {
+            if let Some(t) = self.hs_timers.remove(&id) {
+                self.wheel.cancel(t);
+            }
         }
-        if lc.send_unsent {
+        if lc.has(F_OWN_IDLE) {
+            self.own_idle.remove(&id);
+        }
+        if lc.has(F_EXTRA_ACCEPTOR) {
+            self.extra_acceptors.remove(&id);
+        }
+        if lc.lid == LID_OVERFLOW {
+            self.overflow_lids.remove(&id);
+        }
+        let dropped = lc.has(F_DROPPED_IN | F_HELD_IN);
+        if lc.has(F_HELD_IN) {
+            self.held_in.remove(&id);
+        }
+        if lc.has(F_SEND_UNSENT) {
             // Described but never submitted (a `close` right after a send, in the same batch):
             // write what is queued now, as the `writev` at the end of the callback would have,
             // before the shutdown below. The kernel never saw these bytes.
             lc.inner.ring_write_unsent();
         }
         lc.inner.mark_closed();
-        if lc.send_armed && !lc.send_unsent {
+        if lc.has(F_SEND_ARMED) && !lc.has(F_SEND_UNSENT) {
             // The kernel still reads its queued bytes (kept by `mark_closed`) and maybe its
             // header: both live until the send completes (the shutdown below ends it).
             self.orphans.insert(
@@ -2598,9 +2694,8 @@ impl Loop {
         // that input unread does (akit's A302). A recv in flight may still take some after the
         // shutdown: the socket stays open until it ends (`on_recv`), the cancel making sure it
         // does.
-        let dropped = lc.dropped_in || !lc.held_in.is_empty();
-        if lc.recv_armed {
-            if !lc.cancel_sent {
+        if lc.has(F_RECV_ARMED) {
+            if !lc.has(F_CANCEL_SENT) {
                 self.push(
                     Sqe::async_cancel(ud(id, recv_op(lc.recv_bgid))).user_data(ud(id, OP_OTHER)),
                 );
@@ -2624,7 +2719,7 @@ impl Loop {
         let _ = catch_unwind(AssertUnwindSafe(|| lc.handler.on_close(err)));
         self.check_slow("on_close", id, t0);
         self.shared.stats.closed.add_local(1);
-        self.cfg.telemetry.conn_closed(lc.lid() != NO_LISTENER);
+        self.cfg.telemetry.conn_closed(lc.lid != LID_NONE);
     }
 
     // ---- commands -------------------------------------------------------------------------
@@ -2720,16 +2815,37 @@ impl Loop {
         }
     }
 
+    #[inline]
+    fn conn_lid(&self, id: u64, lc: &LoopConn) -> usize {
+        match lc.lid {
+            LID_NONE => NO_LISTENER,
+            LID_OVERFLOW => self.overflow_lids.get(&id).copied().unwrap_or(NO_LISTENER),
+            l => usize::from(l),
+        }
+    }
+
+    fn conn_acceptor(&self, id: u64, lc: &LoopConn) -> Option<Arc<dyn DynAcceptor>> {
+        if lc.has(F_EXTRA_ACCEPTOR) {
+            self.extra_acceptors.get(&id).cloned()
+        } else {
+            let lid = self.conn_lid(id, lc);
+            self.ears
+                .get(lid)
+                .and_then(Option::as_ref)
+                .map(|e| e.ear.acceptor.clone())
+        }
+    }
+
     fn info(&self, id: u64, lc: &LoopConn, now: u64) -> ConnInfo {
         let mut ci = ConnInfo::new(id, &lc.inner, self.shared.stats.meta().clone());
         // A shared group's threads serve several listeners (ADR-130): name the connection's.
-        if let Some(e) = self.ears.get(lc.lid()).and_then(Option::as_ref) {
+        if let Some(e) = self.ears.get(self.conn_lid(id, lc)).and_then(Option::as_ref) {
             ci.owner.listener = Some(e.ear.addr);
         }
         ci.age = Duration::from_millis(now.saturating_sub(lc.opened));
         ci.idle = Duration::from_millis(now.saturating_sub(lc.last_active));
         ci.bytes_in = lc.bytes_in;
-        ci.backpressure = lc.bp;
+        ci.backpressure = lc.has(F_BP);
         ci
     }
 
@@ -2765,7 +2881,12 @@ impl Loop {
                 if let Some(t) = lc.idle_timer.take() {
                     self.wheel.cancel(t);
                 }
-                if let Some(at) = lc.idle.first_check(idle, lc.last_active, now) {
+                let rule = if lc.has(F_OWN_IDLE) {
+                    self.own_idle.get(&id).copied().unwrap_or(IdleRule::ENGINE)
+                } else {
+                    IdleRule::ENGINE
+                };
+                if let Some(at) = rule.first_check(idle, lc.last_active, now) {
                     lc.idle_timer = Some(self.wheel.schedule(at, id));
                 }
             }
@@ -2939,7 +3060,9 @@ impl Loop {
             let ids: Vec<u64> = self
                 .slots
                 .iter()
-                .filter_map(|(id, s)| matches!(s, Slot::Conn(lc) if lc.lid() == lid).then_some(*id))
+                .filter_map(|(id, s)| {
+                    matches!(s, Slot::Conn(lc) if self.conn_lid(*id, lc) == lid).then_some(*id)
+                })
                 .collect();
             for id in ids {
                 self.finalize(id, None);
@@ -3049,7 +3172,7 @@ impl Loop {
         if want == self.bufs.size || self.old_bufs.is_some() {
             return;
         }
-        let mut g = match BufGroup::alloc(want, 1 - self.bufs.bgid, self.bufs.live) {
+        let mut g = match BufGroup::alloc(want, 1 - self.bufs.bgid, Some(self.bufs.live)) {
             Ok(g) => g,
             Err(e) => {
                 log_or_stderr(
@@ -3072,8 +3195,8 @@ impl Loop {
         let mut cancels = Vec::new();
         for (&id, slot) in &mut self.slots {
             if let Slot::Conn(lc) = slot {
-                if lc.recv_armed && !lc.cancel_sent && lc.recv_bgid == old_bgid {
-                    lc.cancel_sent = true;
+                if lc.has(F_RECV_ARMED) && !lc.has(F_CANCEL_SENT) && lc.recv_bgid == old_bgid {
+                    lc.set(F_CANCEL_SENT, true);
                     cancels.push(
                         Sqe::async_cancel(ud(id, recv_op(old_bgid))).user_data(ud(id, OP_OTHER)),
                     );
@@ -3101,12 +3224,9 @@ impl Loop {
     fn notify_shutdown(&mut self, only: Option<usize>) {
         let ids: Vec<u64> = self.slots.keys().copied().collect();
         for id in ids {
-            match self.slots.get_mut(&id) {
-                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == lc.lid()) => {
-                    let (acc, inner) = (lc.acceptor.clone(), lc.inner.clone());
-                    if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
-                        self.finalize(id, Some(panic_error()));
-                    }
+            let target = match self.slots.get(&id) {
+                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == self.conn_lid(id, lc)) => {
+                    self.conn_acceptor(id, lc).map(|acc| (acc, lc.inner.clone()))
                 }
                 Some(Slot::Connecting { .. }) if only.is_none() => {
                     if let Some(Slot::Connecting {
@@ -3118,8 +3238,14 @@ impl Loop {
                             "engine shutting down",
                         ));
                     }
+                    None
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some((acc, inner)) = target {
+                if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
+                    self.finalize(id, Some(panic_error()));
+                }
             }
         }
     }
@@ -3137,7 +3263,7 @@ impl Loop {
                 failed = Some(panic_error());
             } else {
                 match lc.inner.uncork_flush_ring(&mut self.rs) {
-                    Ok(q) => lc.q_hint = q_hint(q),
+                    Ok(q) => lc.q_hint = QHint::some(q),
                     Err(e) => failed = Some(Error::Io(e)),
                 }
             }
@@ -3183,15 +3309,17 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        if lc.write_timer.is_some() {
+        if lc.has(F_WRITE_TIMER) {
             return;
         }
         if self.wheel.is_empty() {
             self.wheel.advance(now, drop);
         }
-        lc.write_mark = lc.inner.debug_state().0;
+        let mark = lc.inner.debug_state().0;
         let at = now + (wt.as_millis() as u64).max(1);
-        lc.write_timer = Some(self.wheel.schedule(at, id | WRITE_TIMER));
+        let t = self.wheel.schedule(at, id | WRITE_TIMER);
+        self.write_timers.insert(id, (t, mark));
+        lc.set(F_WRITE_TIMER, true);
     }
 
     /// Arms the connect deadline of a pending dial: its own `timeout` (`DialOptions`, ADR-154),
@@ -3226,7 +3354,8 @@ impl Loop {
         let at = now + (d.as_millis() as u64).max(1);
         let t = self.wheel.schedule(at, id | HANDSHAKE_TIMER);
         if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-            lc.hs_timer = Some(t);
+            self.hs_timers.insert(id, t);
+            lc.set(F_HS_TIMER, true);
         }
     }
 
@@ -3235,7 +3364,10 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        lc.hs_timer = None;
+        if lc.has(F_HS_TIMER) {
+            lc.set(F_HS_TIMER, false);
+            self.hs_timers.remove(&id);
+        }
         if lc.inner.transport_handshaking() {
             lc.inner.note_transport_error();
             let e = io::Error::new(io::ErrorKind::TimedOut, "handshake timeout");
@@ -3270,7 +3402,8 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        lc.write_timer = None;
+        lc.set(F_WRITE_TIMER, false);
+        let mark = self.write_timers.remove(&id).map_or(0, |(_, m)| m);
         // Turned off at run time (`Live::set_write_timeout`): no more checks until it is set
         // again and a write arms one.
         let Some(wt) = wt else {
@@ -3280,10 +3413,11 @@ impl Loop {
         if pending == 0 {
             return; // drained: the next blocked write arms a new check
         }
-        if sent != lc.write_mark {
-            lc.write_mark = sent;
+        if sent != mark {
             let at = now + (wt.as_millis() as u64).max(1);
-            lc.write_timer = Some(self.wheel.schedule(at, id | WRITE_TIMER));
+            let t = self.wheel.schedule(at, id | WRITE_TIMER);
+            self.write_timers.insert(id, (t, sent));
+            lc.set(F_WRITE_TIMER, true);
             return;
         }
         self.shared.stats.write_timeouts.add_local(1);
@@ -3316,7 +3450,18 @@ impl Loop {
                 continue;
             };
             lc.idle_timer = None;
-            match lc.idle.check(idle, &mut lc.last_active, now, &lc.inner) {
+            let check = if lc.has(F_OWN_IDLE) {
+                if let Some(rule) = self.own_idle.get_mut(&id) {
+                    rule.check(idle, &mut lc.last_active, now, &lc.inner)
+                } else {
+                    let mut rule = IdleRule::ENGINE;
+                    rule.check(idle, &mut lc.last_active, now, &lc.inner)
+                }
+            } else {
+                let mut rule = IdleRule::ENGINE;
+                rule.check(idle, &mut lc.last_active, now, &lc.inner)
+            };
+            match check {
                 // Disabled at runtime (or for this connection): the timer is just dropped.
                 IdleCheck::Off => {}
                 IdleCheck::Expired => {
@@ -3337,11 +3482,20 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        lc.idle = IdleRule::of(&lc.inner);
+        let rule = IdleRule::of(&lc.inner);
+        if rule.is_engine() {
+            if lc.has(F_OWN_IDLE) {
+                lc.set(F_OWN_IDLE, false);
+                self.own_idle.remove(&id);
+            }
+        } else {
+            lc.set(F_OWN_IDLE, true);
+            self.own_idle.insert(id, rule);
+        }
         if let Some(t) = lc.idle_timer.take() {
             self.wheel.cancel(t);
         }
-        if let Some(at) = lc.idle.first_check(engine, lc.last_active, now) {
+        if let Some(at) = rule.first_check(engine, lc.last_active, now) {
             if self.wheel.is_empty() {
                 self.wheel.advance(now, drop);
             }
@@ -3589,8 +3743,9 @@ mod tests {
         if nr.needs_enable {
             ring.enable_rings().unwrap();
         }
-        let mut g = BufGroup::alloc(4096, 0, LIVE_MIN).unwrap();
+        let mut g = BufGroup::alloc(4096, 0, None).unwrap();
         g.install(&ring).unwrap();
+        assert_eq!(g.live, if g.incremental { LIVE_MIN_INC } else { LIVE_MIN });
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (s, _) = l.accept().unwrap();
@@ -3640,7 +3795,7 @@ mod tests {
     /// circulation as they come back and rejoining it when it grows.
     #[test]
     fn buf_group_circulation_follows_the_load() {
-        let mut g = BufGroup::alloc(4096, 0, 1).unwrap();
+        let mut g = BufGroup::alloc(4096, 0, None).unwrap();
         assert_eq!(g.live, LIVE_MIN);
         for bid in 0..g.live {
             g.give(bid);
@@ -3672,6 +3827,24 @@ mod tests {
         g.note_batch(0);
         g.grow();
         assert_eq!(g.live, BUF_COUNT);
+    }
+
+    #[test]
+    fn buf_group_incremental_circulation_floor() {
+        let mut g = BufGroup::alloc(4096, 0, None).unwrap();
+        g.incremental = true;
+        g.live = LIVE_MIN_INC;
+        for bid in 0..g.live {
+            g.give(bid);
+        }
+        g.note_batch(4);
+        assert_eq!(g.live, LIVE_MIN_INC);
+        g.note_batch(LIVE_MIN_INC as usize / 2);
+        assert_eq!(g.live, 2 * LIVE_MIN_INC);
+        for _ in 0..2 * SHRINK_BATCHES {
+            g.note_batch(1);
+        }
+        assert_eq!(g.live, LIVE_MIN_INC);
     }
 
     #[test]
