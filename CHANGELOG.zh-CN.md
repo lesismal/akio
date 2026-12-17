@@ -27,6 +27,28 @@ akio 的所有重要变更都记录在这里。格式遵循
   `epoll` **+2.0%**（`9.19M → 9.37M req/s`），`epoll` 64 KiB 大包 **+1.4%**，无任何退化。报告在
   `bench/results/event-loop-memory-2026-12-17/report.md`。
 
+### 基准与优化：LZ4 与 Snappy 编解码（Kafka、Pulsar）（M15-T48）
+
+- **akio-lz4、akio-snappy、tools/codec-bench**：在安静主机（`gpu51`）上一个 `quiet.sh` 窗口
+  （`2026-12-17 17:41:19-17:56:02 +08:00` / `09:41:04-09:56:21 UTC`）测量，base `ec09a8f2e`
+  （未改动原 crate）对 cur `aac189741`（提交 `809ff2e0d` 与 `aac189741`），并在
+  `tools/codec-bench` 中对比 C `liblz4`（`lz4-sys` 1.11 / 1.10.0）、安全模式 `lz4_flex` 0.11.7
+  （`safe-encode` + `safe-decode` + `frame`）与 `snap` 1.1.2，测试 `kafka-16k.json`、
+  `kafka-64k.json`、`kafka-1m.json` 与 `silesia.tar`（`211,957,760` B）；CPU 2-9，7 轮轮换，
+  896/896 行，0 失败/零速率/错误，0 重试，35 行 CONTENDED 已排除（`861` 行干净，每格干净 n 5-7），
+  0 行 CONTENDED_lost，干净行 `other` 0.0-50.0 ms/s、非负 `strata` 0.0-4.9 ms/s。安全 Rust
+  优化（保持 `#![forbid(unsafe_code)]`、零依赖、公开 API 与压缩字节数与 base 完全一致）：
+  `akio-lz4`（`WILD=32` 预清零边界 `Out` 窗口、局部游标/切片 16/18 B 拷贝、`<=64 KiB` 栈上
+  `[u16; 4096]` + `LZ4_SCRATCH`、`>64 KiB` `LZ4_U32_TABLE` + `8 KiB` 栈缓冲）压缩提升
+  `+1.6-12.8%`（`635.8-1,744.0` MB/s）、参考流解压提升 `+39.9-58.3%`（`1,470.5-4,491.6`
+  MB/s），16/64 KiB 帧编码快于 `lz4_flex::frame` `1.713-1.764×`、解码快 `2.440-3.474×`，相对
+  C `liblz4` 压缩体积在 `-0.12%` 到 `+2.51%` 之间、编码达 `0.737-0.901×`、解码
+  `0.331-0.777×`；`akio-snappy`（受限几何扩容 `Out` 消除 xerial `reserve_exact` 二次扩容、
+  `COPY_TABLE`、16 B 拷贝、自适应 `table_log_for` 8..=14 与 `SNAPPY_SCRATCH`）压缩体积与 `snap`
+  逐字节一致，编码提升 `+18.4-27.8%`（`648.0-1,362.9` MB/s，达 `snap` `0.724-0.888×`）、参考流
+  解压提升 `+47.1-86.0%`（`1,143.7-3,949.5` MB/s，达 `snap` `0.789-0.868×`）。优化：已核查，
+  不再有下一轮。报告：[report](bench/results/lz4-snappy-2026-12-17/report.md)。
+
 ### 基准：HTTP/1 客户端与服务端的 `Expect: 100-continue`（M15-T49）
 
 - **akio-http**：ADR-209（akit A332，`915182c53` + `6c62a3566`）在 `gpu51` `quiet.sh` 下做

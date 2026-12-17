@@ -6190,6 +6190,8 @@ last 2,048 of 4,096 queued jobs at 871,305 / 874,192 withdrawals/s (p50 1.13/1.1
 max 5.59/6.02 us; CPU 0.00/0.00 us/unit because 2,048 withdrawals finish in ~2.35 ms, under one
 10 ms tick). No production change; optimized: checked, no further pass.
 
+Measures the job-cancellation cost in `akio-wasm`.
+
 Hygiene: 105/105 rows, 0 failed/zero-rate rows, 0 retries, 0 errors; 3 CONTENDED rows excluded
 (`r=2 feat stop-run` other 367.5 ms/s, `r=7 feat accept` other 161.3 ms/s, `r=7 cur stop-run`
 strata 13,915.6 ms/s), 0 CONTENDED_lost, 102 clean rows, clean n 6-7/cell; quiet.state present
@@ -6361,3 +6363,48 @@ Adopted; zero regressions across all 10 active scenarios, with `+2.0–2.2%` pip
 gains on both backends and `-6.0` to `-7.9 MiB` `RssAnon` reductions on `io_uring` (`-1.75` to
 `-2.24 MiB` on high-connection `epoll`). Public `Request` shrinkage stays deferred to a
 breaking-change release. Report: [report.md](../bench/results/event-loop-memory-2026-12-17/report.md).
+
+## LZ4 and Snappy codecs (Kafka, Pulsar) (M15-T48, 2026-12-17)
+
+Measured on the quiet host (`gpu51`, Ryzen 7 7800X3D, Linux 7.0.0-44-generic, `rustc 1.100.0`)
+in one `quiet.sh` window (`2026-12-17 17:41:19-17:56:02 +08:00` / `09:41:04-09:56:21 UTC`
+including build/clean): **base** = `ec09a8f2e` (unmodified `akio-lz4` and `akio-snappy`, ADR-204 /
+akit A330 baseline), **akio** (`cur`) = `aac189741` (safe-Rust `#![forbid(unsafe_code)]`,
+zero-dependency optimizations in `crates/akio-lz4` and `crates/akio-snappy` from `809ff2e0d` and
+`aac189741`), compared in `tools/codec-bench` against C `liblz4` 1.10.0 (`lz4-sys 1.11`),
+pure-safe `lz4_flex 0.11.7` (`safe-encode` + `safe-decode` + `frame`), and `snap 1.1.2`. Corpora:
+`kafka-16k.json` (`16,384` B), `kafka-64k.json` (`65,536` B), `kafka-1m.json` (`1,048,576` B), and
+`silesia.tar` (`211,957,760` B); pinned to CPUs 2-9, 7 rotating rounds, short single-row processes
+(`BENCH_WARMUP_MS=40`, `BENCH_MS=350` Kafka; 1 warm-up call, `BENCH_MS=400` Silesia), decimal MB/s
+(`10^6` B/s), CPU `us/MB` from `/proc/self/task/*/schedstat`, and cross-decode checks before timing.
+
+| Codec | Corpus | size (ratio) akio / ref / flex | enc base MB/s | enc akio MB/s | enc ref MB/s | enc flex MB/s | dec base MB/s | dec akio (ref) MB/s | dec ref MB/s | dec flex MB/s | CPU us/MB enc akio / ref ; dec akio / ref |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| lz4-frame | Kafka 16 KiB | 6,936 (0.423) / 6,944 (0.424) / 6,574 (0.401) | 1,545.4 | 1,744.0 | 1,977.0 | 1,017.8 | 2,862.9 | 4,228.2 | 7,588.4 | 1,216.9 | 573.4 / 505.8 ; 236.4 / 131.8 |
+| lz4-frame | Kafka 64 KiB | 26,317 (0.402) / 25,818 (0.394) / 25,321 (0.386) | 1,552.5 | 1,722.4 | 1,923.1 | 976.2 | 2,782.5 | 4,247.9 | 8,306.7 | 1,741.2 | 580.5 / 519.9 ; 235.3 / 120.4 |
+| lz4-frame | Kafka 1 MiB | 419,440 (0.400) / 412,010 (0.393) / 405,516 (0.387) | 953.6 | 1,039.7 | 1,170.1 | 830.1 | 1,798.2 | 2,790.8 | 5,652.3 | 3,640.8 | 961.9 / 853.6 ; 358.5 / 176.9 |
+| lz4-frame | Silesia (212 MB) | 104,366,213 (0.492) / 102,463,068 (0.483) / 104,087,103 (0.491) | 643.9 | 686.7 | 762.5 | 642.4 | 928.7 | 1,470.5 | 1,894.5 | 1,560.6 | 1457.3 / 1311.5 ; 679.4 / 527.2 |
+| lz4-block | Kafka 16 KiB | 6,921 (0.422) / 6,929 (0.423) / 6,920 (0.422) | 1,541.1 | 1,732.8 | 2,024.8 | 1,851.3 | 3,006.9 | 4,491.6 | 8,894.0 | 6,899.9 | 576.8 / 493.8 ; 222.6 / 112.3 |
+| lz4-block | Kafka 64 KiB | 26,302 (0.401) / 25,803 (0.394) / 25,306 (0.386) | 1,546.9 | 1,722.8 | 1,949.3 | 1,739.6 | 2,869.5 | 4,342.8 | 8,359.5 | 6,523.7 | 580.4 / 512.7 ; 230.3 / 119.6 |
+| lz4-block | Kafka 1 MiB | 411,291 (0.392) / 401,204 (0.383) / 401,170 (0.383) | 851.6 | 865.3 | 1,174.0 | 909.1 | 2,468.2 | 3,453.7 | 10,448.2 | 4,992.8 | 1154.9 / 851.4 ; 289.3 / 95.7 |
+| lz4-block | Silesia (212 MB) | 101,630,779 (0.479) / 100,881,385 (0.476) / 101,066,760 (0.477) | 619.3 | 635.8 | 803.7 | 721.5 | 1,075.0 | 1,594.6 | 2,052.9 | 1,803.0 | 1573.3 / 1243.1 ; 627.5 / 487.1 |
+| snappy-raw | Kafka 16 KiB | 6,616 (0.404) / 6,616 (0.404) / - | 1,046.0 | 1,329.8 | 1,828.2 | - | 2,411.8 | 3,949.5 | 4,880.7 | - | 751.8 / 546.9 ; 253.2 / 204.9 |
+| snappy-raw | Kafka 64 KiB | 24,825 (0.379) / 24,825 (0.379) / - | 1,111.0 | 1,351.7 | 1,753.3 | - | 2,013.4 | 3,745.5 | 4,621.5 | - | 739.5 / 570.3 ; 267.0 / 216.3 |
+| snappy-raw | Kafka 1 MiB | 398,975 (0.380) / 398,975 (0.380) / - | 751.9 | 890.1 | 1,064.5 | - | 1,618.6 | 2,689.9 | 3,230.1 | - | 1123.3 / 939.3 ; 371.7 / 309.6 |
+| snappy-raw | Silesia (212 MB) | 102,126,770 (0.482) / 102,126,770 (0.482) / - | 548.3 | 649.8 | 731.8 | - | 781.4 | 1,149.5 | 1,371.8 | - | 1540.3 / 1365.8 ; 870.9 / 729.6 |
+| snappy-xerial | Kafka 16 KiB | 6,636 (0.405) / 6,636 (0.405) / - | 1,044.4 | 1,334.3 | 1,843.5 | - | 2,476.9 | 3,905.6 | 4,866.7 | - | 749.0 / 542.4 ; 255.8 / 205.4 |
+| snappy-xerial | Kafka 64 KiB | 25,582 (0.390) / 25,582 (0.390) / - | 1,098.7 | 1,362.9 | 1,820.5 | - | 2,087.3 | 3,782.5 | 4,795.5 | - | 733.5 / 549.1 ; 264.3 / 208.5 |
+| snappy-xerial | Kafka 1 MiB | 409,497 (0.391) / 409,497 (0.391) / - | 770.6 | 925.3 | 1,123.2 | - | 1,651.6 | 2,843.7 | 3,400.2 | - | 1080.2 / 889.4 ; 351.9 / 294.1 |
+| snappy-xerial | Silesia (212 MB) | 105,573,884 (0.498) / 105,573,884 (0.498) / - | 542.2 | 648.0 | 736.8 | - | 746.1 | 1,143.7 | 1,317.5 | - | 1542.6 / 1355.9 ; 874.3 / 759.2 |
+
+(`ref` is `liblz4` for LZ4 and `snap` for Snappy; `flex` is `lz4_flex`; `dec akio (own)` and per-cell ranges appear in [report.md](../bench/results/lz4-snappy-2026-12-17/report.md).)
+
+Safe-Rust optimizations (`Out` `WILD=32` pre-zeroed frontier, local slice/cursor fast 16/18 B copies, `<=64 KiB` stack `[u16; 4096]` + `LZ4_SCRATCH`, `>64 KiB` `LZ4_U32_TABLE` + `8 KiB` stack flush in `akio-lz4`; bounded geometric `Out` growth eliminating `O(N^2)` xerial `reserve_exact`, `COPY_TABLE`, 16 B fast copies, adaptive `table_log_for` 8..=14, and `SNAPPY_SCRATCH` in `akio-snappy`) keep `#![forbid(unsafe_code)]`, zero dependencies, public API, and compressed byte counts identical to `base`. Gains vs `base`: `+1.6-12.8%` encode / `+39.9-58.3%` decode on LZ4, and `+18.4-27.8%` encode / `+47.1-86.0%` decode on Snappy. `akio-snappy` produces bit-identical byte counts to `snap` (`0.724-0.888×` encode, `0.789-0.868×` decode). `akio-lz4` compresses within `-0.12%` to `+2.51%` of `liblz4` size, outpaces `lz4_flex::frame` by `1.069-1.764×` encode and `2.440-3.474×` decode on 16/64 KiB Kafka frames, and trails C `liblz4` (`0.737-0.901×` enc, `0.331-0.777×` dec) and raw `lz4_flex::block` decode (`0.651-0.884×`) due to safe-Rust slice bounds checks and the compact 4096-entry LZ4 hash. Checked; no further cheap safe-Rust pass.
+
+Hygiene: 896/896 rows, 0 failed/zero-rate rows, 0 retries, 0 errors; 35 CONTENDED rows excluded
+(`other_ms_s` 25.1-153.1), 0 CONTENDED_lost, 861 clean rows, clean n 5-7/cell across all 128 cells;
+quiet.state present and fit-llm inactive on 896/896, qwen4 active on 896/896, clean other
+0.0-50.0 ms/s, clean non-neg strata 0.0-4.9 ms/s (two clean `r=5 kafka-64k lz4-frame` rows
+recorded -98,346.1 and -98,596.9 ms/s from a strata process exit, other 0.0 ms/s). Services
+restored, `/root/t48` cleaned, df 48G after clean.
+Report: [report.md](../bench/results/lz4-snappy-2026-12-17/report.md).
