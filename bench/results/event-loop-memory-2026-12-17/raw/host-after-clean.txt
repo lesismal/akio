@@ -1,0 +1,12 @@
+t55=absent
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  458G  387G   48G  89% /
+               total        used        free      shared  buff/cache   available
+Mem:            61Gi        51Gi       2.4Gi        11Gi        30Gi        10Gi
+Swap:             0B          0B          0B
+ 00:23:04 up 11 days,  6:29,  6 users,  load average: 7.37, 6.95, 3.24
+7.37 6.95 3.24 1/801 2166100
+activating
+active
+active
+quiet=absent

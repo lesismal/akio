@@ -10,6 +10,23 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：事件循环内存优化后续（M15-T55，ADR-233）
+
+- **akio-epoll、akio-uring、akio-http**：将 `LoopConn` / `Slot` 在 `akio-epoll` 上从 136 缩至
+  **64 字节**（精确 1 条缓存行）、在 `akio-uring` 上从 160 缩至 **80 字节**（4 字节 `QHint`、
+  压缩 `flags: u16` / `lid: u16`、移除 `LoopConn` 内 `acceptor`、将冷定时器/空闲规则/`held_in`
+  迁至标志位保护的侧 `IdMap`、`akio-uring` `refresh` 改用栈上 `[Option<Sqe>; 2]`）；将
+  `akio-uring` Linux 6.12+ 增量预留缓冲下限（`IOU_PBUF_RING_INC`）从 64 降至 **16**
+  （`LIVE_MIN_INC`，每循环 256 KiB 留在 L2 内）；将 `akio-http` crate 内部 `Params` 从 136 缩至
+  **56 字节**、`Ranges` 从 80 缩至 **40 字节** —— 零公共 API 破坏性变更。`gpu51` 同轮 A/B
+  （`c2e27e561` 对 `3b8106007`，120/120 行，118 行干净，2 行 `CONTENDED` 排除，0 行
+  `CONTENDED_lost`，0 错误）：`io_uring` `RssAnon` 在 `async-8k` 上 **−7.88 MiB（−31.3%）**、
+  `baseline`/`pipelined`/`params` 上 **−6.00 至 −6.02 MiB（−56.9% 至 −59.3%）**、`idle-16k` 上
+  **−1.72 MiB（−7.8%）**；`epoll` `RssAnon` 在 `idle-16k` 上 **−2.24 MiB（−11.3%）**、`async-8k`
+  上 **−1.75 MiB（−10.1%）**；流水线 ×16 吞吐 `io_uring` **+2.2%**（`9.84M → 10.06M req/s`）、
+  `epoll` **+2.0%**（`9.19M → 9.37M req/s`），`epoll` 64 KiB 大包 **+1.4%**，无任何退化。报告在
+  `bench/results/event-loop-memory-2026-12-17/report.md`。
+
 ### 基准：HTTP/1 客户端与服务端的 `Expect: 100-continue`（M15-T49）
 
 - **akio-http**：ADR-209（akit A332，`915182c53` + `6c62a3566`）在 `gpu51` `quiet.sh` 下做

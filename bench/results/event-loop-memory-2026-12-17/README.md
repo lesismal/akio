@@ -1,7 +1,9 @@
 # M15-T55: Event-loop memory optimization follow-up (ADR-233)
 
-**Status: implementation, harness, and resumable split runner are ready and verified locally;
-host A/B measurement on `gpu51` under `quiet.sh` is held pending the `gpu51` host token.**
+**Status: measured on `gpu51` under `quiet.sh` (one window, `2026-12-18 00:17:40–00:22:34` local,
+120/120 rows, 118 clean, 2 `CONTENDED` excluded, 0 `CONTENDED_lost`, 0 errors; `akio-uring` 12/12
+tests + `clippy --all-targets -- -D warnings` green; `/root/t55` cleaned). See
+[report.md](report.md) for the numbers and decision (adopted; DEV-PLAN row `yes` / `yes`).**
 
 ## What changed (zero public API changes)
 

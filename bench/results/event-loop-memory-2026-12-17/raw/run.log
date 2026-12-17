@@ -1,0 +1,11 @@
+[23:47:08] window attempt 1
+usage: /root/akio-bench/quiet.sh stop|restore|run CMD...
+[23:47:18] window attempt 2
+usage: /root/akio-bench/quiet.sh stop|restore|run CMD...
+[23:47:28] window attempt 3
+usage: /root/akio-bench/quiet.sh stop|restore|run CMD...
+[00:17:39] window attempt 1
+stopped: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+restored: svc gnome-remote-desktop.service svc fit-llm.service pp balanced 
+Error response from daemon: No such container: fitconf-control-plane
+failed to start containers: fitconf-control-plane
