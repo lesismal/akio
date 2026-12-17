@@ -10,6 +10,20 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: RSA encryption with OAEP (M15-T46)
+
+- **akio-crypto**: `rsa-oaep-bench` (ADR-203, akit A329) against OpenSSL 3.0.13 `libcrypto` and
+  Go 1.27.4 `crypto/rsa` (`GOMAXPROCS(1)`), 5 rounds × 31 rows = 155 rows on the quiet host
+  (19 contended excluded, 136 valid, 0 lost, n=3–5 per cell): `akio` beats both references on
+  every row — prepared OAEP encrypt 158,682–165,244/s (6.1–6.3 µs, 2.23–2.26× OpenSSL,
+  3.63–3.72× Go) at 2048 bits and 56,761–58,461/s (17.1–17.6 µs, 2.70–2.74× OpenSSL,
+  9.14–9.38× Go) at 4096 bits; prepared OAEP decrypt 5,465–5,470/s (182.8–183.0 µs, 1.08×
+  OpenSSL, 3.86× Go) at 2048 bits and 899–900/s (1,111–1,112 µs, 1.06× OpenSSL, 3.80× Go) at
+  4096 bits; MySQL full-auth SPKI PEM parse + OAEP-SHA1 encrypt at 2048 bits 116,783/s (8.6 µs,
+  23.86× OpenSSL, 2.90× Go). Against `akio`'s own PKCS#1 v1.5 baselines: enc/verify 0.79–0.90×,
+  dec/sign 0.99–1.00×. No production code change; DEV-PLAN row yes/yes (none needed). Report:
+  `bench/results/rsa-oaep-2026-12-17/report.md`.
+
 ### Benchmarks: one job of an instance pool stopped alone (`JobHandle`, M15-T50)
 
 - **akio-wasm**: measured on the quiet host (`gpu51`) in one `quiet.sh` window (2026-12-17

@@ -1,9 +1,12 @@
 # M15-T46: RSA encryption with OAEP against OpenSSL and Go
 
-**Status: harness, references and resumable runner prepared and locally verified; awaiting the
-benchmark host (`gpu51`, `192.168.1.3`) token before running under `quiet.sh`.** Numbers go
-into `report.md`, `docs/BENCHMARKS.md`, and the DEV-PLAN row only from `gpu51` under `quiet.sh`
-(`docs/rules.md` rule 17), never from macOS or an unquiet host.
+**Run 2026-12-17 on the benchmark host (`gpu51`, `192.168.1.3`) under `quiet.sh`; results and
+hygiene details are in [report.md](report.md).** `akio-crypto` beats both OpenSSL 3.0.13 and Go
+1.27.4 on every measured row: 2.23–2.74× OpenSSL and 3.63–9.38× Go on prepared OAEP encryption
+(158.7k–165.2k op/s at 2048 bits, 56.8k–58.5k at 4096 bits), 1.06–1.08× OpenSSL and 3.80–3.86× Go
+on prepared OAEP decryption (5,465–5,470 op/s at 2048 bits, 899–900 at 4096 bits), and 23.86×
+OpenSSL / 2.90× Go on the MySQL full-auth step (`from_pem` + OAEP-SHA1 encrypt at 2048 bits:
+116,783 op/s, 8.6 µs/op). No production change; nothing to optimise.
 
 ## What is compared
 
@@ -67,6 +70,9 @@ Known implementation differences (each library is called through its standard pu
 
 ## Files
 
+- `report.md`: full results, same-round ratios, reading, window hygiene, and not-measured list.
+- `raw/`: `rows.tsv`, `summary.md`, `check.txt`, `env.txt`, `host-before.txt`,
+  `host-after-clean.txt`, `row.log`, `driver.log`, `run.log`, `go.log`.
 - `tools/openssl-oaep-bench.c`: OpenSSL 3 `EVP_PKEY` OAEP reference harness.
 - `tools/go-oaep-bench/`: Go stdlib `crypto/rsa` OAEP reference harness (`go.mod`, `main.go`).
 - `tools/on-host-build.sh`: syncs repo and tools to `gpu51` (`W=/root/m15t46`), builds all three

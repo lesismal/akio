@@ -1,0 +1,3 @@
+akio check=OK spki_pem_sha256=12967cc005acdffc93efbb1448f9e42a737623463998fcf870fc30b3a45a7593 rsa2048_bits=2048 rsa4096_bits=4096
+openssl check=OK spki_pem_sha256=12967cc005acdffc93efbb1448f9e42a737623463998fcf870fc30b3a45a7593 rsa2048_bits=2048 rsa4096_bits=4096 version="OpenSSL 3.0.13 30 Jan 2024"
+go check=OK spki_pem_sha256=12967cc005acdffc93efbb1448f9e42a737623463998fcf870fc30b3a45a7593 rsa2048_bits=2048 rsa4096_bits=4096 version=go1.27.4 gomaxprocs=1
