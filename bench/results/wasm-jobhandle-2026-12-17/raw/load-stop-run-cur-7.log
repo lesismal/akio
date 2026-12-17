@@ -1,0 +1,1 @@
+wasm-pool-job-bench mode=stop-run units=93363 seconds=2.000 rate=46681.3 cpu-us=27.848 errors=0 guest=spin stop-p50-us=15.08 stop-p99-us=18.81 stop-max-us=163.18 traps=93363 remade=93363 withdrawn=0 witness-ok=1

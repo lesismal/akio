@@ -10,6 +10,29 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: one job of an instance pool stopped alone (`JobHandle`, M15-T50)
+
+- **akio-wasm**: measured on the quiet host (`gpu51`) in one `quiet.sh` window (2026-12-17
+  14:42:47-14:45:07 local / 06:42:47-06:45:07 UTC), base `2d7698620` (parent of `bf36e27d7`,
+  before ADR-218), feat `fabefd7a9` (ADR-218 batch tip, in main), cur = branch tree (main
+  `efbb5f58c` + this harness; runner `0b90aa094`), 6 scenarios × tree sets × 7 rounds, CPUs 2-9,
+  105/105 rows, 0 failed/zero-rate rows, 0 retries, 3 CONTENDED rows kept in `raw` and excluded
+  (102 clean, clean n 6-7/cell), 0 CONTENDED_lost; quiet.state present and fit-llm inactive
+  before/after every row, qwen4 active, clean other 0.0-20.6 ms/s, non-neg strata 0.0-4.5 ms/s.
+  Fit's `headers` pool hand-off shows no measurable cost from ADR-218: `pool` feat/base 1.007
+  (same-round 1.013, 1.002-1.022; CPU 14.29/14.24 us/call; cur/base 1.029, CPU 13.84) and
+  `pool-busy` 1.021 (1.010, 0.990-1.048; CPU 8.70/8.64; cur/base 1.051, CPU 8.43 — cur's gain
+  is later M15-T11 drift). Bare `accept` isolates ADR-218's per-job cost: feat/base 0.577
+  (0.576, 0.568-0.609; 20,163,830 → 11,635,266 accepts/s, ~+36 ns/accept, CPU 0.04 → 0.06/0.08),
+  live heap 40.0 → 80.0 B/job (+16 B in `Queued` + 24 B `Arc<AtomicBool>`) and 1.00 → 2.00
+  allocs/job; invisible inside ~6-11 us guest calls. New-API rows (feat/cur only): `queue-hold`
+  10,796,587/10,762,055 accepts/s (cur/feat 0.997; 80.0 B/job, 2.00 allocs/job, `JobHandle`
+  32 B inline), `stop-run` 40,673/46,742 stops/s (cur/feat 1.149; CPU 31.66/27.86; stop p50
+  17.98/15.04, p99 21.38/18.34, max 273.17/172.48 us; cur gain from M15-T11 instance remake),
+  `stop-queue` 871,305/874,192 withdrawals/s (cur/feat 1.003; p50 1.13/1.12, p99 1.45/1.45,
+  max 5.59/6.02 us). No production change; optimized: checked, no further pass. Report:
+  [report](bench/results/wasm-jobhandle-2026-12-17/report.md).
+
 ### Benchmarks: the hub tells when a stream's slot is free (M15-T45)
 
 - **akio-media**: `hub-bench` (publish + remove cycles over 1024 paths), base `59b5b1ef2^` (the tree

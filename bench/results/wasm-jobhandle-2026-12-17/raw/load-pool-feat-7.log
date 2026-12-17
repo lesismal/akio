@@ -1,0 +1,1 @@
+wasm-pool-bench mode=pool units=196607 seconds=2.138 rate=91951.9 cpu-us=14.191 errors=0 guest=headers instances=1 in-flight=1

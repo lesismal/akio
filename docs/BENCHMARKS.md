@@ -6147,3 +6147,53 @@ of a cycle. No production change; nothing to optimise. Not measured: the other r
 (the last waiting subscriber, the timer), fan-out and packets, a heavier hook (the callback's own
 work), lock contention, many threads/hubs, max_streams and the refused-publish path, the
 akio-media server paths around the hub. Report: `bench/results/akio-hub-slot-2026-12-17/report.md`.
+
+## One job of an instance pool stopped alone (`JobHandle`, M15-T50, 2026-12-17)
+
+Measured on the quiet host (`gpu51`, Ryzen 7 7800X3D, Linux 7.0) in one `quiet.sh` window
+(2026-12-17 14:42:47-14:45:07 local / 06:42:47-06:45:07 UTC): **base** = `2d7698620` (the
+parent of `bf36e27d7`, before ADR-218), **feat** = `fabefd7a9` (the ADR-218 batch tip, in
+main), **cur** = the branch tree (main `efbb5f58c` + this harness; runner `0b90aa094`). None of
+the three is called `main`. The base-compatible harness (`wasm_pool_common` + `wasm-pool-bench`)
+runs in base, feat and cur; the new-API harness (`wasm-pool-job-bench`) runs in feat and cur
+only because base lacks `JobHandle`, `JobError::Interrupted` and `PoolStats::withdrawn` (the one
+harness difference). Both install the counting global allocator. Six scenarios × tree sets × 7
+rounds, rotating order, pinned to CPUs 2-9, 2 s windows (`pool`, `pool-busy`, `stop-run`) and
+count rows (`accept` / `queue-hold` 524,288 jobs, `stop-queue` 4,096 queued / 2,048 withdrawn
+from the back):
+
+| Scenario | n (base/feat/cur) | base | feat | cur | feat/base ratio of medians | feat/base same-round median (min-max) | cur/base ratio of medians | cur/base same-round median (min-max) | CPU us/unit base / feat / cur |
+|---|---:|---:|---:|---:|---:|---|---:|---|---|
+| fit headers through a 1-instance pool (calls/s) | 7/7/7 | 90,737 (87,960-91,162) | 91,393 (89,855-92,665) | 93,378 (92,277-94,752) | 1.007 | 1.013 (1.002-1.022) | 1.029 | 1.035 (1.024-1.050) | 14.29 / 14.24 / 13.84 |
+| fit headers, 8 in flight, 1 instance (calls/s) | 7/7/7 | 160,116 (157,440-163,336) | 163,549 (158,275-164,956) | 168,284 (162,582-169,357) | 1.021 | 1.010 (0.990-1.048) | 1.051 | 1.040 (0.998-1.069) | 8.70 / 8.64 / 8.43 |
+| accept path, one held instance (accepts/s) | 7/6/7 | 20,163,830 (19,432,402-20,532,374) | 11,635,266 (11,367,379-11,843,061) | 11,600,390 (11,407,910-11,912,358) | 0.577 | 0.576 (0.568-0.609) | 0.575 | 0.576 (0.556-0.613) | 0.04 / 0.06 / 0.08 |
+
+| Scenario (new API; feat/cur only) | n (feat/cur) | feat | cur | cur/feat ratio of medians | cur/feat same-round median (min-max) | CPU us/unit feat / cur |
+|---|---:|---:|---:|---:|---|---|
+| accept + held JobHandles (accepts/s) | 7/7 | 10,796,587 (10,565,087-11,066,366) | 10,762,055 (10,039,215-10,852,032) | 0.997 | 0.993 (0.930-1.023) | 0.08 / 0.08 |
+| running job interrupted beside a witness (stops/s) | 6/6 | 40,673 (39,223-42,555) | 46,742 (46,475-46,956) | 1.149 | 1.141 (1.103-1.191) | 31.66 / 27.86 |
+| queued jobs withdrawn from the back (withdrawals/s) | 7/7 | 871,305 (830,116-901,597) | 874,192 (852,664-889,016) | 1.003 | 0.994 (0.970-1.071) | 0.00 / 0.00 |
+
+Fit's `headers` pool hand-off shows no measurable cost from ADR-218: `pool` feat/base 1.007
+(same-round 1.013, 1.002-1.022; CPU 14.29/14.24 us/call) and `pool-busy` 1.021 (1.010,
+0.990-1.048; CPU 8.70/8.64); cur is +2.9% / +5.1% faster (`cur/base` 1.029 / 1.051; CPU
+13.84/8.43) from M15-T11's wasm optimizations (cur drift, not ADR-218). Bare `accept` isolates
+ADR-218's per-job cost: feat/base 0.577 (same-round 0.576, 0.568-0.609; 20,163,830 → 11,635,266
+accepts/s, ~+36 ns/accept), live heap **40.0 → 80.0 B/job** (+16 B in `Queued` for `id` +
+`InterruptHandle` and +24 B heap `Arc<AtomicBool>`) and **1.00 → 2.00 allocs/job**; that ~36 ns
+is ~0.3-0.6% of a ~6-11 us guest call and invisible in `pool`/`pool-busy`. Holding every
+`JobHandle` (`queue-hold`, feat/cur) adds 0 extra heap allocations (80.0 B/job, 2.00 allocs/job,
+`size_of::<JobHandle>() == 32` B inline). `stop-run` (feat/cur) runs at 40,673 / 46,742 stops/s
+(stop latency p50 17.98/15.04, p99 21.38/18.34, max 273.17/172.48 us; cur +14.9% from M15-T11's
+faster instance remake on each trap, `traps == remade`). `stop-queue` (feat/cur) withdraws the
+last 2,048 of 4,096 queued jobs at 871,305 / 874,192 withdrawals/s (p50 1.13/1.12, p99 1.45/1.45,
+max 5.59/6.02 us; CPU 0.00/0.00 us/unit because 2,048 withdrawals finish in ~2.35 ms, under one
+10 ms tick). No production change; optimized: checked, no further pass.
+
+Hygiene: 105/105 rows, 0 failed/zero-rate rows, 0 retries, 0 errors; 3 CONTENDED rows excluded
+(`r=2 feat stop-run` other 367.5 ms/s, `r=7 feat accept` other 161.3 ms/s, `r=7 cur stop-run`
+strata 13,915.6 ms/s), 0 CONTENDED_lost, 102 clean rows, clean n 6-7/cell; quiet.state present
+and fit-llm inactive before/after every row, qwen4 active, clean other 0.0-20.6 ms/s, clean
+non-neg strata 0.0-4.5 ms/s (one clean row `r=3 cur pool` had strata -12,820.1 ms/s from a
+strata process exit, other 8.4 ms/s). Services restored, `/root/t50` cleaned, df 49G after clean.
+Report: [report.md](../bench/results/wasm-jobhandle-2026-12-17/report.md).

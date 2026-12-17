@@ -1,0 +1,1 @@
+wasm-pool-bench mode=accept units=524288 seconds=0.044 rate=11912358.0 cpu-us=0.057 errors=0 guest=spin bytes-per-job=80.0 allocs-per-job=2.00 ran-before=0 ran-after-teardown=20 witness-ok=1 queue=524288
