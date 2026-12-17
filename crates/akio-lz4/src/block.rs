@@ -631,37 +631,42 @@ pub(crate) fn decompress_into(
         i += 1;
 
         // Fast path: short literals (< 15) and short match (< 15 -> 4..=18), away from buffer ends.
+        // `out.buf.len() <= limit` always holds, so `pos + WILD <= buf.len()` ensures `pos + 32 <= limit`.
+        let mut pos = out.pos;
+        let buf = out.buf.as_mut_slice();
         while (tok & 0x0F) != 0x0F
             && (tok & 0xF0) != 0xF0
             && i + 16 <= src.len()
-            && out.pos + WILD <= out.buf.len()
-            && out.pos + WILD <= limit
+            && pos + WILD <= buf.len()
         {
             let ll = usize::from(tok >> 4);
-            let pos = out.pos;
-            out.buf[pos..pos + 16].copy_from_slice(&src[i..i + 16]);
-            let pos = pos + ll;
+            buf[pos..pos + 16].copy_from_slice(&src[i..i + 16]);
+            pos += ll;
             i += ll;
             let off = usize::from(u16::from_le_bytes([src[i], src[i + 1]]));
             i += 2;
             if off == 0 || off > pos - hist {
+                out.pos = pos;
                 return Err(Error::BadOffset);
             }
             let ml = usize::from(tok & 0x0F) + MIN_MATCH;
             let start = pos - off;
-            if off >= 16 {
-                out.buf.copy_within(start..start + 16, pos);
+            if off >= 18 {
+                buf.copy_within(start..start + 18, pos);
+            } else if off >= 16 {
+                buf.copy_within(start..start + 16, pos);
                 if ml > 16 {
-                    out.buf[pos + 16] = out.buf[start + 16];
-                    out.buf[pos + 17] = out.buf[start + 17];
+                    buf[pos + 16] = buf[start + 16];
+                    buf[pos + 17] = buf[start + 17];
                 }
             } else {
-                copy_overlap_short(&mut out.buf, start, pos, off, ml);
+                copy_overlap_short(buf, start, pos, off, ml);
             }
-            out.pos = pos + ml;
+            pos += ml;
             tok = *src.get(i).ok_or(Error::Truncated)?;
             i += 1;
         }
+        out.pos = pos;
 
         let mut ll = usize::from(tok >> 4);
         if ll == 15 {

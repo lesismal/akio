@@ -40,9 +40,22 @@ const COPY_TABLE: [u16; 256] = {
     t
 };
 
+struct Scratch {
+    table: Vec<u16>,
+    buf: Vec<u8>,
+}
+
+impl Scratch {
+    fn new() -> Self {
+        Self {
+            table: vec![0u16; TABLE_SIZE],
+            buf: vec![0u8; SCRATCH_BOUND],
+        }
+    }
+}
+
 thread_local! {
-    static SNAPPY_TABLE: RefCell<Vec<u16>> = RefCell::new(vec![0u16; TABLE_SIZE]);
-    static SNAPPY_SCRATCH: RefCell<Vec<u8>> = RefCell::new(vec![0u8; SCRATCH_BOUND]);
+    static SNAPPY_SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::new());
 }
 
 /// The largest output [`compress`] writes for `n` bytes of input (the reference's
@@ -68,17 +81,14 @@ pub const fn max_compressed_len(n: usize) -> usize {
 pub fn compress(data: &[u8]) -> Vec<u8> {
     let n = u32::try_from(data.len()).expect("snappy: input of 4 GiB or more");
     if data.len() <= FRAGMENT {
-        return SNAPPY_SCRATCH.with(|s_cell| {
-            SNAPPY_TABLE.with(|t_cell| {
-                if let (Ok(mut scratch), Ok(mut table)) =
-                    (s_cell.try_borrow_mut(), t_cell.try_borrow_mut())
-                {
-                    let mut d = write_varint(&mut scratch, n);
-                    d = fragment_slice(data, &mut scratch, d, &mut table);
-                    return scratch[..d].to_vec();
-                }
-                compress_alloc(data, n)
-            })
+        return SNAPPY_SCRATCH.with(|cell| {
+            if let Ok(mut s) = cell.try_borrow_mut() {
+                let s = &mut *s;
+                let mut d = write_varint(&mut s.buf, n);
+                d = fragment_slice(data, &mut s.buf, d, &mut s.table);
+                return s.buf[..d].to_vec();
+            }
+            compress_alloc(data, n)
         });
     }
     compress_alloc(data, n)
@@ -89,24 +99,20 @@ fn compress_alloc(data: &[u8], n: u32) -> Vec<u8> {
     let mut hdr = [0u8; 5];
     let hlen = write_varint(&mut hdr, n);
     out.extend_from_slice(&hdr[..hlen]);
-    SNAPPY_SCRATCH.with(|s_cell| {
-        SNAPPY_TABLE.with(|t_cell| {
-            if let (Ok(mut scratch), Ok(mut table)) =
-                (s_cell.try_borrow_mut(), t_cell.try_borrow_mut())
-            {
-                for f in data.chunks(FRAGMENT) {
-                    let d = fragment_slice(f, &mut scratch, 0, &mut table);
-                    out.extend_from_slice(&scratch[..d]);
-                }
-            } else {
-                let mut scratch = vec![0u8; SCRATCH_BOUND];
-                let mut table = vec![0u16; TABLE_SIZE];
-                for f in data.chunks(FRAGMENT) {
-                    let d = fragment_slice(f, &mut scratch, 0, &mut table);
-                    out.extend_from_slice(&scratch[..d]);
-                }
+    SNAPPY_SCRATCH.with(|cell| {
+        if let Ok(mut s) = cell.try_borrow_mut() {
+            let s = &mut *s;
+            for f in data.chunks(FRAGMENT) {
+                let d = fragment_slice(f, &mut s.buf, 0, &mut s.table);
+                out.extend_from_slice(&s.buf[..d]);
             }
-        });
+        } else {
+            let mut s = Scratch::new();
+            for f in data.chunks(FRAGMENT) {
+                let d = fragment_slice(f, &mut s.buf, 0, &mut s.table);
+                out.extend_from_slice(&s.buf[..d]);
+            }
+        }
     });
     out
 }
@@ -115,18 +121,15 @@ fn compress_alloc(data: &[u8], n: u32) -> Vec<u8> {
 /// scratch buffer and passes the exact slice to `f`.
 pub(crate) fn compress_block_with<R>(chunk: &[u8], f: impl FnOnce(&[u8]) -> R) -> R {
     let n = u32::try_from(chunk.len()).expect("snappy: input of 4 GiB or more");
-    SNAPPY_SCRATCH.with(|s_cell| {
-        SNAPPY_TABLE.with(|t_cell| {
-            if let (Ok(mut scratch), Ok(mut table)) =
-                (s_cell.try_borrow_mut(), t_cell.try_borrow_mut())
-            {
-                let mut d = write_varint(&mut scratch, n);
-                d = fragment_slice(chunk, &mut scratch, d, &mut table);
-                return f(&scratch[..d]);
-            }
-            let packed = compress_alloc(chunk, n);
-            f(&packed)
-        })
+    SNAPPY_SCRATCH.with(|cell| {
+        if let Ok(mut s) = cell.try_borrow_mut() {
+            let s = &mut *s;
+            let mut d = write_varint(&mut s.buf, n);
+            d = fragment_slice(chunk, &mut s.buf, d, &mut s.table);
+            return f(&s.buf[..d]);
+        }
+        let packed = compress_alloc(chunk, n);
+        f(&packed)
     })
 }
 
@@ -457,20 +460,21 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
     let mut pos = out.pos;
     while i < data.len() {
         // Fast path inside pre-zeroed frontier `out.buf.len() <= end`.
+        let buf = out.buf.as_mut_slice();
         while i < data.len() {
             let tag = data[i];
             if tag & 3 == 0 {
                 let len_code = usize::from(tag >> 2);
-                if len_code < 16 && i + 17 <= data.len() && pos + 16 <= out.buf.len() {
+                if len_code < 16 && i + 17 <= data.len() && pos + 16 <= buf.len() {
                     let len = len_code + 1;
-                    out.buf[pos..pos + 16].copy_from_slice(&data[i + 1..i + 17]);
+                    buf[pos..pos + 16].copy_from_slice(&data[i + 1..i + 17]);
                     i += 1 + len;
                     pos += len;
                     continue;
                 }
                 break;
             }
-            if i + 5 <= data.len() && pos + 64 <= out.buf.len() {
+            if i + 5 <= data.len() && pos + 64 <= buf.len() {
                 let entry = COPY_TABLE[usize::from(tag)];
                 let len = usize::from(entry & 0x7F);
                 let extra = usize::from((entry >> 7) & 7);
@@ -489,21 +493,21 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
                 let mstart = pos - off;
                 if off >= 16 {
                     if len <= 16 {
-                        out.buf.copy_within(mstart..mstart + 16, pos);
+                        buf.copy_within(mstart..mstart + 16, pos);
                     } else {
                         let mut k = 0;
                         while k < len {
-                            out.buf.copy_within(mstart + k..mstart + k + 16, pos + k);
+                            buf.copy_within(mstart + k..mstart + k + 16, pos + k);
                             k += 16;
                         }
                     }
                 } else if off == 1 {
-                    let b = out.buf[mstart];
-                    out.buf[pos..pos + len].fill(b);
+                    let b = buf[mstart];
+                    buf[pos..pos + len].fill(b);
                 } else if off >= len {
-                    out.buf.copy_within(mstart..mstart + len, pos);
+                    buf.copy_within(mstart..mstart + len, pos);
                 } else {
-                    copy_overlap(&mut out.buf, mstart, pos, len);
+                    copy_overlap(buf, mstart, pos, len);
                 }
                 pos += len;
                 continue;
