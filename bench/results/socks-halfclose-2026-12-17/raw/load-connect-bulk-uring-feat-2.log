@@ -1,0 +1,1 @@
+socks-halfclose-bench mode=connect-bulk units=8592929004 seconds=2.000 rate=34.371 cpu-us=0.8193 errors=0 proto=connect backend=uring threads=2 conns=8 gbit-s=34.371 cpu-s-per-gb=0.8193

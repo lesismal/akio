@@ -1,0 +1,1 @@
+socks-halfclose-bench mode=connect-echo units=406354 seconds=2.000 rate=203171.6 cpu-us=23.526 errors=0 proto=connect backend=uring threads=2 conns=32

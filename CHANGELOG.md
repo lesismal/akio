@@ -10,6 +10,26 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Benchmarks: `akio-socks` tunnels pass half-close on; early data forwarded on upstream open (M15-T47)
+
+- **akio-socks, akio-http**: measured on the quiet host (`gpu51`) in one `quiet.sh` window
+  (2026-12-17 16:41:28-16:50:47 local / 08:41:28-08:50:47 UTC), base `575ab8fe0` (`ddeac74cd^`),
+  feat `ddeac74cd` (ADR-191 phase 3, akit A312), cur = branch tree (main `ec09a8f2e` + harness;
+  runner `795e69c6f`), zero harness source difference (`socks-halfclose-bench` default allocator
+  + `socks-halfclose-mem` counting allocator), 24 scenarios × tree set × 5 rounds, 2 proxy I/O
+  threads, CPUs 2-9, 330/330 rows, 0 failed/zero-rate/retries/errors, 37 CONTENDED excluded (293
+  clean, clean n 2-5/cell), 0 CONTENDED_lost. Across all 12 SOCKS5 and HTTP `CONNECT` bulk and
+  64 B echo cells (work stealing, event loops, io_uring), `feat/base` is 0.996-1.010 with CPU
+  within ~1% (no measurable cost; `cur/base` 0.987-1.020). Per idle tunnel (2,000 tunnels),
+  `Slot` adds +48 B (`early: Mutex<Early>` + `half_close: bool`): SOCKS5 +47-48 B RSS
+  (+45.7-48.1 B heap, +1.2-1.3%), HTTP `CONNECT` +28-33 B RSS (+21.8-24.3 B heap, offset by
+  removing `Tunnel::pending: Vec<u8>`), 0 extra allocs; in `cur`, RSS is below `base` on all 6
+  cells and live heap is below `feat` on all 6 cells (below `base` on 4 of 6; SOCKS5 ws +25.3 B
+  and el +35.7 B remain above `base`). Early-data + half-close (feat/cur only, 2,000 tunnels): SOCKS5 23.1k-26.3k tunnels/s
+  (`cur/feat` 1.010-1.017), HTTP `CONNECT` 30.5k-35.2k on feat vs 25.0k-28.1k on cur (later cur
+  drift). No production change; optimized: checked, no further pass. Report:
+  [report](bench/results/socks-halfclose-2026-12-17/report.md).
+
 ### Benchmarks: RSA encryption with OAEP (M15-T46)
 
 - **akio-crypto**: `rsa-oaep-bench` (ADR-203, akit A329) against OpenSSL 3.0.13 `libcrypto` and

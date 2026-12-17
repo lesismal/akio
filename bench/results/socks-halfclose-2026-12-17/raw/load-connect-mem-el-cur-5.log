@@ -1,0 +1,1 @@
+socks-halfclose-mem mode=connect-mem units=2000 seconds=0.606 rate=3864.6 cpu-us=0.000 errors=0 proto=connect backend=epoll threads=2 conns=2000 rss-per-tunnel=3864.6 heap-per-tunnel=3638.8 allocs-per-tunnel=22.03
