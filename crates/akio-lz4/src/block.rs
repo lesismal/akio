@@ -215,8 +215,10 @@ fn fast_copy_short(dst: &mut [u8], src: &[u8]) {
     dst[..len].copy_from_slice(src);
 }
 
-/// Writes a sequence whose literal length fits in 16 bytes into `dst[d..]` (caller guarantees
-/// `lit_start + 16 <= src.len()` and `d + 32 <= dst.len()`).
+/// Writes a sequence whose literal length fits in 16 bytes and whose match length fits in a
+/// single extension byte (`match_len < 15 + MIN_MATCH + 255`) into `dst[d..]` (caller guarantees
+/// `lit_len <= 16`, `lit_start + 16 <= src.len()`, `match_len < 15 + MIN_MATCH + 255`, and
+/// `d + 32 <= dst.len()`, which covers the 21-byte worst case).
 #[inline(always)]
 #[allow(clippy::cast_possible_truncation)]
 fn write_short_seq(
@@ -232,7 +234,8 @@ fn write_short_seq(
     dst[d] = ((lit_len.min(15) as u8) << 4) | ml.min(15) as u8;
     d += 1;
     if lit_len >= 15 {
-        d = length_slice(dst, d, lit_len);
+        dst[d] = (lit_len - 15) as u8;
+        d += 1;
     }
     dst[d..d + 16].copy_from_slice(&src[lit_start..lit_start + 16]);
     d += lit_len;
@@ -244,10 +247,13 @@ fn write_short_seq(
     dst[d + 1] = off[1];
     d += 2;
     if ml >= 15 {
-        d = length_slice(dst, d, ml);
+        dst[d] = (ml - 15) as u8;
+        d += 1;
     }
     d
 }
+
+const SHORT_MATCH_MAX: usize = 15 + MIN_MATCH + 255;
 
 trait EncSink {
     fn write_seq(&mut self, src: &[u8], lit_start: usize, lit_end: usize, offset: usize, match_len: usize);
@@ -262,7 +268,11 @@ impl EncSink for SliceEnc<'_> {
     #[inline(always)]
     fn write_seq(&mut self, src: &[u8], lit_start: usize, lit_end: usize, offset: usize, match_len: usize) {
         let lit_len = lit_end - lit_start;
-        if lit_len <= 16 && lit_start + 16 <= src.len() && self.d + 32 <= self.dst.len() {
+        if lit_len <= 16
+            && match_len < SHORT_MATCH_MAX
+            && lit_start + 16 <= src.len()
+            && self.d + 32 <= self.dst.len()
+        {
             self.d = write_short_seq(self.dst, self.d, src, lit_start, lit_len, offset, match_len);
             return;
         }
@@ -304,7 +314,11 @@ impl EncSink for StackEnc<'_> {
         match_len: usize,
     ) {
         let lit_len = lit_end - lit_start;
-        if lit_len <= 16 && lit_start + 16 <= src.len() && self.d + 32 <= self.buf.len() {
+        if lit_len <= 16
+            && match_len < SHORT_MATCH_MAX
+            && lit_start + 16 <= src.len()
+            && self.d + 32 <= self.buf.len()
+        {
             self.d = write_short_seq(&mut self.buf, self.d, src, lit_start, lit_len, offset, match_len);
             return;
         }
@@ -631,13 +645,15 @@ pub(crate) fn decompress_into(
         i += 1;
 
         // Fast path: short literals (< 15) and short match (< 15 -> 4..=18), away from buffer ends.
-        // `out.buf.len() <= limit` always holds, so `pos + WILD <= buf.len()` ensures `pos + 32 <= limit`.
+        // `out.buf` may be pre-zeroed past a frame block's `limit` (`block_end < out.limit`), so
+        // clamp to `fast_end = buf.len().min(limit)` to keep both slice writes and `pos` in bounds.
         let mut pos = out.pos;
         let buf = out.buf.as_mut_slice();
+        let fast_end = buf.len().min(limit);
         while (tok & 0x0F) != 0x0F
             && (tok & 0xF0) != 0xF0
             && i + 16 <= src.len()
-            && pos + WILD <= buf.len()
+            && pos + WILD <= fast_end
         {
             let ll = usize::from(tok >> 4);
             buf[pos..pos + 16].copy_from_slice(&src[i..i + 16]);
@@ -757,5 +773,50 @@ mod tests {
             decompress_block(&bomb, 1 + 4 + 15 + 7 * 255).unwrap().len(),
             1805
         );
+    }
+
+    #[test]
+    fn stack_enc_long_match_near_buffer_end() {
+        // Inputs > 64 KiB use `StackEnc` (`[u8; 8192]`). Drive `StackEnc::d` close to 8160 before
+        // a long run (`ml >= 15 + 255`) so `write_short_seq` would overflow `[u8; 8192]` if it
+        // accepted arbitrarily long matches.
+        let mut x = 0x1234_5678u32;
+        let mut noise = Vec::with_capacity(8200);
+        for _ in 0..8200 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            noise.push((x >> 24) as u8);
+        }
+        for prefix_len in (8080..=8160).step_by(4) {
+            let mut data = Vec::with_capacity(prefix_len + 60_020);
+            data.extend_from_slice(&noise[..prefix_len]);
+            // Anchor a short match back into `noise[0..4]` so `StackEnc::write_seq_slow` places
+            // `d` right near 8160, followed immediately by a long run of a single byte.
+            data.extend_from_slice(&noise[..4]);
+            data.extend(std::iter::repeat_n(0xAAu8, 60_000));
+            data.extend_from_slice(b"tail!");
+            assert!(data.len() > FRAME_BLOCK_MAX);
+            let packed = compress_block(&data);
+            assert_eq!(
+                decompress_block(&packed, data.len()).unwrap(),
+                data,
+                "prefix_len = {prefix_len}"
+            );
+        }
+        // Also exercise exact SHORT_MATCH_MAX boundaries on both SliceEnc (<= 64 KiB) and StackEnc.
+        for run in [18usize, 19, 273, 274, 275, 4096] {
+            let mut small = vec![b'A'; run + 16];
+            small.extend_from_slice(b"end!!");
+            let packed = compress_block(&small);
+            assert_eq!(decompress_block(&packed, small.len()).unwrap(), small);
+
+            let mut large = vec![0u8; FRAME_BLOCK_MAX];
+            for (idx, b) in large.iter_mut().enumerate() {
+                *b = ((idx * 37) ^ (idx >> 5)) as u8;
+            }
+            large.extend(std::iter::repeat_n(b'Z', run + 8));
+            large.extend_from_slice(b"end!!");
+            let packed = compress_block(&large);
+            assert_eq!(decompress_block(&packed, large.len()).unwrap(), large);
+        }
     }
 }

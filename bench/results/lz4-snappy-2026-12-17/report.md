@@ -79,8 +79,8 @@ C `liblz4` (`1.10.0`) and pure-Rust `snap` (`1.1.2`) / `lz4_flex` (`0.11.7` `saf
   - Decoder: `Out` output window with a pre-zeroed `WILD` (`32`-byte) guard tail; local slice/cursor
     registers (`pos`, `buf = out.buf.as_mut_slice()`) inside `decompress_into`; fast 16-byte literal
     `copy_from_slice` and `off >= 18` / `off >= 16` `copy_within` paths in place of per-sequence
-    `Vec::extend_from_slice`/`extend_from_within`; `decompress_frame` pre-reserves `(src.len() *
-    2).min(limit)` when `content_size` is absent (as in Kafka frames).
+    `Vec::extend_from_slice`/`extend_from_within`; `decompress_frame` pre-reserves `src.len().min(room)`
+    when `content_size` is absent (as in Kafka frames).
   - Encoder: stack `[u16; 4096]` hash table + `thread_local!` `LZ4_SCRATCH` for `<= 64 KiB` inputs
     (`compress_frame` via `compress_chunk_with` and `compress_block`), avoiding per-call
     `vec![0u32; 4096]` heap allocation; `thread_local!` `LZ4_U32_TABLE` + `8 KiB` stack buffer for

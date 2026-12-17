@@ -429,11 +429,9 @@ impl Out {
     }
 
     #[inline(always)]
-    fn ensure_room(&mut self, end: usize) {
-        if end > self.buf.len() {
-            // Only used when chunk > 64 KiB; advance zeroed frontier in 64 KiB chunks.
-            let next = (self.pos + (64 << 10)).min(end);
-            self.buf.resize(next, 0);
+    fn ensure_room(&mut self, target: usize) {
+        if target > self.buf.len() {
+            self.buf.resize(target, 0);
         }
     }
 
@@ -540,8 +538,7 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
                     return Err(Error::SizeMismatch);
                 }
                 if pos + len > out.buf.len() {
-                    out.pos = pos;
-                    out.ensure_room((pos + len + (64 << 10)).min(end));
+                    out.ensure_room((pos + len).saturating_add(64 << 10).min(end));
                 }
                 out.buf[pos..pos + len].copy_from_slice(&data[i..i + len]);
                 i += len;
@@ -580,8 +577,7 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
             return Err(Error::SizeMismatch);
         }
         if pos + len > out.buf.len() {
-            out.pos = pos;
-            out.ensure_room((pos + len + (64 << 10)).min(end));
+            out.ensure_room((pos + len).saturating_add(64 << 10).min(end));
         }
         let mstart = pos - off;
         copy_match_slice(&mut out.buf, mstart, pos, off, len);
@@ -689,5 +685,34 @@ mod tests {
         );
         assert_eq!(header(&[0x80]), Err(Error::Truncated));
         assert_eq!(header(&[]), Err(Error::Truncated));
+    }
+
+    #[test]
+    fn literal_over_64k_round_trips() {
+        // A single raw Snappy literal larger than the 64 KiB pre-zeroed frontier must grow
+        // `Out::buf` to cover `pos + len`, not clamp to `pos + 64 KiB`.
+        let payload: Vec<u8> = (0..70_000usize).map(|i| ((i * 73) ^ (i >> 3)) as u8).collect();
+        let mut encoded = Vec::with_capacity(10 + payload.len());
+        let mut hdr = [0u8; 5];
+        #[allow(clippy::cast_possible_truncation)]
+        let hlen = write_varint(&mut hdr, payload.len() as u32);
+        encoded.extend_from_slice(&hdr[..hlen]);
+        literal(&mut encoded, &payload);
+        assert_eq!(decompress(&encoded, payload.len()).unwrap(), payload);
+
+        // Also test a >64 KiB literal starting at a non-zero offset followed by a copy.
+        let mut combined = Vec::with_capacity(100 + payload.len() + 32);
+        combined.extend(std::iter::repeat_n(b'k', 100));
+        combined.extend_from_slice(&payload);
+        combined.extend_from_slice(&payload[payload.len() - 32..]);
+
+        let mut encoded2 = Vec::with_capacity(16 + combined.len());
+        #[allow(clippy::cast_possible_truncation)]
+        let hlen2 = write_varint(&mut hdr, combined.len() as u32);
+        encoded2.extend_from_slice(&hdr[..hlen2]);
+        literal(&mut encoded2, &combined[..100]);
+        literal(&mut encoded2, &payload);
+        copy(&mut encoded2, 32, 32);
+        assert_eq!(decompress(&encoded2, combined.len()).unwrap(), combined);
     }
 }
