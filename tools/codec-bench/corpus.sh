@@ -75,8 +75,14 @@ PY
 fi
 if [ "${SILESIA:-0}" = 1 ] && [ ! -f "$dir/silesia.tar" ]; then
   tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/silesia.zip" https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip
-  mkdir "$tmp/s" && (cd "$tmp/s" && unzip -q ../silesia.zip)
+  if curl -fsSL --speed-limit 200000 --speed-time 10 -o "$tmp/silesia.zip" https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip; then
+    mkdir "$tmp/s" && (cd "$tmp/s" && unzip -q ../silesia.zip)
+  else
+    curl -fsSL -o "$tmp/silesia-gh.zip" https://codeload.github.com/MiloszKrajewski/SilesiaCorpus/zip/refs/heads/master
+    unzip -q "$tmp/silesia-gh.zip" -d "$tmp"
+    mkdir "$tmp/s"
+    for z in "$tmp"/SilesiaCorpus-master/*.zip; do unzip -q -o "$z" -d "$tmp/s"; done
+  fi
   tar -C "$tmp/s" -cf "$dir/silesia.tar" .
   rm -rf "$tmp"
 fi
