@@ -12,12 +12,12 @@ takes a waiting job out unrun or traps its running call; `close` still interrupt
 job through the job's interrupt; the meter's check per slice still reads one interrupt) and
 **`fabefd7a9`** (ADR-218, CHANGELOG, DEV-PLAN, ADR index). **base** = `2d7698620`, the parent of
 `bf36e27d7` (the tree before ADR-218); **feat** = `fabefd7a9`, the batch tip; **cur** = the branch
-tree (main `6715b783b` + this harness). None of the three is called main. The left: "Same-run A/B
+tree (main `efbb5f58c` + this harness). None of the three is called main. The left: "Same-run A/B
 against main if akit's `wasm` scenario moves: each accepted job now allocates its interrupt (an
 `Arc<AtomicBool>`) and takes a `Weak` of the pool; the meter's check per slice is unchanged."
 
 Later main work is **cur drift, not the batch**: M15-T11's wasm benchmark and interpreter
-optimizations (`0de5cdd2` + `a8774b95`), T25, T44 and the rest of main through `6715b783b`. The
+optimizations (`0de5cdd2` + `a8774b95`), T25, T44, T45 and the rest of main through `efbb5f58c`. The
 change is found with `git log -S'pub struct JobHandle' -- crates/akio-wasm/src/pool.rs` =
 `bf36e27d7`; its parent is `2d7698620`.
 
