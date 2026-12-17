@@ -1,8 +1,11 @@
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/nvme0n1p6  458G  388G   47G  90% /
- 17:56:11 up 11 days, 2 min,  6 users,  load average: 0.95, 0.99, 0.75
-0.95 0.99 0.75 1/791 1508511
+ 00:40:12 up 11 days,  6:46,  7 users,  load average: 0.93, 1.21, 1.76
+0.93 1.21 1.76 1/883 2226671
 active
 active
 quiet=absent
-27
+32798
+fitbench-server|Up 8 seconds
+fitbench-wsbackend|Up 8 seconds
+fitbench-backend|Up 8 seconds

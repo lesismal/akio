@@ -1,14 +1,14 @@
 Filesystem      Size  Used Avail Use% Mounted on
-/dev/nvme0n1p6  458G  388G   47G  90% /
+/dev/nvme0n1p6  458G  387G   48G  89% /
                total        used        free      shared  buff/cache   available
-Mem:            61Gi        50Gi       2.5Gi        11Gi        31Gi        11Gi
+Mem:            61Gi        51Gi       2.3Gi        11Gi        30Gi        10Gi
 Swap:             0B          0B          0B
- 17:41:04 up 10 days, 23:47,  6 users,  load average: 0.12, 0.12, 0.17
-0.12 0.12 0.17 1/793 1455702
+ 00:23:53 up 11 days,  6:30,  6 users,  load average: 3.20, 5.88, 3.07
+3.20 5.88 3.07 1/814 2166545
 active
 active
 2
 quiet=absent
--rw-r--r-- 1 root root 0 Dec 17 16:41 /root/bench.lock
+-rw-r--r-- 1 root root 0 Dec 18 00:17 /root/bench.lock
 2000500
 rustc 1.100.0 (0ef1bc386 2026-11-09)

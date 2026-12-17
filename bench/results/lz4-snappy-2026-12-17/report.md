@@ -1,40 +1,41 @@
 # M15-T48: LZ4 and Snappy codecs (Kafka, Pulsar) (ADR-204, akit A330)
 
 Measured on the quiet host (`gpu51`: AMD Ryzen 7 7800X3D 8-Core Processor, 16 CPUs, 61 GiB RAM,
-Linux `7.0.0-44-generic`, `rustc 1.100.0`) in one uninterrupted `quiet.sh` window on **2026-12-17
-17:41:19-17:56:02 +08:00** (`09:41:04-09:56:21 UTC` including build/fetch/clean).
+Linux `7.0.0-44-generic`, `rustc 1.100.0`) in one uninterrupted `quiet.sh` window on **2026-12-18
+00:25:15-00:40:05 +08:00** (`2026-12-17 16:23:53-16:40:21 UTC` including build/fetch/clean).
 
 ## Outcome
 
 Safe-Rust (`#![forbid(unsafe_code)]`, zero-dependency, public API unchanged, compressed bytes
 bit-identical to `base`) optimizations raised `akio-lz4` and `akio-snappy` substantially across
-every tested Kafka batch and Silesia (`raw` vs `base` `ec09a8f2e`), bringing `akio` within reach of
-C `liblz4` (`1.10.0`) and pure-Rust `snap` (`1.1.2`) / `lz4_flex` (`0.11.7` `safe-encode` +
-`safe-decode` + `frame`):
+every tested Kafka batch and Silesia (`cur` `b55f1e509` vs `base` `c2e27e561`), bringing `akio`
+within reach of C `liblz4` (`1.10.0`) and pure-Rust `snap` (`1.1.2`) / `lz4_flex` (`0.11.7`
+`safe-encode` + `safe-decode` + `frame`):
 
 - **Snappy (`akio-snappy`)**: produces the **exact same compressed size (`0.000` ratio diff)** as
   `snap` across every corpus in both raw (`6,616` / `24,825` / `398,975` / `102,126,770` B) and
   32 KiB xerial framing (`6,636` / `25,582` / `409,497` / `105,573,884` B). After removing per-call
   32 KiB heap table allocations, quadratic xerial `reserve_exact` reallocations, and per-tag `Vec`
-  pushes, `akio` improves over `base` by **1.184-1.278×** on encode (`648-1,363` vs `542-1,111`
-  MB/s) and **1.471-1.860×** on reference decode (`1,144-3,950` vs `746-2,477` MB/s), reaching
-  **0.724-0.888×** of `snap` on encode and **0.789-0.868×** on decode.
+  pushes, `akio` improves over `base` by **1.167-1.271×** on encode (`640.2-1,356.5` vs
+  `541.2-1,114.3` MB/s) and **1.480-1.859×** on reference decode (`1,144.0-3,946.5` vs
+  `743.0-2,413.9` MB/s), reaching **0.724-0.879×** of `snap` on encode and **0.790-0.874×** on
+  decode.
 - **LZ4 frame (`akio-lz4`, Kafka 64 KiB independent blocks, header checksum only)**: compressed size
-  matches `base` (`ec09a8f2e`) identically and is within `-0.12%` to `+1.93%` of `liblz4`
+  matches `base` (`c2e27e561`) identically and is within `-0.12%` to `+1.93%` of `liblz4`
   (`0.400-0.492` vs `0.393-0.483` ratio; `lz4_flex` `0.386-0.491`). Compared with `base`, `akio`
-  gains **1.066-1.128×** on encode (`687-1,744` MB/s) and **1.477-1.583×** on reference decode
-  (`1,471-4,248` MB/s). Against references, `akio` encodes at **0.882-0.901×** of C `liblz4` and
-  **1.069-1.764×** of `lz4_flex` `FrameEncoder`, and decodes at **0.494-0.776×** of C `liblz4`
-  (`0.942-3.474×` of `lz4_flex` `FrameDecoder`, leading `lz4_flex` by `2.44-3.47×` on 16/64 KiB
+  gains **1.055-1.115×** on encode (`678.3-1,733.1` MB/s) and **1.450-1.590×** on reference decode
+  (`1,468.2-4,206.3` MB/s). Against references, `akio` encodes at **0.876-0.893×** of C `liblz4`
+  and **1.070-1.764×** of `lz4_flex` `FrameEncoder`, and decodes at **0.493-0.774×** of C `liblz4`
+  (`0.764-3.401×` of `lz4_flex` `FrameDecoder`, leading `lz4_flex` by `2.405-3.401×` on 16/64 KiB
   Kafka frames).
 - **LZ4 raw block (`akio-lz4`, Pulsar)**: compressed size matches `base` identically and stays
-  within `-0.12%` to `+2.51%` of `liblz4`. Compared with `base`, `akio` gains **1.016-1.124×** on
-  encode (`636-1,733` MB/s) and **1.399-1.513×** on reference decode (`1,595-4,492` MB/s), reaching
-  **0.737-0.884×** of C `liblz4` encode (**0.881-0.990×** of `lz4_flex` block) and
-  **0.331-0.777×** of C `liblz4` decode (**0.651-0.884×** of `lz4_flex` block).
+  within `-0.12%` to `+2.51%` of `liblz4`. Compared with `base`, `akio` gains **1.029-1.115×** on
+  encode (`635.7-1,730.1` MB/s) and **1.399-1.520×** on reference decode (`1,585.5-4,431.3` MB/s),
+  reaching **0.747-0.878×** of C `liblz4` encode (**0.881-0.987×** of `lz4_flex` block) and
+  **0.332-0.775×** of C `liblz4` decode (**0.639-0.883×** of `lz4_flex` block).
 - **Optimization stop condition (`Optimized?` = `yes`, checked, no further pass)**: what remains
-  between `akio` (~4.2-4.5 GB/s block decode on small batches, 1.5-1.6 GB/s on Silesia) and C
-  `liblz4` (7.6-10.4 GB/s) / `snap` (4.6-4.9 GB/s) / `lz4_flex` block (5.0-6.9 GB/s) is intrinsic
+  between `akio` (~4.2-4.4 GB/s block decode on small batches, 1.5-1.6 GB/s on Silesia) and C
+  `liblz4` (7.6-10.5 GB/s) / `snap` (4.6-4.9 GB/s) / `lz4_flex` block (5.0-6.9 GB/s) is intrinsic
   to `#![forbid(unsafe_code)]` slice bounds checks on variable-length copies/table lookups and the
   compact 4096-entry LZ4 hash table (`TABLE_SIZE = 4096`, `FRAME_BLOCK_MAX = 64 KiB` stack `[u16;
   4096]`). Checked; no further cheap safe-Rust pass without inflating hash memory or relaxing
@@ -43,12 +44,13 @@ C `liblz4` (`1.10.0`) and pure-Rust `snap` (`1.1.2`) / `lz4_flex` (`0.11.7` `saf
 ## Provenance & Method
 
 - **Trees compared (same-run A/B + reference crates)**:
-  - `base`: `ec09a8f2e` (`ec09a8f2e291efb7e494ae085790c3c2a2bc7272`, `Merge M15-T50`, unmodified
-    `crates/akio-lz4` and `crates/akio-snappy`), built with identical `tools/codec-bench` source from
-    `cur` (SHA-256 `cd4e5ab88fe1b68aba39c67a527e69f2f24f8cf03b7f444149fcd1a13fd05404`).
-  - `akio` (`cur`): `aac189741` (`aac18974137c948660f88cc3579ad8620b273662`, commits `809ff2e0d` +
-    `d18581cf1` + `6c458eb15` + `aac189741`), built in release profile with `rustc 1.100.0`
-    (SHA-256 `bb2079321a79a26bceccfe95edee3dd261cd64736a5d31939ba3c1a62196069d`).
+  - `base`: `c2e27e561` (`c2e27e561e62778cded37bed07403e6cb5004582`, `main`, unmodified
+    `crates/akio-lz4` and `crates/akio-snappy`), built with identical `tools/codec-bench` source
+    from `cur` (SHA-256 `cd4e5ab88fe1b68aba39c67a527e69f2f24f8cf03b7f444149fcd1a13fd05404`).
+  - `akio` (`cur`): `b55f1e509` (rebased onto `c2e27e561`: commits `84a102099` + `bab64285a` +
+    `09ab5573c` + `2c38994a0` + `8d04f9b02` + `91b92e16b` + `b55f1e509`), built in release profile
+    with `rustc 1.100.0` (SHA-256
+    `bf89a6a63b5c51679b610cd73b8cf140e80eab348da3bc9e4f2c0fef409f48db`).
 - **Reference dependencies (`tools/codec-bench/Cargo.toml`, excluded from root workspace)**:
   - `lz4-sys = "1.11"` (C `liblz4` 1.10.0)
   - `lz4_flex = "0.11"` (`0.11.7`, `default-features = false, features = ["std", "safe-decode", "safe-encode", "frame"]`)
@@ -75,20 +77,23 @@ C `liblz4` (`1.10.0`) and pure-Rust `snap` (`1.1.2`) / `lz4_flex` (`0.11.7` `saf
 
 ## Changes in `cur`
 
-- **`akio-lz4` (`crates/akio-lz4/src/block.rs`, `frame.rs`, commits `809ff2e0d`, `aac189741`)**:
+- **`akio-lz4` (`crates/akio-lz4/src/block.rs`, `frame.rs`, commits `84a102099`, `2c38994a0`, `91b92e16b`)**:
   - Decoder: `Out` output window with a pre-zeroed `WILD` (`32`-byte) guard tail; local slice/cursor
-    registers (`pos`, `buf = out.buf.as_mut_slice()`) inside `decompress_into`; fast 16-byte literal
-    `copy_from_slice` and `off >= 18` / `off >= 16` `copy_within` paths in place of per-sequence
-    `Vec::extend_from_slice`/`extend_from_within`; `decompress_frame` pre-reserves `src.len().min(room)`
-    when `content_size` is absent (as in Kafka frames).
+    registers (`pos`, `buf = out.buf.as_mut_slice()`, `fast_end = buf.len().min(limit)`) inside
+    `decompress_into`; fast 16-byte literal `copy_from_slice` and `off >= 18` / `off >= 16`
+    `copy_within` paths in place of per-sequence `Vec::extend_from_slice`/`extend_from_within`;
+    `decompress_frame` pre-reserves `src.len().min(room)` when `content_size` is absent (as in
+    Kafka frames).
   - Encoder: stack `[u16; 4096]` hash table + `thread_local!` `LZ4_SCRATCH` for `<= 64 KiB` inputs
     (`compress_frame` via `compress_chunk_with` and `compress_block`), avoiding per-call
     `vec![0u32; 4096]` heap allocation; `thread_local!` `LZ4_U32_TABLE` + `8 KiB` stack buffer for
-    larger raw blocks (`compress_into_chunked`).
-- **`akio-snappy` (`crates/akio-snappy/src/raw.rs`, `xerial.rs`, commits `809ff2e0d`, `aac189741`)**:
+    larger raw blocks (`compress_into_chunked`); `write_short_seq` bounded to `lit_len <= 16` and
+    `match_len < SHORT_MATCH_MAX` (`274`, single extension byte, worst-case 21 B <= 32 B guard).
+- **`akio-snappy` (`crates/akio-snappy/src/raw.rs`, `xerial.rs`, commits `84a102099`, `2c38994a0`, `91b92e16b`)**:
   - Decoder: geometric `Out` growth capped at `limit` (eliminating `O(N^2)` `reserve_exact`
-    reallocations in `xerial::decompress_any`'s 32 KiB block loop), `COPY_TABLE` (`[u16; 256]`)
-    entry lookup, and 16-byte slice copies (`buf = out.buf.as_mut_slice()`) in `decompress_body`.
+    reallocations in `xerial::decompress_any`'s 32 KiB block loop), `Out::ensure_room(target)`
+    resizing cleanly for literals `> 64 KiB`, `COPY_TABLE` (`[u16; 256]`) entry lookup, and 16-byte
+    slice copies (`buf = out.buf.as_mut_slice()`) in `decompress_body`.
   - Encoder: adaptive `table_log_for` (`8..=14`), unified `thread_local!` `SNAPPY_SCRATCH`
     (`Scratch` holding both hash table and output staging buffer), and fast `<= 16`-byte literal
     copies.
@@ -99,83 +104,83 @@ C `liblz4` (`1.10.0`) and pure-Rust `snap` (`1.1.2`) / `lz4_flex` (`0.11.7` `saf
 
 | Corpus | raw B | size (ratio) akio / liblz4 / lz4_flex | enc n (base/akio/c/flex) | enc base MB/s | enc akio MB/s | enc liblz4 MB/s | enc lz4_flex MB/s | enc akio/base | enc akio/liblz4 | enc akio/lz4_flex | CPU us/MB base / akio / c / flex |
 |---|---:|---|---|---:|---:|---:|---:|---|---|---|---:|
-| Kafka 16 KiB | 16,384 | 6,936 (0.423) / 6,944 (0.424) / 6,574 (0.401) | 6/7/7/6 | 1,545.4 (1,470.4-1,557.9) | 1,744.0 (1,726.2-1,744.6) | 1,977.0 (1,970.9-1,982.8) | 1,017.8 (1,001.5-1,022.7) | 1.128 (1.123, 1.117-1.187) | 0.882 (0.882, 0.871-0.885) | 1.713 (1.714, 1.705-1.724) | 647.0 / 573.4 / 505.8 / 982.0 |
-| Kafka 64 KiB | 65,536 | 26,317 (0.402) / 25,818 (0.394) / 25,321 (0.386) | 7/7/5/6 | 1,552.5 (1,546.6-1,554.2) | 1,722.4 (1,714.6-1,724.3) | 1,923.1 (1,913.0-1,925.7) | 976.2 (971.3-979.1) | 1.109 (1.109, 1.104-1.111) | 0.896 (0.896, 0.892-0.901) | 1.764 (1.761, 1.756-1.775) | 644.0 / 580.5 / 519.9 / 1024.0 |
-| Kafka 1 MiB | 1,048,576 | 419,440 (0.400) / 412,010 (0.393) / 405,516 (0.387) | 7/7/7/7 | 953.6 (948.1-959.1) | 1,039.7 (1,029.9-1,041.0) | 1,170.1 (1,166.0-1,172.5) | 830.1 (822.0-841.5) | 1.090 (1.089, 1.078-1.097) | 0.889 (0.887, 0.881-0.889) | 1.253 (1.251, 1.226-1.266) | 1049.3 / 961.9 / 853.6 / 1204.1 |
-| Silesia (212 MB) | 211,957,760 | 104,366,213 (0.492) / 102,463,068 (0.483) / 104,087,103 (0.491) | 7/7/7/7 | 643.9 (643.2-645.4) | 686.7 (685.8-688.4) | 762.5 (761.2-763.0) | 642.4 (624.2-646.8) | 1.066 (1.066, 1.064-1.070) | 0.901 (0.900, 0.899-0.904) | 1.069 (1.071, 1.061-1.099) | 1552.1 / 1457.3 / 1311.5 / 1556.4 |
+| Kafka 16 KiB | 16,384 | 6,936 (0.423) / 6,944 (0.424) / 6,574 (0.401) | 7/7/7/7 | 1,553.9 (1,449.8-1,557.6) | 1,733.1 (1,723.3-1,735.3) | 1,975.7 (1,965.4-1,979.1) | 1,022.3 (1,017.0-1,030.5) | 1.115 (1.116, 1.109-1.189) | 0.877 (0.877, 0.871-0.882) | 1.695 (1.692, 1.672-1.706) | 643.4 / 576.9 / 506.1 / 978.0 |
+| Kafka 64 KiB | 65,536 | 26,317 (0.402) / 25,818 (0.394) / 25,321 (0.386) | 7/7/6/7 | 1,551.7 (1,549.9-1,555.3) | 1,714.7 (1,693.2-1,717.6) | 1,920.1 (1,910.5-1,924.8) | 972.0 (961.6-977.3) | 1.105 (1.102, 1.090-1.108) | 0.893 (0.893, 0.881-0.897) | 1.764 (1.764, 1.735-1.773) | 644.4 / 582.7 / 520.6 / 1028.4 |
+| Kafka 1 MiB | 1,048,576 | 419,440 (0.400) / 412,010 (0.393) / 405,516 (0.387) | 7/7/6/7 | 953.3 (944.5-965.1) | 1,023.7 (1,018.1-1,027.3) | 1,168.8 (1,165.7-1,171.9) | 838.3 (823.9-845.0) | 1.074 (1.076, 1.055-1.082) | 0.876 (0.877, 0.871-0.879) | 1.221 (1.223, 1.206-1.243) | 1049.3 / 976.0 / 854.4 / 1192.1 |
+| Silesia (212 MB) | 211,957,760 | 104,366,213 (0.492) / 102,463,068 (0.483) / 104,087,103 (0.491) | 7/7/7/7 | 643.0 (641.4-643.5) | 678.3 (678.0-678.6) | 762.7 (762.0-762.9) | 634.0 (629.0-641.2) | 1.055 (1.055, 1.054-1.058) | 0.889 (0.890, 0.889-0.890) | 1.070 (1.070, 1.058-1.078) | 1556.3 / 1474.3 / 1311.5 / 1578.0 |
 
 | Corpus | dec n (base/akio/own/c/flex) | dec base MB/s | dec akio (ref) MB/s | dec akio (own) MB/s | dec liblz4 MB/s | dec lz4_flex MB/s | dec akio/base | dec akio/liblz4 | dec akio/lz4_flex | CPU us/MB base / akio / c / flex |
 |---|---|---|---|---:|---:|---:|---|---|---|---:|
-| Kafka 16 KiB | 7/5/6/7/6 | 2,862.9 (2,852.0-2,916.3) | 4,228.2 (4,188.1-4,237.7) | 4,262.3 (4,156.3-4,276.1) | 7,588.4 (7,550.0-7,629.7) | 1,216.9 (1,175.1-1,220.5) | 1.477 (1.463, 1.450-1.482) | 0.557 (0.556, 0.549-0.560) | 3.474 (3.466, 3.433-3.490) | 349.2 / 236.4 / 131.8 / 821.7 |
-| Kafka 64 KiB | 6/6/7/7/7 | 2,782.5 (2,739.2-2,792.1) | 4,247.9 (4,162.6-4,274.5) | 4,300.2 (4,203.6-4,305.4) | 8,306.7 (8,260.3-8,321.1) | 1,741.2 (1,734.5-1,774.8) | 1.527 (1.524, 1.491-1.553) | 0.511 (0.511, 0.500-0.517) | 2.440 (2.435, 2.390-2.457) | 359.4 / 235.3 / 120.4 / 574.2 |
-| Kafka 1 MiB | 7/7/7/7/7 | 1,798.2 (1,778.8-1,809.8) | 2,790.8 (2,777.9-2,812.5) | 2,816.3 (2,790.9-2,837.4) | 5,652.3 (5,503.9-5,728.5) | 3,640.8 (3,584.5-3,669.4) | 1.552 (1.552, 1.537-1.569) | 0.494 (0.497, 0.487-0.508) | 0.767 (0.764, 0.761-0.785) | 556.8 / 358.5 / 176.9 / 274.5 |
-| Silesia (212 MB) | 7/7/7/7/7 | 928.7 (918.8-936.9) | 1,470.5 (1,463.8-1,472.0) | 1,480.5 (1,473.9-1,485.8) | 1,894.5 (1,892.3-1,900.3) | 1,560.6 (1,550.6-1,568.5) | 1.583 (1.584, 1.571-1.600) | 0.776 (0.775, 0.773-0.777) | 0.942 (0.940, 0.935-0.949) | 1075.2 / 679.4 / 527.2 / 640.0 |
+| Kafka 16 KiB | 7/6/6/7/7 | 2,872.0 (2,665.7-2,920.1) | 4,165.4 (4,061.0-4,172.1) | 4,197.1 (3,958.8-4,235.8) | 7,586.7 (7,476.9-7,635.9) | 1,224.7 (1,208.9-1,245.4) | 1.450 (1.439, 1.410-1.565) | 0.549 (0.548, 0.533-0.558) | 3.401 (3.399, 3.306-3.450) | 347.9 / 240.1 / 131.8 / 816.5 |
+| Kafka 64 KiB | 7/7/7/6/6 | 2,798.1 (2,722.4-2,853.0) | 4,206.3 (4,192.2-4,216.1) | 4,238.8 (4,217.1-4,257.7) | 8,320.3 (8,283.8-8,349.5) | 1,748.9 (1,723.8-1,768.7) | 1.503 (1.503, 1.477-1.547) | 0.506 (0.506, 0.502-0.509) | 2.405 (2.403, 2.378-2.444) | 357.1 / 237.7 / 120.2 / 571.7 |
+| Kafka 1 MiB | 7/6/7/7/7 | 1,802.4 (1,755.7-1,808.6) | 2,784.0 (2,773.9-2,813.4) | 2,804.4 (2,797.6-2,822.7) | 5,652.2 (5,521.4-5,691.2) | 3,642.4 (3,562.3-3,661.7) | 1.545 (1.549, 1.538-1.571) | 0.493 (0.495, 0.488-0.506) | 0.764 (0.770, 0.761-0.783) | 554.3 / 359.6 / 176.9 / 274.5 |
+| Silesia (212 MB) | 7/7/7/7/7 | 923.3 (911.3-925.7) | 1,468.2 (1,454.0-1,469.7) | 1,474.6 (1,465.6-1,478.9) | 1,896.2 (1,888.5-1,900.8) | 1,560.4 (1,542.5-1,563.5) | 1.590 (1.591, 1.572-1.613) | 0.774 (0.773, 0.770-0.776) | 0.941 (0.941, 0.936-0.943) | 1082.7 / 680.9 / 527.2 / 641.3 |
 
 ### LZ4 raw block (Pulsar)
 
 | Corpus | raw B | size (ratio) akio / liblz4 / lz4_flex | enc n (base/akio/c/flex) | enc base MB/s | enc akio MB/s | enc liblz4 MB/s | enc lz4_flex MB/s | enc akio/base | enc akio/liblz4 | enc akio/lz4_flex | CPU us/MB base / akio / c / flex |
 |---|---:|---|---|---:|---:|---:|---:|---|---|---|---:|
-| Kafka 16 KiB | 16,384 | 6,921 (0.422) / 6,929 (0.423) / 6,920 (0.422) | 7/7/5/6 | 1,541.1 (1,477.1-1,552.6) | 1,732.8 (1,729.1-1,743.6) | 2,024.8 (2,007.6-2,037.0) | 1,851.3 (1,822.1-1,855.5) | 1.124 (1.127, 1.114-1.173) | 0.856 (0.855, 0.849-0.868) | 0.936 (0.940, 0.933-0.951) | 648.8 / 576.8 / 493.8 / 540.1 |
-| Kafka 64 KiB | 65,536 | 26,302 (0.401) / 25,803 (0.394) / 25,306 (0.386) | 7/7/7/6 | 1,546.9 (1,516.3-1,551.7) | 1,722.8 (1,664.8-1,728.6) | 1,949.3 (1,846.6-1,954.9) | 1,739.6 (1,736.3-1,746.0) | 1.114 (1.113, 1.073-1.136) | 0.884 (0.885, 0.853-0.933) | 0.990 (0.990, 0.958-0.992) | 646.4 / 580.4 / 512.7 / 574.6 |
-| Kafka 1 MiB | 1,048,576 | 411,291 (0.392) / 401,204 (0.383) / 401,170 (0.383) | 7/7/7/7 | 851.6 (848.9-855.6) | 865.3 (864.1-872.0) | 1,174.0 (1,172.8-1,176.9) | 909.1 (903.8-909.8) | 1.016 (1.017, 1.011-1.027) | 0.737 (0.737, 0.734-0.743) | 0.952 (0.953, 0.950-0.959) | 1174.4 / 1154.9 / 851.4 / 1101.0 |
-| Silesia (212 MB) | 211,957,760 | 101,630,779 (0.479) / 100,881,385 (0.476) / 101,066,760 (0.477) | 7/7/7/7 | 619.3 (616.4-620.5) | 635.8 (634.3-643.7) | 803.7 (801.0-805.2) | 721.5 (717.4-721.7) | 1.027 (1.031, 1.026-1.039) | 0.791 (0.791, 0.789-0.799) | 0.881 (0.882, 0.879-0.897) | 1615.3 / 1573.3 / 1243.1 / 1387.0 |
+| Kafka 16 KiB | 16,384 | 6,921 (0.422) / 6,929 (0.423) / 6,920 (0.422) | 7/6/7/5 | 1,551.2 (1,540.7-1,554.4) | 1,730.1 (1,714.8-1,734.8) | 2,023.4 (2,012.7-2,028.8) | 1,850.9 (1,825.3-1,859.6) | 1.115 (1.116, 1.104-1.122) | 0.855 (0.855, 0.846-0.861) | 0.935 (0.940, 0.929-0.949) | 644.6 / 577.7 / 494.0 / 540.3 |
+| Kafka 64 KiB | 65,536 | 26,302 (0.401) / 25,803 (0.394) / 25,306 (0.386) | 6/6/6/7 | 1,549.9 (1,506.2-1,552.9) | 1,714.8 (1,697.2-1,716.4) | 1,954.1 (1,944.8-1,960.4) | 1,736.8 (1,684.2-1,745.8) | 1.106 (1.107, 1.094-1.137) | 0.878 (0.879, 0.875-0.881) | 0.987 (0.984, 0.977-0.992) | 645.1 / 582.7 / 511.7 / 575.7 |
+| Kafka 1 MiB | 1,048,576 | 411,291 (0.392) / 401,204 (0.383) / 401,170 (0.383) | 7/7/7/7 | 851.6 (841.6-853.9) | 879.2 (872.4-883.6) | 1,176.8 (1,174.5-1,178.6) | 909.9 (902.2-912.3) | 1.032 (1.030, 1.028-1.039) | 0.747 (0.747, 0.741-0.750) | 0.966 (0.967, 0.961-0.972) | 1174.5 / 1138.5 / 849.3 / 1100.4 |
+| Silesia (212 MB) | 211,957,760 | 101,630,779 (0.479) / 100,881,385 (0.476) / 101,066,760 (0.477) | 7/7/7/7 | 618.0 (610.4-619.2) | 635.7 (634.8-635.9) | 803.5 (801.4-807.0) | 721.5 (720.6-722.9) | 1.029 (1.029, 1.027-1.040) | 0.791 (0.791, 0.788-0.792) | 0.881 (0.881, 0.879-0.882) | 1618.1 / 1572.9 / 1245.5 / 1384.7 |
 
 | Corpus | dec n (base/akio/own/c/flex) | dec base MB/s | dec akio (ref) MB/s | dec akio (own) MB/s | dec liblz4 MB/s | dec lz4_flex MB/s | dec akio/base | dec akio/liblz4 | dec akio/lz4_flex | CPU us/MB base / akio / c / flex |
 |---|---|---|---|---:|---:|---:|---|---|---|---:|
-| Kafka 16 KiB | 7/7/7/7/7 | 3,006.9 (2,905.4-3,103.0) | 4,491.6 (4,272.3-4,516.6) | 4,558.5 (4,472.4-4,571.2) | 8,894.0 (8,811.3-8,956.3) | 6,899.9 (6,839.7-7,017.9) | 1.494 (1.491, 1.377-1.520) | 0.505 (0.505, 0.477-0.513) | 0.651 (0.648, 0.619-0.660) | 332.6 / 222.6 / 112.3 / 144.9 |
-| Kafka 64 KiB | 5/6/7/7/7 | 2,869.5 (2,789.6-2,887.5) | 4,342.8 (4,292.5-4,362.7) | 4,371.9 (4,321.1-4,421.0) | 8,359.5 (8,331.1-8,382.8) | 6,523.7 (6,401.4-6,560.9) | 1.513 (1.516, 1.510-1.560) | 0.520 (0.521, 0.513-0.522) | 0.666 (0.667, 0.657-0.680) | 348.2 / 230.3 / 119.6 / 153.2 |
-| Kafka 1 MiB | 7/5/7/7/7 | 2,468.2 (2,452.7-2,517.1) | 3,453.7 (3,446.1-3,475.2) | 2,895.7 (2,871.8-2,923.1) | 10,448.2 (10,362.2-10,489.1) | 4,992.8 (4,940.8-5,000.1) | 1.399 (1.400, 1.372-1.411) | 0.331 (0.330, 0.329-0.334) | 0.692 (0.693, 0.692-0.703) | 405.1 / 289.3 / 95.7 / 200.2 |
-| Silesia (212 MB) | 7/7/7/7/7 | 1,075.0 (1,073.4-1,078.6) | 1,594.6 (1,589.5-1,597.9) | 1,480.9 (1,479.8-1,484.7) | 2,052.9 (2,047.4-2,060.9) | 1,803.0 (1,794.6-1,806.2) | 1.483 (1.482, 1.479-1.484) | 0.777 (0.777, 0.773-0.779) | 0.884 (0.884, 0.881-0.889) | 929.4 / 627.5 / 487.1 / 554.3 |
+| Kafka 16 KiB | 7/5/7/7/7 | 3,016.3 (2,957.7-3,103.9) | 4,431.3 (4,346.1-4,446.2) | 4,488.9 (4,429.8-4,499.0) | 8,952.5 (8,869.9-8,984.8) | 6,931.2 (6,782.7-6,986.0) | 1.469 (1.441, 1.428-1.498) | 0.495 (0.495, 0.490-0.496) | 0.639 (0.639, 0.627-0.650) | 331.5 / 225.7 / 111.7 / 144.3 |
+| Kafka 64 KiB | 5/5/5/7/6 | 2,838.8 (2,757.7-2,939.7) | 4,314.2 (4,285.1-4,321.3) | 4,324.5 (4,284.5-4,328.5) | 8,385.9 (8,355.2-8,414.0) | 6,543.3 (6,304.7-6,599.7) | 1.520 (1.509, 1.470-1.555) | 0.514 (0.513, 0.511-0.516) | 0.659 (0.658, 0.650-0.684) | 352.2 / 231.8 / 119.2 / 152.8 |
+| Kafka 1 MiB | 6/5/7/6/7 | 2,477.4 (2,457.6-2,515.5) | 3,466.5 (3,409.0-3,486.8) | 2,875.5 (2,859.4-2,889.7) | 10,454.1 (10,383.5-10,476.0) | 5,023.2 (4,985.3-5,062.9) | 1.399 (1.392, 1.380-1.409) | 0.332 (0.331, 0.326-0.336) | 0.690 (0.688, 0.684-0.692) | 403.7 / 288.2 / 95.8 / 199.0 |
+| Silesia (212 MB) | 7/6/5/6/6 | 1,070.9 (1,062.7-1,073.5) | 1,585.5 (1,569.9-1,589.6) | 1,473.0 (1,469.2-1,478.6) | 2,045.0 (2,030.2-2,057.7) | 1,796.5 (1,763.1-1,804.8) | 1.481 (1.480, 1.465-1.496) | 0.775 (0.774, 0.772-0.781) | 0.883 (0.883, 0.879-0.890) | 934.1 / 630.3 / 488.9 / 557.2 |
 
 ### Snappy raw (Pulsar)
 
 | Corpus | raw B | size (ratio) akio / snap | enc n (base/akio/snap) | enc base MB/s | enc akio MB/s | enc snap MB/s | enc akio/base | enc akio/snap | CPU us/MB base / akio / snap |
 |---|---:|---|---|---:|---:|---:|---|---|---:|
-| Kafka 16 KiB | 16,384 | 6,616 (0.404) / 6,616 (0.404) | 7/7/7 | 1,046.0 (1,044.0-1,048.5) | 1,329.8 (1,318.5-1,335.8) | 1,828.2 (1,795.9-1,842.3) | 1.271 (1.269, 1.261-1.278) | 0.727 (0.731, 0.716-0.740) | 956.0 / 751.8 / 546.9 |
-| Kafka 64 KiB | 65,536 | 24,825 (0.379) / 24,825 (0.379) | 7/7/7 | 1,111.0 (1,102.8-1,117.0) | 1,351.7 (1,346.6-1,354.4) | 1,753.3 (1,738.4-1,758.5) | 1.217 (1.216, 1.210-1.225) | 0.771 (0.771, 0.769-0.777) | 899.5 / 739.5 / 570.3 |
-| Kafka 1 MiB | 1,048,576 | 398,975 (0.380) / 398,975 (0.380) | 7/6/7 | 751.9 (750.1-756.0) | 890.1 (881.0-892.2) | 1,064.5 (1,063.8-1,068.9) | 1.184 (1.180, 1.172-1.187) | 0.836 (0.835, 0.828-0.837) | 1328.9 / 1123.3 / 939.3 |
-| Silesia (212 MB) | 211,957,760 | 102,126,770 (0.482) / 102,126,770 (0.482) | 7/7/7 | 548.3 (546.7-551.8) | 649.8 (645.1-651.1) | 731.8 (723.1-733.0) | 1.185 (1.185, 1.178-1.190) | 0.888 (0.888, 0.884-0.900) | 1825.3 / 1540.3 / 1365.8 |
+| Kafka 16 KiB | 16,384 | 6,616 (0.404) / 6,616 (0.404) | 6/7/6 | 1,043.6 (1,028.1-1,047.7) | 1,325.6 (1,319.6-1,333.2) | 1,831.8 (1,804.8-1,836.0) | 1.270 (1.274, 1.260-1.295) | 0.724 (0.725, 0.719-0.733) | 958.3 / 754.3 / 545.4 |
+| Kafka 64 KiB | 65,536 | 24,825 (0.379) / 24,825 (0.379) | 7/7/7 | 1,114.3 (1,111.2-1,117.1) | 1,344.7 (1,337.0-1,346.5) | 1,755.7 (1,733.7-1,768.9) | 1.207 (1.206, 1.200-1.211) | 0.766 (0.764, 0.759-0.776) | 897.2 / 743.5 / 569.1 |
+| Kafka 1 MiB | 1,048,576 | 398,975 (0.380) / 398,975 (0.380) | 6/6/6 | 754.3 (749.5-759.0) | 888.8 (879.0-889.5) | 1,066.9 (1,063.5-1,073.9) | 1.178 (1.179, 1.158-1.183) | 0.833 (0.833, 0.822-0.836) | 1323.6 / 1123.8 / 937.2 |
+| Silesia (212 MB) | 211,957,760 | 102,126,770 (0.482) / 102,126,770 (0.482) | 7/7/7 | 548.8 (547.4-551.0) | 640.2 (638.4-642.6) | 728.4 (723.6-729.8) | 1.167 (1.166, 1.161-1.173) | 0.879 (0.880, 0.876-0.882) | 1823.4 / 1563.5 / 1371.4 |
 
 | Corpus | dec n (base/akio/own/snap) | dec base MB/s | dec akio (ref) MB/s | dec akio (own) MB/s | dec snap MB/s | dec akio/base | dec akio/snap | CPU us/MB base / akio / snap |
 |---|---|---|---|---:|---:|---|---|---:|
-| Kafka 16 KiB | 7/6/7/6 | 2,411.8 (2,376.9-2,512.4) | 3,949.5 (3,918.5-3,953.8) | 3,945.5 (3,706.7-3,968.0) | 4,880.7 (4,868.3-4,887.6) | 1.638 (1.637, 1.591-1.663) | 0.809 (0.809, 0.809-0.810) | 414.6 / 253.2 / 204.9 |
-| Kafka 64 KiB | 7/7/7/6 | 2,013.4 (1,997.2-2,181.1) | 3,745.5 (3,698.7-3,754.8) | 3,726.3 (3,703.0-3,751.7) | 4,621.5 (4,617.5-4,628.0) | 1.860 (1.853, 1.704-1.865) | 0.810 (0.810, 0.801-0.811) | 496.6 / 267.0 / 216.3 |
-| Kafka 1 MiB | 7/7/7/5 | 1,618.6 (1,597.3-1,634.5) | 2,689.9 (2,673.9-2,699.3) | 2,686.3 (2,677.4-2,702.5) | 3,230.1 (3,227.2-3,233.3) | 1.662 (1.660, 1.646-1.684) | 0.833 (0.832, 0.827-0.834) | 616.7 / 371.7 / 309.6 |
-| Silesia (212 MB) | 7/7/7/7 | 781.4 (779.5-786.5) | 1,149.5 (1,144.0-1,155.0) | 1,151.3 (1,145.5-1,154.3) | 1,371.8 (1,367.2-1,374.7) | 1.471 (1.468, 1.456-1.481) | 0.838 (0.838, 0.833-0.845) | 1278.0 / 870.9 / 729.6 |
+| Kafka 16 KiB | 6/7/6/7 | 2,413.9 (2,322.2-2,561.6) | 3,946.5 (3,914.0-3,966.8) | 3,951.6 (3,913.2-3,961.9) | 4,873.2 (4,588.0-4,881.8) | 1.635 (1.633, 1.533-1.703) | 0.810 (0.811, 0.805-0.865) | 414.2 / 253.5 / 205.2 |
+| Kafka 64 KiB | 7/7/7/6 | 2,016.3 (1,953.4-2,052.7) | 3,747.6 (3,696.6-3,763.1) | 3,719.2 (3,694.0-3,756.2) | 4,640.0 (4,626.8-4,656.4) | 1.859 (1.833, 1.831-1.913) | 0.808 (0.805, 0.797-0.811) | 495.5 / 266.8 / 215.5 |
+| Kafka 1 MiB | 7/6/6/7 | 1,605.0 (1,551.4-1,617.2) | 2,701.1 (2,685.7-2,714.2) | 2,711.0 (2,647.2-2,715.7) | 3,229.3 (3,221.2-3,233.7) | 1.683 (1.679, 1.668-1.750) | 0.836 (0.837, 0.831-0.842) | 622.7 / 369.8 / 309.6 |
+| Silesia (212 MB) | 6/7/7/7 | 782.6 (773.4-788.5) | 1,158.6 (1,155.0-1,164.6) | 1,156.9 (1,154.2-1,161.4) | 1,363.9 (1,353.5-1,368.4) | 1.480 (1.478, 1.472-1.504) | 0.849 (0.851, 0.849-0.855) | 1278.5 / 863.3 / 732.8 |
 
 ### Snappy xerial 32 KiB framing (Kafka)
 
 | Corpus | raw B | size (ratio) akio / snap | enc n (base/akio/snap) | enc base MB/s | enc akio MB/s | enc snap MB/s | enc akio/base | enc akio/snap | CPU us/MB base / akio / snap |
 |---|---:|---|---|---:|---:|---:|---|---|---:|
-| Kafka 16 KiB | 16,384 | 6,636 (0.405) / 6,636 (0.405) | 6/7/7 | 1,044.4 (1,035.3-1,048.8) | 1,334.3 (1,329.6-1,337.4) | 1,843.5 (1,817.4-1,850.8) | 1.278 (1.277, 1.268-1.289) | 0.724 (0.724, 0.718-0.733) | 957.5 / 749.0 / 542.4 |
-| Kafka 64 KiB | 65,536 | 25,582 (0.390) / 25,582 (0.390) | 7/6/6 | 1,098.7 (1,090.6-1,101.7) | 1,362.9 (1,360.4-1,366.1) | 1,820.5 (1,816.5-1,832.1) | 1.241 (1.241, 1.235-1.247) | 0.749 (0.749, 0.745-0.751) | 910.0 / 733.5 / 549.1 |
-| Kafka 1 MiB | 1,048,576 | 409,497 (0.391) / 409,497 (0.391) | 7/7/7 | 770.6 (763.3-772.3) | 925.3 (923.2-927.3) | 1,123.2 (1,117.4-1,126.8) | 1.201 (1.202, 1.195-1.209) | 0.824 (0.826, 0.819-0.829) | 1297.4 / 1080.2 / 889.4 |
-| Silesia (212 MB) | 211,957,760 | 105,573,884 (0.498) / 105,573,884 (0.498) | 7/7/7 | 542.2 (541.5-543.1) | 648.0 (645.0-649.4) | 736.8 (734.5-739.7) | 1.195 (1.195, 1.191-1.197) | 0.880 (0.879, 0.876-0.884) | 1844.2 / 1542.6 / 1355.9 |
+| Kafka 16 KiB | 16,384 | 6,636 (0.405) / 6,636 (0.405) | 7/7/5 | 1,047.7 (1,035.2-1,049.6) | 1,331.7 (1,313.1-1,335.9) | 1,838.2 (1,805.7-1,844.0) | 1.271 (1.272, 1.253-1.284) | 0.724 (0.724, 0.712-0.740) | 954.3 / 750.9 / 544.0 |
+| Kafka 64 KiB | 65,536 | 25,582 (0.390) / 25,582 (0.390) | 7/7/7 | 1,099.6 (1,090.1-1,103.4) | 1,356.5 (1,333.4-1,358.9) | 1,825.7 (1,818.3-1,831.9) | 1.234 (1.232, 1.208-1.247) | 0.743 (0.743, 0.728-0.747) | 909.9 / 736.7 / 547.7 |
+| Kafka 1 MiB | 1,048,576 | 409,497 (0.391) / 409,497 (0.391) | 7/7/6 | 772.7 (768.0-774.7) | 924.5 (917.5-926.5) | 1,128.1 (1,121.6-1,129.4) | 1.196 (1.197, 1.187-1.204) | 0.820 (0.820, 0.814-0.824) | 1293.7 / 1080.2 / 885.3 |
+| Silesia (212 MB) | 211,957,760 | 105,573,884 (0.498) / 105,573,884 (0.498) | 7/7/7 | 541.2 (539.4-544.0) | 640.8 (636.8-642.2) | 735.3 (730.2-737.9) | 1.184 (1.183, 1.171-1.191) | 0.872 (0.870, 0.867-0.879) | 1846.5 / 1559.2 / 1361.0 |
 
 | Corpus | dec n (base/akio/own/snap) | dec base MB/s | dec akio (ref) MB/s | dec akio (own) MB/s | dec snap MB/s | dec akio/base | dec akio/snap | CPU us/MB base / akio / snap |
 |---|---|---|---|---:|---:|---|---|---:|
-| Kafka 16 KiB | 7/7/6/6 | 2,476.9 (2,405.3-2,565.2) | 3,905.6 (3,750.4-3,945.1) | 3,932.7 (3,899.9-3,941.1) | 4,866.7 (4,845.3-4,875.5) | 1.577 (1.570, 1.504-1.624) | 0.803 (0.804, 0.774-0.811) | 403.4 / 255.8 / 205.4 |
-| Kafka 64 KiB | 7/6/7/7 | 2,087.3 (2,026.6-2,102.9) | 3,782.5 (3,758.7-3,805.2) | 3,792.8 (3,732.1-3,805.5) | 4,795.5 (4,748.8-4,798.9) | 1.812 (1.812, 1.799-1.855) | 0.789 (0.791, 0.784-0.798) | 478.7 / 264.3 / 208.5 |
-| Kafka 1 MiB | 5/6/7/7 | 1,651.6 (1,631.7-1,685.1) | 2,843.7 (2,822.3-2,851.7) | 2,833.4 (2,818.3-2,844.8) | 3,400.2 (3,391.9-3,400.4) | 1.722 (1.723, 1.697-1.743) | 0.836 (0.837, 0.830-0.839) | 606.4 / 351.9 / 294.1 |
-| Silesia (212 MB) | 7/7/7/7 | 746.1 (743.9-753.2) | 1,143.7 (1,137.9-1,146.3) | 1,143.4 (1,131.4-1,146.8) | 1,317.5 (1,313.9-1,322.3) | 1.533 (1.529, 1.518-1.536) | 0.868 (0.868, 0.861-0.872) | 1339.8 / 874.3 / 759.2 |
+| Kafka 16 KiB | 6/7/7/6 | 2,369.2 (2,332.4-2,439.4) | 3,933.4 (3,864.1-3,945.5) | 3,923.1 (3,872.2-3,955.8) | 4,885.8 (4,880.9-4,891.3) | 1.660 (1.637, 1.612-1.692) | 0.805 (0.801, 0.791-0.808) | 422.1 / 254.1 / 204.7 |
+| Kafka 64 KiB | 5/6/5/6 | 2,071.4 (2,043.2-2,151.2) | 3,797.0 (3,784.0-3,802.0) | 3,774.3 (3,750.9-3,807.1) | 4,808.2 (4,790.4-4,811.5) | 1.833 (1.844, 1.766-1.856) | 0.790 (0.790, 0.788-0.793) | 482.6 / 263.3 / 208.0 |
+| Kafka 1 MiB | 7/7/6/6 | 1,663.8 (1,642.4-1,680.0) | 2,880.5 (2,856.0-2,887.3) | 2,875.5 (2,860.1-2,883.2) | 3,397.7 (3,375.4-3,405.8) | 1.731 (1.735, 1.700-1.749) | 0.848 (0.848, 0.841-0.851) | 600.3 / 347.2 / 294.6 |
+| Silesia (212 MB) | 6/7/6/7 | 743.0 (732.2-748.1) | 1,144.0 (1,141.2-1,152.2) | 1,143.7 (1,138.5-1,148.9) | 1,309.5 (1,299.9-1,311.0) | 1.540 (1.542, 1.527-1.566) | 0.874 (0.874, 0.871-0.882) | 1344.5 / 874.3 / 762.7 |
 
 ### Observations
 
 - **CPU efficiency matches throughput inverse**: across every cell, `cpu_us_mb` scales inversely
   with throughput (single-threaded per-row execution). For example, `lz4-frame` decode on `Kafka 64
-  KiB` drops from `359.4` to `235.3 us/MB` vs `base` (`120.4` C `liblz4`, `574.2` `lz4_flex`
-  `FrameDecoder`), and `snappy-xerial` decode on `Kafka 64 KiB` drops from `478.7` to `264.3 us/MB`
-  (`208.5` `snap`).
-- **Frame vs block behavior**: in `lz4-frame`, `akio_lz4::decompress_frame` (`4,228-4,248 MB/s` on
-  16/64 KiB) outperforms `lz4_flex::frame::FrameDecoder` (`1,217-1,741 MB/s`) by `2.44-3.47×` on
+  KiB` drops from `357.1` to `237.7 us/MB` vs `base` (`120.2` C `liblz4`, `571.7` `lz4_flex`
+  `FrameDecoder`), and `snappy-xerial` decode on `Kafka 64 KiB` drops from `482.6` to `263.3 us/MB`
+  (`208.0` `snap`).
+- **Frame vs block behavior**: in `lz4-frame`, `akio_lz4::decompress_frame` (`4,165-4,206 MB/s` on
+  16/64 KiB) outperforms `lz4_flex::frame::FrameDecoder` (`1,225-1,749 MB/s`) by `2.405-3.401×` on
   small Kafka batches because `lz4_flex`'s streaming `Read` decoder carries per-frame I/O
   buffering overhead; on raw slices (`lz4-block`), `lz4_flex::block::decompress` leads `akio`
-  (`6,524-6,900` vs `4,343-4,492 MB/s`). In `lz4-block` on `Kafka 1 MiB` and `Silesia`, `akio`'s
-  `dec-own` (`2,896` / `1,481 MB/s`) is slower than `dec-ref` (`3,454` / `1,595 MB/s`) because
+  (`6,543-6,931` vs `4,314-4,431 MB/s`). In `lz4-block` on `Kafka 1 MiB` and `Silesia`, `akio`'s
+  `dec-own` (`2,876` / `1,473 MB/s`) is slower than `dec-ref` (`3,467` / `1,586 MB/s`) because
   `akio`'s 4096-entry encoder finds fewer/shorter matches past 64 KiB (`411,291` B vs `liblz4`'s
   `401,204` B) and emits slightly more sequences per MiB.
-- **No compressed size regression**: `base` (`ec09a8f2e`) and `akio` (`aac189741`) produce identical
-  compressed byte counts on all 16 `(codec, corpus)` pairs.
+- **No compressed size regression**: `base` (`c2e27e561`) and `akio` (`b55f1e509`) produce
+  identical compressed byte counts on all 16 `(codec, corpus)` pairs.
 
 ## Not measured
 
@@ -191,37 +196,36 @@ C `liblz4` (`1.10.0`) and pure-Rust `snap` (`1.1.2`) / `lz4_flex` (`0.11.7` `saf
 
 - **896/896 rows** across 7 rounds (`128` cells); `0` failed or zero-rate rows, `0` retries, `0`
   errors (`errors = 0`).
-- **35 `CONTENDED` rows** (all excluded from medians/ratios and retained in
-  [raw/rows.tsv](raw/rows.tsv); `other_ms_s` `25.1-153.1`), `0` `CONTENDED_lost`, leaving **861
+- **57 `CONTENDED` rows** (all excluded from medians/ratios and retained in
+  [raw/rows.tsv](raw/rows.tsv); `other_ms_s` `15.6-833.3`), `0` `CONTENDED_lost`, leaving **839
   clean rows** with **n = 5-7/7** per cell across all 128 cells.
 - `quiet.state`: `present/present` on **896/896** rows; `fit-llm.service`: `inactive/inactive` on
   **896/896** rows; `qwen4.service`: `active/active` on **896/896** rows.
-- Clean-row `other_ms_s`: `0.0-50.0` ms/s. Clean-row non-negative `strata_ms_s`: `0.0-4.9` ms/s (two
-  clean rows in `r=5 kafka-64k.json lz4-frame`, `dec-ref base` at `-98,346.1 ms/s` and `enc akio`
-  at `-98,596.9 ms/s`, both with `other_ms_s = 0.0`, recorded negative deltas from a `strata`
-  process exiting between before/after `/proc` snapshots).
+- Clean-row `other_ms_s`: `0.0-50.0` ms/s. Clean-row non-negative `strata_ms_s`: `0.0-4.6` ms/s
+  (6 clean rows recorded negative deltas `-152,142.9` to `-21,184.4 ms/s` from a `strata` process
+  exiting between before/after `/proc` snapshots, all with `other_ms_s` `0.0-10.7 ms/s`).
 - Host cleanup: `/root/t48` removed, `quiet.state` absent, `fit-llm.service` / `qwen4.service` /
   `gnome-remote-desktop.service` restored `active`, `48G` free on `/`, saved in
   [raw/host-after-clean.txt](raw/host-after-clean.txt).
 
 | Codec | Corpus | rows | other ms/s (min-max) | strata ms/s (min-max) | quiet present | fit-llm active | qwen4 active | CONTENDED | CONTENDED_lost | errors |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lz4-frame | Kafka 16 KiB | 63 | 0.0-76.5 | 0.0-25.5 | 63/63 | 0/63 | 63/63 | 6 | 0 | 0 |
-| lz4-frame | Kafka 64 KiB | 63 | 0.0-152.7 | -98596.9-98346.1 | 63/63 | 0/63 | 63/63 | 5 | 0 | 0 |
-| lz4-frame | Kafka 1 MiB | 63 | 0.0-50.0 | 0.0-0.0 | 63/63 | 0/63 | 63/63 | 0 | 0 | 0 |
-| lz4-frame | Silesia (212 MB) | 63 | 0.0-23.9 | 0.0-4.0 | 63/63 | 0/63 | 63/63 | 0 | 0 | 0 |
-| lz4-block | Kafka 16 KiB | 63 | 0.0-102.0 | 0.0-25.5 | 63/63 | 0/63 | 63/63 | 3 | 0 | 0 |
-| lz4-block | Kafka 64 KiB | 63 | 0.0-153.1 | -98596.9-25.5 | 63/63 | 0/63 | 63/63 | 4 | 0 | 0 |
-| lz4-block | Kafka 1 MiB | 63 | 0.0-50.1 | 0.0-0.0 | 63/63 | 0/63 | 63/63 | 2 | 0 | 0 |
-| lz4-block | Silesia (212 MB) | 63 | 0.0-20.8 | 0.0-4.2 | 63/63 | 0/63 | 63/63 | 0 | 0 | 0 |
-| snappy-raw | Kafka 16 KiB | 49 | 0.0-76.5 | 0.0-0.0 | 49/49 | 0/49 | 49/49 | 2 | 0 | 0 |
-| snappy-raw | Kafka 64 KiB | 49 | 0.0-51.0 | 0.0-0.0 | 49/49 | 0/49 | 49/49 | 1 | 0 | 0 |
-| snappy-raw | Kafka 1 MiB | 49 | 0.0-50.3 | 0.0-25.1 | 49/49 | 0/49 | 49/49 | 3 | 0 | 0 |
-| snappy-raw | Silesia (212 MB) | 49 | 0.0-23.4 | 0.0-3.6 | 49/49 | 0/49 | 49/49 | 0 | 0 | 0 |
-| snappy-xerial | Kafka 16 KiB | 49 | 0.0-51.0 | 0.0-25.5 | 49/49 | 0/49 | 49/49 | 3 | 0 | 0 |
-| snappy-xerial | Kafka 64 KiB | 49 | 0.0-51.0 | 0.0-25.5 | 49/49 | 0/49 | 49/49 | 3 | 0 | 0 |
+| lz4-frame | Kafka 16 KiB | 63 | 0.0-76.5 | 0.0-25.5 | 63/63 | 0/63 | 63/63 | 2 | 0 | 0 |
+| lz4-frame | Kafka 64 KiB | 63 | 0.0-102.0 | 0.0-25.5 | 63/63 | 0/63 | 63/63 | 3 | 0 | 0 |
+| lz4-frame | Kafka 1 MiB | 63 | 0.0-75.2 | 0.0-0.0 | 63/63 | 0/63 | 63/63 | 2 | 0 | 0 |
+| lz4-frame | Silesia (212 MB) | 63 | 0.0-30.7 | -23636.0-4.0 | 63/63 | 0/63 | 63/63 | 0 | 0 | 0 |
+| lz4-block | Kafka 16 KiB | 63 | 0.0-51.0 | 0.0-25.5 | 63/63 | 0/63 | 63/63 | 5 | 0 | 0 |
+| lz4-block | Kafka 64 KiB | 63 | 0.0-178.6 | -152142.9-0.0 | 63/63 | 0/63 | 63/63 | 10 | 0 | 0 |
+| lz4-block | Kafka 1 MiB | 63 | 0.0-50.1 | 0.0-25.1 | 63/63 | 0/63 | 63/63 | 4 | 0 | 0 |
+| lz4-block | Silesia (212 MB) | 63 | 0.0-833.3 | -23971.0-4.1 | 63/63 | 0/63 | 63/63 | 5 | 0 | 0 |
+| snappy-raw | Kafka 16 KiB | 49 | 0.0-76.5 | 0.0-25.5 | 49/49 | 0/49 | 49/49 | 4 | 0 | 0 |
+| snappy-raw | Kafka 64 KiB | 49 | 0.0-76.5 | 0.0-0.0 | 49/49 | 0/49 | 49/49 | 1 | 0 | 0 |
+| snappy-raw | Kafka 1 MiB | 49 | 0.0-125.6 | 0.0-0.0 | 49/49 | 0/49 | 49/49 | 5 | 0 | 0 |
+| snappy-raw | Silesia (212 MB) | 49 | 0.0-97.4 | -27755.5-4.4 | 49/49 | 0/49 | 49/49 | 1 | 0 | 0 |
+| snappy-xerial | Kafka 16 KiB | 49 | 0.0-51.0 | 0.0-25.5 | 49/49 | 0/49 | 49/49 | 4 | 0 | 0 |
+| snappy-xerial | Kafka 64 KiB | 49 | 0.0-76.5 | 0.0-25.5 | 49/49 | 0/49 | 49/49 | 6 | 0 | 0 |
 | snappy-xerial | Kafka 1 MiB | 49 | 0.0-50.3 | 0.0-25.1 | 49/49 | 0/49 | 49/49 | 3 | 0 | 0 |
-| snappy-xerial | Silesia (212 MB) | 49 | 0.0-19.4 | 0.0-4.9 | 49/49 | 0/49 | 49/49 | 0 | 0 | 0 |
+| snappy-xerial | Silesia (212 MB) | 49 | 0.0-50.6 | -25830.4-23111.6 | 49/49 | 0/49 | 49/49 | 2 | 0 | 0 |
 
 ## Reproduce
 

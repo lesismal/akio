@@ -10,7 +10,7 @@ The DEV-PLAN row (section 4): **LZ4 and Snappy codecs (Kafka, Pulsar)** in `akio
 - **LZ4 raw block (`lz4-block`, Pulsar)**: raw LZ4 block without size prefix (`akio_lz4::compress_block` / `decompress_block` vs `liblz4` `LZ4_compress_default` / `LZ4_decompress_safe` and `lz4_flex::block::{compress, decompress}`).
 - **Snappy raw (`snappy-raw`, Pulsar)**: raw Snappy (`akio_snappy::compress` / `decompress` vs `snap` 1.1.2 `snap::raw::{Encoder, Decoder}`).
 - **Snappy xerial (`snappy-xerial`, Kafka)**: 32 KiB xerial framing (`akio_snappy::compress_xerial` / `decompress_any` vs `snap::raw` wrapped in the same 32 KiB xerial loop, as `snap` has no built-in xerial framing).
-- **Same-run A/B (`base` vs `akio`)**: `base` = `ec09a8f2e` (the unmodified `akio-lz4` and `akio-snappy` on `main`), built with the identical `tools/codec-bench` source from `cur`; `akio` = `aac189741`, the branch tree with safe-Rust (`#![forbid(unsafe_code)]`, zero-dependency) optimizations.
+- **Same-run A/B (`base` vs `akio`)**: `base` = `c2e27e561` (the unmodified `akio-lz4` and `akio-snappy` on `main`), built with the identical `tools/codec-bench` source from `cur`; `akio` = `b55f1e509`, the branch tree with safe-Rust (`#![forbid(unsafe_code)]`, zero-dependency) optimizations.
 
 ## Corpus
 
