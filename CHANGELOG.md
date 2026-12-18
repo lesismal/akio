@@ -59,7 +59,7 @@ All notable changes to `akio` are documented here. The format follows
   `send_encoded`, exact `plain_hint`, `encode_plain` 200 fast path + `DateCache::end_line`,
   `#[inline]` `ResponseSlot`) across 7 rounds × 28 rows = `196` rows (`5` `CONTENDED` excluded,
   `191` clean, `0` `CONTENDED_lost`, `0` errors). On `c2e27e561`, `on` vs `off` saves `~14.5
-  ns/req` in-process (`188.2 → 173.7 ns/req`, `1.084×` / `-7.4%` CPU on `inproc-plain`),
+  ns/req` in-process (`188.2 → 173.7 ns/req`, `1.084×` / `-7.8%` CPU on `inproc-plain`),
   improves pipelined loopback `h2load --h1` (`io_uring` `1.027×` / `-2.5%` CPU, `work stealing`
   `1.018×` / paired `1.024×` / `-2.7%` CPU, `epoll` `/plaintext` `1.014×`, `epoll` `/hdr`
   `1.015×`), and leaves keep-alive unchanged (`1.001×`). Candidate Prototype 2A shifted loopback

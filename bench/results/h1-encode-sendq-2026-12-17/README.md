@@ -29,7 +29,7 @@ Zero harness source difference (`crates/akio-http/examples/encode-sendq-bench.rs
 identically in `base` and `cur`, using only API present at `c2e27e561`):
 - `inproc <off|on> 800000 plain`: 16-request pipelined virtual connection (`h1_user_path.rs` loop),
   `GET /pipeline` answering `"ok"` via `Context::text` (`encode_plain`), pinned to CPUs `2-9`.
-- `inproc <off|on> 800000 hdr`: same loop on `GET /hdr` answering `Response::text(200, "ok").header("x-b", "1")` (`Response::encode` / `send_into_queue`), pinned to CPUs `2-9`.
+- `inproc <off|on> 800000 hdr`: same loop on `GET /hdr` answering `Response::text(200, "Hello, World!").header("x-b", "1")` (`Response::encode` / `send_into_queue`), pinned to CPUs `2-9`.
 - `server 127.0.0.1:<port> 4 <epoll|ws|uring> <off|on>`: 4-thread server on CPUs `0-3` driven by
   `taskset -c 4-11 h2load -D 2 -t 8 --h1 -c 256` (`-m 16` for pipelined; 1 s warm-up unmeasured):
   - `epoll-ka-{off,on}`: `epoll` event loops, `/plaintext`, no pipelining.

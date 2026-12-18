@@ -57,7 +57,7 @@ akio 的所有重要变更都记录在这里。格式遵循
   精确 `plain_hint`、`encode_plain` 200 快路径 + `DateCache::end_line`、`#[inline]`
   `ResponseSlot`），共 7 轮 × 28 行 = `196` 行（`5` 行 `CONTENDED` 排除，`191` 行干净，`0` 行
   `CONTENDED_lost`，`0` 错误）。`c2e27e561` 上 `on` 对 `off` 在进程内减少约 `14.5 ns/请求`
-  （`inproc-plain` `188.2 → 173.7 ns/请求`，`1.084×` / CPU `-7.4%`），提升回环 `h2load --h1`
+  （`inproc-plain` `188.2 → 173.7 ns/请求`，`1.084×` / CPU `-7.8%`），提升回环 `h2load --h1`
   流水线吞吐（`io_uring` `1.027×` / CPU `-2.5%`、工作窃取 `1.018×` / 同轮 `1.024×` / CPU
   `-2.7%`、`epoll` `/plaintext` `1.014×`、`epoll` `/hdr` `1.015×`），keep-alive 持平
   （`1.001×`）。候选 Prototype 2A 在回环 `h2load` 上仅变化 `0.995–1.016×`，并导致

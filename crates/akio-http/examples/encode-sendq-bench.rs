@@ -8,7 +8,7 @@
 //! * `inproc <off|on> <rounds> [plain|hdr]`: runs the `h1_user_path` 16-request pipelined
 //!   virtual-connection loop (parse, route, handler, encode, queue; no engine or syscalls).
 //! * `server <addr> <threads> <epoll|ws|uring> <off|on>`: starts an HTTP/1 server serving
-//!   `/plaintext` (`Context::text`, ADR-242 fast path) and `/hdr` (`Context::send(Response)`
+//!   `/plaintext` (`Context::text`, ADR-242 fast path) and `/hdr` (`Context::respond(Response)`
 //!   with one extra header, ADR-223 `Response::encode` path).
 
 use std::{

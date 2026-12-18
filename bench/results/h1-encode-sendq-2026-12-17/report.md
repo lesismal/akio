@@ -6,14 +6,14 @@
 
 Turning `encode_into_send_queue` on in `main` (`c2e27e561`, `base`) already captures the available
 gain in userspace (`188.2 → 173.7 ns/req`, `1.084×` / paired `1.081×`, CPU `0.188 → 0.174 µs/req`,
-`-7.4%` on `inproc-plain`) and translates directly to pipelined socket `h2load` (`io_uring`
+`-7.8%` on `inproc-plain`) and translates directly to pipelined socket `h2load` (`io_uring`
 `5.942M → 6.101M req/s`, `1.027×` / paired `1.027×`, CPU `-2.5%`; `work stealing` `1.018×` /
 paired `1.024×`, CPU `-2.7%`; `epoll` `/plaintext` `1.014×` / paired `1.018×`; `epoll` `/hdr`
 `1.015×` / paired `1.028×`), while single-request `epoll` keep-alive stays unchanged (`1.001×`,
 one answer per empty queue already skips coalescing). Prototype 2A moved live socket `h2load` by
 `-0.5%` to `+1.6%` (`0.995×–1.016×`; `io_uring` `on` `1.005×`, `work stealing` `on` `1.012×`,
 `epoll` `on` `1.016×`), improved `inproc-plain` (`+3.0%` `off`, `+1.3%` `on`), **but regressed
-`inproc-hdr-off` (`0.963×`, paired `0.971×`, `272.6 → 283.1 ns/req`, CPU `+3.7%`)** — not a clean,
+`inproc-hdr-off` (`0.963×`, paired `0.971×`, `272.6 → 283.1 ns/req`, CPU `+3.9%`)** — not a clean,
 zero-regression win.
 
 ## What was measured and how
@@ -33,7 +33,8 @@ zero-regression win.
   row runs `1 s` warm-up (`16` conns) + `2 s` timed `h2load --h1 -c 256` (`-m 16` for pipelined).
 - **Schedule & hygiene**: `7` rounds × `7` workloads × `2` modes (`off`/`on`, flipped on even rounds)
   × `2` trees (`base`/`cur`, alternating order) = `196/196` rows completed (`ALLDONE=yes`,
-  `STOP=no`, `0` failed, `0` retries, `0` errors). `5` `CONTENDED` rows excluded from clean
+  `STOP=no`, `0` failed, `2` retries (`AddrInUse`, both succeeded on attempt 2), `0` errors). `5`
+  `CONTENDED` rows excluded from clean
   medians (`191` clean rows, `n = 6–7` per cell); `0` `CONTENDED_lost` (`quiet.state` present
   `196/196`, `fit-llm.service` active `0/196`, `qwen4.service` active `196/196`, clean `other`
   `0.0–39.4 ms/s`, clean `strata` `0.0–4.9 ms/s`).
@@ -55,7 +56,7 @@ zero-regression win.
 - **`inproc-plain` matches ADR-223's mechanism directly**: encoding straight into the queue's 4 KiB
   `RING_TAIL` buffer saves `akio_buf::get`, `akio_buf::put`, and the per-response coalescing copy
   for responses 2..N in a pipeline read, dropping per-request userspace cost by `14.5 ns/req`
-  (`188.2 → 173.7 ns`, CPU `-7.4%`).
+  (`188.2 → 173.7 ns`, CPU `-7.8%`).
 - **Loopback `h2load --h1` pipelined shows the expected 1.5–3% uplift**: with kernel TCP and
   loop/syscall CPU (`0.66–0.89 µs/req` vs `0.17–0.27 µs/req` in-process), saving `~15 ns/req`
   yields `1.027×` on `io_uring` (`-2.5%` CPU, matching ADR-223's `1.027×`), `1.018×` / paired
@@ -64,7 +65,7 @@ zero-regression win.
 - **`inproc-hdr` bimodal clock jitter on `base`**: `base` `inproc-hdr-off` (`3.43M–3.70M`) and
   `inproc-hdr-on` (`3.50M–3.89M`) showed bimodal single-thread boost swings across rounds (`off`
   vs `on` median `0.998`, same-round `1.051`), whereas loopback `epoll-hdr` showed a steady `1.015×`
-  (`1.028×` paired, `-2.2%` CPU).
+  (`1.028×` paired, `-2.3%` CPU).
 
 ## Part 2: Candidate Prototype 2A (`cur` `0ec9d7d50`) vs `base` (`c2e27e561`, clean rows)
 

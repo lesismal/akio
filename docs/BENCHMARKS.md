@@ -6418,9 +6418,9 @@ Processor`, Linux `7.0.0-44-generic`, `h2load nghttp2/1.59.0`) in one `quiet.sh`
 load `4-11` (`h2load --h1 -c 256`, `-m 16` for pipelined, 2 s timed after 1 s warm-up), and
 in-process CPUs `2-9` (`800,000` × depth 16 after 80k warm-up). 7 rounds × 7 workloads × 2 modes
 (`off`/`on`, flipped on even rounds) × 2 trees (`base` `c2e27e561` vs candidate Prototype 2A
-`cur` `0ec9d7d50`, alternating order) = `196/196` rows (`0` failed, `0` retries, `0` errors; `5`
-`CONTENDED` excluded, `191` clean rows, `n = 6–7` per cell, `0` `CONTENDED_lost`, clean `other`
-`0.0–39.4 ms/s`, clean `strata` `0.0–4.9 ms/s`):
+`cur` `0ec9d7d50`, alternating order) = `196/196` rows (`0` failed, `2` retries (`AddrInUse`, both
+succeeded on attempt 2), `0` errors; `5` `CONTENDED` excluded, `191` clean rows, `n = 6–7` per
+cell, `0` `CONTENDED_lost`, clean `other` `0.0–39.4 ms/s`, clean `strata` `0.0–4.9 ms/s`):
 
 | Workload (`main` `c2e27e561` clean rows) | n (off/on) | off req/s | on req/s | on/off (paired) | off → on ns/req | CPU µs/req off → on |
 |---|---:|---:|---:|---:|---:|---|
@@ -6443,7 +6443,7 @@ in-process CPUs `2-9` (`800,000` × depth 16 after 80k warm-up). 7 rounds × 7 w
 | Loopback epoll pipelined (`/hdr`) (off / on) | 7/7 · 6/7 | 4,417,224 / 4,484,216 | 4,394,512 / 4,513,080 | 0.995 (0.992) / 1.006 (1.001) | 0.893/0.891 · 0.873/0.874 |
 
 `main` (`c2e27e561`) already captures the available pipelined saving (~`14.5 ns/req` in-process,
-`1.084×` / `-7.4%` CPU; `1.014–1.027×` / `-1.6%` to `-2.7%` CPU on loopback `h2load --h1`), with
+`1.084×` / `-7.8%` CPU; `1.014–1.027×` / `-1.6%` to `-2.7%` CPU on loopback `h2load --h1`), with
 `epoll` keep-alive unchanged (`1.001×`). Candidate Prototype 2A (`0ec9d7d50`) moved live socket
 `h2load` by only `0.995–1.016×` while regressing `inproc-hdr-off` `0.963×` (`paired 0.971×`,
 `272.6 → 283.1 ns/req`), so it was **not landed** and all three production files stay on
