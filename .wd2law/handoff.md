@@ -1,10 +1,9 @@
 ---
-created_at: "2026-12-17T01:34:33+08:00"
+created_at: "2026-12-19T01:25:56+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: 9c44f8cda
-note: 'TM1: T45 hub slot merged (9c44f8cdaf, 36/47); T50 waiting for host (external HttpArena/builds)'
+commit: 0a2af41b9
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -18,10 +17,10 @@ sessions:
 
 ## S20261210-011256 [open] lead TM1: Benchmark and optimization backlog
 - by lesismal (agent:dsh) [main], since 12-10 01:12, tasks 
-- last: resumed 00:13: T43 merged (34/47); T44 resumed after external ha-ws-run ended (gpu51 quiet, /root/t44 kept with 102 rows; option 1: remaining 115, CONTENDED excluded with n; full rerun if clean n<2)
-- next: T44 resume window -> review -> merge
-- next: staff T45 (hub stream slot) and T50 (instance pool job) next
-- next: T19/T20 eBPF/DPDK and T05/T07 NUMA/aarch64 stay deferred on hardware
+- last: TM1: M15-T55 (9c26ecce0f), M15-T48 (f488aeaecc) and M15-T54 (0a2af41b9d) reviewed and merged after full-access cargo test passed; T54 doc fixes plus T55/T48 doc conflict rebases verified. 43/47 M15 tasks merged; merge queue empty.
+- next: T05 needs a multi-node NUMA host
+- next: T07 needs an aarch64 host
+- next: T19/T20 need eBPF/DPDK/real-NIC hardware. Resume the team when such hardware is available.
 
-team TM1 · Benchmark and optimization backlog · 3 members · impl 11 · done 36
+team TM1 · Benchmark and optimization backlog · 3 members · impl 4 · done 43
 Next todo: M15-T07 Benchmark: Crypto on aarch64

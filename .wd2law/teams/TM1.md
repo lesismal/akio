@@ -6,7 +6,7 @@ owner: lesismal
 started_at: "2026-12-10T01:12:56+08:00"
 created_at: "2026-12-10T01:12:56+08:00"
 created_by: lesismal
-updated_at: "2026-12-17T01:34:32+08:00"
+updated_at: "2026-12-19T01:25:56+08:00"
 updated_by: lesismal
 lead: S20261210-011256
 mode: team
@@ -34,7 +34,7 @@ members:
       worktree: .claude/worktrees/team/TM1-impl-b
       sessions:
         - S20261210-011423
-      status: active
+      status: idle
     - id: review-a
       role: review
       agent: dsh
@@ -52,6 +52,13 @@ members:
       worktree: .claude/worktrees/team/TM1-impl-c
       sessions:
         - S20261215-012705
+      status: stopped
+    - id: impl-d
+      role: impl
+      agent: claude-code
+      launch: host
+      branch: team/TM1/impl-d
+      worktree: .claude/worktrees/team/TM1-impl-d
       status: stopped
 ---
 
