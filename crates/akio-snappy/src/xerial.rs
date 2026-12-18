@@ -27,14 +27,13 @@ pub fn compress_xerial(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(16 + blocks * (4 + raw::max_compressed_len(BLOCK)));
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&VERSIONS);
-    let mut table = vec![0u16; 1 << 14];
     for chunk in data.chunks(BLOCK) {
-        let at = out.len();
-        out.extend_from_slice(&[0; 4]);
-        raw::compress_into(chunk, &mut out, &mut table);
-        #[allow(clippy::cast_possible_truncation)]
-        let n = (out.len() - at - 4) as u32;
-        out[at..at + 4].copy_from_slice(&n.to_be_bytes());
+        raw::compress_block_with(chunk, |compressed| {
+            #[allow(clippy::cast_possible_truncation)]
+            let n = compressed.len() as u32;
+            out.extend_from_slice(&n.to_be_bytes());
+            out.extend_from_slice(compressed);
+        });
     }
     out
 }
@@ -58,7 +57,7 @@ pub fn decompress_any(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
         return raw::decompress(data, limit);
     }
     let mut src = data.get(16..).ok_or(Error::BadFraming)?;
-    let mut out = Vec::new();
+    let mut out = raw::Out::with_guess(src.len().min(limit), limit);
     while !src.is_empty() {
         let len = src.get(..4).ok_or(Error::BadFraming)?;
         let n = u32::from_be_bytes([len[0], len[1], len[2], len[3]]) as usize;
@@ -66,8 +65,8 @@ pub fn decompress_any(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
             .get(4..)
             .and_then(|s| s.get(..n))
             .ok_or(Error::BadFraming)?;
-        raw::decompress_into(block, &mut out, limit)?;
+        raw::decompress_into(block, &mut out)?;
         src = &src[4 + n..];
     }
-    Ok(out)
+    Ok(out.finish())
 }

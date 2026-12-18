@@ -1,7 +1,7 @@
 //! The LZ4 frame format (magic 0x184D2204): a descriptor with its xxHash32 checksum, blocks and
 //! an end mark; skippable frames between frames.
 
-use crate::block::{self, TABLE_SIZE};
+use crate::block::{self, Out};
 use crate::{Error, xxh32};
 
 const MAGIC: u32 = 0x184D_2204;
@@ -50,21 +50,18 @@ pub fn compress_frame(data: &[u8]) -> Vec<u8> {
     let descriptor = [FLG_VERSION | FLG_INDEPENDENT, 0x40];
     out.extend_from_slice(&descriptor);
     out.push(header_checksum(&descriptor));
-    let mut table = vec![0u32; TABLE_SIZE];
     for chunk in data.chunks(BLOCK) {
-        let at = out.len();
-        out.extend_from_slice(&[0; 4]);
-        block::compress_into(chunk, &mut out, &mut table);
-        let size = out.len() - at - 4;
-        let word = if size < chunk.len() {
-            size
-        } else {
-            out.truncate(at + 4);
-            out.extend_from_slice(chunk);
-            chunk.len() | STORED as usize
-        };
-        #[allow(clippy::cast_possible_truncation)]
-        out[at..at + 4].copy_from_slice(&(word as u32).to_le_bytes());
+        block::compress_chunk_with(chunk, |compressed| {
+            if compressed.len() < chunk.len() {
+                #[allow(clippy::cast_possible_truncation)]
+                out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+                out.extend_from_slice(compressed);
+            } else {
+                #[allow(clippy::cast_possible_truncation)]
+                out.extend_from_slice(&((chunk.len() as u32) | STORED).to_le_bytes());
+                out.extend_from_slice(chunk);
+            }
+        });
     }
     out.extend_from_slice(&0u32.to_le_bytes()); // end mark
     out
@@ -92,16 +89,16 @@ pub fn decompress_frame(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     if data.is_empty() {
         return Err(Error::Truncated);
     }
-    let mut out = Vec::new();
+    let mut out = Out::new(limit);
     let mut src = data;
     while !src.is_empty() {
         src = frame(src, &mut out, limit)?;
     }
-    Ok(out)
+    Ok(out.finish())
 }
 
 /// Decodes the frame at the start of `src` into `out`; returns what follows it.
-fn frame<'a>(src: &'a [u8], out: &mut Vec<u8>, limit: usize) -> Result<&'a [u8], Error> {
+fn frame<'a>(src: &'a [u8], out: &mut Out, limit: usize) -> Result<&'a [u8], Error> {
     if src.len() < 4 {
         return Err(Error::Truncated);
     }
@@ -135,7 +132,7 @@ fn frame<'a>(src: &'a [u8], out: &mut Vec<u8>, limit: usize) -> Result<&'a [u8],
     if header_checksum(descriptor) != hc {
         return Err(Error::HeaderChecksum);
     }
-    let start = out.len();
+    let start = out.pos;
     let room = limit - start;
     let content_size = if flg & FLG_CONTENT_SIZE == 0 {
         None
@@ -149,10 +146,10 @@ fn frame<'a>(src: &'a [u8], out: &mut Vec<u8>, limit: usize) -> Result<&'a [u8],
         #[allow(clippy::cast_possible_truncation)]
         Some(n as usize)
     };
-    out.reserve(content_size.unwrap_or(0));
     let linked = flg & FLG_INDEPENDENT == 0;
     let block_checksum = flg & FLG_BLOCK_CHECKSUM != 0;
     let mut src = &src[4 + desc_len + 1..];
+    out.reserve_hint(content_size.unwrap_or_else(|| src.len().min(room)));
     loop {
         if src.len() < 4 {
             return Err(Error::Truncated);
@@ -178,15 +175,15 @@ fn frame<'a>(src: &'a [u8], out: &mut Vec<u8>, limit: usize) -> Result<&'a [u8],
             src = &src[4..];
         }
         if word & STORED != 0 {
-            if n > limit - out.len() {
+            if n > limit - out.pos {
                 return Err(Error::TooLarge);
             }
-            out.extend_from_slice(data);
+            out.write_slice(data);
             continue;
         }
         // A linked block's matches reach into the frame's blocks before it.
-        let hist = if linked { start } else { out.len() };
-        let block_end = out.len() + block_max;
+        let hist = if linked { start } else { out.pos };
+        let block_end = out.pos.saturating_add(block_max);
         if block_end < limit {
             block::decompress_into(data, out, hist, block_end).map_err(|e| match e {
                 Error::TooLarge => Error::BadBlockSize,
@@ -197,7 +194,7 @@ fn frame<'a>(src: &'a [u8], out: &mut Vec<u8>, limit: usize) -> Result<&'a [u8],
         }
     }
     if let Some(n) = content_size {
-        if out.len() - start != n {
+        if out.pos - start != n {
             return Err(Error::ContentSize);
         }
     }
@@ -205,7 +202,7 @@ fn frame<'a>(src: &'a [u8], out: &mut Vec<u8>, limit: usize) -> Result<&'a [u8],
         if src.len() < 4 {
             return Err(Error::Truncated);
         }
-        if xxh32(&out[start..], 0) != le32(src) {
+        if xxh32(out.written(start), 0) != le32(src) {
             return Err(Error::ContentChecksum);
         }
         src = &src[4..];
@@ -260,6 +257,57 @@ mod tests {
         assert_eq!(
             decompress_frame(&[0x02, 0x21, 0x4C, 0x18], 100),
             Err(Error::BadMagic)
+        );
+    }
+
+    #[test]
+    fn hostile_frame_block_exceeding_block_max_with_content_size() {
+        // Frame announces `content_size = 128 KiB` with `block_max = 64 KiB`, so `Out` reserves
+        // and pre-zeros past `block_end = 64 KiB`. A single compressed block whose short-token
+        // matches expand past 64 KiB must fail with `Error::BadBlockSize` without panicking or
+        // bypassing the block bound.
+        let content_size = 128u64 << 10;
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&MAGIC.to_le_bytes());
+        let mut descriptor = [0u8; 10];
+        descriptor[0] = FLG_VERSION | FLG_INDEPENDENT | FLG_CONTENT_SIZE;
+        descriptor[1] = 0x40; // block_max = 64 KiB
+        descriptor[2..10].copy_from_slice(&content_size.to_le_bytes());
+        frame.extend_from_slice(&descriptor);
+        frame.push(header_checksum(&descriptor));
+
+        // Build one valid LZ4 block of < 64 KiB compressed bytes that expands to > 64 KiB:
+        // 1) 1000 literals (triggers `Out::grow`, zeroing `1000 + 64 KiB > block_max`)
+        //    + 18-byte match (offset 1, `ml = 14 + 4`).
+        // 2) 3700 short-token sequences (`tok = 0x0E`: 0 literals, 18-byte match at offset 1)
+        //    so the fast path in `decompress_into` crosses `block_max = 65_536`.
+        // 3) 5 trailing literals.
+        let mut block = Vec::new();
+        block.push(0xFE); // ll = 15 (ext), ml = 14 (+ 4 = 18)
+        let mut rem = 1000 - 15;
+        while rem >= 255 {
+            block.push(255);
+            rem -= 255;
+        }
+        block.push(rem as u8);
+        block.extend(std::iter::repeat_n(b'a', 1000));
+        block.extend_from_slice(&1u16.to_le_bytes());
+        for _ in 0..3700 {
+            block.push(0x0E); // ll = 0, ml = 14 (+ 4 = 18)
+            block.extend_from_slice(&1u16.to_le_bytes());
+        }
+        block.push(0x50); // 5 trailing literals
+        block.extend_from_slice(b"aaaaa");
+        assert!(block.len() <= BLOCK);
+
+        #[allow(clippy::cast_possible_truncation)]
+        frame.extend_from_slice(&(block.len() as u32).to_le_bytes());
+        frame.extend_from_slice(&block);
+        frame.extend_from_slice(&0u32.to_le_bytes());
+
+        assert_eq!(
+            decompress_frame(&frame, content_size as usize),
+            Err(Error::BadBlockSize)
         );
     }
 }

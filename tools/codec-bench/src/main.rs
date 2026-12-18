@@ -5,9 +5,10 @@
 //! akio-brotli and akio-zstd against the C libraries (`compress.rs`).
 //!
 //! `cargo run --release --manifest-path tools/codec-bench/Cargo.toml [http1|hpack|regex|logregex]`
-//! `cargo run --release --manifest-path tools/codec-bench/Cargo.toml brotli|zstd FILE...`
+//! `cargo run --release --manifest-path tools/codec-bench/Cargo.toml brotli|zstd|lz4|lz4-block|snappy|snappy-xerial FILE...`
 
 mod compress;
+mod lz4_snappy;
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -347,6 +348,15 @@ fn main() {
     }
     if only == "zstd" {
         return compress::zstd(&files);
+    }
+    if matches!(
+        only.as_str(),
+        "lz4" | "lz4-frame" | "lz4-block" | "snappy" | "snappy-raw" | "snappy-xerial"
+    ) {
+        return lz4_snappy::run_table(&only, &files);
+    }
+    if only == "row" {
+        return lz4_snappy::run_row(&files);
     }
     if only.is_empty() || only == "http1" {
         http1();

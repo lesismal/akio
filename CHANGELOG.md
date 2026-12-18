@@ -27,6 +27,30 @@ All notable changes to `akio` are documented here. The format follows
   (`9.84M → 10.06M req/s`) and **+2.0%** on `epoll` (`9.19M → 9.37M req/s`), `epoll` 64 KiB bulk
   **+1.4%**, zero regressions. Report: `bench/results/event-loop-memory-2026-12-17/report.md`.
 
+### Benchmarks & Optimizations: LZ4 and Snappy codecs (Kafka, Pulsar) (M15-T48)
+
+- **akio-lz4, akio-snappy, tools/codec-bench**: measured on the quiet host (`gpu51`) in one
+  `quiet.sh` window (`2026-12-18 00:25:15-00:40:05 +08:00` / `2026-12-17 16:23:53-16:40:21 UTC`),
+  base `c2e27e561` (`main`, unmodified crates) vs `cur` `b55f1e509` (commits `84a102099`,
+  `2c38994a0`, and `91b92e16b`), alongside C `liblz4` (`lz4-sys` 1.11 / 1.10.0), safe `lz4_flex`
+  0.11.7 (`safe-encode` + `safe-decode` + `frame`), and `snap` 1.1.2 on `kafka-16k.json`,
+  `kafka-64k.json`, `kafka-1m.json`, and `silesia.tar` (`211,957,760` B); CPUs 2-9, 7 rotating
+  rounds, 896/896 rows, 0 failed/zero-rate/errors, 0 retries, 57 CONTENDED excluded (`839` clean,
+  clean n 5-7/cell), 0 CONTENDED_lost, clean `other` 0.0-50.0 ms/s, clean non-neg `strata`
+  0.0-4.6 ms/s. Safe-Rust (`#![forbid(unsafe_code)]`, zero dependencies, unchanged public API and
+  bit-identical compressed sizes vs `base`) optimizations: `akio-lz4` (`Out` `WILD=32` pre-zeroed
+  frontier, local slice/cursor 16/18 B copies clamped to `buf.len().min(limit)`, `<=64 KiB` stack
+  `[u16; 4096]` + `LZ4_SCRATCH`, `>64 KiB` `LZ4_U32_TABLE` + `8 KiB` stack flush with bounded
+  `write_short_seq`) gains `+2.9-11.5%` encode (`635.7-1,733.1` MB/s) and `+39.9-59.0%` reference
+  decode (`1,468.2-4,431.3` MB/s), beating `lz4_flex::frame` by `1.070-1.764×` encode /
+  `2.405-3.401×` decode on 16/64 KiB frames and reaching `0.747-0.893×` encode / `0.332-0.775×`
+  decode of C `liblz4` within `-0.12%` to `+2.51%` size; `akio-snappy` (bounded geometric `Out`
+  growth eliminating `O(N^2)` xerial `reserve_exact`, `COPY_TABLE`, 16 B copies, adaptive
+  `table_log_for` 8..=14, `SNAPPY_SCRATCH`) matches `snap` compressed size to the byte across all
+  corpora and gains `+16.7-27.1%` encode (`640.2-1,356.5` MB/s, `0.724-0.879×` `snap`) and
+  `+48.0-85.9%` reference decode (`1,144.0-3,946.5` MB/s, `0.790-0.874×` `snap`). Optimized:
+  checked, no further pass. Report: [report](bench/results/lz4-snappy-2026-12-17/report.md).
+
 ### Benchmarks: `Expect: 100-continue` in HTTP/1 client and server (M15-T49)
 
 - **akio-http**: same-run A/B of ADR-209 (akit A332, `915182c53` + `6c62a3566`) comparing `base`
