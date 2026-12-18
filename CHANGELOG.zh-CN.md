@@ -49,6 +49,22 @@ akio 的所有重要变更都记录在这里。格式遵循
   达 `snap` `0.724-0.879×`）、参考流解压提升 `+48.0-85.9%`（`1,144.0-3,946.5` MB/s，达 `snap`
   `0.790-0.874×`）。优化：已核查，不再有下一轮。报告：[report](bench/results/lz4-snappy-2026-12-17/report.md)。
 
+### 基准：HTTP/1 响应直接编码进发送队列（M15-T54）
+
+- **akio-http、akio-core**：在 `gpu51` `quiet.sh` 下（本地 `2026-12-17 18:54:09–19:04:29` / UTC
+  `10:54:09–11:04:29`）实测 `HttpConfig::encode_into_send_queue`（ADR-223），同次对比 `off`/`on`
+  与 `base`（`c2e27e561`，`main`）对候选 Prototype 2A（`0ec9d7d50`：`send_encoded` 单点单态化、
+  精确 `plain_hint`、`encode_plain` 200 快路径 + `DateCache::end_line`、`#[inline]`
+  `ResponseSlot`），共 7 轮 × 28 行 = `196` 行（`5` 行 `CONTENDED` 排除，`191` 行干净，`0` 行
+  `CONTENDED_lost`，`0` 错误）。`c2e27e561` 上 `on` 对 `off` 在进程内减少约 `14.5 ns/请求`
+  （`inproc-plain` `188.2 → 173.7 ns/请求`，`1.084×` / CPU `-7.8%`），提升回环 `h2load --h1`
+  流水线吞吐（`io_uring` `1.027×` / CPU `-2.5%`、工作窃取 `1.018×` / 同轮 `1.024×` / CPU
+  `-2.7%`、`epoll` `/plaintext` `1.014×`、`epoll` `/hdr` `1.015×`），keep-alive 持平
+  （`1.001×`）。候选 Prototype 2A 在回环 `h2load` 上仅变化 `0.995–1.016×`，并导致
+  `inproc-hdr-off` 退化（`0.963×`，`272.6 → 283.1 ns/请求`），故未合入，生产代码保持
+  `c2e27e561`（保留 `encode-sendq-bench` 示例）。DEV-PLAN 行 是/是。报告：
+  `bench/results/h1-encode-sendq-2026-12-17/report.md`。
+
 ### 基准：HTTP/1 客户端与服务端的 `Expect: 100-continue`（M15-T49）
 
 - **akio-http**：ADR-209（akit A332，`915182c53` + `6c62a3566`）在 `gpu51` `quiet.sh` 下做

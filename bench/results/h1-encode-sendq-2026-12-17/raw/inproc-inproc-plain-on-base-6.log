@@ -1,0 +1,1 @@
+encode-sendq-bench mode=inproc-plain-on reqs=12800000 seconds=2.488578 rate=5143499.0 ns=194.42 cpu-us=0.1944 bytes=1510400000 errors=0

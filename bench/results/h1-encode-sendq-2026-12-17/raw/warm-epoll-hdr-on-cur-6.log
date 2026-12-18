@@ -1,0 +1,32 @@
+starting benchmark...
+spawning thread #0: 8 total client(s). Timing-based test with 0s of warm-up time and 1s of main duration for measurements.
+spawning thread #1: 8 total client(s). Timing-based test with 0s of warm-up time and 1s of main duration for measurements.
+Warm-up started for thread #0.
+Warm-up started for thread #1.
+progress: 12% of clients started
+progress: 25% of clients started
+progress: 37% of clients started
+progress: 50% of clients started
+progress: 62% of clients started
+progress: 75% of clients started
+progress: 87% of clients started
+progress: 100% of clients started
+Warm-up phase is over for thread #0.
+Main benchmark duration is started for thread #0.
+Application protocol: http/1.1
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
+Main benchmark duration is over for thread #0. Stopping all clients.
+Stopped all clients for thread #0
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
+
+finished in 1.00s, 253359.00 req/s, 33.34MB/s
+requests: 253359 total, 253375 started, 253359 done, 253359 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 253359 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 33.34MB (34963542) total, 21.75MB (22803480) headers (space savings 0.00%), 3.14MB (3293836) data
+                     min         max         mean         sd        +/- sd
+time for request:       27us      4.07ms        63us        66us    99.93%
+time for connect:        1us        39us        22us        11us    62.50%
+time to 1st byte:      133us       211us       184us        24us    68.75%
+req/s           :   14476.88    17193.71    15833.72     1391.57   100.00%
