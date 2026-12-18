@@ -474,53 +474,78 @@ pub(crate) const BACKEND: &str = if cfg!(target_os = "linux") {
     "kqueue"
 };
 
-/// A queued-bytes count as `LoopConn::q_hint` keeps it: 4 bytes, a count past `u32::MAX`
-/// saturating (it is only compared with the write watermarks) (ADR-233).
-fn q_hint(q: usize) -> Option<u32> {
-    Some(u32::try_from(q).unwrap_or(u32::MAX))
+/// A queued-bytes count as `LoopConn::q_hint` keeps it: 4 bytes (`u32::MAX` = none), a count
+/// past `u32::MAX - 1` saturating (it is only compared with the write watermarks) (ADR-233).
+#[derive(Clone, Copy)]
+struct QHint(u32);
+
+impl QHint {
+    const NONE: QHint = QHint(u32::MAX);
+
+    fn some(q: usize) -> QHint {
+        QHint(u32::try_from(q).unwrap_or(u32::MAX - 1).min(u32::MAX - 1))
+    }
+
+    fn take(&mut self) -> Option<usize> {
+        let v = self.0;
+        self.0 = u32::MAX;
+        (v != u32::MAX).then_some(v as usize)
+    }
 }
+
+/// `LoopConn::lid` sentinel for a dialed connection (`NO_LISTENER`).
+const LID_NONE: u16 = u16::MAX;
+/// `LoopConn::lid` sentinel when a listener index exceeds `u16::MAX - 2` (stored in `Loop::overflow_lids`).
+const LID_OVERFLOW: u16 = u16::MAX - 1;
+
+const F_REG_READ: u16 = 1 << 0;
+const F_REG_WRITE: u16 = 1 << 1;
+/// Reads paused by backpressure (queue above the high watermark).
+const F_BP: u16 = 1 << 2;
+/// Peer sent EOF; we are only draining output.
+const F_EOF: u16 = 1 << 3;
+/// Taken off the poller after a hang-up while it was not reading (`on_event`): until it
+/// reads or writes again, when `refresh` adds it back.
+const F_PARKED: u16 = 1 << 4;
+/// Has a per-connection `IdleRule` in `Loop::own_idle` (ADR-155).
+const F_OWN_IDLE: u16 = 1 << 5;
+/// Has a pending write-timeout check in `Loop::write_timers`.
+const F_WRITE_TIMER: u16 = 1 << 6;
+/// Has a pending handshake deadline in `Loop::hs_timers`.
+const F_HS_TIMER: u16 = 1 << 7;
+/// Acceptor is stored in `Loop::extra_acceptors` (dialed or unregistered listener).
+const F_EXTRA_ACCEPTOR: u16 = 1 << 8;
 
 struct LoopConn {
     inner: Arc<ConnInner>,
     handler: Box<dyn DynHandler>,
-    acceptor: Arc<dyn DynAcceptor>,
-    /// The listener it was accepted on (ADR-130), or `u32::MAX` when dialed: see `lid()`.
-    lid: u32,
-    reg_read: bool,
-    reg_write: bool,
-    /// Reads paused by backpressure (queue above the high watermark).
-    bp: bool,
-    /// Peer sent EOF; we are only draining output.
-    eof: bool,
-    /// Taken off the poller after a hang-up while it was not reading (`on_event`): until it
-    /// reads or writes again, when `refresh` adds it back.
-    parked: bool,
     /// Wheel tick of the last inbound data (idle timeout).
     last_active: u64,
     idle_timer: Option<TimerId>,
-    /// Its own idle timeout, if it set one (ADR-155); else the engine's.
-    idle: IdleRule,
-    /// Pending write-timeout check (`Config::write_timeout`), and the bytes written when it
-    /// was armed.
-    write_timer: Option<TimerId>,
-    write_mark: u64,
-    /// Pending handshake deadline of its transport (`Transport::handshake_timeout`).
-    hs_timer: Option<TimerId>,
-    /// Bytes queued as the last `uncork_flush` / `flush_queue` reported them, for the next
-    /// `refresh` (saves it a lock); taken by it.
-    q_hint: Option<u32>,
     /// Wheel tick when it opened, and bytes read (connection table).
     opened: u64,
     bytes_in: u64,
+    /// Bytes queued as the last `uncork_flush` / `flush_queue` reported them, for the next
+    /// `refresh` (saves it a lock); taken by it.
+    q_hint: QHint,
+    /// Listener index (`0..LID_OVERFLOW`), `LID_OVERFLOW`, or `LID_NONE` when dialed.
+    lid: u16,
+    /// Bitflags (`F_*`).
+    flags: u16,
 }
 
 impl LoopConn {
-    /// The listener it was accepted on, or `NO_LISTENER`.
-    fn lid(&self) -> usize {
-        if self.lid == u32::MAX {
-            NO_LISTENER
+    #[inline]
+    fn has(&self, bit: u16) -> bool {
+        self.flags & bit != 0
+    }
+
+    #[inline]
+    fn set(&mut self, bit: u16, on: bool) {
+        if on {
+            self.flags |= bit;
         } else {
-            self.lid as usize
+            self.flags &= !bit;
         }
     }
 }
@@ -535,6 +560,12 @@ enum Slot {
     },
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    size_of::<LoopConn>() == 64 && size_of::<Slot>() == 64,
+    "epoll LoopConn and Slot must fit in one 64-byte cache line"
+);
+
 pub(crate) struct Loop {
     poller: Poller,
     shared: Arc<LoopShared>,
@@ -548,6 +579,13 @@ pub(crate) struct Loop {
     /// The backlog the listening sockets were last `listen`ed with.
     backlog: i32,
     slots: akio_core::IdMap<Slot>,
+    /// Cold per-connection state kept out of `LoopConn` so each slot stays 64 B (ADR-233):
+    /// each map is touched only when its presence bit in `LoopConn::flags` is set.
+    own_idle: akio_core::IdMap<IdleRule>,
+    write_timers: akio_core::IdMap<(TimerId, u64)>,
+    hs_timers: akio_core::IdMap<TimerId>,
+    extra_acceptors: akio_core::IdMap<Arc<dyn DynAcceptor>>,
+    overflow_lids: akio_core::IdMap<usize>,
     /// The loop's read buffer, empty until its first read (as ADR-210 does it
     /// for work-stealing workers): a loop that never reads (a client-only group's spare, a loop
     /// of a group that got no connections) holds none.
@@ -616,6 +654,11 @@ impl Loop {
             roster,
             backlog: live.backlog(),
             slots: Default::default(),
+            own_idle: Default::default(),
+            write_timers: Default::default(),
+            hs_timers: Default::default(),
+            extra_acceptors: Default::default(),
+            overflow_lids: Default::default(),
             scratch: Vec::new(),
             read_buffer: live.read_buffer(),
             cfg,
@@ -763,7 +806,7 @@ impl Loop {
                 failed = Some(panic_error());
             } else {
                 match lc.inner.uncork_flush() {
-                    Ok(q) => lc.q_hint = q_hint(q),
+                    Ok(q) => lc.q_hint = QHint::some(q),
                     Err(e) => failed = Some(Error::Io(e)),
                 }
             }
@@ -793,6 +836,27 @@ impl Loop {
         Some(self.wheel.schedule(at, id))
     }
 
+    #[inline]
+    fn conn_lid(&self, id: u64, lc: &LoopConn) -> usize {
+        match lc.lid {
+            LID_NONE => NO_LISTENER,
+            LID_OVERFLOW => self.overflow_lids.get(&id).copied().unwrap_or(NO_LISTENER),
+            l => usize::from(l),
+        }
+    }
+
+    fn conn_acceptor(&self, id: u64, lc: &LoopConn) -> Option<Arc<dyn DynAcceptor>> {
+        if lc.has(F_EXTRA_ACCEPTOR) {
+            self.extra_acceptors.get(&id).cloned()
+        } else {
+            let lid = self.conn_lid(id, lc);
+            self.ears
+                .get(lid)
+                .and_then(Option::as_ref)
+                .map(|e| e.ear.acceptor.clone())
+        }
+    }
+
     /// Arms the write-timeout check of a connection that has output queued (if the timeout is
     /// set and no check is pending). `now` comes from the cached loop clock.
     fn arm_write(&mut self, id: u64) {
@@ -803,15 +867,17 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        if lc.write_timer.is_some() {
+        if lc.has(F_WRITE_TIMER) {
             return;
         }
         if self.wheel.is_empty() {
             self.wheel.advance(now, drop);
         }
-        lc.write_mark = lc.inner.debug_state().0;
+        let mark = lc.inner.debug_state().0;
         let at = now + (wt.as_millis() as u64).max(1);
-        lc.write_timer = Some(self.wheel.schedule(at, id | WRITE_TIMER));
+        let t = self.wheel.schedule(at, id | WRITE_TIMER);
+        self.write_timers.insert(id, (t, mark));
+        lc.set(F_WRITE_TIMER, true);
     }
 
     /// Arms the connect deadline of a pending dial: its own `timeout` (`DialOptions`, ADR-154),
@@ -846,7 +912,8 @@ impl Loop {
         let at = now + (d.as_millis() as u64).max(1);
         let t = self.wheel.schedule(at, id | HANDSHAKE_TIMER);
         if let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) {
-            lc.hs_timer = Some(t);
+            self.hs_timers.insert(id, t);
+            lc.set(F_HS_TIMER, true);
         }
     }
 
@@ -855,7 +922,10 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        lc.hs_timer = None;
+        if lc.has(F_HS_TIMER) {
+            lc.set(F_HS_TIMER, false);
+            self.hs_timers.remove(&id);
+        }
         if lc.inner.transport_handshaking() {
             lc.inner.note_transport_error();
             let e = io::Error::new(io::ErrorKind::TimedOut, "handshake timeout");
@@ -887,7 +957,8 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        lc.write_timer = None;
+        lc.set(F_WRITE_TIMER, false);
+        let mark = self.write_timers.remove(&id).map_or(0, |(_, m)| m);
         // Turned off at run time (`Live::set_write_timeout`): no more checks until it is set
         // again and a write arms one.
         let Some(wt) = wt else {
@@ -897,10 +968,11 @@ impl Loop {
         if pending == 0 {
             return; // drained: the next blocked write arms a new check
         }
-        if sent != lc.write_mark {
-            lc.write_mark = sent;
+        if sent != mark {
             let at = now + (wt.as_millis() as u64).max(1);
-            lc.write_timer = Some(self.wheel.schedule(at, id | WRITE_TIMER));
+            let t = self.wheel.schedule(at, id | WRITE_TIMER);
+            self.write_timers.insert(id, (t, sent));
+            lc.set(F_WRITE_TIMER, true);
             return;
         }
         self.shared.stats.write_timeouts.add_local(1);
@@ -933,7 +1005,18 @@ impl Loop {
                 continue;
             };
             lc.idle_timer = None;
-            match lc.idle.check(idle, &mut lc.last_active, now, &lc.inner) {
+            let check = if lc.has(F_OWN_IDLE) {
+                if let Some(rule) = self.own_idle.get_mut(&id) {
+                    rule.check(idle, &mut lc.last_active, now, &lc.inner)
+                } else {
+                    let mut rule = IdleRule::ENGINE;
+                    rule.check(idle, &mut lc.last_active, now, &lc.inner)
+                }
+            } else {
+                let mut rule = IdleRule::ENGINE;
+                rule.check(idle, &mut lc.last_active, now, &lc.inner)
+            };
+            match check {
                 // Disabled at runtime (or for this connection): the timer is just dropped.
                 IdleCheck::Off => {}
                 IdleCheck::Expired => {
@@ -955,11 +1038,20 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        lc.idle = IdleRule::of(&lc.inner);
+        let rule = IdleRule::of(&lc.inner);
+        if rule.is_engine() {
+            if lc.has(F_OWN_IDLE) {
+                lc.set(F_OWN_IDLE, false);
+                self.own_idle.remove(&id);
+            }
+        } else {
+            lc.set(F_OWN_IDLE, true);
+            self.own_idle.insert(id, rule);
+        }
         if let Some(t) = lc.idle_timer.take() {
             self.wheel.cancel(t);
         }
-        if let Some(at) = lc.idle.first_check(engine, lc.last_active, now) {
+        if let Some(at) = rule.first_check(engine, lc.last_active, now) {
             if self.wheel.is_empty() {
                 self.wheel.advance(now, drop);
             }
@@ -1143,7 +1235,9 @@ impl Loop {
             let ids: Vec<u64> = self
                 .slots
                 .iter()
-                .filter_map(|(id, s)| matches!(s, Slot::Conn(lc) if lc.lid() == lid).then_some(*id))
+                .filter_map(|(id, s)| {
+                    matches!(s, Slot::Conn(lc) if self.conn_lid(*id, lc) == lid).then_some(*id)
+                })
                 .collect();
             for id in ids {
                 self.finalize(id, None);
@@ -1280,13 +1374,13 @@ impl Loop {
     fn info(&self, id: u64, lc: &LoopConn, now: u64) -> ConnInfo {
         let mut ci = ConnInfo::new(id, &lc.inner, self.shared.stats.meta().clone());
         // A shared group's threads serve several listeners (ADR-130): name the connection's.
-        if let Some(e) = self.ears.get(lc.lid()).and_then(Option::as_ref) {
+        if let Some(e) = self.ears.get(self.conn_lid(id, lc)).and_then(Option::as_ref) {
             ci.owner.listener = Some(e.ear.addr);
         }
         ci.age = Duration::from_millis(now.saturating_sub(lc.opened));
         ci.idle = Duration::from_millis(now.saturating_sub(lc.last_active));
         ci.bytes_in = lc.bytes_in;
-        ci.backpressure = lc.bp;
+        ci.backpressure = lc.has(F_BP);
         ci
     }
 
@@ -1324,7 +1418,12 @@ impl Loop {
                 if let Some(t) = lc.idle_timer.take() {
                     self.wheel.cancel(t);
                 }
-                if let Some(at) = lc.idle.first_check(idle, lc.last_active, now) {
+                let rule = if lc.has(F_OWN_IDLE) {
+                    self.own_idle.get(&id).copied().unwrap_or(IdleRule::ENGINE)
+                } else {
+                    IdleRule::ENGINE
+                };
+                if let Some(at) = rule.first_check(idle, lc.last_active, now) {
                     lc.idle_timer = Some(self.wheel.schedule(at, id));
                 }
             }
@@ -1351,17 +1450,20 @@ impl Loop {
     fn notify_shutdown(&mut self, only: Option<usize>) {
         let ids: Vec<u64> = self.slots.keys().copied().collect();
         for id in ids {
-            match self.slots.get_mut(&id) {
-                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == lc.lid()) => {
-                    let (acc, inner) = (lc.acceptor.clone(), lc.inner.clone());
-                    if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
-                        self.finalize(id, Some(panic_error()));
-                    }
+            let target = match self.slots.get(&id) {
+                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == self.conn_lid(id, lc)) => {
+                    self.conn_acceptor(id, lc).map(|acc| (acc, lc.inner.clone()))
                 }
                 Some(Slot::Connecting { .. }) if only.is_none() => {
                     self.abort_dial(id, "engine shutting down");
+                    None
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some((acc, inner)) = target {
+                if catch_unwind(AssertUnwindSafe(|| acc.on_shutdown(&inner))).is_err() {
+                    self.finalize(id, Some(panic_error()));
+                }
             }
         }
     }
@@ -1530,27 +1632,31 @@ impl Loop {
         let now = self.tick();
         let idle = self.cfg.telemetry.live().idle_ms();
         let idle_timer = self.arm_idle(id, now + idle);
+        let mut flags = F_REG_READ;
+        let lid_u16 = if lid == NO_LISTENER {
+            LID_NONE
+        } else if lid < usize::from(LID_OVERFLOW) {
+            lid as u16
+        } else {
+            self.overflow_lids.insert(id, lid);
+            LID_OVERFLOW
+        };
+        if lid == NO_LISTENER || self.ears.get(lid).and_then(Option::as_ref).is_none() {
+            self.extra_acceptors.insert(id, acceptor);
+            flags |= F_EXTRA_ACCEPTOR;
+        }
         self.slots.insert(
             id,
             Slot::Conn(LoopConn {
                 inner,
                 handler,
-                acceptor,
-                lid: u32::try_from(lid).unwrap_or(u32::MAX),
-                reg_read: true,
-                reg_write: false,
-                bp: false,
-                eof: false,
-                parked: false,
                 last_active: now,
                 idle_timer,
-                idle: IdleRule::ENGINE,
-                write_timer: None,
-                write_mark: 0,
-                hs_timer: None,
-                q_hint: None,
                 opened: now,
                 bytes_in: 0,
+                q_hint: QHint::NONE,
+                lid: lid_u16,
+                flags,
             }),
         );
         self.arm_handshake(id);
@@ -1640,7 +1746,7 @@ impl Loop {
         // The peer's end of stream came before this event (a half-open connection: no read
         // interest). A hang-up or error now means it can take nothing more either, and a
         // level-triggered poller would report it again and again: close.
-        let half_open = matches!(self.slots.get(&id), Some(Slot::Conn(lc)) if lc.eof);
+        let half_open = matches!(self.slots.get(&id), Some(Slot::Conn(lc)) if lc.has(F_EOF));
         if ev.writable {
             self.on_wake(id);
         }
@@ -1664,7 +1770,7 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        if lc.reg_read || lc.eof || lc.parked || !lc.inner.is_open() {
+        if lc.has(F_REG_READ | F_EOF | F_PARKED) || !lc.inner.is_open() {
             return;
         }
         if let Some(e) = lc.inner.stream().take_error().ok().flatten() {
@@ -1672,9 +1778,8 @@ impl Loop {
             return;
         }
         self.poller.delete(lc.inner.stream().as_raw_fd());
-        lc.parked = true;
-        lc.reg_read = false;
-        lc.reg_write = false;
+        lc.set(F_PARKED, true);
+        lc.set(F_REG_READ | F_REG_WRITE, false);
     }
 
     /// A half-open connection ([`on_event`](Self::on_event)) hung up or errored.
@@ -1698,7 +1803,7 @@ impl Loop {
                 if empty && lc.inner.close_after_send_requested() {
                     self.finalize(id, None);
                 } else {
-                    lc.q_hint = empty.then_some(0);
+                    lc.q_hint = if empty { QHint::some(0) } else { QHint::NONE };
                     self.refresh(id);
                 }
             }
@@ -1720,7 +1825,7 @@ impl Loop {
             let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
                 return;
             };
-            if lc.eof || !lc.reg_read || !lc.inner.is_open() {
+            if lc.has(F_EOF) || !lc.has(F_REG_READ) || !lc.inner.is_open() {
                 return;
             }
             // A hold taken from another thread is only posted here (its wake is handled after
@@ -1788,7 +1893,7 @@ impl Loop {
                                 break;
                             }
                         };
-                        lc.q_hint = q_hint(q);
+                        lc.q_hint = QHint::some(q);
                         // Stop early on a short read (socket drained), or if the handler asked to
                         // stop reading / close / the queue got long.
                         if n < self.scratch.len()
@@ -1808,7 +1913,7 @@ impl Loop {
                 }
             }
             if matches!(done, Done::Eof) {
-                lc.eof = true;
+                lc.set(F_EOF, true);
                 // Peer is done sending: the handler decides what follows (by default: finish
                 // writing what we owe, then close; a relay passes the end of stream on).
                 lc.inner.note_peer_eof();
@@ -1835,27 +1940,27 @@ impl Loop {
         // The count the last flush on this thread reported, if nothing ran since: output
         // queued by another thread meanwhile either went out directly or woke the loop.
         let q = match lc.q_hint.take() {
-            Some(q) => q as usize,
+            Some(q) => q,
             None => lc.inner.queued_bytes(),
         };
         if q >= high && lc.inner.write_backpressure() {
-            if !lc.bp {
+            if !lc.has(F_BP) {
                 self.shared.stats.backpressure.add_local(1);
             }
-            lc.bp = true;
+            lc.set(F_BP, true);
         } else if q <= high / 4 || !lc.inner.write_backpressure() {
-            lc.bp = false;
+            lc.set(F_BP, false);
         }
-        let read = !lc.inner.read_held() && !lc.bp && !lc.eof;
+        let read = !lc.inner.read_held() && !lc.has(F_BP | F_EOF);
         let write = q > 0;
-        let arm = write && lc.write_timer.is_none() && self.cfg.telemetry.live().write_ms() != 0;
-        if (read, write) != (lc.reg_read, lc.reg_write) {
-            lc.reg_read = read;
-            lc.reg_write = write;
+        let arm = write && !lc.has(F_WRITE_TIMER) && self.cfg.telemetry.live().write_ms() != 0;
+        if (read, write) != (lc.has(F_REG_READ), lc.has(F_REG_WRITE)) {
+            lc.set(F_REG_READ, read);
+            lc.set(F_REG_WRITE, write);
             let fd = lc.inner.stream().as_raw_fd();
-            let r = if lc.parked {
+            let r = if lc.has(F_PARKED) {
                 // Off the poller since a hang-up (`hung_up_unread`): back on it now.
-                lc.parked = false;
+                lc.set(F_PARKED, false);
                 self.poller.add(fd, id, read, write)
             } else {
                 self.poller.modify(fd, id, read, write)
@@ -1879,11 +1984,24 @@ impl Loop {
         if let Some(t) = lc.idle_timer.take() {
             self.wheel.cancel(t);
         }
-        if let Some(t) = lc.write_timer.take() {
-            self.wheel.cancel(t);
+        if lc.has(F_WRITE_TIMER) {
+            if let Some((t, _)) = self.write_timers.remove(&id) {
+                self.wheel.cancel(t);
+            }
         }
-        if let Some(t) = lc.hs_timer.take() {
-            self.wheel.cancel(t);
+        if lc.has(F_HS_TIMER) {
+            if let Some(t) = self.hs_timers.remove(&id) {
+                self.wheel.cancel(t);
+            }
+        }
+        if lc.has(F_OWN_IDLE) {
+            self.own_idle.remove(&id);
+        }
+        if lc.has(F_EXTRA_ACCEPTOR) {
+            self.extra_acceptors.remove(&id);
+        }
+        if lc.lid == LID_OVERFLOW {
+            self.overflow_lids.remove(&id);
         }
         self.poller.delete(lc.inner.stream().as_raw_fd());
         lc.inner.mark_closed();
@@ -1895,6 +2013,6 @@ impl Loop {
         let _ = catch_unwind(AssertUnwindSafe(|| lc.handler.on_close(err)));
         self.check_slow("on_close", id, t0);
         self.shared.stats.closed.add_local(1);
-        self.cfg.telemetry.conn_closed(lc.lid() != NO_LISTENER);
+        self.cfg.telemetry.conn_closed(lc.lid != LID_NONE);
     }
 }

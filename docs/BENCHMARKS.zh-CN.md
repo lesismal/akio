@@ -5404,3 +5404,33 @@ ADR-209 新 API 路径：
 改动。未测：超时后仍发送请求体、`307` 重定向携带暂存请求体、流水线先于 `100 Continue` 的响应
 顺序、`ctx.suspend()` 挂起流式处理、TLS/`io_uring`/事件循环、HTTP/2、流式客户端请求体、其他
 大小/并发/CPU、真实网络。报告：[report.md](../bench/results/expect-continue-2026-12-17/report.md)。
+
+## 事件循环内存优化后续：64/80 字节 `LoopConn`、`LIVE_MIN_INC = 16`、紧凑 `Params`（M15-T55，2026-12-17）
+
+ADR-233 后续优化（`akio-epoll` `LoopConn`/`Slot` 136 → 64 字节、`akio-uring`
+`LoopConn`/`Slot` 160 → 80 字节 + Linux 6.12+ 增量 `BufGroup` 下限 64 → 16、`akio-http`
+crate 内部 `Params` 136 → 56 字节 / `Ranges` 80 → 40 字节；零公共 API 破坏性变更）。在
+`gpu51`（AMD Ryzen 7 7800X3D，Linux `7.0.0-44-generic`，`rustc 1.100.0`）上一个 `quiet.sh`
+窗口（本地 `2026-12-18 00:17:40–00:22:34`）同轮 A/B 对比 `base`（`c2e27e561`）与 `opt`
+（`3b8106007`），8 个服务端事件循环绑核 CPU `0-3,8-11`，相同的 `base` 客户端绑核 CPU
+`4-7,12-15`，5 轮 × 12 场景 × 2 棵树 = 120 行（2 行 `CONTENDED` 排除，118 行干净，0 行
+`CONTENDED_lost`，0 错误，每格 `n = 4–5`）：
+
+| 场景 | n (base/opt) | base (req/s) | opt (req/s) | opt/base（同轮） | base / opt RssAnon (KiB) | RssAnon 变化 |
+|---|---:|---:|---:|---:|---|---:|
+| `io_uring` 空闲 16k 连接 | 5/5 | — | — | — | 22,472 / 20,712 | **−1.72 MiB (−7.8%)** |
+| `epoll` 空闲 16k 连接 | 5/5 | — | — | — | 20,296 / 18,000 | **−2.24 MiB (−11.3%)** |
+| `io_uring` async 8k `/delay/10` | 5/5 | 500,088 | 499,832 | 0.999 (1.002) | 25,816 / 17,744 | **−7.88 MiB (−31.3%)** |
+| `epoll` async 8k `/delay/10` | 5/5 | 538,681 | 543,149 | 1.008 (1.007) | 17,700 / 15,908 | **−1.75 MiB (−10.1%)** |
+| `io_uring` baseline `/plaintext` | 5/5 | 1,144,548 | 1,145,541 | 1.001 (1.001) | 10,400 / 4,252 | **−6.00 MiB (−59.1%)** |
+| `epoll` baseline `/plaintext` | 5/5 | 1,072,035 | 1,076,879 | 1.005 (1.005) | 1,524 / 1,492 | −0.03 MiB |
+| `io_uring` pipelined ×16 `/plaintext` | 5/4 | 9,836,712 | 10,057,166 | **1.022 (1.021)** | 10,820 / 4,664 | **−6.01 MiB (−56.9%)** |
+| `epoll` pipelined ×16 `/plaintext` | 4/5 | 9,187,418 | 9,371,086 | **1.020 (1.022)** | 1,564 / 1,528 | −0.04 MiB |
+| `io_uring` params `/users/:uid/posts/:pid` | 5/5 | 1,147,168 | 1,145,481 | 0.999 (1.001) | 10,396 / 4,236 | **−6.02 MiB (−59.3%)** |
+| `epoll` params `/users/:uid/posts/:pid` | 5/5 | 1,060,946 | 1,062,486 | 1.001 (1.001) | 1,532 / 1,492 | −0.04 MiB |
+| `io_uring` bulk 64 KiB `POST /echo` | 5/5 | 384,097 | 385,175 | 1.003 (0.995) | 18,088 / 18,908 | +0.80 MiB |
+| `epoll` bulk 64 KiB `POST /echo` | 5/5 | 420,459 | 426,366 | **1.014 (1.015)** | 2,540 / 2,612 | +0.07 MiB |
+
+已采用；10 个吞吐场景全部零退化，两种后端的流水线吞吐提升 `+2.0–2.2%`，`io_uring` `RssAnon`
+下降 `-6.0` 至 `-7.9 MiB`（高并发 `epoll` 下降 `-1.75` 至 `-2.24 MiB`）。公开 `Request` 缩减留给
+允许破坏性变更的版本。报告：[report.md](../bench/results/event-loop-memory-2026-12-17/report.md)。

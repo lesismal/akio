@@ -1,0 +1,16 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  458G  387G   48G  90% /
+               total        used        free      shared  buff/cache   available
+Mem:            61Gi        51Gi       1.8Gi        11Gi        31Gi        10Gi
+Swap:             0B          0B          0B
+ 00:17:30 up 11 days,  6:24,  6 users,  load average: 0.00, 0.01, 0.05
+0.00 0.01 0.05 1/803 2126727
+active
+active
+2
+quiet=absent
+-rw-r--r-- 1 root root 0 Dec 17 18:54 /root/bench.lock
+net.ipv4.ip_local_port_range = 1024	65535
+net.ipv4.tcp_tw_reuse = 1
+2000500
+rustc 1.100.0 (0ef1bc386 2026-11-09)

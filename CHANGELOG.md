@@ -10,6 +10,23 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: Event-loop memory optimization follow-up (M15-T55, ADR-233)
+
+- **akio-epoll, akio-uring, akio-http**: shrunk `LoopConn` / `Slot` from 136 → **64 B** (exact
+  1 cache line) on `akio-epoll` and 160 → **80 B** on `akio-uring` (4 B `QHint`, packed `flags:
+  u16` / `lid: u16`, removed `acceptor` from `LoopConn`, moved cold per-connection timers/idle
+  rules/`held_in` to flag-guarded side `IdMap`s, stack `[Option<Sqe>; 2]` in `akio-uring`
+  `refresh`); lowered `akio-uring` incremental provided-buffer floor (`IOU_PBUF_RING_INC`, Linux
+  6.12+) from 64 → **16** (`LIVE_MIN_INC`, 256 KiB/loop inside L2); compacted crate-private
+  `akio-http` `Params` (136 → **56 B**) and `Ranges` (80 → **40 B**) — zero public API changes.
+  Same-run A/B on `gpu51` (`c2e27e561` vs `3b8106007`, 120/120 rows, 118 clean, 2 `CONTENDED`
+  excluded, 0 `CONTENDED_lost`, 0 errors): `io_uring` `RssAnon` **−7.88 MiB (−31.3%)** on
+  `async-8k`, **−6.00 to −6.02 MiB (−56.9 to −59.3%)** on `baseline`/`pipelined`/`params`,
+  **−1.72 MiB (−7.8%)** on `idle-16k`; `epoll` `RssAnon` **−2.24 MiB (−11.3%)** on `idle-16k`,
+  **−1.75 MiB (−10.1%)** on `async-8k`; pipelined ×16 throughput **+2.2%** on `io_uring`
+  (`9.84M → 10.06M req/s`) and **+2.0%** on `epoll` (`9.19M → 9.37M req/s`), `epoll` 64 KiB bulk
+  **+1.4%**, zero regressions. Report: `bench/results/event-loop-memory-2026-12-17/report.md`.
+
 ### Benchmarks: `Expect: 100-continue` in HTTP/1 client and server (M15-T49)
 
 - **akio-http**: same-run A/B of ADR-209 (akit A332, `915182c53` + `6c62a3566`) comparing `base`
