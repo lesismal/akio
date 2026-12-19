@@ -1711,3 +1711,4 @@
 {"ts":"2026-12-19T14:33:54+08:00","by":"lesismal","actor":"agent:dsh","branch":"main","kind":"session.checkpoint","id":"S20261210-011256","note":"TM1: M15-T19 eBPF tuning merged (04ccf9e362; hash steering 123.02→102.87 ns/call, -16.4%) and new M15-T56 KCP bulk-with-FEC merged (e290fb21c2; aes+FEC 1164→2372 Mbit/s, 2.038× main and 1.455× kcp-go, RcvbufErrors 16008→0, retrans 212130→0; plain/echo level). Full cargo test merge gates passed; 45/48 M15 tasks merged. The stale open-todos entries for crypto primitives and io_uring ring sends were already done (ADR-222/106), so the new task targets the real remaining KCP FEC gap instead."}
 {"ts":"2026-12-19T14:33:56+08:00","by":"lesismal","actor":"agent:dsh","branch":"main","kind":"save"}
 {"ts":"2026-12-19T14:43:35+08:00","by":"lesismal","actor":"agent:dsh","branch":"main","kind":"save"}
+{"ts":"2026-12-19T15:29:43+08:00","by":"lesismal","actor":"agent:dsh","branch":"main","kind":"save"}
