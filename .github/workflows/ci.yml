@@ -347,6 +347,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lesismal/fib
+          ref: a022e356968140bfc917f269e0c9fc9df538b479
           path: fib
       - uses: actions/setup-go@v5
         with:

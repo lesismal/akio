@@ -687,7 +687,11 @@ impl<'a> Encoder<'a> {
     /// the window, and the copy must end within the dictionary.
     #[inline(always)]
     fn dict_room(&self, i: usize, c: usize) -> usize {
-        if c < self.zero && i + self.fwd - self.back <= self.max_dist {
+        if c < self.zero
+            && i >= c
+            && i - c <= self.p.max_distance()
+            && i + self.fwd - self.back <= self.max_dist
+        {
             self.zero - c
         } else {
             0
@@ -1478,11 +1482,16 @@ impl Encoder<'_> {
         );
         // The lowest address for each length produced.
         let from = dlist.len();
-        // (Addresses whose distance the distance alphabet cannot code are left out.)
-        let max = self
-            .p
-            .max_distance()
-            .saturating_sub(self.reach(i) + 1 + self.back);
+        // (Addresses whose distance the distance alphabet cannot code are left out.) The
+        // base can be past the largest codable distance: then even address 0 is out of range.
+        let Some(max) = self
+            .reach(i)
+            .checked_add(1)
+            .and_then(|v| v.checked_add(self.back))
+            .and_then(|base| self.p.max_distance().checked_sub(base))
+        else {
+            return;
+        };
         sd.search(ctx, |search, base| match search {
             Search::Builtin => {
                 sdict::matches(&data[i..end], found);
@@ -1757,7 +1766,16 @@ impl Encoder<'_> {
                 if out > max_len || out <= ring_best {
                     continue;
                 }
-                let dist = max_dist + 1 + self.back + m.addr as usize;
+                let Some(dist) = max_dist
+                    .checked_add(1)
+                    .and_then(|v| v.checked_add(self.back))
+                    .and_then(|v| v.checked_add(m.addr as usize))
+                else {
+                    continue;
+                };
+                if dist > self.p.max_distance() {
+                    continue;
+                }
                 let (dsym, dbits) = match node.ring.iter().position(|&r| r as usize == dist) {
                     Some(k) => (k, 0),
                     None => {
@@ -3541,6 +3559,18 @@ mod tests {
                 assert_eq!(run_at(&lens, i), naive);
             }
         }
+    }
+
+    #[test]
+    fn dictionary_distances_fit_the_distance_alphabet() {
+        // A raw dictionary larger than the largest distance the distance symbols can code.
+        let dict = 1usize << 26;
+        let data = vec![0u8; dict + 16];
+        let e = Encoder::new(params(11), 10, &data, dict);
+        let max = e.p.max_distance();
+        assert_eq!(e.dict_room(dict + 1, 0), 0);
+        assert!(e.dict_room(dict + 1, dict + 1 - max) > 0);
+        assert!(e.dict_room(dict + 1, dict - 1) > 0);
     }
 
     #[test]

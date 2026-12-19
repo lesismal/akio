@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use akio_core::{AcceptFilter, DynAcceptor, Group, LoopStats};
+use akio_core::{AcceptFilter, DynAcceptor, Group, ListenSocket, LoopStats};
 
 /// What listeners of one shared group have in common: per-thread loops on epoll/kqueue or on
 /// io_uring (with one set of ring options), with or without accept-time balancing, or work-stealing
@@ -28,10 +28,56 @@ pub(crate) struct ShareKey {
     pub(crate) uring: Option<(u32, bool)>,
 }
 
+/// A shared group that can add a listener with its accept filter installed before any of its
+/// sockets joins a loop (`Group::add_listener` followed by `set_listener_filter` has a window
+/// in which an already-running loop accepts without the filter).
+pub(crate) trait SharedGroup: Group {
+    fn add_listener_with_filter(
+        &self,
+        socket: ListenSocket,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> io::Result<(usize, SocketAddr)>;
+}
+
+impl SharedGroup for akio_epoll::EpollGroup {
+    fn add_listener_with_filter(
+        &self,
+        socket: ListenSocket,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> io::Result<(usize, SocketAddr)> {
+        akio_epoll::EpollGroup::add_listener_with_filter(self, socket, acceptor, filter)
+    }
+}
+
+impl SharedGroup for akio_epoll::WorkStealingGroup {
+    fn add_listener_with_filter(
+        &self,
+        socket: ListenSocket,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> io::Result<(usize, SocketAddr)> {
+        akio_epoll::WorkStealingGroup::add_listener_with_filter(self, socket, acceptor, filter)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl SharedGroup for akio_uring::UringGroup {
+    fn add_listener_with_filter(
+        &self,
+        socket: ListenSocket,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> io::Result<(usize, SocketAddr)> {
+        akio_uring::UringGroup::add_listener_with_filter(self, socket, acceptor, filter)
+    }
+}
+
 /// The engine's shared groups, by key.
 #[derive(Default)]
 pub(crate) struct SharedGroups {
-    pub(crate) groups: Vec<(ShareKey, Arc<dyn Group>)>,
+    pub(crate) groups: Vec<(ShareKey, Arc<dyn SharedGroup>)>,
 }
 
 impl SharedGroups {
@@ -39,8 +85,8 @@ impl SharedGroups {
     pub(crate) fn get_or_make(
         &mut self,
         key: ShareKey,
-        make: impl FnOnce() -> io::Result<Arc<dyn Group>>,
-    ) -> io::Result<Arc<dyn Group>> {
+        make: impl FnOnce() -> io::Result<Arc<dyn SharedGroup>>,
+    ) -> io::Result<Arc<dyn SharedGroup>> {
         if let Some((_, g)) = self.groups.iter().find(|(k, _)| *k == key) {
             return Ok(g.clone());
         }
@@ -50,7 +96,13 @@ impl SharedGroups {
     }
 
     pub(crate) fn all(&self) -> Vec<Arc<dyn Group>> {
-        self.groups.iter().map(|(_, g)| g.clone()).collect()
+        self.groups
+            .iter()
+            .map(|(_, g)| {
+                let g: Arc<dyn Group> = g.clone();
+                g
+            })
+            .collect()
     }
 }
 

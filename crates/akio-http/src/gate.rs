@@ -421,6 +421,12 @@ impl Gate {
                     // A call is out.
                     return;
                 } else if !st.pending.is_empty() || st.finish.is_some() {
+                    if st.has_filter && st.filter.is_none() {
+                        // A filter call is under way: its answer cleared `busy` before the
+                        // caller put the filter back. Leave the held bytes for that pass
+                        // instead of taking and dropping them.
+                        return;
+                    }
                     let data = std::mem::take(&mut st.pending);
                     let fin = st.finish.take();
                     if st.has_filter {

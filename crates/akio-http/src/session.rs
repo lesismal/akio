@@ -1173,6 +1173,8 @@ struct Framing {
 /// once, not once per service type (M13-T17).
 #[inline(never)]
 fn framing(req: &mut Request, early: bool, draining: bool) -> Result<Framing, u16> {
+    // A client-supplied field is never the marker: the server sets that itself.
+    req.headers.remove("early-data");
     if early {
         // Arrived as TLS early data (maybe a replay): marked as an RFC 8470 intermediary
         // would, so the application can answer 425 Too Early.

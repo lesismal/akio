@@ -206,6 +206,32 @@ fn app(seen: &Arc<Seen>) -> Router {
             "/dropped",
             Streaming(|ctx: &mut Context| drop(ctx.suspend().unwrap())),
         )
+        // Suspended from inside the on_body sink: the sink and the byte count go on with the
+        // resumed request (the 1000-byte bound is not reset).
+        .route(
+            Method::Post,
+            "/sink/:ms",
+            Streaming(|ctx: &mut Context| {
+                let ms = ms(ctx);
+                ctx.limit_body(1000);
+                let mut first = true;
+                let mut off = 0usize;
+                ctx.on_body(move |ctx, ev| match ev {
+                    BodyEvent::Chunk(b) => {
+                        if std::mem::take(&mut first) {
+                            if let Some(s) = ctx.suspend() {
+                                later(ms, move || s.resume(|_| {}));
+                            }
+                        }
+                        off += b.len();
+                    }
+                    BodyEvent::TooLarge => {}
+                    BodyEvent::End(_) => {
+                        ctx.text(200, format!("ok {off}"));
+                    }
+                });
+            }),
+        )
         .get("/plain", |ctx: &mut Context| ctx.text(200, "plain"))
 }
 
@@ -465,5 +491,24 @@ fn h2_a_suspended_streamed_body_is_held_and_reaches_the_resumed_handler() {
     // HTTP/2 holds by keeping the window: what the window allows still arrives.
     assert_eq!(send("/held/200", 3 << 20), (200, format!("ok {}", 3 << 20)));
     drop(c);
+    stop(&e);
+}
+
+#[test]
+fn suspending_inside_the_on_body_sink_keeps_the_sink_and_byte_count() {
+    let seen = Arc::new(Seen::default());
+    let e = start(&seen);
+    let mut s = connect(e.local_addrs()[0]);
+    let body = pattern(1500);
+    let mut req = post_head("/sink/30", body.len()).into_bytes();
+    req.extend_from_slice(&body[..500]);
+    s.write_all(&req).unwrap();
+    thread::sleep(Duration::from_millis(120));
+    s.write_all(&body[500..]).unwrap();
+    let (status, _) = read_resp(&mut s);
+    assert_eq!(
+        status, 413,
+        "the 1000-byte body bound survives the suspension"
+    );
     stop(&e);
 }

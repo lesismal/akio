@@ -622,6 +622,98 @@ fn owner_privileges() {
     );
 }
 
+#[test]
+fn denied_paths_do_not_reveal_existence() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![Ace::grant(
+            Principal::User("admin".into()),
+            &[Privilege::All],
+        )]);
+    let s = Server::start(dav);
+    let admin = basic("admin", "pw");
+    let bob = basic("bob", "pw");
+    let admin_hdrs = [("Authorization", admin.as_str())];
+    let bob_hdrs = [("Authorization", bob.as_str())];
+    assert_eq!(s.req("PUT", "/secret", &admin_hdrs, b"x").status, 201);
+    assert_eq!(s.req("MKCOL", "/secret-dir", &admin_hdrs, b"").status, 201);
+    for (method, existing, missing, body) in [
+        ("DELETE", "/secret", "/absent", &b""[..]),
+        ("MKCOL", "/secret-dir", "/absent-dir", &b""[..]),
+        ("PROPPATCH", "/secret", "/absent", &b""[..]),
+        ("ACL", "/secret", "/absent", &b""[..]),
+        ("PUT", "/secret", "/absent", &b"x"[..]),
+        (
+            "LOCK",
+            "/secret",
+            "/absent",
+            b"<D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>",
+        ),
+    ] {
+        assert_eq!(
+            s.req(method, existing, &bob_hdrs, body).status,
+            403,
+            "{method} existing"
+        );
+        assert_eq!(
+            s.req(method, missing, &bob_hdrs, body).status,
+            403,
+            "{method} missing"
+        );
+    }
+    let search = |scope: &str| {
+        format!(
+            r#"<D:searchrequest xmlns:D="DAV:"><D:basicsearch><D:select><D:allprop/></D:select><D:from><D:scope><D:href>{scope}</D:href><D:depth>0</D:depth></D:scope></D:from></D:basicsearch></D:searchrequest>"#
+        )
+    };
+    for scope in ["/secret", "/absent"] {
+        let r = s.req("SEARCH", "/", &bob_hdrs, search(scope).as_bytes());
+        assert_eq!(r.status, 207);
+        let t = r.text();
+        assert!(
+            t.contains(&format!("<D:href>{scope}</D:href><D:status>HTTP/1.1 404")),
+            "{scope}: {t}"
+        );
+    }
+}
+
+#[test]
+fn propfind_does_not_descend_into_unreadable_collections() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![
+            Ace::grant(Principal::User("admin".into()), &[Privilege::All]),
+            Ace::grant(Principal::Authenticated, &[Privilege::Read]),
+        ]);
+    let s = Server::start(dav.clone());
+    let admin = basic("admin", "pw");
+    let bob = basic("bob", "pw");
+    let admin_hdrs = [("Authorization", admin.as_str())];
+    assert_eq!(s.req("MKCOL", "/secret", &admin_hdrs, b"").status, 201);
+    assert_eq!(
+        s.req("PUT", "/secret/inside", &admin_hdrs, b"x").status,
+        201
+    );
+    dav.set_acl(
+        "/secret",
+        vec![
+            Ace::grant(Principal::User("admin".into()), &[Privilege::All]),
+            Ace::deny(Principal::User("bob".into()), &[Privilege::Read]),
+        ],
+    )
+    .unwrap();
+    let t = s
+        .req(
+            "PROPFIND",
+            "/",
+            &[("Depth", "infinity"), ("Authorization", bob.as_str())],
+            b"",
+        )
+        .text();
+    assert!(t.contains("/secret/"), "{t}");
+    assert!(!t.contains("/secret/inside"), "{t}");
+}
+
 // --- SEARCH ----------------------------------------------------------------------------------
 
 #[test]

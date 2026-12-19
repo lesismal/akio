@@ -4,6 +4,7 @@
 
 use super::*;
 use akio_rtp::{TmmbItem, XrBlock};
+use std::collections::HashSet;
 
 /// Per-packet overhead announced in our TMMBRs: IPv4 + UDP + RTP fixed headers.
 const TMMBR_OVERHEAD: u16 = 40;
@@ -74,7 +75,13 @@ impl Rtc {
     /// every request is answered with a TMMBN (RFC 5104 §3.5.4.2).
     pub(super) fn handle_tmmbr(&mut self, now: Instant, sender: u32, entries: &[TmmbItem]) {
         let mut answers = Vec::new();
+        let mut seen = HashSet::new();
         for e in entries {
+            // One answer per (sender, media SSRC): repeated entries in one TMMBR must not
+            // multiply the full TMMBN that is sent, so apply them together and once.
+            if !seen.insert(e.ssrc) {
+                continue;
+            }
             if !self.media.iter().any(|l| l.sends_ssrc(e.ssrc)) {
                 continue;
             }
@@ -88,8 +95,9 @@ impl Rtc {
                 at: now,
                 pps: 0.0,
             });
-            st.handler.on_tmmbr(now, sender, std::slice::from_ref(e));
-            answers.push(st.handler.tmmbn(now));
+            if st.handler.on_tmmbr(now, sender, entries) {
+                answers.push(st.handler.tmmbn(now));
+            }
         }
         if !answers.is_empty() {
             self.send_rtcp(&answers);

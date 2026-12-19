@@ -183,6 +183,10 @@ pub(crate) struct Ear {
     pub(crate) addr: SocketAddr,
     /// Its sockets have `TCP_NODELAY`, which the connections they accept inherit (ADR-219).
     pub(crate) nodelay: bool,
+    /// Removed by `Group::remove_listener` / `stop_listening`: set synchronously, before the
+    /// `StopListening` command is posted, so a socket handed to a loop afterwards (or an
+    /// `AddListener` still queued for a loop that is not running) is closed instead of accepted.
+    pub(crate) removed: AtomicBool,
 }
 
 /// No listener: a dialed connection's `LoopConn::lid`.
@@ -391,6 +395,33 @@ impl LoopShared {
         } else if !self.wake_pending.swap(true, Ordering::AcqRel) {
             self.waker.wake();
         }
+    }
+
+    /// Posts `cmd` only while the loop's thread is running, checked under the command lock: a
+    /// thread that exits takes (and drops) what is queued, and a command posted after that
+    /// would sit in the queue forever (with any countdown token in it). If the loop is not
+    /// running the command, including a token it holds, is dropped here.
+    pub(crate) fn post_if_running(&self, cmd: Cmd) {
+        let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.stats.running() {
+            return;
+        }
+        q.push(cmd);
+        drop(q);
+        if CURRENT_LOOP.with(Cell::get) == self.uid {
+            self.self_posted.store(true, Ordering::Relaxed);
+        } else if !self.wake_pending.swap(true, Ordering::AcqRel) {
+            self.waker.wake();
+        }
+    }
+
+    /// Drops queued `AddListener` commands for listener `lid` (or all of them) of a loop whose
+    /// thread is not running: their sockets close now instead of when a later start would
+    /// process the commands (and accept queued connections first).
+    pub(crate) fn drop_unstarted_listeners(&self, lid: Option<usize>) {
+        self.cmds.lock().unwrap_or_else(|p| p.into_inner()).retain(
+            |cmd| !matches!(cmd, Cmd::AddListener(sock, _) if lid.is_none_or(|l| sock.lid == l)),
+        );
     }
 
     pub(crate) fn waker(&self) -> &Waker {
@@ -1253,7 +1284,13 @@ impl Loop {
     /// itself.
     fn add_listener(&mut self, sock: Sock, l: TcpListener) {
         let reuseport = match self.ears.get(sock.lid).and_then(Option::as_ref) {
-            Some(e) if !e.unlisted && self.draining.is_none() => e.ear.reuseport,
+            Some(e)
+                if !e.unlisted
+                    && !e.ear.removed.load(Ordering::Acquire)
+                    && self.draining.is_none() =>
+            {
+                e.ear.reuseport
+            }
             _ => return, // shutting down, removed, or unknown: the socket closes
         };
         if self.retiring {
@@ -1374,7 +1411,11 @@ impl Loop {
     fn info(&self, id: u64, lc: &LoopConn, now: u64) -> ConnInfo {
         let mut ci = ConnInfo::new(id, &lc.inner, self.shared.stats.meta().clone());
         // A shared group's threads serve several listeners (ADR-130): name the connection's.
-        if let Some(e) = self.ears.get(self.conn_lid(id, lc)).and_then(Option::as_ref) {
+        if let Some(e) = self
+            .ears
+            .get(self.conn_lid(id, lc))
+            .and_then(Option::as_ref)
+        {
             ci.owner.listener = Some(e.ear.addr);
         }
         ci.age = Duration::from_millis(now.saturating_sub(lc.opened));
@@ -1451,9 +1492,9 @@ impl Loop {
         let ids: Vec<u64> = self.slots.keys().copied().collect();
         for id in ids {
             let target = match self.slots.get(&id) {
-                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == self.conn_lid(id, lc)) => {
-                    self.conn_acceptor(id, lc).map(|acc| (acc, lc.inner.clone()))
-                }
+                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == self.conn_lid(id, lc)) => self
+                    .conn_acceptor(id, lc)
+                    .map(|acc| (acc, lc.inner.clone())),
                 Some(Slot::Connecting { .. }) if only.is_none() => {
                     self.abort_dial(id, "engine shutting down");
                     None

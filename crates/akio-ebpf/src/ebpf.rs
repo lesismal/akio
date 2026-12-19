@@ -480,7 +480,8 @@ const MAPPED: i32 = i32::from_ne_bytes([0, 0, 0xff, 0xff]);
 /// extension headers before TCP when `syn_only`) pass.
 pub(crate) fn xdp_rate_limit(p: LimitProg) -> Vec<Insn> {
     let mut a = Asm::default();
-    let (pass, v4, limit, newsrc, full, have, drop, count, ret) = (
+    let (pass, v4, limit, newsrc, update_failed, full, have, drop, count, ret) = (
+        a.label(),
         a.label(),
         a.label(),
         a.label(),
@@ -596,8 +597,14 @@ pub(crate) fn xdp_rate_limit(p: LimitProg) -> Vec<Insn> {
         .op(ALU64_ADD_K, R3, 0, 0, -32)
         .i(mov_k(R4, 0))
         .call(FN_MAP_UPDATE_ELEM)
+        .jmp(JMP_JNE_K, R0, 0, 0, update_failed)
         .i(mov_k(R8, CTR_NEW))
-        .i(mov_k(R6, XDP_PASS));
+        .i(mov_k(R6, XDP_PASS))
+        .goto(count);
+    // A failed insertion leaves the source untracked; passing the packet would make every
+    // packet from it take this path again unthrottled, so drop it instead.
+    a.bind(update_failed);
+    a.i(mov_k(R8, CTR_DROPPED)).i(mov_k(R6, XDP_DROP));
     // counters[r8] += 1; return r6.
     a.bind(count);
     a.op(STX_MEM_W, R10, R8, -36, 0)

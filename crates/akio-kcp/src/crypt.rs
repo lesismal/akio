@@ -80,18 +80,30 @@ impl Crypt {
     }
 
     /// Encrypts `b` in place (`header()` bytes reserved at its start) and returns the datagram.
-    pub fn seal(&self, mut b: Vec<u8>) -> Vec<u8> {
+    ///
+    /// An empty `Vec` when the OS random source fails: no datagram must be sent with a
+    /// predictable nonce.
+    pub fn seal(&self, b: Vec<u8>) -> Vec<u8> {
+        self.try_seal(b).unwrap_or_default()
+    }
+
+    /// [`seal`](Self::seal), but `None` when the OS random source fails (send nothing).
+    pub(crate) fn try_seal(&self, mut b: Vec<u8>) -> Option<Vec<u8>> {
         match &self.0 {
             Kind::Gcm(g) => {
-                random(&mut b[..12]);
+                if !random(&mut b[..12]) {
+                    return None;
+                }
                 let mut nonce = [0u8; 12];
                 nonce.copy_from_slice(&b[..12]);
                 let tag = g.encrypt_in_place_detached(&nonce, b"", &mut b[12..]);
                 b.extend_from_slice(&tag);
-                b
+                Some(b)
             }
             kind => {
-                random(&mut b[..NONCE]);
+                if !random(&mut b[..NONCE]) {
+                    return None;
+                }
                 let crc = crc32(&b[HEADER..]);
                 b[NONCE..HEADER].copy_from_slice(&crc.to_le_bytes());
                 match kind {
@@ -99,7 +111,7 @@ impl Crypt {
                     Kind::Xor(t) => b.iter_mut().zip(t).for_each(|(x, k)| *x ^= k),
                     _ => {}
                 }
-                b
+                Some(b)
             }
         }
     }
@@ -198,19 +210,13 @@ thread_local! {
     };
 }
 
-/// The nonce: OS randomness (a nonce only has to be unpredictable and, for GCM, unique). On the
-/// never-expected failure of the OS generator a counter at least keeps nonces from repeating
-/// within this process (the code on the RustCrypto crates sent zeros then).
-fn random(b: &mut [u8]) {
+/// The nonce: OS randomness (a nonce only has to be unpredictable and, for GCM, unique).
+/// `false` when the OS generator fails: callers must not emit a datagram with a predictable
+/// nonce (a process-local counter would repeat across processes sharing the key and after a
+/// fork).
+fn random(b: &mut [u8]) -> bool {
     let ok = NONCE_CACHE.with(|c| c.borrow_mut().fill(b));
-    if !ok {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static N: AtomicU64 = AtomicU64::new(1);
-        let n = N.fetch_add(1, Ordering::Relaxed).to_le_bytes();
-        for (x, y) in b.iter_mut().zip(n.iter().cycle()) {
-            *x ^= y;
-        }
-    }
+    ok
 }
 
 /// kcp-go's CFB: keystream from the encrypted IV, each full ciphertext block encrypted into the
@@ -296,7 +302,7 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for _ in 0..100 {
             let mut b = [0u8; 16];
-            random(&mut b);
+            assert!(random(&mut b));
             assert_ne!(b, [0u8; 16]);
             assert!(seen.insert(b), "duplicate nonce");
         }

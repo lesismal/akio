@@ -751,14 +751,21 @@ impl ClientConn {
                 };
                 let rest = self.buf.split_off(ok.head_len);
                 self.buf = Vec::new();
-                let mut ws = WsSession::client(
+                let mut ws = match WsSession::client(
                     c.inner().clone(),
                     &plan.config,
                     ok.pmd,
                     handler,
                     ok.protocol,
                     plan.close_timeout,
-                );
+                ) {
+                    Ok(ws) => ws,
+                    Err(e) => {
+                        c.close();
+                        plan.fail(WsClientError::Io(e));
+                        return;
+                    }
+                };
                 ws.open();
                 if !rest.is_empty() {
                     ws.on_data(&rest);

@@ -264,6 +264,28 @@ fn illegal(reason: &'static str) -> Error {
     Error::protocol(AlertDescription::IllegalParameter, reason)
 }
 
+/// The room left for handshake-message bytes in one epoch-1 record carrying a connection ID.
+fn cid_room(mtu: usize, overhead: usize, cid: usize) -> Option<usize> {
+    mtu.checked_sub(record::HEADER_LEN)?
+        .checked_sub(hs::HEADER_LEN)?
+        .checked_sub(overhead.checked_add(cid)?)
+}
+
+/// Rejects a peer connection ID that leaves no room for a handshake message fragment.
+fn check_peer_cid(config: &Config, suite: CipherSuite, cid: Option<&[u8]>) -> Result<(), Error> {
+    let Some(cid) = cid.filter(|c| !c.is_empty()) else {
+        return Ok(());
+    };
+    let used = cid
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| illegal("connection_id too long"))?;
+    if cid_room(config.mtu, suite.overhead(), used).is_none_or(|room| room == 0) {
+        return Err(illegal("connection_id does not fit the MTU"));
+    }
+    Ok(())
+}
+
 /// A fresh connection ID of `len` bytes, if CIDs are configured.
 pub(crate) fn new_cid(config: &Config) -> Result<Option<Vec<u8>>, Error> {
     let Some(len) = config.connection_id else {
@@ -495,7 +517,7 @@ impl Conn12 {
         }
         if let Some(t) = self.retransmit_at {
             if now >= t {
-                self.transmit_flight();
+                self.transmit_flight()?;
                 self.rto = (self.rto * 2).min(self.config.max_retransmit);
                 self.retransmit_at = Some(now + self.rto);
             }
@@ -834,7 +856,7 @@ impl Conn12 {
             }
         }
         if retransmit && !self.flight.is_empty() {
-            self.transmit_flight();
+            self.transmit_flight()?;
         }
         while self.state == State::Handshake {
             let ready = self
@@ -859,7 +881,7 @@ impl Conn12 {
 
     /// Queues the current flight: fragments its messages to the MTU and packs the records
     /// into datagrams.
-    fn transmit_flight(&mut self) {
+    fn transmit_flight(&mut self) -> Result<(), Error> {
         let mtu = self.config.mtu;
         let overhead = self.suite.map_or(0, CipherSuite::overhead);
         let flight = self.flight.clone();
@@ -873,10 +895,21 @@ impl Conn12 {
                         .peer_cid
                         .as_ref()
                         .map_or(0, |c| if c.is_empty() { 0 } else { c.len() + 1 });
-                    let room = mtu
-                        - record::HEADER_LEN
-                        - hs::HEADER_LEN
-                        - if m.epoch == 1 { overhead + cid } else { 0 };
+                    let reserved = if m.epoch == 1 {
+                        overhead
+                            .checked_add(cid)
+                            .ok_or_else(|| illegal("connection_id too long"))?
+                    } else {
+                        0
+                    };
+                    let Some(room) = mtu
+                        .checked_sub(record::HEADER_LEN)
+                        .and_then(|n| n.checked_sub(hs::HEADER_LEN))
+                        .and_then(|n| n.checked_sub(reserved))
+                        .filter(|r| *r > 0)
+                    else {
+                        return Err(illegal("handshake message does not fit the MTU"));
+                    };
                     let mut off = 0;
                     loop {
                         let n = (body.len() - off).min(room);
@@ -900,18 +933,20 @@ impl Conn12 {
         if !datagram.is_empty() {
             self.transmits.push_back(datagram);
         }
+        Ok(())
     }
 
     /// Makes `msgs` the current flight, sends it and arms the retransmission timer (`arm`:
     /// false for the server's last flight, which is only resent when the client repeats its
     /// own).
-    fn send_flight(&mut self, now: Instant, msgs: Vec<FlightMsg>, arm: bool) {
+    fn send_flight(&mut self, now: Instant, msgs: Vec<FlightMsg>, arm: bool) -> Result<(), Error> {
         self.prev_peer_flight_start = Some(self.cur_peer_flight_start);
         self.cur_peer_flight_start = self.recv_seq.wrapping_add(1);
         self.flight = msgs;
-        self.transmit_flight();
+        self.transmit_flight()?;
         self.rto = self.config.initial_retransmit;
         self.retransmit_at = arm.then(|| now + self.rto);
+        Ok(())
     }
 
     /// A handshake message of ours: numbered, added to the transcript, kept for the flight.
@@ -1137,7 +1172,7 @@ impl Conn12 {
                 self.transcript.clear();
                 let m = self.message(0, hs::CLIENT_HELLO, ch.encode());
                 self.client_hello = Some(ch);
-                self.send_flight(now, vec![m], true);
+                self.send_flight(now, vec![m], true)?;
             }
             (Expect::ServerHello, hs::SERVER_HELLO) => {
                 self.client_server_hello(body)?;
@@ -1222,7 +1257,7 @@ impl Conn12 {
                 let vd = self.verify_data(b"client finished", &self.transcript);
                 let fin = self.message(1, hs::FINISHED, vd);
                 // The last flight: resent only when the server repeats its own.
-                self.send_flight(now, vec![ccs, fin], false);
+                self.send_flight(now, vec![ccs, fin], false)?;
                 self.connected(now)?;
             }
             // ---- server ----
@@ -1298,7 +1333,7 @@ impl Conn12 {
                     });
                     let vd = self.verify_data(b"server finished", &self.transcript);
                     msgs.push(self.message(1, hs::FINISHED, vd));
-                    self.send_flight(now, msgs, false);
+                    self.send_flight(now, msgs, false)?;
                 }
                 self.connected(now)?;
             }
@@ -1415,7 +1450,7 @@ impl Conn12 {
         let m = self.message(0, hs::CLIENT_HELLO, ch.encode());
         self.client_hello = Some(ch);
         self.flight = vec![m];
-        self.transmit_flight();
+        self.transmit_flight()?;
         self.cur_peer_flight_start = 0;
         self.retransmit_at = Some(now + self.rto);
         Ok(())
@@ -1482,6 +1517,7 @@ impl Conn12 {
         if !e.extended_master_secret && self.config.require_extended_master_secret {
             return Err(handshake_failure("extended master secret required"));
         }
+        check_peer_cid(&self.config, suite, e.connection_id.as_deref())?;
         self.peer_cid = e.connection_id.clone();
         if self.peer_cid.is_none() {
             // Not negotiated: our CID is not used either.
@@ -1609,7 +1645,7 @@ impl Conn12 {
         });
         let vd = self.verify_data(b"client finished", &self.transcript);
         msgs.push(self.message(1, hs::FINISHED, vd));
-        self.send_flight(now, msgs, true);
+        self.send_flight(now, msgs, true)?;
         Ok(())
     }
 
@@ -1743,6 +1779,9 @@ impl Conn12 {
         self.transcript.extend_from_slice(raw);
         self.send_seq = seq;
         // Connection IDs (RFC 9146): only when the client asked.
+        if self.local_cid.is_some() {
+            check_peer_cid(&self.config, suite, e.connection_id.as_deref())?;
+        }
         match (&e.connection_id, &self.local_cid) {
             (Some(peer), Some(_)) => self.peer_cid = Some(peer.clone()),
             _ => self.local_cid = None,
@@ -1785,7 +1824,7 @@ impl Conn12 {
             });
             let vd = self.verify_data(b"server finished", &self.transcript);
             msgs.push(self.message(1, hs::FINISHED, vd));
-            self.send_flight(now, msgs, true);
+            self.send_flight(now, msgs, true)?;
             self.expect = Expect::ClientFinished;
             return Ok(());
         }
@@ -1809,7 +1848,7 @@ impl Conn12 {
                 msgs.push(self.message(0, hs::SERVER_KEY_EXCHANGE, ske));
             }
             msgs.push(self.message(0, hs::SERVER_HELLO_DONE, Vec::new()));
-            self.send_flight(now, msgs, true);
+            self.send_flight(now, msgs, true)?;
             self.expect = Expect::ClientKeyExchange;
             return Ok(());
         }
@@ -1843,7 +1882,7 @@ impl Conn12 {
             msgs.push(self.message(0, hs::CERTIFICATE_REQUEST, req));
         }
         msgs.push(self.message(0, hs::SERVER_HELLO_DONE, Vec::new()));
-        self.send_flight(now, msgs, true);
+        self.send_flight(now, msgs, true)?;
         self.expect = if self.cert_requested {
             Expect::ClientCertificate
         } else {
@@ -1971,5 +2010,21 @@ mod tests {
         d.extend_from_slice(&cert);
         s.handle_datagram(now, &d).unwrap();
         assert!(s.partials.keys().all(|k| *k == 0));
+    }
+
+    #[test]
+    fn oversized_connection_id_is_rejected_before_fragmenting() {
+        let suite = CipherSuite::from_id(0xc02f).unwrap();
+        let config = Config::without_identity().with_mtu(256);
+        let overhead = suite.overhead();
+        assert_eq!(cid_room(256, overhead, 206 + 1), Some(0));
+        assert_eq!(cid_room(256, overhead, 207 + 1), None);
+        assert!(check_peer_cid(&config, suite, Some(&vec![1; 206])).is_err());
+        assert!(check_peer_cid(&config, suite, Some(&vec![1; 207])).is_err());
+        assert!(check_peer_cid(&config, suite, Some(&vec![1; 205])).is_ok());
+        assert!(check_peer_cid(&config, suite, Some(&[])).is_ok());
+        assert!(check_peer_cid(&config, suite, None).is_ok());
+        assert_eq!(cid_room(255, overhead, 205 + 1), Some(0));
+        assert_eq!(cid_room(255, overhead, 206 + 1), None);
     }
 }

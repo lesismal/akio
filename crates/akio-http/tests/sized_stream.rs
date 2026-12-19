@@ -163,6 +163,12 @@ fn app(seen: &Arc<Seen>) -> Router {
             s.write(b"def").unwrap();
             s.finish();
         })
+        // A bodyless status streamed: no framing, no body, no chunked terminator.
+        .get("/bodyless", |ctx: &mut Context| {
+            let s = ctx.stream_response(204, Headers::new()).unwrap();
+            s.write(b"not sent").unwrap();
+            s.finish();
+        })
         .get("/hello", |ctx: &mut Context| ctx.text(200, "hello"))
         .nest("", gz)
 }
@@ -418,5 +424,36 @@ fn http2_keeps_the_length() {
     assert_eq!(r.status, 200);
     assert_eq!(r.headers.get("content-length"), Some("70000"));
     assert!(r.body == pattern(70000));
+    stop(&e);
+}
+
+/// A bodyless status through the streaming path has no body framing, body or terminator, and
+/// the connection stays in step for the next response.
+#[test]
+fn a_bodyless_streamed_status_has_no_framing_or_body() {
+    let seen = Arc::new(Seen::default());
+    let e = start(&seen);
+    let mut s = connect(&e);
+    get(&mut s, "/bodyless");
+    let mut out = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !out.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = s.read(&mut buf).unwrap();
+        assert!(n > 0, "the head ends early");
+        out.extend_from_slice(&buf[..n]);
+    }
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&out[..at]).into_owned();
+    assert!(head.starts_with("HTTP/1.1 204"), "{head}");
+    assert_eq!(field(&head, "transfer-encoding"), None, "{head}");
+    assert_eq!(field(&head, "content-length"), None, "{head}");
+    assert_eq!(
+        &out[at + 4..],
+        b"",
+        "bytes after the bodyless head: {out:?}"
+    );
+    get(&mut s, "/hello");
+    let (_, body) = read_response(&mut s, false);
+    assert_eq!(body, b"hello");
     stop(&e);
 }

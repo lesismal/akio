@@ -55,7 +55,7 @@ use std::{
 
 use akio_ws::{WsConfig, WsHandler, WsLink, WsSender, WsSession, deflate::PmdOffer};
 
-use crate::hpack::{Decoder, Encoder};
+use crate::hpack::{Decoder, Encoder, class};
 use akio::{
     Acceptor, Conn, Engine, Handler,
     tls::{ClientConfig as TlsClientConfig, Tls},
@@ -2344,11 +2344,16 @@ impl H2Conn {
 
     /// Resets stream `sid` (`CANCEL`) and fails its request with `e`.
     fn abort_stream(&mut self, out: &mut Vec<u8>, sid: u32, e: ClientError) {
+        self.abort_stream_code(out, sid, err::CANCEL, e);
+    }
+
+    /// Resets stream `sid` with `code` and fails its request with `e`.
+    fn abort_stream_code(&mut self, out: &mut Vec<u8>, sid: u32, code: u32, e: ClientError) {
         let Some(mut s) = self.streams.remove(&sid) else {
             return;
         };
         drop(s.up.take());
-        frame(out, ty::RST_STREAM, 0, sid, &err::CANCEL.to_be_bytes());
+        frame(out, ty::RST_STREAM, 0, sid, &code.to_be_bytes());
         if let Some(cb) = s.cb.take() {
             cb(Err(e));
         } else if let Some(ev) = s.events.as_mut() {
@@ -2419,9 +2424,20 @@ impl H2Conn {
     ) {
         // The whole block is decoded even past the limit: HPACK state must stay in step.
         let limit = self.opts.max_header_list as usize;
-        let Ok((list, size)) = self.dec.decode_limited(&block, limit) else {
+        let mut list: Vec<(Vec<u8>, Vec<u8>, u8)> = Vec::new();
+        let mut size = 0usize;
+        if self
+            .dec
+            .decode_classified(&block, |n, v, _, cl| {
+                size = size.saturating_add(n.len() + v.len() + 32);
+                if size <= limit {
+                    list.push((n.to_vec(), v.to_vec(), cl));
+                }
+            })
+            .is_err()
+        {
             return self.conn_error(c, err::COMPRESSION, "bad header block");
-        };
+        }
         if let Some(pid) = promised {
             if pid % 2 == 1 || pid == 0 || self.streams.contains_key(&pid) {
                 return self.conn_error(c, err::PROTOCOL, "bad promised stream");
@@ -2437,8 +2453,8 @@ impl H2Conn {
             // A pushed request: remember which path it is for.
             let path = list
                 .iter()
-                .find(|(n, _)| n == b":path")
-                .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+                .find(|(n, _, _)| n == b":path")
+                .map(|(_, v, _)| String::from_utf8_lossy(v).into_owned())
                 .unwrap_or_default();
             if refuse {
                 let mut out = Vec::new();
@@ -2476,19 +2492,21 @@ impl H2Conn {
             }
             return;
         }
+        // RFC 9113 §8.2.1: a single leading `:status`, regular fields whose names and values
+        // pass the class checks, no connection-specific fields.
+        let is_trailers = self.streams.get(&sid).is_some_and(|s| s.got_head);
+        let (status, hs) = match response_fields(&list, is_trailers) {
+            Ok(v) => v,
+            Err(why) => {
+                let mut out = Vec::new();
+                self.abort_stream_code(&mut out, sid, err::PROTOCOL, ClientError::Protocol(why));
+                let _ = c.send_owned(out);
+                return;
+            }
+        };
         let Some(st) = self.streams.get_mut(&sid) else {
             return; // a reset or unknown stream: the block was decoded to keep HPACK in step
         };
-        let mut hs = Headers::new();
-        let mut status = 0u16;
-        for (n, v) in &list {
-            let v = String::from_utf8_lossy(v).into_owned();
-            if n == b":status" {
-                status = v.parse().unwrap_or(0);
-            } else if n.first() != Some(&b':') {
-                hs.append(String::from_utf8_lossy(n), v);
-            }
-        }
         if st.ws.is_some() {
             if !st.got_head && !(100..200).contains(&status) {
                 st.got_head = true;
@@ -2672,6 +2690,22 @@ impl H2Conn {
                 window_update(&mut out, 0, total);
                 self.conn_recv += i64::from(total);
                 let end_stream = flags & flag::END_STREAM != 0;
+                if self
+                    .streams
+                    .get(&sid)
+                    .is_some_and(|s| !s.got_head || s.ended)
+                {
+                    // DATA before the response's HEADERS, or after END_STREAM while pushes
+                    // kept the stream around: reset it and report an error, never Data/End.
+                    self.abort_stream_code(
+                        &mut out,
+                        sid,
+                        err::STREAM_CLOSED,
+                        ClientError::Protocol("DATA before HEADERS or after END_STREAM"),
+                    );
+                    let _ = c.send_owned(out);
+                    return;
+                }
                 if let Some(st) = self.streams.get_mut(&sid).filter(|s| s.ws.is_some()) {
                     // A WebSocket's bytes: consumed now, so the window is given back now,
                     // unless its reads are held (`ws_release` gives it back then).
@@ -2894,5 +2928,96 @@ impl Handler for H2Conn {
             }));
         }
         self.fail_all(ClientError::Closed);
+    }
+}
+
+/// Parses a response header block (HEADERS or trailers) into status and fields, rejecting
+/// names/values RFC 9113 §8.2.1 forbids and any pseudo-header other than a single leading
+/// `:status` in the response's own header block. Connection-specific fields are dropped.
+fn response_fields(
+    list: &[(Vec<u8>, Vec<u8>, u8)],
+    trailers: bool,
+) -> Result<(u16, Headers), &'static str> {
+    let mut hs = Headers::new();
+    let mut status = None;
+    let mut regular = false;
+    for (n, v, cl) in list {
+        if n.first() == Some(&b':') {
+            if trailers || regular || n.as_slice() != b":status" || status.is_some() {
+                return Err("a response has one leading :status field");
+            }
+            if v.len() != 3 || !v.iter().all(|b| b.is_ascii_digit()) {
+                return Err("bad response :status");
+            }
+            let s =
+                u16::from(v[0] - b'0') * 100 + u16::from(v[1] - b'0') * 10 + u16::from(v[2] - b'0');
+            if !(100..=999).contains(&s) {
+                return Err("bad response :status");
+            }
+            status = Some(s);
+            continue;
+        }
+        regular = true;
+        if *cl & (class::BAD_NAME | class::BAD_VALUE) != 0
+            || v.iter().any(|&b| (b < 0x20 && b != b'\t') || b == 0x7f)
+        {
+            return Err("malformed response header field");
+        }
+        let name = std::str::from_utf8(n).map_err(|_| "malformed response header name")?;
+        if matches!(
+            name,
+            "connection" | "keep-alive" | "proxy-connection" | "transfer-encoding" | "upgrade"
+        ) {
+            continue;
+        }
+        hs.append(name, String::from_utf8_lossy(v).into_owned());
+    }
+    if trailers {
+        return Ok((0, hs));
+    }
+    let status = status.ok_or("missing response :status")?;
+    Ok((status, hs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{class, response_fields};
+
+    fn fields(list: &[(&[u8], &[u8])]) -> Vec<(Vec<u8>, Vec<u8>, u8)> {
+        list.iter()
+            .map(|(n, v)| (n.to_vec(), v.to_vec(), class::name(n) | class::value(v)))
+            .collect()
+    }
+
+    #[test]
+    fn response_fields_validate_pseudo_headers_and_values() {
+        let ok = fields(&[(b":status", b"200"), (b"x-a", b"1")]);
+        let (s, h) = response_fields(&ok, false).unwrap();
+        assert_eq!(s, 200);
+        assert_eq!(h.get("x-a"), Some("1"));
+
+        let dropped = fields(&[(b":status", b"204"), (b"connection", b"close")]);
+        let (s, h) = response_fields(&dropped, false).unwrap();
+        assert_eq!(s, 204);
+        assert_eq!(h.get("connection"), None);
+
+        for bad in [
+            vec![],
+            vec![(b"x-a".as_slice(), b"1".as_slice())],
+            vec![(b":status", b"20")],
+            vec![(b":status", b"2xx")],
+            vec![(b":status", b"200"), (b":status", b"404")],
+            vec![(b":status", b"200"), (b":path", b"/")],
+            vec![(b"x-a", b"1"), (b":status", b"200")],
+            vec![(b":status", b"200"), (b"X-A", b"1")],
+            vec![(b":status", b"200"), (b"x-a", b"a\x1bb")],
+        ] {
+            let f = fields(&bad);
+            assert!(response_fields(&f, false).is_err(), "{bad:?}");
+        }
+        assert!(response_fields(&fields(&[(b":path", b"/")]), true).is_err());
+        let trailers = fields(&[(b"x-t", b"1")]);
+        let (_, h) = response_fields(&trailers, true).unwrap();
+        assert_eq!(h.get("x-t"), Some("1"));
     }
 }

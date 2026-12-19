@@ -450,9 +450,10 @@ impl Listener {
     }
 
     /// The permission bits of a [`unix`](Self::unix) listener's socket file (`0o600`: its
-    /// owner's processes only), set after the socket is bound and before it listens, so no
-    /// connection is accepted while it has the process umask's. Without it the file keeps what
-    /// the umask leaves. On any other listener (including
+    /// owner's processes only), applied when the socket is bound (so no connection is accepted
+    /// while it has the process umask's bits). The socket's directory must not be writable by
+    /// untrusted local users. Without it the file keeps what the umask leaves. On any other
+    /// listener (including
     /// [`unix_from_std`](Self::unix_from_std), already listening) `build` and
     /// [`Engine::add_listener`] fail with `InvalidInput`.
     #[must_use]
@@ -825,10 +826,7 @@ fn bind_one(
         && matches!(l.accel, Accel::None)
         && cfg!(any(target_os = "linux", target_os = "macos"));
     if shares {
-        let g = bind_shared(l, balance, work_stealing, cfg, pool, sharing)?;
-        if filter.is_some() {
-            g.set_filter(filter)?;
-        }
+        let g = bind_shared(l, balance, work_stealing, cfg, pool, sharing, filter)?;
         return Ok((g, Kind::Tcp, accel, balance, true));
     }
     if l.udp && explicit_scheduling && scheduling != Scheduling::EventLoops {
@@ -866,6 +864,7 @@ fn bind_shared(
     cfg: &Config,
     pool: &Arc<Pool>,
     sharing: Sharing<'_>,
+    filter: Option<AcceptFilter>,
 ) -> io::Result<Box<dyn Group>> {
     if l.unix_mode.is_some() && !matches!(l.unix, Some(UnixSpec::Path(_))) {
         return Err(io::Error::new(
@@ -911,7 +910,7 @@ fn bind_shared(
     let group = sharing.groups.get_or_make(key, || {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let g: Arc<dyn Group> = match (work_stealing, &uring) {
+            let g: Arc<dyn shared::SharedGroup> = match (work_stealing, &uring) {
                 (Some(rc), _) => Arc::new(akio_epoll::WorkStealingGroup::shared(
                     rc.epoll(),
                     cfg.clone(),
@@ -942,7 +941,8 @@ fn bind_shared(
             Err(unsupported("the epoll/kqueue backend on this platform"))
         }
     })?;
-    let (k, addr) = group.add_listener(socket, acceptor)?;
+    let (k, addr) = group.add_listener_with_filter(socket, acceptor, filter)?;
+    let group: Arc<dyn Group> = group;
     Ok(Box::new(shared::SharedListener::new(group, k, addr)))
 }
 

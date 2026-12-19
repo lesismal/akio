@@ -77,8 +77,9 @@ pub use csr::{CertificateRequest, CsrParams, MAX_ATTRIBUTES, MAX_REQUEST_LEN};
 pub use generate::{CertificateParams, IsCa, generate_simple_self_signed};
 pub use name::{Attribute, GeneralName, Name, attr};
 pub use ocsp::{
-    BasicOcspResponse, CertId, CertIdHash, OcspRequest, OcspResponse, OcspResponseParams,
-    OcspResponseStatus, OcspValidation, ResponderId, SingleResponse,
+    BasicOcspResponse, CertId, CertIdHash, MAX_OCSP_CERTIFICATES, MAX_OCSP_RESPONSE_LEN,
+    MAX_OCSP_RESPONSES, OcspRequest, OcspResponse, OcspResponseParams, OcspResponseStatus,
+    OcspValidation, ResponderId, SingleResponse,
 };
 pub use policy::{PolicyOptions, ValidPolicies};
 pub use revocation::{DEFAULT_CLOCK_SKEW, ReasonFlags, RevocationReason, RevocationStatus};

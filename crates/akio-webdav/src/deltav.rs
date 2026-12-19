@@ -14,8 +14,8 @@ use akio_http::Response;
 
 use crate::acl::Privilege;
 use crate::dav::{
-    Call, Find, Inner, Live, Refusal, dav_error, io_status, options, refuse, status, status_line,
-    xml_head, xml_response,
+    Call, Depth, Find, Inner, Live, Refusal, dav_error, io_status, options, refuse, status,
+    status_line, xml_head, xml_response,
 };
 use crate::fs::Content;
 use crate::path::DavPath;
@@ -141,9 +141,20 @@ impl Inner {
             self.write_version_to(path, h, n)
                 .map_err(|e| status(io_status(&e)))?;
         }
-        if self.versions.vcr(path).is_some() {
-            self.versions.update_vcr(path, |v| v.checked_in = n);
-        } else {
+        let updated = self.versions.update_vcr(path, |v| {
+            if v.history == h {
+                v.checked_in = n;
+            } else {
+                *v = Vcr {
+                    history: h,
+                    checked_in: n,
+                    checked_out: None,
+                    merge_set: Vec::new(),
+                    activity: None,
+                };
+            }
+        });
+        if !updated {
             self.versions.bind_vcr(
                 path,
                 Vcr {
@@ -734,21 +745,50 @@ impl Inner {
             return status(400);
         };
         let depth = match call.req.headers.get("depth").map(str::trim) {
-            Some("0") => 0,
-            Some("1") => 1,
-            _ => usize::MAX,
+            Some("0") => Depth::Zero,
+            Some("1") => Depth::One,
+            None => Depth::Infinity,
+            Some(d) if d.eq_ignore_ascii_case("infinity") => Depth::Infinity,
+            Some(_) => return status(400),
+        };
+        if matches!(&depth, Depth::Infinity) && !self.infinite_depth {
+            return dav_error(403, "<D:propfind-finite-depth/>");
+        }
+        let max = match depth {
+            Depth::Zero => 0,
+            Depth::One => 1,
+            Depth::Infinity => usize::MAX,
         };
         let now = Instant::now();
-        let mut s = xml_head();
-        s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
         let mut todo = vec![(r.clone(), 0usize)];
-        while let Some((x, d)) = todo.pop() {
-            self.write_res(&mut s, call, &x, &find, now);
-            if d < depth {
+        let cap = self.max_responses.saturating_add(1);
+        let mut found = Vec::new();
+        while found.len() < cap {
+            let Some((x, d)) = todo.pop() else { break };
+            if d < max {
                 let mut kids = self.res_children(call, &x);
                 kids.reverse();
                 todo.extend(kids.into_iter().map(|k| (k, d + 1)));
             }
+            found.push(x);
+        }
+        let cut = found.len() > self.max_responses;
+        if cut {
+            found.truncate(self.max_responses);
+        }
+        let mut s = xml_head();
+        s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
+        for x in &found {
+            self.write_res(&mut s, call, x, &find, now);
+        }
+        if cut {
+            let collection = self.fs.metadata(&call.path).is_ok_and(|m| m.is_dir);
+            let _ = write!(
+                s,
+                "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
+                escape(&self.href(&call.path, collection)),
+                status_line(507)
+            );
         }
         s.push_str("</D:multistatus>");
         xml_response(207, s)
@@ -880,7 +920,7 @@ impl Inner {
                     .get("depth")
                     .is_some_and(|d| d.trim().eq_ignore_ascii_case("infinity"));
                 let mut found = vec![(path.clone(), meta.clone())];
-                self.walk(path, if deep { usize::MAX } else { 1 }, &mut found);
+                self.walk(call, path, if deep { usize::MAX } else { 1 }, &mut found);
                 let find = prop_find(&body);
                 let mut s = xml_head();
                 s.push_str("<D:multistatus xmlns:D=\"DAV:\">");

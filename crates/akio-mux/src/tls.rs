@@ -19,6 +19,9 @@ pub const TLS_SNIFF_BYTES: usize = MAX_RECORD + 5;
 
 /// The largest plaintext record (RFC 8446 section 5.1).
 const MAX_RECORD: usize = 1 << 14;
+/// Most TLS records one ClientHello may occupy: bounds the record walk repeated on every read
+/// (real hellos span one or two records).
+const MAX_RECORDS: usize = 128;
 const CONTENT_HANDSHAKE: u8 = 22;
 const HANDSHAKE_CLIENT_HELLO: u8 = 1;
 const EXT_SERVER_NAME: u16 = 0;
@@ -147,6 +150,9 @@ pub fn parse_client_hello(b: &[u8]) -> Result<ClientHello<'_>, HelloError> {
             // Bytes after the hello in its last record (none from a real client) are ignored.
             let end = pos + 5 + payload.len() - (have - need);
             return parse_message(b, records, need, end);
+        }
+        if records >= MAX_RECORDS {
+            return Err(HelloError::Invalid);
         }
         if payload.len() < rlen {
             return Err(HelloError::Incomplete);
@@ -480,6 +486,22 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn record_count_is_capped() {
+        // A handshake header claiming a huge ClientHello, split into one-byte records: past the
+        // cap the parser stops instead of walking an ever-growing record list on every read.
+        let mut msg = vec![HANDSHAKE_CLIENT_HELLO, 0, 0xff, 0xff];
+        msg.resize(MAX_RECORDS + 8, 0);
+        let wire = records(&msg, 1);
+        assert_eq!(parse_client_hello(&wire).unwrap_err(), HelloError::Invalid);
+        let mut short = wire.clone();
+        short.truncate((MAX_RECORDS - 1) * 6);
+        assert_eq!(
+            parse_client_hello(&short).unwrap_err(),
+            HelloError::Incomplete
+        );
     }
 
     #[test]

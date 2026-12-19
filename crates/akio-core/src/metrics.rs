@@ -183,9 +183,11 @@ pub struct Family {
 /// A metrics snapshot: the families the collectors added, grouped by name.
 ///
 /// Names must match `[a-zA-Z_:][a-zA-Z0-9_:]*` and label names `[a-zA-Z_][a-zA-Z0-9_]*` (not
-/// starting with `__`); label values may be anything (they are escaped when rendered). A sample
-/// with an invalid name, a duplicate label name, or a kind other than its family's is dropped and
-/// counted in [`Families::dropped`]: building a snapshot never panics.
+/// starting with `__`); label values may be any text (they are escaped when rendered), though a
+/// [`Registry`] keeps only a bounded number of distinct label sets. A sample with an invalid
+/// name, a duplicate label name, a kind other than its family's, or one requested past the
+/// registry limit is dropped and counted in [`Families::dropped`]: building a snapshot never
+/// panics.
 #[derive(Clone, Debug, Default)]
 pub struct Families {
     families: Vec<Family>,
@@ -330,7 +332,8 @@ impl Families {
         self.families.is_empty()
     }
 
-    /// Samples dropped because of an invalid name or label, or a kind clash.
+    /// Samples dropped because of an invalid name or label, a kind clash, or a [`Registry`]
+    /// entry past [`MAX_REGISTRY_ENTRIES`].
     pub fn dropped(&self) -> usize {
         self.dropped
     }
@@ -816,13 +819,31 @@ struct Entry {
     inst: Inst,
 }
 
+#[derive(Debug, Default)]
+struct RegistryState {
+    entries: Vec<Entry>,
+    dropped: usize,
+}
+
+/// Most distinct `(name, labels)` entries a [`Registry`] keeps.
+///
+/// Instruments requested beyond it are detached (never reported) and counted in
+/// [`Families::dropped`].
+pub const MAX_REGISTRY_ENTRIES: usize = 10_000;
+
 /// Named instruments, reported as a [`Collector`]. Clones share the same instruments.
 ///
 /// Asking again for the same name and labels returns the instrument already registered. Asking
 /// for an existing name and labels with another instrument type, or with an invalid name, returns
 /// a detached instrument that is never reported.
+///
+/// A registry retains at most [`MAX_REGISTRY_ENTRIES`] distinct name/label-set entries; past that
+/// limit the instrument is detached and the request is counted in [`Families::dropped`] on
+/// collection. Label values are part of an entry's identity, so an application passing
+/// request-derived values must bound their cardinality itself (fixed route patterns, status
+/// classes, a whitelist): a new value otherwise costs a permanent entry until the limit is hit.
 #[derive(Clone, Debug, Default)]
-pub struct Registry(Arc<Mutex<Vec<Entry>>>);
+pub struct Registry(Arc<Mutex<RegistryState>>);
 
 impl Registry {
     /// An empty registry.
@@ -843,17 +864,25 @@ impl Registry {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         let mut g = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(e) = g.iter().find(|e| e.name == name && e.labels == labels) {
+        if let Some(e) = g
+            .entries
+            .iter()
+            .find(|e| e.name == name && e.labels == labels)
+        {
             return same(&e.inst).unwrap_or_else(make);
         }
         let inst = make();
         if valid_name(name) && labels.iter().all(|(k, _)| valid_label(k)) {
-            g.push(Entry {
-                name: name.to_owned(),
-                help: help.to_owned(),
-                labels,
-                inst: inst.clone(),
-            });
+            if g.entries.len() < MAX_REGISTRY_ENTRIES {
+                g.entries.push(Entry {
+                    name: name.to_owned(),
+                    help: help.to_owned(),
+                    labels,
+                    inst: inst.clone(),
+                });
+            } else {
+                g.dropped = g.dropped.saturating_add(1);
+            }
         }
         inst
     }
@@ -951,7 +980,8 @@ impl Registry {
 impl Collector for Registry {
     fn collect(&self, out: &mut Families) {
         let g = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        for e in g.iter() {
+        out.dropped = out.dropped.saturating_add(g.dropped);
+        for e in g.entries.iter() {
             let labels: Vec<(&str, &str)> = e
                 .labels
                 .iter()
@@ -1154,5 +1184,30 @@ mod tests {
         }
         // Out of range buckets are ignored.
         ExemplarReservoir::new(1).offer(5, 1.0, 1, 1);
+    }
+
+    #[test]
+    fn registry_bounds_entries_and_reports_drops() {
+        let r = Registry::new();
+        for i in 0..MAX_REGISTRY_ENTRIES {
+            let v = i.to_string();
+            r.counter("bounded_total", "Bounded.", &[("id", &v)]).inc();
+        }
+        // Past the limit the requested instrument is detached and the drop is reported.
+        let extra = r.counter("bounded_total", "Bounded.", &[("id", "extra")]);
+        extra.add(5);
+        let mut f = Families::new();
+        r.collect(&mut f);
+        assert_eq!(
+            f.get("bounded_total").unwrap().samples.len(),
+            MAX_REGISTRY_ENTRIES
+        );
+        assert_eq!(f.dropped(), 1);
+        assert!(!f.to_prometheus().contains("id=\"extra\""));
+        // An existing entry is still returned at the limit.
+        r.counter("bounded_total", "Bounded.", &[("id", "0")]).inc();
+        let mut f = Families::new();
+        r.collect(&mut f);
+        assert!(f.to_prometheus().contains("bounded_total{id=\"0\"} 2\n"));
     }
 }

@@ -366,7 +366,7 @@ impl UringGroup {
         g.addr = b.addr;
         g.fds = b.fds();
         let mut st = lock(&g.state);
-        Self::install(&mut st, b, acceptor);
+        Self::install(&mut st, b, acceptor, None);
         drop(st);
         Ok(g)
     }
@@ -427,15 +427,23 @@ impl UringGroup {
     }
 
     /// Makes `b` a listener of the group: every loop learns it, active loop `i` gets socket
-    /// `b.socks[i]`. Its key.
-    fn install(st: &mut State, b: Bound, acceptor: Arc<dyn DynAcceptor>) -> usize {
+    /// `b.socks[i]`. Its key. `filter` is installed in the shared cell before any socket or
+    /// listener command is posted, so no loop can accept without it.
+    fn install(
+        st: &mut State,
+        b: Bound,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> usize {
         let lid = st.listeners.len();
         let reuseport = matches!(b.listening, Listening::ReusePort { .. });
         // Connections inherit `TCP_NODELAY` from the listening socket (ADR-219).
         let nodelay = !b.unix && b.socks.iter().all(akio_sys::set_listener_nodelay);
+        let cell = Arc::new(FilterCell::default());
+        cell.set(filter);
         let ear = Arc::new(Ear {
             acceptor,
-            filter: Arc::new(FilterCell::default()),
+            filter: cell,
             unix: b.unix,
             reuseport,
             addr: b.addr,
@@ -712,6 +720,34 @@ impl UringGroup {
         }
         done
     }
+
+    /// Adds a listener whose accept filter is installed before any of its sockets is handed to
+    /// a loop (the `Group::add_listener` plus later `set_listener_filter` path leaves a window
+    /// in which an already-running loop could accept without the filter).
+    #[doc(hidden)]
+    pub fn add_listener_with_filter(
+        &self,
+        socket: ListenSocket,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> io::Result<(usize, SocketAddr)> {
+        if !self.shared {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this group serves one listener",
+            ));
+        }
+        let mut st = lock(&self.state);
+        if st.stopping {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the engine is shutting down",
+            ));
+        }
+        let b = Bound::new(socket, st.active, self.cfg.telemetry.live().backlog())?;
+        let addr = b.addr;
+        Ok((Self::install(&mut st, b, acceptor, filter), addr))
+    }
 }
 
 impl Group for UringGroup {
@@ -860,22 +896,7 @@ impl Group for UringGroup {
         socket: ListenSocket,
         acceptor: Arc<dyn DynAcceptor>,
     ) -> io::Result<(usize, SocketAddr)> {
-        if !self.shared {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this group serves one listener",
-            ));
-        }
-        let mut st = lock(&self.state);
-        if st.stopping {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "the engine is shutting down",
-            ));
-        }
-        let b = Bound::new(socket, st.active, self.cfg.telemetry.live().backlog())?;
-        let addr = b.addr;
-        Ok((Self::install(&mut st, b, acceptor), addr))
+        self.add_listener_with_filter(socket, acceptor, None)
     }
 
     fn remove_listener(&self, key: usize, drain: Option<Duration>) -> io::Result<()> {

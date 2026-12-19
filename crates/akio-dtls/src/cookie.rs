@@ -153,6 +153,9 @@ impl HelloVerifier {
         if f.msg_type != handshake::CLIENT_HELLO || f.offset != 0 || f.body.len() != f.length {
             return HelloCheck::Drop;
         }
+        if f.length > handshake::MAX_CLIENT_HELLO {
+            return HelloCheck::Drop;
+        }
         let Ok(ch) = ClientHello::parse(f.body) else {
             return HelloCheck::Drop;
         };
@@ -187,6 +190,47 @@ impl HelloVerifier {
             h.seq,
             &self.make(now, peer, &ch),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handshake::{self as hs, Extensions};
+
+    #[test]
+    fn oversized_client_hello_is_dropped_before_parsing() {
+        let ch = ClientHello {
+            version: DTLS12,
+            random: [0; 32],
+            session_id: Vec::new(),
+            cookie: Vec::new(),
+            cipher_suites: vec![0xc02b],
+            compression: vec![0],
+            extensions: Extensions {
+                groups: Some(vec![1; 4096]),
+                ..Extensions::default()
+            },
+        };
+        let body = ch.encode();
+        assert!(
+            body.len() > hs::MAX_CLIENT_HELLO,
+            "test ClientHello must exceed the bound"
+        );
+        assert!(body.len() < record::MAX_CIPHERTEXT);
+        let msg = hs::encode_message(hs::CLIENT_HELLO, 0, &body);
+        let mut datagram = Vec::new();
+        Header {
+            content_type: CT_HANDSHAKE,
+            version: DTLS12,
+            epoch: 0,
+            seq: 0,
+        }
+        .encode(msg.len(), &mut datagram);
+        datagram.extend_from_slice(&msg);
+        let now = Instant::now();
+        let v = HelloVerifier::new(now).unwrap();
+        assert_eq!(v.check(now, b"peer", &datagram), HelloCheck::Drop);
     }
 }
 

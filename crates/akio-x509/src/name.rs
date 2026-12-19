@@ -52,6 +52,14 @@ impl Attribute {
                     .collect();
                 String::from_utf16(&u).ok()
             }
+            tag::UNIVERSAL_STRING if self.value.len() % 4 == 0 => {
+                let mut s = String::new();
+                for c in self.value.chunks_exact(4) {
+                    let u = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+                    s.push(char::from_u32(u)?);
+                }
+                Some(s)
+            }
             _ => None,
         }
     }
@@ -228,6 +236,16 @@ pub enum GeneralName {
 impl GeneralName {
     /// Reads one `GeneralName`.
     pub(crate) fn read(r: &mut Reader<'_>) -> Result<GeneralName, Error> {
+        Self::read_kind(r, false)
+    }
+
+    /// Reads one `GeneralName` of a name constraint, where iPAddress carries an address and
+    /// mask (8 or 32 bytes) instead of a bare 4/16-byte address.
+    pub(crate) fn read_constraint(r: &mut Reader<'_>) -> Result<GeneralName, Error> {
+        Self::read_kind(r, true)
+    }
+
+    fn read_kind(r: &mut Reader<'_>, constraint: bool) -> Result<GeneralName, Error> {
         let (t, c, _) = r.read_tlv()?;
         let ascii = |c: &[u8]| -> Result<String, Error> {
             if c.is_ascii() {
@@ -240,7 +258,17 @@ impl GeneralName {
             0x81 => GeneralName::Email(ascii(c)?),
             0x82 => GeneralName::Dns(ascii(c)?),
             0x86 => GeneralName::Uri(ascii(c)?),
-            0x87 => GeneralName::Ip(c.to_vec()),
+            0x87 => {
+                let ok = match c.len() {
+                    4 | 16 => true,
+                    8 | 32 => constraint,
+                    _ => false,
+                };
+                if !ok {
+                    return Err(Error::Encoding);
+                }
+                GeneralName::Ip(c.to_vec())
+            }
             0xa4 => {
                 let mut inner = Reader::new(c);
                 let n = inner.read_element(tag::SEQUENCE)?;
@@ -306,5 +334,27 @@ mod tests {
             GeneralName::read(&mut r).unwrap(),
             GeneralName::Dns("a.example".into())
         );
+
+        // Name constraints may carry an address and mask; SANs may not.
+        let mut w = Writer::new();
+        w.tlv(0x87, &[10, 0, 0, 0, 255, 0, 0, 0]);
+        let v = w.into_vec();
+        assert!(GeneralName::read(&mut Reader::new(&v)).is_err());
+        assert_eq!(
+            GeneralName::read_constraint(&mut Reader::new(&v)).unwrap(),
+            GeneralName::Ip(vec![10, 0, 0, 0, 255, 0, 0, 0])
+        );
+
+        let mut universal = Attribute {
+            oid: attr::EMAIL_ADDRESS.to_vec(),
+            tag: tag::UNIVERSAL_STRING,
+            value: "a@b.test"
+                .chars()
+                .flat_map(|c| u32::from(c).to_be_bytes())
+                .collect(),
+        };
+        assert_eq!(universal.value_str().as_deref(), Some("a@b.test"));
+        universal.tag = 0x1b; // GeneralString: still not decoded, must fail closed
+        assert!(universal.value_str().is_none());
     }
 }

@@ -176,10 +176,14 @@ fn write_strings<S>(c: &mut Caller<'_, S>, items: &[Box<[u8]>], ptrs: u32, buf: 
 
 /// Writes how many `items` there are, and the bytes they take NUL-terminated (`*_sizes_get`).
 fn write_sizes<S>(c: &mut Caller<'_, S>, items: &[Box<[u8]>], count: u32, size: u32) -> Errno {
-    let bytes: usize = items
-        .iter()
-        .map(|i| i.split(|&b| b == 0).next().map_or(0, <[u8]>::len) + 1)
-        .sum();
+    let mut bytes = 0usize;
+    for item in items {
+        let len = item.split(|&b| b == 0).next().map_or(0, <[u8]>::len);
+        // The scan of every configured string is work done for the guest: charge it like the
+        // copy in `write_strings`, and before doing the next one.
+        c.consume_fuel(fuel_for(len) + 1)?;
+        bytes = bytes.saturating_add(len).saturating_add(1);
+    }
     c.write_u32(count, items.len() as u32)?;
     c.write_u32(size, u32::try_from(bytes).unwrap_or(u32::MAX))?;
     Ok(SUCCESS)

@@ -28,34 +28,45 @@ pub fn nal_type(header: u8) -> u8 {
 /// start code comes back whole.
 pub fn split_annexb(data: &[u8]) -> Vec<&[u8]> {
     let mut out = Vec::new();
-    let mut starts = Vec::new();
+    for_each_annexb(data, |nal| out.push(nal));
+    out
+}
+
+/// Passes each NAL unit of an Annex B byte stream to `f`, without collecting descriptors.
+pub(crate) fn for_each_annexb<'a>(data: &'a [u8], mut f: impl FnMut(&'a [u8])) {
     let mut i = 0;
+    let mut current = None;
+    let mut any = false;
     while i + 2 < data.len() {
         if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
-            starts.push((i, i + 3));
+            if !any {
+                any = true;
+                let lead = trim_zeros(&data[..i]);
+                if !lead.is_empty() {
+                    f(lead);
+                }
+            } else if let Some(begin) = current {
+                let nal = trim_zeros(&data[begin..i]);
+                if !nal.is_empty() {
+                    f(nal);
+                }
+            }
             i += 3;
+            current = Some(i);
         } else {
             i += 1;
         }
     }
-    if starts.is_empty() {
+    if !any {
         if !data.is_empty() {
-            out.push(data);
+            f(data);
         }
-        return out;
-    }
-    let lead = trim_zeros(&data[..starts[0].0]);
-    if !lead.is_empty() {
-        out.push(lead);
-    }
-    for (k, &(_, begin)) in starts.iter().enumerate() {
-        let end = starts.get(k + 1).map_or(data.len(), |s| s.0);
-        let nal = trim_zeros(&data[begin..end]);
+    } else if let Some(begin) = current {
+        let nal = trim_zeros(&data[begin..]);
         if !nal.is_empty() {
-            out.push(nal);
+            f(nal);
         }
     }
-    out
 }
 
 fn trim_zeros(mut b: &[u8]) -> &[u8] {
@@ -641,6 +652,9 @@ mod tests {
         ];
         let nals = split_annexb(&annexb);
         assert_eq!(nals, vec![&[0x67, 1, 2][..], &[0x68, 3], &[0x65, 4, 5]]);
+        let mut streamed = Vec::new();
+        for_each_annexb(&annexb, |n| streamed.push(n));
+        assert_eq!(streamed, nals);
         let avcc = to_avcc(nals.iter().copied());
         assert!(is_keyframe(&avcc));
         assert_eq!(avcc_nalus(&avcc), nals);

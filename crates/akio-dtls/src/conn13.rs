@@ -2746,7 +2746,7 @@ impl Conn13 {
         self.config
             .anti_replay
             .as_ref()
-            .is_some_and(|a| a.record(&sel.binder))
+            .is_some_and(|a| a.record(&sel.identity, &sel.binder))
     }
 
     /// Server: one NewSessionTicket (its body), allowing early data when that is on.

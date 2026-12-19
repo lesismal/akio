@@ -568,22 +568,33 @@ impl Stream {
 
     fn expire(self: &Arc<Self>, id: u64, gen_: u64) {
         let mut g = self.lock();
-        if !g.live() {
-            if let Some(s) = g.subs.iter_mut().find(|s| s.id == id) {
-                if s.timer_gen == gen_
-                    && s.closed
-                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                {
-                    let err = if s.started {
-                        HubError::Unpublished
-                    } else {
-                        HubError::NotFound
-                    };
-                    s.sink.on_close(err);
-                    self.sweep.store(true, Ordering::Release);
-                }
-            }
+        let publisher = g.publisher.is_some();
+        let Some(s) = g.subs.iter_mut().find(|s| s.id == id) else {
+            self.release(g);
+            return;
+        };
+        if s.timer_gen != gen_ || s.closed.load(Ordering::Acquire) {
+            self.release(g);
+            return;
+        }
+        if publisher {
+            // A publisher is claimed or reserved but not live yet: keep the subscription
+            // waiting and re-arm, so a timer that fires in the claim-to-reserve gap is not
+            // consumed and `Publisher::close` (which skips re-arming a reserved publisher's
+            // subscriptions) cannot leave the wait without a timeout.
+            State::arm_timer(self, s);
+        } else if s
+            .closed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let err = if s.started {
+                HubError::Unpublished
+            } else {
+                HubError::NotFound
+            };
+            s.sink.on_close(err);
+            self.sweep.store(true, Ordering::Release);
         }
         self.release(g);
     }
@@ -637,6 +648,11 @@ impl Hub {
             return Err(HubError::Closed);
         }
         let mut map = self.lock_map();
+        // `close` sets the flag and drains under this lock: re-checking it here, after the
+        // lock, keeps a stream from being inserted after the drain.
+        if self.0.closed.load(Ordering::Acquire) {
+            return Err(HubError::Closed);
+        }
         if let Some(st) = map.get(path) {
             return Ok(st.clone());
         }
@@ -1554,6 +1570,89 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(hub.streams().is_empty());
+    }
+
+    #[test]
+    fn stream_is_not_inserted_after_close_drained_the_map() {
+        let hub = Hub::default();
+        let held = lock(&hub.0.streams);
+        let h = hub.clone();
+        let t = std::thread::spawn(move || {
+            for _ in 0..10_000 {
+                match h.publish("x", av_tracks(), PeerInfo::default()) {
+                    Ok(p) => {
+                        p.close();
+                        return true;
+                    }
+                    Err(HubError::Closed) => return false,
+                    Err(_) => {}
+                }
+            }
+            false
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        hub.0.closed.store(true, Ordering::Release);
+        drop(held);
+        assert!(!t.join().unwrap(), "stream inserted after close drained");
+        assert!(hub.streams().is_empty());
+    }
+
+    #[test]
+    fn wait_timer_rearms_while_publisher_reserved() {
+        let hub = Hub::default();
+        let (r, log) = rec();
+        let mut o = SubscribeOptions::default();
+        o.wait = Some(Duration::from_millis(20));
+        let s = hub.subscribe("x", r, o).unwrap();
+        let p = hub.reserve("x", PeerInfo::default()).unwrap();
+        std::thread::sleep(Duration::from_millis(90));
+        assert!(
+            !s.is_closed(),
+            "a reserved publisher closed its waiting subscriber: {:?}",
+            *lock(&log)
+        );
+        assert!(lock(&log).is_empty(), "{:?}", *lock(&log));
+        drop(p);
+        for _ in 0..200 {
+            if s.is_closed() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(s.is_closed(), "the rearmed timer did not expire");
+        assert_eq!(*lock(&log), vec!["close stream not found"]);
+    }
+
+    #[test]
+    fn timer_in_claim_to_reserve_gap_is_rearmed() {
+        let hub = Hub::default();
+        let (r, _log) = rec();
+        let mut o = SubscribeOptions::default();
+        o.wait = Some(Duration::from_millis(20));
+        let s = hub.subscribe("x", r, o).unwrap();
+        let st = hub.stream("x", false).unwrap();
+        {
+            // `claim` set a publisher, but `reserve` has not set `reserved` yet.
+            let mut g = st.lock();
+            g.publisher = Some(999);
+        }
+        std::thread::sleep(Duration::from_millis(70));
+        assert!(!s.is_closed());
+        {
+            let mut g = st.lock();
+            g.reserved = true;
+            g.publisher = None;
+        }
+        for _ in 0..200 {
+            if s.is_closed() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            s.is_closed(),
+            "the timer fired in the claim-to-reserve gap and was lost"
+        );
     }
 
     struct SelfClose {

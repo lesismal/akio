@@ -666,6 +666,22 @@ struct ServerInner {
     conns: Arc<AtomicUsize>,
 }
 
+impl ServerInner {
+    /// Reserves one of `max` connection slots atomically (`max == 0`: no limit).
+    fn reserve_slot(&self, max: usize) -> bool {
+        if max > 0 {
+            self.conns
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                    (n < max).then_some(n + 1)
+                })
+                .is_ok()
+        } else {
+            self.conns.fetch_add(1, Ordering::AcqRel);
+            true
+        }
+    }
+}
+
 /// An SRT server: the acceptor of a UDP listener (`Listener::udp(addr).serve(server)`).
 /// Callers that publish (`m=publish`) are demuxed into the hub (the path is reserved during the
 /// handshake, so a second publisher is rejected with 1409); callers that play (`m=request`,
@@ -749,14 +765,61 @@ fn hub_reject(e: &HubError) -> RejectReason {
     }
 }
 
+/// Whether a cookie-authenticated conclusion may replace the existing session: its stream
+/// ID parses, the connect hook allows it, and its mode is one the server serves.
+fn restart_authorized(cfg: &SrtConfig, req: &Request) -> bool {
+    let Some(id) = StreamId::parse(&req.stream_id) else {
+        return false;
+    };
+    if let Some(hook) = &cfg.on_connect {
+        if hook(req, &id).is_err() {
+            return false;
+        }
+    }
+    matches!(id.mode, Mode::Publish | Mode::Request)
+}
+
 impl Handler for SrtPeer {
     fn on_data(&mut self, c: &AkioConn<Self>, data: &[u8]) {
-        if let Some((s, peer_id)) = &self.session {
+        let mut preauthorized = false;
+        if let Some((s, peer_id)) = self.session.clone() {
             match is_handshake(data) {
-                Some((id, _)) if id != *peer_id => {
-                    // The caller restarted: drop the old session, handshake anew.
-                    s.close();
-                    self.session = None;
+                Some((id, induction)) if id != peer_id => {
+                    if induction {
+                        // Answer the induction without dropping the active session; only an
+                        // authenticated conclusion may replace it.
+                        let srv = self.server.clone();
+                        let mut out = Vec::new();
+                        let _ = lock(&srv.listener).handle(
+                            data,
+                            c.peer_addr(),
+                            Instant::now(),
+                            &mut out,
+                            |_| Err(RejectReason::FORBIDDEN),
+                        );
+                        for b in out {
+                            let _ = c.send(&b);
+                        }
+                        return;
+                    }
+                    // A restart must authenticate (cookie, not a replay, connect hook)
+                    // before the existing session is discarded.
+                    let req = {
+                        let listener = lock(&self.server.listener);
+                        listener.authenticated_request(data, c.peer_addr(), Instant::now())
+                    };
+                    let Some(req) = req else {
+                        return;
+                    };
+                    if !restart_authorized(&self.server.cfg, &req) {
+                        return;
+                    }
+                    if let Some((s, _)) = self.session.take() {
+                        s.close();
+                    }
+                    // The connect hook was already asked for this same request in
+                    // `restart_authorized`; do not ask it twice.
+                    preauthorized = true;
                 }
                 _ => return s.handle(data),
             }
@@ -765,14 +828,15 @@ impl Handler for SrtPeer {
         let cfg = &srv.cfg;
         let mut out = Vec::new();
         let mut accepted = None;
-        let conn =
-            lock(&srv.listener).handle(data, c.peer_addr(), Instant::now(), &mut out, |req| {
+        let mut reserved = false;
+        let conn = {
+            let mut listener = lock(&srv.listener);
+            listener.handle(data, c.peer_addr(), Instant::now(), &mut out, |req| {
                 let id = StreamId::parse(&req.stream_id).ok_or(RejectReason::BAD_REQUEST)?;
-                if let Some(hook) = &cfg.on_connect {
-                    hook(req, &id)?;
-                }
-                if cfg.max_conns > 0 && srv.conns.load(Ordering::Relaxed) >= cfg.max_conns {
-                    return Err(RejectReason::OVERLOAD);
+                if !preauthorized {
+                    if let Some(hook) = &cfg.on_connect {
+                        hook(req, &id)?;
+                    }
                 }
                 let info = PeerInfo::new("srt", Some(req.remote), id.query.clone());
                 match id.mode {
@@ -784,6 +848,9 @@ impl Handler for SrtPeer {
                         accepted = Some(Accepted::Publish(p, id.resource, info));
                     }
                     Mode::Request => {
+                        srv.hub
+                            .authorize_subscribe(&id.resource, &info)
+                            .map_err(|e| hub_reject(&e))?;
                         let live = srv
                             .hub
                             .stream_info(&id.resource)
@@ -795,12 +862,22 @@ impl Handler for SrtPeer {
                     }
                     _ => return Err(RejectReason::BAD_MODE),
                 }
+                // Reserve the connection slot atomically with the limit check, under
+                // the listener lock. A later handshake rejection releases it below.
+                if !srv.reserve_slot(cfg.max_conns) {
+                    return Err(RejectReason::OVERLOAD);
+                }
+                reserved = true;
                 Ok(cfg.conn_config())
-            });
+            })
+        };
         for b in out {
             let _ = c.send(&b);
         }
         let (Some(conn), Some(acc)) = (conn, accepted) else {
+            if reserved {
+                srv.conns.fetch_sub(1, Ordering::AcqRel);
+            }
             return;
         };
         let peer_id = conn.peer_id;
@@ -818,7 +895,6 @@ impl Handler for SrtPeer {
             Accepted::Play(path, info) => (play_role(), Some((path, info))),
         };
         let s = SrtSession::new(conn, Udp::Conn(c.inner().clone()), role, None);
-        srv.conns.fetch_add(1, Ordering::Relaxed);
         let conns = srv.conns.clone();
         *lock(&s.0.on_closed) = Some(Box::new(move || {
             conns.fetch_sub(1, Ordering::Relaxed);
@@ -1200,4 +1276,32 @@ pub fn pull_rendezvous(
         publisher: Some(publisher),
     };
     rendezvous_role(engine, local, remote, cfg, role)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connection_slots_are_reserved_atomically() {
+        let cfg = SrtConfig {
+            max_conns: 4,
+            ..SrtConfig::default()
+        };
+        let srv = SrtServer::new(Hub::default(), cfg);
+        let mut threads = Vec::new();
+        for _ in 0..32 {
+            let s = srv.clone();
+            threads.push(std::thread::spawn(move || s.0.reserve_slot(4)));
+        }
+        let mut reserved = 0;
+        for t in threads {
+            if t.join().unwrap() {
+                reserved += 1;
+            }
+        }
+        assert_eq!(reserved, 4);
+        assert_eq!(srv.connections(), 4);
+        assert!(!srv.0.reserve_slot(4));
+    }
 }

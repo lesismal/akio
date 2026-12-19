@@ -227,6 +227,35 @@ impl LocalAddr for akio_arpc::Peer {
 }
 
 #[test]
+fn a_timed_out_pool_dial_cancels_pending_connections() {
+    let s = server(Arc::default());
+    let e = engine(Some(s.clone()));
+    let addr = e.local_addrs()[0];
+    let mut timed_out = 0;
+    for _ in 0..20 {
+        match Pool::builder()
+            .size(1)
+            .connect_timeout(Duration::ZERO)
+            .dial(&e, addr, Arc::new(Routes::new()))
+        {
+            Ok(p) => p.close(),
+            Err(err) => {
+                assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+                timed_out += 1;
+            }
+        }
+    }
+    assert!(timed_out > 0, "the pool dial never timed out");
+    // Let a dial that was still in flight finish its handshake: it must close rather than
+    // attach a connection with no caller handle left to close it.
+    thread::sleep(Duration::from_millis(200));
+    wait_until("no connection survives a failed pool dial", || {
+        s.peers().is_empty()
+    });
+    stop(&e);
+}
+
+#[test]
 fn a_failed_dial_fails_the_pool() {
     // Nothing listens there.
     let addr = refusing_addr();

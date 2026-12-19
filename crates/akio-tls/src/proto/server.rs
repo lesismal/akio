@@ -639,7 +639,7 @@ impl Server {
                 for (i, (identity, age)) in offer.identities.iter().enumerate() {
                     let s = match (&self.cfg.ticketer, &self.cfg.cache) {
                         (Some(t), _) => t.open(identity),
-                        (None, Some(c)) => c.take(identity),
+                        (None, Some(c)) => c.get(identity),
                         _ => None,
                     };
                     let Some(s) = s else { continue };
@@ -658,6 +658,15 @@ impl Server {
                     let expect = finished_mac(suite.hash, &bk, &th);
                     if !ct_eq(&expect, offer.binders[i]) {
                         return fatal(Alert::DecryptError, "PSK binder does not verify");
+                    }
+                    if self.cfg.ticketer.is_none() {
+                        if let Some(c) = &self.cfg.cache {
+                            // The ticket is single-use: consume it only now that the identity
+                            // and binder are valid, without letting a failed probe remove it.
+                            if c.take_if(identity, &s).is_none() {
+                                continue;
+                            }
+                        }
                     }
                     if ch.early_data {
                         match self.accept_early(suite, &s, i, *age, offer.binders[i]) {

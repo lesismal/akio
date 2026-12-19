@@ -26,12 +26,13 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ### 安全：低危审计问题修复（M14-T05）
 
-- **akio-bittorrent、akio-core、akio-crypto、akio-dtls、akio-export、akio-ice、akio-kcp、
-  akio-media、akio-mux、akio-protobuf、akio-protobuf-build、akio-quic、akio-rtp、akio-sys、
-  akio-turn、akio-webdav、akio-ws**：第一批低危修复：从 Debug 输出隐藏密钥材料，保护
-  时间戳/RSA/扩展范围算术，限制过滤器和解析器工作量，拒绝畸形 import 路径，收紧压缩/
-  录制命名和 WebDAV versioning 锁检查，并限制逐帧包组装的帧大小。补充了对应路径的
-  回归测试。
+- **akio-bittorrent、akio-http、akio-media、akio-tls、akio-dtls、akio-webdav、akio-webrtc、
+  akio-x509、akio-core、akio-kcp、akio-quic、akio-rtp、akio-socks、akio-sys、akio-turn、
+  akio-ws、akio-wasm 及其他 workspace crate**：完成全部 122 条低危问题：隐藏 Debug
+  输出中的密钥材料；限制 tracker、LSD、指标、遥测、TLS/DTLS、HTTP/2/3、WebRTC、
+  RTSP/SRT/WHIP 和 WebDAV 状态；执行 WebDAV 逐资源授权、锁和响应上限；加固解析器、
+  帧、时间戳和 RSA 算术；拒绝畸形 protobuf import 路径；把 CI 和文档资源固定到已验证
+  版本。补充了相应回归测试，`cargo test --workspace` 通过。
 
 ## [1.0.0] - 2026-12-19
 

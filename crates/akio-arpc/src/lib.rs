@@ -741,8 +741,15 @@ impl Peer {
 
     /// Closes the connection (and stops reconnecting).
     pub fn close(&self) {
-        self.0.stopped.store(true, Ordering::Release);
-        if let Some(c) = self.conn() {
+        // The same lock as `Attach::on_open`: a dial that opens after this sees `stopped` and
+        // closes its fresh connection instead of attaching it, and one that opened before is
+        // found here and closed.
+        let c = {
+            let conn = self.0.conn.lock().unwrap_or_else(|p| p.into_inner());
+            self.0.stopped.store(true, Ordering::Release);
+            conn.clone()
+        };
+        if let Some(c) = c {
             c.close();
         }
     }
@@ -1354,11 +1361,13 @@ fn feed(
 
 /// Detaches a closed connection from its peer and fails what waited on it.
 fn detach(peer: &Peer) {
-    peer.0.connected.store(false, Ordering::Release);
+    let was_connected = peer.0.connected.swap(false, Ordering::AcqRel);
     *peer.0.conn.lock().unwrap_or_else(|p| p.into_inner()) = None;
     peer.fail_all();
-    if let Some(f) = &peer.0.routes.on_disconnected {
-        f(peer);
+    if was_connected {
+        if let Some(f) = &peer.0.routes.on_disconnected {
+            f(peer);
+        }
     }
 }
 
@@ -1412,7 +1421,25 @@ struct Attach {
 impl Acceptor for Attach {
     type Handler = ArpcConn;
     fn on_open(&self, c: &Conn<ArpcConn>) -> ArpcConn {
-        *self.peer.0.conn.lock().unwrap_or_else(|p| p.into_inner()) = Some(c.inner().clone());
+        let dec = Decoder::new(
+            self.peer
+                .0
+                .routes
+                .max_body
+                .unwrap_or(proto::DEFAULT_MAX_BODY),
+        );
+        {
+            let mut conn = self.peer.0.conn.lock().unwrap_or_else(|p| p.into_inner());
+            if self.peer.0.stopped.load(Ordering::Acquire) {
+                drop(conn);
+                c.close();
+                return ArpcConn {
+                    peer: self.peer.clone(),
+                    dec,
+                };
+            }
+            *conn = Some(c.inner().clone());
+        }
         self.peer.0.last_rx.store(now_ms(), Ordering::Relaxed);
         self.peer.0.last_ping.store(0, Ordering::Relaxed);
         self.peer.0.connected.store(true, Ordering::Release);
@@ -1425,13 +1452,7 @@ impl Acceptor for Attach {
         }
         ArpcConn {
             peer: self.peer.clone(),
-            dec: Decoder::new(
-                self.peer
-                    .0
-                    .routes
-                    .max_body
-                    .unwrap_or(proto::DEFAULT_MAX_BODY),
-            ),
+            dec,
         }
     }
 
@@ -1450,9 +1471,21 @@ pub fn dial_blocking(
     addr: SocketAddr,
     routes: Arc<Routes>,
 ) -> io::Result<Peer> {
-    let rx = start_dial(engine, addr, routes, Duration::from_secs(1), None);
-    akio_core::blocking(|| rx.recv_timeout(Duration::from_secs(10)))
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "arpc dial timed out"))?
+    let (rx, pending) = start_dial(engine, addr, routes, Duration::from_secs(1), None);
+    match akio_core::blocking(|| rx.recv_timeout(Duration::from_secs(10))) {
+        Ok(Ok(p)) => Ok(p),
+        Ok(Err(e)) => {
+            pending.close();
+            Err(e)
+        }
+        Err(_) => {
+            pending.close();
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "arpc dial timed out",
+            ))
+        }
+    }
 }
 
 /// Starts dialing a client peer; the receiver gets it once connected, or the dial error.
@@ -1462,7 +1495,7 @@ fn start_dial(
     routes: Arc<Routes>,
     reconnect: Duration,
     heartbeat: Option<Duration>,
-) -> std::sync::mpsc::Receiver<io::Result<Peer>> {
+) -> (std::sync::mpsc::Receiver<io::Result<Peer>>, Peer) {
     let er = EngineRef::new();
     er.set(engine);
     let redial = Redial {
@@ -1478,6 +1511,7 @@ fn start_dial(
     )));
     let (tx, rx) = std::sync::mpsc::channel();
     let tx2 = tx.clone();
+    let handle = peer.clone();
     engine.dial(
         addr,
         Attach {
@@ -1490,7 +1524,7 @@ fn start_dial(
             let _ = tx2.send(Err(e));
         },
     );
-    rx
+    (rx, handle)
 }
 
 /// An arpc server: serve it on a listener. Every accepted connection is a [`Peer`].

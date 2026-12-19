@@ -969,9 +969,16 @@ fn version_negotiation() {
     // It lists version 1, which the client chose: a bogus answer it ignores.
     sim.cconn(h).handle_datagram(now, server, vn.data.clone());
     assert!(sim.cconn(h).poll_event().is_none());
-    // One listing only unknown versions ends the connection.
+    // One listing only unknown versions ends the connection, but a Version Negotiation
+    // that does not echo the client's original DCID is discarded first (RFC 9000 §6.2).
     let mut unknown = vn.data[..vn.data.len() - 12].to_vec();
     unknown.extend_from_slice(&0x0a0a_0a0au32.to_be_bytes());
+    let vh = super::packet::parse_header(&vn.data, 8).expect("vn header");
+    let wrong = super::cid::ConnectionId::new(b"wrong-original-cid").unwrap();
+    assert!(!(wrong == vh.scid));
+    let forged = super::packet::version_negotiation(&wrong, &vh.dcid, 0, &[0x0a0a_0a0au32]);
+    sim.cconn(h).handle_datagram(now, server, forged);
+    assert!(sim.cconn(h).poll_event().is_none());
     sim.cconn(h).handle_datagram(now, server, unknown);
     let mut c = Collector::default();
     let evs: Vec<Event> = std::iter::from_fn(|| sim.cconn(h).poll_event()).collect();

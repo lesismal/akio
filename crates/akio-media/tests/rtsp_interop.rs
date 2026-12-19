@@ -1792,6 +1792,23 @@ fn describe_is_authorized_and_its_base_keeps_the_query() {
         describe(&mut c, &format!("rtsp://{addr}/live/none?token=T")),
         404
     );
+    // SETUP is refused for an unauthorized path before it can reveal whether the stream or
+    // track exists (and registers no session).
+    {
+        let mut c = Client::connect(addr);
+        for url in [
+            format!("rtsp://{addr}/live/q/trackID=0"),
+            format!("rtsp://{addr}/live/none/trackID=0"),
+        ] {
+            let (st, head, _) = c.request(
+                "SETUP",
+                &url,
+                "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n",
+                "",
+            );
+            assert_eq!(st, 403, "{url}: {head}");
+        }
+    }
     let (st, head, _) = c.request("DESCRIBE", &format!("rtsp://{addr}/live/q?token=T"), "", "");
     assert_eq!(st, 200, "{head}");
     assert!(
@@ -1826,7 +1843,12 @@ fn describe_is_authorized_and_its_base_keeps_the_query() {
             assert!(Instant::now() < deadline, "PLAY did not subscribe");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(*seen.lock().unwrap(), ["live/q?token=T"], "{setup}");
+        // SETUP checks the same authorization, then PLAY subscribes.
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["live/q?token=T", "live/q?token=T"],
+            "{setup}"
+        );
     }
     engine.shutdown();
 }

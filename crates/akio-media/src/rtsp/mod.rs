@@ -64,7 +64,7 @@ pub mod message;
 use std::{
     collections::HashMap,
     fmt, io,
-    net::{SocketAddr, UdpSocket},
+    net::{IpAddr, SocketAddr, UdpSocket},
     sync::{Arc, Mutex, MutexGuard, Weak},
     time::{Duration, Instant, SystemTime},
 };
@@ -256,6 +256,69 @@ struct Inner {
     routes: Mutex<HashMap<SocketAddr, Route>>,
     /// The sessions (set up or announced), by id.
     sessions: Mutex<HashMap<String, Live>>,
+    /// Failed credential attempts by client address, with their lockout.
+    auth_failures: Mutex<HashMap<IpAddr, AuthFailure>>,
+}
+
+#[derive(Clone, Copy)]
+struct AuthFailure {
+    count: u32,
+    since: Instant,
+    blocked_until: Option<Instant>,
+}
+
+/// Failed credential attempts per client address in this window before a short lockout.
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(10);
+const AUTH_FAIL_LIMIT: u32 = 16;
+const AUTH_LOCKOUT: Duration = Duration::from_secs(30);
+const AUTH_MAX_SOURCES: usize = 1024;
+/// Most media transports (and so UDP route pairs) one RTSP session may set up.
+const MAX_SETUPS: usize = 64;
+
+impl Inner {
+    /// Seconds the client must wait, when it is locked out for failed authentication.
+    fn auth_blocked(&self, ip: IpAddr, now: Instant) -> Option<u64> {
+        let mut g = lock(&self.auth_failures);
+        let e = g.get_mut(&ip)?;
+        let until = e.blocked_until?;
+        if now < until {
+            return Some((until - now).as_secs().max(1));
+        }
+        g.remove(&ip);
+        None
+    }
+
+    fn auth_failed(&self, ip: IpAddr, now: Instant) {
+        let mut g = lock(&self.auth_failures);
+        if g.len() >= AUTH_MAX_SOURCES && !g.contains_key(&ip) {
+            g.retain(|_, e| match e.blocked_until {
+                Some(u) => u > now,
+                None => now.saturating_duration_since(e.since) < AUTH_FAIL_WINDOW,
+            });
+            if g.len() >= AUTH_MAX_SOURCES {
+                if let Some(k) = g.iter().min_by_key(|(_, e)| e.since).map(|(k, _)| *k) {
+                    g.remove(&k);
+                }
+            }
+        }
+        let e = g.entry(ip).or_insert(AuthFailure {
+            count: 0,
+            since: now,
+            blocked_until: None,
+        });
+        if e.blocked_until.is_none() && now.saturating_duration_since(e.since) >= AUTH_FAIL_WINDOW {
+            e.count = 0;
+            e.since = now;
+        }
+        e.count = e.count.saturating_add(1);
+        if e.count >= AUTH_FAIL_LIMIT {
+            e.blocked_until = Some(now + AUTH_LOCKOUT);
+        }
+    }
+
+    fn auth_succeeded(&self, ip: IpAddr) {
+        lock(&self.auth_failures).remove(&ip);
+    }
 }
 
 /// What the server's API sees of a session ([`RtspServer::sessions`],
@@ -355,6 +418,7 @@ impl RtspServer {
             udp: Mutex::new(None),
             routes: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
+            auth_failures: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -1175,14 +1239,27 @@ impl RtspSession {
         let cfg = &self.srv.cfg;
         let mut user = None;
         let authenticated = if let Some(lookup) = &cfg.credentials {
-            user = req
-                .header("authorization")
+            let ip = c.peer_addr().ip();
+            let now = Instant::now();
+            if req.method != "OPTIONS" {
+                if let Some(secs) = self.srv.auth_blocked(ip, now) {
+                    return Err(Response::new(503).header("Retry-After", secs.to_string()));
+                }
+            }
+            let authorization = req.header("authorization");
+            user = authorization
                 .and_then(|h| auth::verify(h, &req.method, &cfg.realm, &self.nonce, &**lookup));
             if user.is_none() && req.method != "OPTIONS" {
+                if authorization.is_some() {
+                    self.srv.auth_failed(ip, now);
+                }
                 let [d, b] = auth::challenges(&cfg.realm, &self.nonce);
                 return Err(Response::new(401)
                     .header("WWW-Authenticate", d)
                     .header("WWW-Authenticate", b));
+            }
+            if user.is_some() {
+                self.srv.auth_succeeded(ip);
             }
             user.is_some()
         } else {
@@ -1361,11 +1438,15 @@ impl RtspSession {
             };
             match &self.path {
                 Some(p) if *p != path => return Response::new(455),
-                Some(_) => {}
-                None => {
-                    self.path = Some(path.clone());
-                    self.query = query;
-                }
+                _ => {}
+            }
+            let peer = PeerInfo::new("rtsp", Some(c.peer_addr()), query.clone());
+            if let Err(e) = self.srv.hub.authorize_subscribe(&path, &peer) {
+                return Response::new(hub_status(&e));
+            }
+            if self.path.is_none() {
+                self.path = Some(path.clone());
+                self.query = query;
             }
             let ok = self
                 .srv
@@ -1377,6 +1458,9 @@ impl RtspSession {
             }
             i
         };
+        if self.setups.len() >= MAX_SETUPS && !self.setups.contains_key(&index) {
+            return Response::new(455);
+        }
         let mut reply = t.clone();
         let path = if t.tcp {
             let (a, b) = t
@@ -1400,7 +1484,21 @@ impl RtspSession {
                 .recorder
                 .as_ref()
                 .map_or_else(Weak::new, Arc::downgrade);
+            let old = match self.setups.get(&index) {
+                Some(Path::Udp { rtp, rtcp }) => Some([*rtp, *rtcp]),
+                _ => None,
+            };
             let mut routes = lock(&self.srv.routes);
+            if let Some(old) = old {
+                // A re-SETUP replaces this media's transport: retire the old client ports
+                // when they are still this session's routes.
+                let w = Arc::downgrade(&self.watch);
+                for addr in old {
+                    if routes.get(&addr).is_some_and(|r| r.watch.ptr_eq(&w)) {
+                        routes.remove(&addr);
+                    }
+                }
+            }
             for addr in [rtp_addr, rtcp_addr] {
                 routes.insert(
                     addr,
@@ -1598,6 +1696,32 @@ impl Sink for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_authentication_attempts_lock_out_the_source() {
+        let srv = RtspServer::new(Hub::default(), RtspConfig::default());
+        let ip: IpAddr = "192.0.2.10".parse().unwrap();
+        let now = Instant::now();
+        for _ in 0..AUTH_FAIL_LIMIT {
+            assert!(srv.0.auth_blocked(ip, now).is_none());
+            srv.0.auth_failed(ip, now);
+        }
+        assert!(srv.0.auth_blocked(ip, now).is_some());
+        assert!(
+            srv.0
+                .auth_blocked(ip, now + AUTH_LOCKOUT - Duration::from_millis(1))
+                .is_some()
+        );
+        assert!(srv.0.auth_blocked(ip, now + AUTH_LOCKOUT).is_none());
+
+        let other: IpAddr = "192.0.2.11".parse().unwrap();
+        srv.0.auth_failed(other, now);
+        srv.0.auth_succeeded(other);
+        for _ in 0..AUTH_FAIL_LIMIT - 1 {
+            srv.0.auth_failed(other, now);
+        }
+        assert!(srv.0.auth_blocked(other, now).is_none());
+    }
 
     #[test]
     fn urls() {

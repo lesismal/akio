@@ -70,7 +70,7 @@ mod tcp;
 mod timer;
 mod types;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -947,6 +947,12 @@ struct Hub {
     /// `relays.len()`, read without the lock on every datagram (endpoints without TURN
     /// allocations never take it).
     relay_count: AtomicUsize,
+    /// Every relayed address that has ever been lost: a peer's ICE agent may still send from
+    /// one after it was evicted from the relay's bounded retired list, and that must be dropped
+    /// rather than fall through to the endpoint's host socket.
+    former_relays: Mutex<HashSet<SocketAddr>>,
+    /// `former_relays.len()`, so the common host-candidate path reads only an atomic.
+    former_relay_count: AtomicUsize,
     /// The ICE-TCP side: passive and active candidates ([`Endpoint::listen_tcp`],
     /// [`Endpoint::dial_tcp`], [`RtcServer::tcp`]).
     tcp: OnceLock<Arc<tcp::TcpSide>>,
@@ -1010,6 +1016,8 @@ impl Hub {
             stun_waiters: Mutex::new(HashMap::new()),
             relays: Mutex::new(Vec::new()),
             relay_count: AtomicUsize::new(0),
+            former_relays: Mutex::new(HashSet::new()),
+            former_relay_count: AtomicUsize::new(0),
             tcp: OnceLock::new(),
             filter: Mutex::new(None),
             mdns: OnceLock::new(),
@@ -1126,6 +1134,11 @@ impl Hub {
     fn relay_lost(&self, relayed: SocketAddr) {
         lock(&self.candidates)
             .retain(|c| c.kind() != akio_ice::CandidateKind::Relayed || c.addr() != relayed);
+        let mut former = lock(&self.former_relays);
+        if former.insert(relayed) {
+            self.former_relay_count
+                .store(former.len(), Ordering::Release);
+        }
     }
 
     /// The TURN server at relayed address `relayed` relayed an ICMP error about a datagram to
@@ -1211,6 +1224,7 @@ impl Hub {
             }
         };
         let mut rtc = Rtc::new(config.0, self.ice_lite, Instant::now()).map_err(rtc_err)?;
+        rtc.set_conceal(self.conceal.load(Ordering::Relaxed));
         let cs = lock(&self.candidates).clone();
         for c in cs {
             if self.uses(&c) {
@@ -1354,6 +1368,13 @@ impl Hub {
                 // onto what it relays (RFC 8656 §12, the preferred behaviour).
                 r.send(dest, data, ecn);
             }
+            return;
+        }
+        if self.former_relay_count.load(Ordering::Relaxed) != 0
+            && lock(&self.former_relays).contains(&src)
+        {
+            // A retired relayed address, even after the relay's bounded retired list forgot
+            // it: never send it from the host socket.
             return;
         }
         let dest = self.rescope(dest);

@@ -1430,13 +1430,15 @@ impl Core {
             self.charge(false)?; // an empty DATA frame carries nothing (CVE-2019-9518)
         }
         let Some(st) = self.streams.get_mut(&sid) else {
-            // Frames still in flight on a stream that just closed: not the peer's fault, and
-            // bounded by the connection window, so not charged.
+            // Data on a stream that is gone still makes the server send RST_STREAM: charge
+            // it to the reset budget like any other peer-caused reset.
             self.rst(sid, err::STREAM_CLOSED);
+            self.charge(true)?;
             return Ok(());
         };
         if st.state != SState::Open && st.state != SState::HalfClosedLocal {
             self.rst(sid, err::STREAM_CLOSED);
+            self.charge(true)?;
             return Ok(());
         }
         st.recv_window -= total;
@@ -1736,6 +1738,9 @@ impl Core {
         let ascii = fields.ascii();
         for &(a, b, c, _) in &fields.spans {
             if let (Some(n), Some(v)) = (fields.text(ascii, a, b), fields.text(ascii, b, c)) {
+                if !field_value(v) {
+                    return self.peer_rst(sid, err::PROTOCOL);
+                }
                 tr.append(n, v);
             }
         }
@@ -1814,7 +1819,7 @@ impl Core {
             }
         }
         if self.early {
-            headers.append("early-data", "1");
+            headers.set("early-data", "1");
         }
         Ok(Request {
             method: Method::parse(method),
@@ -1830,6 +1835,11 @@ impl Core {
             absolute: None,
         })
     }
+}
+
+/// Whether a field value is free of control bytes other than HTAB (RFC 9113 §8.2.1).
+fn field_value(v: &str) -> bool {
+    !v.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
 }
 
 /// A request's pseudo-header fields.
@@ -1871,6 +1881,9 @@ fn request_fields(fields: &Fields, connect_protocol: bool) -> Result<(Pseudo<'_>
     for &(a, b, c, cl) in &fields.spans {
         let n = &fields.buf[a..b];
         let v = fields.text(ascii, b, c).ok_or(())?;
+        if !field_value(v) {
+            return Err(()); // a control byte other than HTAB: RFC 9113 §8.2.1
+        }
         if n.first() == Some(&b':') {
             if regular {
                 return Err(()); // pseudo-header after a regular one
@@ -1899,6 +1912,7 @@ fn request_fields(fields: &Fields, connect_protocol: bool) -> Result<(Pseudo<'_>
                 return Err(());
             }
             "te" if v != "trailers" => return Err(()),
+            "early-data" => {} // the server sets this marker itself
             "cookie" => match &mut cookies {
                 Some(c) => {
                     c.push_str("; ");
@@ -3127,5 +3141,46 @@ mod tests {
                 assert!(h.len() + 4 >= list.len());
             }
         }
+    }
+    #[test]
+    fn request_fields_drop_early_data_and_reject_controls() {
+        let decode = |list: &[(&[u8], &[u8])]| {
+            let mut enc = Encoder::new();
+            let block = enc.encode(list.iter().copied());
+            let mut dec = Decoder::new();
+            let mut fields = Fields::default();
+            dec.decode_classified(&block, |n, v, _, c| fields.push(n, v, c))
+                .expect("decodes");
+            fields
+        };
+        let base: &[(&[u8], &[u8])] = &[
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":path", b"/p"),
+        ];
+        let with = |extra: &[(&[u8], &[u8])]| {
+            let mut v = base.to_vec();
+            v.extend_from_slice(extra);
+            decode(&v)
+        };
+        let f = with(&[(b"early-data", b"0"), (b"x-a", b"a\tb")]);
+        let (_, h) = request_fields(&f, false).expect("valid request");
+        assert_eq!(h.get("early-data"), None);
+        assert_eq!(h.get("x-a"), Some("a\tb"));
+        for bad in [b"a\x1bb".as_slice(), b"a\x01b", b"a\x7fb"] {
+            let f = with(&[(b"x-a", bad)]);
+            assert!(request_fields(&f, false).is_err());
+        }
+        let f = with(&[(b"x-a", b"ok")]);
+        let mut f2 = Fields::default();
+        for (n, v) in f.iter() {
+            let n = if n == b":path" {
+                b"/a\x1bb".as_slice()
+            } else {
+                n
+            };
+            f2.push(n, v, class::name(n) | class::value(v));
+        }
+        assert!(request_fields(&f2, false).is_err());
     }
 }

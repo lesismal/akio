@@ -977,6 +977,47 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Unauthenticated request-response budget of one source, token refill per second.
+const UNAUTH_BURST: u32 = 40;
+const UNAUTH_RATE: u32 = 20;
+/// Server-wide budget for requests from sources that have not authenticated yet.
+const OVERALL_BURST: u32 = 4096;
+const OVERALL_RATE: u32 = 2048;
+/// Most sources whose request budget is remembered.
+const MAX_REQUEST_SOURCES: usize = 2048;
+
+#[derive(Clone, Copy)]
+struct TokenBucket {
+    tokens: f64,
+    last: Instant,
+}
+
+impl TokenBucket {
+    fn full(cap: u32, now: Instant) -> TokenBucket {
+        TokenBucket {
+            tokens: f64::from(cap),
+            last: now,
+        }
+    }
+
+    fn refill(&mut self, now: Instant, rate: u32, cap: u32) {
+        let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
+        self.tokens = (self.tokens + elapsed * f64::from(rate)).min(f64::from(cap));
+        self.last = now;
+    }
+}
+
+struct RequestSource {
+    bucket: TokenBucket,
+    /// The source passed an authenticated request already (unthrottled from then on).
+    proven: bool,
+}
+
+struct RequestLimiter {
+    sources: HashMap<SocketAddr, RequestSource>,
+    total: TokenBucket,
+}
+
 /// What the shards of one server share: the settings and nonce key (read without a lock), the
 /// limits (atomics, read without a lock), the credentials (read-locked per request), and the
 /// server-wide quotas and `EVEN-PORT` reservations (locked only by Allocate, allocation removal
@@ -1003,6 +1044,8 @@ pub(crate) struct Shared {
     reservations: Mutex<HashMap<[u8; 8], (SocketAddr, Instant)>>,
     /// The next `CONNECTION-ID` (from a random start, never 0), server-wide.
     next_conn: AtomicU32,
+    /// Request-response budgets for sources that have not authenticated yet.
+    requests: Mutex<RequestLimiter>,
 }
 
 /// The nonce key derived from a shared `nonce_secret`.
@@ -1029,19 +1072,83 @@ impl Shared {
         let epoch_unix = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
+        let epoch = Instant::now();
         Shared {
             auth: RwLock::new(cfg.auth.clone()),
             limits: LiveLimits::new(cfg.limits()),
             draining: AtomicBool::new(false),
             cfg,
             nonce_key,
-            epoch: Instant::now(),
+            epoch,
             epoch_unix,
             allocations: AtomicUsize::new(0),
             per_user: Mutex::new(HashMap::new()),
             reservations: Mutex::new(HashMap::new()),
             next_conn: AtomicU32::new(u32::from_be_bytes(start)),
+            requests: Mutex::new(RequestLimiter {
+                sources: HashMap::new(),
+                total: TokenBucket::full(OVERALL_BURST, epoch),
+            }),
         }
+    }
+
+    /// Whether a request from `client`, which has not authenticated yet, may be answered now
+    /// (a per-source token bucket and a server-wide one): false drops it silently, so a
+    /// spoofed source cannot use the server as an amplifier without limit.
+    fn allow_request(&self, now: Instant, client: SocketAddr) -> bool {
+        let key = SocketAddr::new(client.ip().to_canonical(), client.port());
+        let mut guard = lock(&self.requests);
+        if guard.sources.get(&key).is_some_and(|s| s.proven) {
+            return true;
+        }
+        let RequestLimiter { sources, total } = &mut *guard;
+        total.refill(now, OVERALL_RATE, OVERALL_BURST);
+        if total.tokens < 1.0 {
+            return false;
+        }
+        if !sources.contains_key(&key) && sources.len() >= MAX_REQUEST_SOURCES {
+            let victim = sources
+                .iter()
+                .find(|(_, s)| !s.proven)
+                .map(|(&addr, _)| addr)
+                .or_else(|| sources.keys().next().copied());
+            if let Some(victim) = victim {
+                sources.remove(&victim);
+            }
+        }
+        let source = sources.entry(key).or_insert_with(|| RequestSource {
+            bucket: TokenBucket::full(UNAUTH_BURST, now),
+            proven: false,
+        });
+        source.bucket.refill(now, UNAUTH_RATE, UNAUTH_BURST);
+        if source.bucket.tokens < 1.0 {
+            return false;
+        }
+        source.bucket.tokens -= 1.0;
+        total.tokens -= 1.0;
+        true
+    }
+
+    /// `client` proved it can receive and authenticate: its further requests are not throttled.
+    fn mark_proven(&self, now: Instant, client: SocketAddr) {
+        let key = SocketAddr::new(client.ip().to_canonical(), client.port());
+        let mut guard = lock(&self.requests);
+        let RequestLimiter { sources, .. } = &mut *guard;
+        if !sources.contains_key(&key) && sources.len() >= MAX_REQUEST_SOURCES {
+            let victim = sources
+                .iter()
+                .find(|(_, s)| !s.proven)
+                .map(|(&addr, _)| addr)
+                .or_else(|| sources.keys().next().copied());
+            if let Some(victim) = victim {
+                sources.remove(&victim);
+            }
+        }
+        let source = sources.entry(key).or_insert_with(|| RequestSource {
+            bucket: TokenBucket::full(UNAUTH_BURST, now),
+            proven: true,
+        });
+        source.proven = true;
     }
 
     /// The credentials in force.
@@ -2050,7 +2157,12 @@ impl TurnCore {
     }
 
     fn error(&self, m: &Message<'_>, r: &Reject, key: Option<&[u8; 16]>) -> Vec<u8> {
-        Self::finish(self.base(m, Class::Error).error(r.0, r.1), m, key)
+        // An unauthenticated error keeps the response small: no SOFTWARE.
+        let b = match key {
+            Some(_) => self.base(m, Class::Error),
+            None => MessageBuilder::response(m, Class::Error),
+        };
+        Self::finish(b.error(r.0, r.1), m, key)
     }
 
     fn challenge(
@@ -2062,8 +2174,9 @@ impl TurnCore {
         reason: &str,
     ) -> Vec<u8> {
         self.stats.auth_failures += 1;
-        let b = self
-            .base(m, Class::Error)
+        // A challenge is sent before the credentials are checked: keep it minimal (no
+        // SOFTWARE), and let `request` rate-limit unanswered sources.
+        let b = MessageBuilder::response(m, Class::Error)
             .error(code, reason)
             .attr(attr::REALM, self.shared.cfg.realm.as_bytes())
             .attr(attr::NONCE, self.nonce(now, client).as_bytes());
@@ -2081,9 +2194,12 @@ impl TurnCore {
         if m.has(attr::FINGERPRINT) && !m.check_fingerprint() {
             return false;
         }
+        if !self.shared.allow_request(now, client) {
+            return false;
+        }
         if m.method() == Method::BINDING {
-            let b = self
-                .base(m, Class::Success)
+            // No credentials are involved: leave SOFTWARE out, keeping the answer small.
+            let b = MessageBuilder::response(m, Class::Success)
                 .xor_addr(attr::XOR_MAPPED_ADDRESS, client);
             env.send_to_client(client, &Self::finish(b, m, None));
             return true;
@@ -2138,6 +2254,7 @@ impl TurnCore {
             self.auth_failed(m, client, 401);
             return true;
         };
+        self.shared.mark_proven(now, client);
         // Section 7.2: a server that cannot set DF treats an Allocate's DONT-FRAGMENT as
         // unknown and comprehension-required.
         let df_known = m.method() != Method::ALLOCATE || env.sets_dont_fragment();
@@ -2845,6 +2962,7 @@ impl TurnCore {
                 None,
             ));
         };
+        self.shared.mark_proven(now, data_client);
         let bad = |core: &mut Self| {
             core.refused(m, user, data_client, 400);
             Some((core.error(m, &Reject(400, "Bad Request"), Some(&key)), None))
@@ -3474,5 +3592,48 @@ mod tests {
         sh.release("v");
         assert!(lock(&sh.per_user).is_empty());
         assert_eq!(sh.allocations.load(Ordering::Relaxed), 0);
+    }
+
+    /// Unauthenticated responses are minimal (no SOFTWARE) and bounded per source; a source
+    /// that authenticates successfully stops being throttled.
+    #[test]
+    fn unauthenticated_responses_are_bounded_and_minimal() {
+        let now = Instant::now();
+        let mut core = turn_core(now);
+        let mut env = TcpEnv::default();
+        let binding =
+            MessageBuilder::new(Method::BINDING, Class::Request, transaction_id()).build();
+        core.handle_client(now, CLIENT, &binding, &mut env);
+        let m = Message::parse(&env.sent[0].1).unwrap();
+        assert_eq!(m.method(), Method::BINDING);
+        assert!(!m.has(attr::SOFTWARE));
+        // A challenge is minimal too.
+        let allocate = req(Method::ALLOCATE).build();
+        core.handle_client(now, CLIENT, &allocate, &mut env);
+        let m = Message::parse(&env.sent[1].1).unwrap();
+        assert_eq!(m.error_code().map(|e| e.0), Some(401));
+        assert!(m.has(attr::NONCE) && m.has(attr::REALM));
+        assert!(!m.has(attr::SOFTWARE));
+        // The per-source burst is finite: extra requests are dropped, and it refills with time.
+        let sent = env.sent.len();
+        for _ in 0..UNAUTH_BURST * 2 {
+            core.handle_client(now, CLIENT, &binding, &mut env);
+        }
+        let burst = sent + UNAUTH_BURST as usize - 2;
+        assert_eq!(env.sent.len(), burst);
+        core.handle_client(now, CLIENT, &binding, &mut env);
+        assert_eq!(env.sent.len(), burst);
+        let later = now + Duration::from_millis(100);
+        core.handle_client(later, CLIENT, &binding, &mut env);
+        assert_eq!(env.sent.len(), burst + 1);
+        // A source that authenticates successfully is no longer throttled.
+        let other: SocketAddr = "10.0.0.9:5000".parse().unwrap();
+        let valid = authed(&core, now, other, req(Method::REFRESH));
+        core.handle_client(now, other, &valid, &mut env);
+        let sent = env.sent.len();
+        for _ in 0..UNAUTH_BURST * 2 {
+            core.handle_client(now, other, &binding, &mut env);
+        }
+        assert_eq!(env.sent.len(), sent + (UNAUTH_BURST * 2) as usize);
     }
 }

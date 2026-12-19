@@ -8,7 +8,7 @@ use super::client::Client;
 #[cfg(feature = "ktls")]
 use super::common::Keys;
 use super::common::{Action, ClientSettings, EarlyData, Level, ServerSettings};
-use super::msgs::{TLS12, TLS13};
+use super::msgs::{KEY_UPDATE, TLS12, TLS13};
 use super::record::{
     CT_ALERT, CT_APPLICATION_DATA, CT_CHANGE_CIPHER_SPEC, CT_HANDSHAKE, HEADER_LEN, RecordLayer,
 };
@@ -25,6 +25,10 @@ pub use ktls::{DirKeys, Offload, OffloadEvent};
 pub(crate) const MAX_HANDSHAKE: usize = 1 << 17;
 /// Consecutive warning alerts tolerated (TLS 1.2).
 const MAX_WARNINGS: u32 = 4;
+/// Consecutive empty application-data records tolerated without a non-empty one.
+const MAX_EMPTY_RECORDS: u32 = 32;
+/// Consecutive post-handshake KeyUpdate messages tolerated without application data.
+const MAX_KEY_UPDATES: u32 = 32;
 /// Rejected 0-RTT bytes the server skips.
 const EARLY_DATA_SKIP: usize = 1 << 16;
 /// TLS 1.3 records written under one key before a KeyUpdate (well under the AES-GCM limit of
@@ -199,6 +203,8 @@ pub struct Connection {
     sent_close: bool,
     error: Option<Fatal>,
     warnings: u32,
+    empty_records: u32,
+    key_updates: u32,
     compat_ccs: bool,
     key_update_after: u64,
     /// Early data: bytes the ticket still allows (client) or still accepted (server).
@@ -281,6 +287,8 @@ impl Connection {
             sent_close: false,
             error: None,
             warnings: 0,
+            empty_records: 0,
+            key_updates: 0,
             compat_ccs: false,
             key_update_after: KEY_UPDATE_AFTER,
             early_budget: 0,
@@ -430,6 +438,18 @@ impl Connection {
     #[doc(hidden)]
     pub fn set_key_update_after(&mut self, records: u64) {
         self.key_update_after = records;
+    }
+
+    /// Tests: sends a KeyUpdate (not requesting one back) as application data would not.
+    #[cfg(test)]
+    pub(crate) fn test_send_key_update(&mut self, out: &mut Vec<u8>) -> Result<(), Fatal> {
+        let mut acts = std::mem::take(&mut self.actions);
+        let r = self
+            .m
+            .initiate_key_update(&mut acts)
+            .and_then(|()| self.apply(&mut acts, out).map(|_| ()));
+        self.actions = acts;
+        r
     }
 
     /// Consumes bytes from the peer: decrypted application data goes to `plain`, bytes for the
@@ -600,7 +620,7 @@ impl Connection {
                 continue;
             }
             if o.typ == CT_APPLICATION_DATA {
-                if let Err(e) = self.app_data_ok() {
+                if let Err(e) = self.app_data_ok(o.end - o.start) {
                     plain.truncate(o.start);
                     return Err(e);
                 }
@@ -708,15 +728,31 @@ impl Connection {
         }
     }
 
-    /// Application data may arrive now.
-    fn app_data_ok(&mut self) -> Result<(), Fatal> {
+    /// Application data of `len` bytes may arrive now.
+    fn app_data_ok(&mut self, len: usize) -> Result<(), Fatal> {
         if !self.hs.is_empty() {
             return fatal(Alert::UnexpectedMessage, "data inside a handshake message");
         }
         if self.m.handshaking() {
             return fatal(Alert::UnexpectedMessage, "data before the handshake");
         }
-        self.warnings = 0;
+        self.note_application_data(len)?;
+        Ok(())
+    }
+
+    /// Non-empty application data clears the consecutive-record counters; empty records do
+    /// not, so a peer cannot reset the warning or KeyUpdate limits with them.
+    fn note_application_data(&mut self, len: usize) -> Result<(), Fatal> {
+        if len == 0 {
+            self.empty_records += 1;
+            if self.empty_records > MAX_EMPTY_RECORDS {
+                return fatal(Alert::UnexpectedMessage, "too many empty records");
+            }
+        } else {
+            self.warnings = 0;
+            self.empty_records = 0;
+            self.key_updates = 0;
+        }
         Ok(())
     }
 
@@ -752,7 +788,6 @@ impl Connection {
                 if content.is_empty() {
                     return fatal(Alert::UnexpectedMessage, "empty handshake record");
                 }
-                self.warnings = 0;
                 self.hs.extend_from_slice(content);
                 self.process_handshake(out)?;
             }
@@ -766,10 +801,11 @@ impl Connection {
                 }
                 self.early_budget -= content.len();
                 self.early_len += content.len() as u64;
+                self.note_application_data(content.len())?;
                 plain.extend_from_slice(content);
             }
             CT_APPLICATION_DATA => {
-                self.app_data_ok()?;
+                self.app_data_ok(content.len())?;
                 plain.extend_from_slice(content);
             }
             CT_ALERT => {
@@ -841,6 +877,12 @@ impl Connection {
                 return Ok(());
             }
             let msg: Vec<u8> = self.hs.drain(..4 + len).collect();
+            if msg[0] == KEY_UPDATE {
+                self.key_updates += 1;
+                if self.key_updates > MAX_KEY_UPDATES {
+                    return fatal(Alert::UnexpectedMessage, "too many KeyUpdate messages");
+                }
+            }
             // The server answered: no more early data (client).
             self.early_writing = false;
             let mut acts = std::mem::take(&mut self.actions);

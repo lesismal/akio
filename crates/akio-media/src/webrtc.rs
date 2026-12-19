@@ -471,13 +471,13 @@ impl Learn {
         let h265 = self.codec == Some(Codec::H265);
         let mut au = Vec::with_capacity(annexb.len() + 16);
         let mut key = false;
-        for nal in h264::split_annexb(annexb) {
-            let Some(&b0) = nal.first() else { continue };
+        h264::for_each_annexb(annexb, |nal| {
+            let Some(&b0) = nal.first() else { return };
             let slot = if h265 {
                 let t = h265::nal_type(b0);
                 key |= h265::is_irap(t);
                 match t {
-                    h265::NAL_AUD => continue,
+                    h265::NAL_AUD => return,
                     h265::NAL_VPS => Some(&mut self.vps),
                     h265::NAL_SPS => Some(&mut self.sps),
                     h265::NAL_PPS => Some(&mut self.pps),
@@ -487,7 +487,7 @@ impl Learn {
                 let t = h264::nal_type(b0);
                 key |= t == h264::NAL_IDR;
                 match t {
-                    h264::NAL_AUD => continue,
+                    h264::NAL_AUD => return,
                     h264::NAL_SPS => Some(&mut self.sps),
                     h264::NAL_PPS => Some(&mut self.pps),
                     _ => None,
@@ -500,7 +500,7 @@ impl Learn {
                 }
             }
             h264::push_avcc(&mut au, nal);
-        }
+        });
         if self.params_changed {
             let cfg = match (h265, &self.vps, &self.sps, &self.pps) {
                 (false, _, Some(s), Some(p)) => Some(h264::Config::from_sets(s, p).encode()),

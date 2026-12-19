@@ -37,6 +37,8 @@ const RTP_PAYLOAD_MTU: usize = 1100;
 const SCTP_MTU: usize = 1200;
 /// Our `a=max-message-size`.
 const MAX_MESSAGE_SIZE: usize = 262_144;
+/// Media lines one session keeps, across renegotiations (the most one SDP can carry).
+const MAX_SESSION_MEDIA: usize = 64;
 /// Received RTP streams tracked per peer (more SSRCs are ignored).
 const MAX_RECV_STREAMS: usize = 64;
 /// Received streams repaired by FEC per peer (one per simulcast encoding of a line with
@@ -926,6 +928,9 @@ struct Pending {
 /// One peer connection, sans-io.
 pub(crate) struct Rtc {
     cfg: ConfigInner,
+    /// The endpoint conceals host candidates: a plain (no-ICE) description would reveal the
+    /// real host address and is refused.
+    conceal: bool,
     lite: bool,
     ice: IceAgent,
     ice_state: IceConnectionState,
@@ -1113,6 +1118,7 @@ impl Rtc {
             e
         });
         Ok(Rtc {
+            conceal: false,
             lite,
             ice,
             ice_state: IceConnectionState::New,
@@ -1360,6 +1366,11 @@ impl Rtc {
                 sdes::PROTOS[0].clone_into(&mut self.sdes.proto);
             }
             // ... and whether ICE runs.
+            if self.conceal && !self.cfg.ice {
+                return Err(err(
+                    "a plain (no-ICE) offer cannot be created while host candidates are concealed",
+                ));
+            }
             self.xt.plain = !self.cfg.ice;
         }
         let first_offer = !self.negotiated && self.pending.is_none();
@@ -1602,6 +1613,11 @@ impl Rtc {
         if self.negotiated && plain != self.xt.plain {
             return Err(err("the remote switched between ICE and plain addresses"));
         }
+        if plain && self.conceal {
+            return Err(err(
+                "a plain (no-ICE) offer cannot be accepted while host candidates are concealed",
+            ));
+        }
         self.xt.plain = plain;
         // A transport per section without BUNDLE (or when ours is disabled).
         let in_use = rtcp_mux::sections_in_use(&sdp);
@@ -1658,6 +1674,26 @@ impl Rtc {
             } else {
                 Role::Client
             });
+        }
+        // Reject an offer that would grow the session past its media-line limit before any
+        // of its sections is applied.
+        let mut fresh = 0usize;
+        for (i, m) in sdp.media.iter().enumerate() {
+            if !matches!(m.kind.as_str(), "audio" | "video") {
+                continue;
+            }
+            let mid = m
+                .get("mid")
+                .map_or_else(|| Mid::new(&i.to_string()), Mid::new);
+            if self.app_mid.as_ref() == Some(&mid) {
+                continue;
+            }
+            if self.media.iter().all(|l| l.mid != mid) {
+                fresh += 1;
+            }
+        }
+        if self.media.len().saturating_add(fresh) > MAX_SESSION_MEDIA {
+            return Err(err("too many media lines in the session"));
         }
         let cfg = self.cfg.clone();
         let ecn_ice = self.ecn_ice_capable();
@@ -4477,8 +4513,8 @@ fn read_ssrcs(line: &mut MediaLine, m: &Media) {
         let b = f.next().and_then(|x| x.parse::<u32>().ok());
         if let (Some(a), Some(b)) = (a, b) {
             match kind {
-                Some("FID") => {
-                    line.remote_rtx.insert(b, a);
+                Some("FID") if line.remote_rtx.len() < 32 => {
+                    line.remote_rtx.entry(b).or_insert(a);
                 }
                 Some("FEC-FR") if line.remote_fec.len() < 32 => {
                     line.remote_fec.insert(b, a);

@@ -268,6 +268,17 @@ impl Table {
         if let Some(e) = b.iter_mut().find(|e| e.info.id == info.id) {
             e.last_seen = now;
             e.fails = 0;
+            let old_ip = e.info.addr.ip();
+            let new_ip = info.addr.ip();
+            if old_ip != new_ip {
+                // Keep the one-node-per-IP set in step with the entry, and refuse a move onto
+                // an address another entry already holds (loopback is exempt, as below).
+                if !new_ip.is_loopback() && self.ips.contains(&new_ip) {
+                    return;
+                }
+                self.ips.remove(&old_ip);
+                self.ips.insert(new_ip);
+            }
             e.info.addr = info.addr;
             return;
         }
@@ -1237,5 +1248,41 @@ mod tests {
             Some(Msg::Error { code: 204, .. })
         ));
         assert!(!n.handle(from, b"not krpc"));
+    }
+
+    /// An existing node moving to another IP updates the one-node-per-IP set and cannot take
+    /// an address another node already holds.
+    #[test]
+    fn heard_keeps_the_ip_set_in_step() {
+        let mut t = Table::new(NodeId([0; 20]));
+        let now = Instant::now();
+        let id = NodeId([0x80; 20]);
+        let other = NodeId([0x81; 20]);
+        let a1: SocketAddr = "10.0.0.1:1".parse().unwrap();
+        let a2: SocketAddr = "10.0.0.2:2".parse().unwrap();
+        t.heard(NodeInfo { id, addr: a1 }, now);
+        assert!(t.ips.contains(&a1.ip()));
+        t.heard(NodeInfo { id, addr: a2 }, now);
+        assert!(!t.ips.contains(&a1.ip()));
+        assert!(t.ips.contains(&a2.ip()));
+        // The freed address can now be held by another node, and is then refused to `id`.
+        t.heard(
+            NodeInfo {
+                id: other,
+                addr: a1,
+            },
+            now,
+        );
+        assert!(t.ips.contains(&a1.ip()));
+        t.heard(NodeInfo { id, addr: a1 }, now);
+        assert!(t.ips.contains(&a1.ip()));
+        assert!(t.ips.contains(&a2.ip()));
+        let held = t
+            .buckets
+            .iter()
+            .flatten()
+            .find(|e| e.info.id == id)
+            .unwrap();
+        assert_eq!(held.info.addr, a2);
     }
 }

@@ -535,6 +535,19 @@ fn wasi_functions_are_charged_to_the_call() {
 }
 
 #[test]
+fn size_queries_are_charged_for_the_strings_they_scan() {
+    let long = "x".repeat(1 << 20);
+    for (name, config) in [
+        ("args_sizes_get", WasiConfig::new().arg(&long)),
+        ("environ_sizes_get", WasiConfig::new().env("LONG", &long)),
+    ] {
+        let mut w = wasi(name, &[I32, I32], &[I32], config);
+        let r = w.call(&[Value::I32(0), Value::I32(4)], &Budget::fuel(500));
+        assert_eq!(r, Err(Trap::OutOfFuel), "{name}");
+    }
+}
+
+#[test]
 fn wasi_coexists_with_the_hosts_functions() {
     let mut l = Linker::<()>::new();
     l.wasi_preview1(WasiConfig::new())

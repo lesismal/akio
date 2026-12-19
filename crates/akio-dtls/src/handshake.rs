@@ -1,6 +1,8 @@
 //! Handshake messages (RFC 5246 §7.4, RFC 6347 §4.2/4.3), extensions and reassembly of
 //! fragmented messages.
 
+use std::collections::HashSet;
+
 use crate::codec::{Reader, put_u16, put_u24, put_vec8, put_vec16};
 use crate::{AlertDescription, Error};
 
@@ -33,6 +35,8 @@ pub(crate) const MAX_MESSAGE: usize = 1 << 16;
 /// exchange has proven the client's address, so it gets a tighter bound than [`MAX_MESSAGE`]
 /// (real DTLS 1.2 ClientHellos are a few hundred bytes).
 pub(crate) const MAX_CLIENT_HELLO: usize = 8 << 10;
+/// Largest extension count accepted in one hello or other extension-bearing message.
+const MAX_EXTENSIONS: usize = 1024;
 
 pub(crate) const EXT_SUPPORTED_GROUPS: u16 = 10;
 pub(crate) const EXT_EC_POINT_FORMATS: u16 = 11;
@@ -300,11 +304,16 @@ impl Extensions {
             return Ok(e);
         }
         let mut list = Reader::new(r.vec16()?);
-        let mut seen = Vec::new();
+        let mut seen = HashSet::new();
+        let mut count = 0usize;
         while !list.is_empty() {
+            count += 1;
+            if count > MAX_EXTENSIONS {
+                return Err(Error::decode("too many extensions"));
+            }
             let ty = list.u16()?;
             let data = list.vec16()?;
-            if seen.contains(&ty) {
+            if !seen.insert(ty) {
                 return Err(Error::decode("duplicate extension"));
             }
             if e.psk_offer.is_some() {
@@ -313,7 +322,6 @@ impl Extensions {
                     "pre_shared_key is not the last extension",
                 ));
             }
-            seen.push(ty);
             let mut d = Reader::new(data);
             match ty {
                 EXT_SUPPORTED_GROUPS => e.groups = Some(u16_list(data, 2)?),
@@ -1147,6 +1155,24 @@ mod tests {
         let l = u16::from_be_bytes([dup[ext_len_pos], dup[ext_len_pos + 1]]) + 4;
         dup[ext_len_pos..ext_len_pos + 2].copy_from_slice(&l.to_be_bytes());
         assert!(ClientHello::parse(&dup).is_err());
+    }
+
+    #[test]
+    fn extension_count_is_capped() {
+        let block = |count: u16| {
+            let mut list = Vec::new();
+            for t in 0x8000u16..0x8000 + count {
+                list.extend_from_slice(&t.to_be_bytes());
+                list.extend_from_slice(&[0, 0]);
+            }
+            let mut out = Vec::with_capacity(list.len() + 2);
+            out.extend_from_slice(&(list.len() as u16).to_be_bytes());
+            out.extend_from_slice(&list);
+            out
+        };
+        let max = u16::try_from(MAX_EXTENSIONS).unwrap();
+        assert!(Extensions::parse(&mut Reader::new(&block(max))).is_ok());
+        assert!(Extensions::parse(&mut Reader::new(&block(max + 1))).is_err());
     }
 
     impl ClientHello {

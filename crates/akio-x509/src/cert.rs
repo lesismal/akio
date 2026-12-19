@@ -646,7 +646,7 @@ impl<'a> Parsed<'a> {
                         }
                         while !sr.is_empty() {
                             let mut st = sr.sequence()?;
-                            let base = GeneralName::read(&mut st)?;
+                            let base = GeneralName::read_constraint(&mut st)?;
                             if !st.is_empty() {
                                 return Err(Error::Encoding); // minimum / maximum
                             }

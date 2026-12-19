@@ -992,6 +992,7 @@ struct PeerEntry {
     addr: SocketAddr,
     seeder: bool,
     seen: Instant,
+    completed: bool,
 }
 
 #[derive(Debug, Default)]
@@ -1418,21 +1419,24 @@ impl TrackerServer {
         if req.event == Event::Stopped {
             s.remove(&req.peer_id, count);
         } else {
-            if req.event == Event::Completed {
-                s.downloaded = s.downloaded.saturating_add(1);
-            }
+            let was_completed = s.peers.get(&req.peer_id).is_some_and(|p| p.completed);
+            let completed = was_completed || req.event == Event::Completed;
             let entry = PeerEntry {
                 addr: SocketAddr::new(from, req.port),
                 seeder,
                 seen: now,
+                completed,
             };
-            s.upsert(
+            let recorded = s.upsert(
                 req.peer_id,
                 entry,
                 cfg.max_peers_per_swarm,
                 count,
                 cfg.max_total_peers,
             );
+            if recorded && req.event == Event::Completed && !was_completed {
+                s.downloaded = s.downloaded.saturating_add(1);
+            }
         }
         let peers = s
             .peers
@@ -1496,6 +1500,7 @@ impl TrackerServer {
     /// read, or one with a connection ID that is not the client's, which is dropped rather
     /// than answered (the address may be forged).
     pub fn handle_udp(&self, from: SocketAddr, data: &[u8]) -> Option<Vec<u8>> {
+        let from = SocketAddr::new(from.ip().to_canonical(), from.port());
         let err = |tid: u32, m: &str| {
             let mut b = udp::ERROR.to_be_bytes().to_vec();
             b.extend_from_slice(&tid.to_be_bytes());
@@ -1514,9 +1519,6 @@ impl TrackerServer {
                     return None;
                 }
                 let cfg = self.inner.cfg();
-                if !cfg.allows(&req.info_hash) {
-                    return Some(err(tid, "unregistered torrent"));
-                }
                 let auth = TrackerAuth {
                     remote: from,
                     udp: true,
@@ -1528,6 +1530,9 @@ impl TrackerServer {
                 };
                 if let Err(e) = Self::authorize(&cfg, auth, None) {
                     return Some(err(tid, &e));
+                }
+                if !cfg.allows(&req.info_hash) {
+                    return Some(err(tid, "unregistered torrent"));
                 }
                 // Within 1,400 bytes: 20 of header, 6 or 18 a peer.
                 let room = if from.ip().to_canonical().is_ipv6() {
@@ -1600,13 +1605,14 @@ impl TrackerServer {
     }
 
     fn serve_http(&self, remote: SocketAddr, target: &str) -> (u16, Vec<u8>) {
+        let remote = SocketAddr::new(remote.ip().to_canonical(), remote.port());
         let failure = |m: &str| {
             (
                 200,
                 bencode::encode(&Value::dict().with("failure reason", m)),
             )
         };
-        let from = remote.ip().to_canonical();
+        let from = remote.ip();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let last = path.rsplit('/').next().unwrap_or("");
         let cfg = self.inner.cfg();
@@ -1615,9 +1621,6 @@ impl TrackerServer {
                 Ok(r) => r,
                 Err(e) => return failure(e),
             };
-            if !cfg.allows(&req.info_hash) {
-                return failure("unregistered torrent");
-            }
             let auth = TrackerAuth {
                 remote,
                 udp: false,
@@ -1629,6 +1632,9 @@ impl TrackerServer {
             };
             if let Err(e) = Self::authorize(&cfg, auth, Some((path, query))) {
                 return failure(&e);
+            }
+            if !cfg.allows(&req.info_hash) {
+                return failure("unregistered torrent");
             }
             let want = if req.num_want < 0 {
                 cfg.default_num_want
@@ -2147,5 +2153,69 @@ mod tests {
             .handle_udp(a, &udp::announce_request(conn_id, 3, &req))
             .unwrap();
         assert_eq!(r.len(), 20 + 230 * 6);
+    }
+
+    /// A peer's repeated or replayed `completed` announce counts once, even across other
+    /// announces from the same peer; another peer completing counts again.
+    #[test]
+    fn completed_is_counted_once_per_peer() {
+        let s = TrackerServer::new(TrackerConfig::default());
+        let ih = InfoHash([9; 20]);
+        let from: IpAddr = "10.0.0.1".parse().unwrap();
+        let mut r = AnnounceRequest::new(ih, [1; 20], 6881, 0);
+        r.event = Event::Completed;
+        for _ in 0..5 {
+            s.announce(from, &r).unwrap();
+        }
+        assert_eq!(s.stats(&ih).downloaded, 1);
+        r.event = Event::None;
+        s.announce(from, &r).unwrap();
+        r.event = Event::Completed;
+        s.announce(from, &r).unwrap();
+        assert_eq!(s.stats(&ih).downloaded, 1);
+        let mut other = AnnounceRequest::new(ih, [2; 20], 6882, 0);
+        other.event = Event::Completed;
+        s.announce(from, &other).unwrap();
+        s.announce(from, &other).unwrap();
+        assert_eq!(s.stats(&ih).downloaded, 2);
+    }
+
+    /// Denials from the allow list and from the authorize hook are ordered authorize-first and
+    /// the hook sees the same canonical IPv4 address the peer is recorded under.
+    #[test]
+    fn authorize_before_allow_and_canonical_remote() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let s = TrackerServer::new(TrackerConfig {
+            allow_fn: Some(Arc::new(|_| false)),
+            authorize: Some(Arc::new(move |a: &TrackerAuth| {
+                captured.lock().unwrap().push(a.remote);
+                Err("denied".into())
+            })),
+            ..Default::default()
+        });
+        let q = format!(
+            "/announce?info_hash={}&peer_id={}&port=7000",
+            "%0B".repeat(20),
+            "%09".repeat(20)
+        );
+        let from: SocketAddr = "[::ffff:10.0.0.1]:5000".parse().unwrap();
+        let want: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+        let (_, b) = s.serve_http(from, &q);
+        assert_eq!(
+            bdict(&b).bytes_at("failure reason"),
+            Some(b"denied".as_slice())
+        );
+        assert_eq!(seen.lock().unwrap().as_slice(), &[want]);
+        let r = s.handle_udp(from, &udp::connect_request(1)).unwrap();
+        let udp::Reply::Connect { conn_id, .. } = udp::parse_reply(&r, false).unwrap() else {
+            panic!()
+        };
+        let req = AnnounceRequest::new(InfoHash([0x0b; 20]), [9; 20], 7000, 1);
+        let r = s
+            .handle_udp(from, &udp::announce_request(conn_id, 2, &req))
+            .unwrap();
+        assert!(r.ends_with(b"denied"), "{:?}", String::from_utf8_lossy(&r));
+        assert_eq!(seen.lock().unwrap().as_slice(), &[want, want]);
     }
 }

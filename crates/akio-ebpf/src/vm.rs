@@ -61,6 +61,8 @@ pub(crate) struct Vm {
     /// Region 0 is the context (no bytes; its loads are special), 1 the stack, 2 the packet,
     /// then map values.
     regions: Vec<Vec<u8>>,
+    /// Make `bpf_map_update_elem` fail, as the kernel can under memory pressure.
+    pub(crate) update_fails: bool,
 }
 
 fn base(region: usize) -> u64 {
@@ -316,6 +318,9 @@ impl Vm {
                 }
             }
             FN_MAP_UPDATE_ELEM => {
+                if self.update_fails {
+                    return Ok((-12i64) as u64); // -ENOMEM
+                }
                 let fd = self.map_of(r[1])?;
                 let m = self.maps.get(&fd).ok_or("no such map")?;
                 let (ks, vs) = (m.key_size, m.value_size);
@@ -584,6 +589,23 @@ mod tests {
         let mut key = vec![0u8; 10];
         key.extend([0xff, 0xff, 10, 1, 1, 1]);
         assert!(vm.lookup(SOURCES, &key).is_some());
+    }
+
+    #[test]
+    fn xdp_drops_when_the_source_map_cannot_be_updated() {
+        let (mut vm, prog) = limiter(false, 10, 5);
+        let dst: SocketAddr = "10.0.0.1:80".parse().unwrap();
+        let pkt = frame(&net_packet("10.1.1.1:1000".parse().unwrap(), dst, 0x10));
+        vm.update_fails = true;
+        assert_eq!(vm.run(&prog, &pkt).unwrap().0, XDP_DROP as u64);
+        assert_eq!(counter(&vm, CTR_DROPPED), 1);
+        assert_eq!(counter(&vm, CTR_NEW), 0);
+        assert_eq!(vm.entries(SOURCES), 0);
+        // Once the kernel can insert the source again, its first packet passes as new.
+        vm.update_fails = false;
+        assert_eq!(vm.run(&prog, &pkt).unwrap().0, XDP_PASS as u64);
+        assert_eq!(counter(&vm, CTR_NEW), 1);
+        assert_eq!(vm.entries(SOURCES), 1);
     }
 
     #[test]

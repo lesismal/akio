@@ -521,12 +521,18 @@ impl VersionStore {
         self.drop_content(Key::Working(id));
     }
 
-    /// Removes history `h` with its versions' contents; `false` when a VCR or working
-    /// resource still uses it.
+    /// Removes history `h` with its versions' contents; `false` when a VCR, working resource
+    /// or configuration baseline still uses it.
     pub(crate) fn remove_history(&self, h: u64) -> bool {
         let gone = {
             let mut m = lock(&self.model);
-            if m.vcrs.values().any(|v| v.history == h) || m.working.values().any(|w| w.history == h)
+            if m.vcrs.values().any(|v| v.history == h)
+                || m.working.values().any(|w| w.history == h)
+                || m.vccs.values().any(|v| {
+                    v.baselines
+                        .iter()
+                        .any(|b| b.entries.iter().any(|(_, bh, _)| *bh == h))
+                })
             {
                 return false;
             }
@@ -761,5 +767,10 @@ mod tests {
         s.with(|m| m.workspaces.insert(p("/ws")));
         assert_eq!(s.workspace_of(&p("/ws/x/y")), Some(p("/ws")));
         assert_eq!(s.workspace_of(&p("/x")), None);
+        // A configuration baseline keeps its histories alive after the VCR is gone.
+        s.remove_tree(&p("/proj/a"));
+        assert!(s.vcr(&p("/proj/a")).is_none());
+        assert!(!s.remove_history(h1));
+        assert!(s.history(h1).is_some());
     }
 }

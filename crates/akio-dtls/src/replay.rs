@@ -7,7 +7,7 @@
 //! `akio_tls::AntiReplayStore` (ADR-013), kept here because akio-dtls must not depend on
 //! akio-tls (ADR-021).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -33,13 +33,32 @@ pub trait AntiReplayStore: Send + Sync {
     /// Errors **fail closed**: the early data is rejected and the handshake goes on as a
     /// 1-RTT resumption.
     fn check_and_insert(&self, binder: &[u8], ttl: Duration) -> io::Result<bool>;
+
+    /// Like [`check_and_insert`](Self::check_and_insert), with the ticket identity the binder
+    /// belongs to. A store can use it to keep one credential from filling the whole record;
+    /// the default ignores it and has the same global limit.
+    fn check_and_insert_for_ticket(
+        &self,
+        _ticket: &[u8],
+        binder: &[u8],
+        ttl: Duration,
+    ) -> io::Result<bool> {
+        self.check_and_insert(binder, ttl)
+    }
 }
 
 /// Binders recorded (first 32 bytes), and their expiry times (Unix ms) in order.
-type Seen = (HashSet<[u8; 32]>, VecDeque<(u64, [u8; 32])>);
+type Seen = (
+    HashSet<[u8; 32]>,
+    VecDeque<(u64, [u8; 32], Option<Vec<u8>>)>,
+    HashMap<Vec<u8>, usize>,
+);
 
 /// The default [`AntiReplayStore`]: a bounded in-memory record, private to the process. When
-/// it holds `entries` binders, early data is rejected until some expire.
+/// it holds `entries` binders, early data is rejected until some expire. Entries made through
+/// [`check_and_insert_for_ticket`](AntiReplayStore::check_and_insert_for_ticket) are also
+/// limited per ticket identity (at most a small share of `entries`), so one ticket holder
+/// cannot fill the record for everyone else.
 pub struct MemoryAntiReplay {
     cap: usize,
     inner: Mutex<Seen>,
@@ -60,33 +79,82 @@ impl MemoryAntiReplay {
     pub fn new(entries: usize) -> MemoryAntiReplay {
         MemoryAntiReplay {
             cap: entries,
-            inner: Mutex::new((HashSet::new(), VecDeque::new())),
+            inner: Mutex::new((HashSet::new(), VecDeque::new(), HashMap::new())),
         }
     }
 
-    /// [`check_and_insert`](AntiReplayStore::check_and_insert) at `now_ms` (Unix ms).
-    fn record(&self, binder: &[u8], ttl_ms: u64, now_ms: u64) -> io::Result<bool> {
+    /// The default anti-replay store's per-ticket cap: a sixteenth of the store, from one
+    /// entry up to 256.
+    fn per_ticket(&self) -> usize {
+        (self.cap / 16).clamp(1, 256)
+    }
+
+    /// [`check_and_insert`](AntiReplayStore::check_and_insert) at `now_ms` (Unix ms), with
+    /// `ticket` charging the entry to that ticket's quota.
+    fn record_inner(
+        &self,
+        ticket: Option<&[u8]>,
+        binder: &[u8],
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> io::Result<bool> {
         let mut g = self
             .inner
             .lock()
             .map_err(|_| io::Error::other("anti-replay record poisoned"))?;
-        let (set, order) = &mut *g;
-        while let Some((exp, k)) = order.front() {
+        let (set, order, per_ticket) = &mut *g;
+        while let Some((exp, k, id)) = order.front() {
             if *exp > now_ms {
                 break;
             }
             set.remove(k);
+            if let Some(id) = id {
+                if let Some(n) = per_ticket.get_mut(id) {
+                    *n -= 1;
+                    if *n == 0 {
+                        per_ticket.remove(id);
+                    }
+                }
+            }
             order.pop_front();
         }
         let mut key = [0u8; 32];
         let n = binder.len().min(32);
         key[..n].copy_from_slice(&binder[..n]);
-        if set.contains(&key) || set.len() >= self.cap {
+        if set.contains(&key)
+            || set.len() >= self.cap
+            || ticket
+                .is_some_and(|id| per_ticket.get(id).copied().unwrap_or(0) >= self.per_ticket())
+        {
             return Ok(false);
         }
         set.insert(key);
-        order.push_back((now_ms.saturating_add(ttl_ms), key));
+        if let Some(id) = ticket {
+            *per_ticket.entry(id.to_vec()).or_insert(0) += 1;
+        }
+        order.push_back((
+            now_ms.saturating_add(ttl_ms),
+            key,
+            ticket.map(<[u8]>::to_vec),
+        ));
         Ok(true)
+    }
+
+    /// [`check_and_insert`](AntiReplayStore::check_and_insert) at `now_ms` (Unix ms).
+    fn record(&self, binder: &[u8], ttl_ms: u64, now_ms: u64) -> io::Result<bool> {
+        self.record_inner(None, binder, ttl_ms, now_ms)
+    }
+
+    /// [`check_and_insert_for_ticket`](AntiReplayStore::check_and_insert_for_ticket) at
+    /// `now_ms` (Unix ms).
+    fn record_for_ticket(
+        &self,
+        ticket: &[u8],
+        binder: &[u8],
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> io::Result<bool> {
+        self.record_inner(Some(ticket), binder, ttl_ms, now_ms)
     }
 }
 
@@ -94,6 +162,16 @@ impl AntiReplayStore for MemoryAntiReplay {
     fn check_and_insert(&self, binder: &[u8], ttl: Duration) -> io::Result<bool> {
         let ttl_ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
         self.record(binder, ttl_ms, unix_now_ms())
+    }
+
+    fn check_and_insert_for_ticket(
+        &self,
+        ticket: &[u8],
+        binder: &[u8],
+        ttl: Duration,
+    ) -> io::Result<bool> {
+        let ttl_ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
+        self.record_for_ticket(ticket, binder, ttl_ms, unix_now_ms())
     }
 }
 
@@ -132,14 +210,17 @@ impl AntiReplay {
         server_age.abs_diff(u64::from(client_age_ms)) <= WINDOW_MS + 1000
     }
 
-    /// Records the ClientHello identified by `binder`: `false` if it was seen before within
-    /// the retention time, if the store is full or if it failed. Retention is three windows:
+    /// Records the ClientHello identified by `ticket` and `binder`: `false` if it was seen
+    /// before within the retention time, if the store is full or if it failed. Retention is
+    /// three windows:
     /// a replay passes the freshness check up to twice the window (plus the issue-time
     /// rounding) after the first use, and one more window covers servers sharing a store
     /// whose clocks disagree.
-    pub(crate) fn record(&self, binder: &[u8]) -> bool {
+    pub(crate) fn record(&self, ticket: &[u8], binder: &[u8]) -> bool {
         let ttl = Duration::from_millis(3 * (WINDOW_MS + 1000));
-        self.store.check_and_insert(binder, ttl).unwrap_or(false)
+        self.store
+            .check_and_insert_for_ticket(ticket, binder, ttl)
+            .unwrap_or(false)
     }
 }
 
@@ -160,9 +241,24 @@ mod tests {
         assert!(a.record(&[3; 32], ttl, 20_000).unwrap());
         assert!(a.record(&[1; 32], ttl, 20_011).unwrap());
         let b = AntiReplay::new(Arc::new(MemoryAntiReplay::new(10)));
-        assert!(b.record(&[7; 32]));
-        assert!(!b.record(&[7; 32]));
+        assert!(b.record(b"ticket", &[7; 32]));
+        assert!(!b.record(b"ticket", &[7; 32]));
         assert!(format!("{b:?} {a:?}").contains("MemoryAntiReplay"));
+    }
+
+    #[test]
+    fn one_ticket_cannot_fill_the_store() {
+        let a = MemoryAntiReplay::new(32);
+        let ttl = 20_000;
+        // This store allows two entries per ticket (32 / 16).
+        assert!(a.record_for_ticket(b"one", &[1; 32], ttl, 0).unwrap());
+        assert!(a.record_for_ticket(b"one", &[2; 32], ttl, 0).unwrap());
+        assert!(!a.record_for_ticket(b"one", &[3; 32], ttl, 0).unwrap());
+        // Another ticket is still accepted.
+        assert!(a.record_for_ticket(b"two", &[4; 32], ttl, 0).unwrap());
+        assert!(!a.record_for_ticket(b"two", &[4; 32], ttl, 1).unwrap());
+        // Expiry returns the ticket's allowance.
+        assert!(a.record_for_ticket(b"one", &[3; 32], ttl, 20_000).unwrap());
     }
 
     #[test]
@@ -186,6 +282,6 @@ mod tests {
 
     #[test]
     fn store_errors_fail_closed() {
-        assert!(!AntiReplay::new(Arc::new(Failing)).record(&[1; 32]));
+        assert!(!AntiReplay::new(Arc::new(Failing)).record(b"ticket", &[1; 32]));
     }
 }

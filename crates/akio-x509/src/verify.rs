@@ -673,11 +673,7 @@ fn check_name_constraints(ca: &Certificate, path: &[&Certificate]) -> Result<(),
         if i == 0 {
             names.extend(c.subject_alt_names().iter().cloned());
             // Legacy e-mail addresses in the subject name are rfc822Names too.
-            names.extend(
-                c.subject()
-                    .values(attr::EMAIL_ADDRESS)
-                    .map(GeneralName::Email),
-            );
+            names.extend(email_names(c.subject())?);
         }
         for n in &names {
             // Excluded: a match, or a form of the same type we cannot evaluate.
@@ -695,6 +691,21 @@ fn check_name_constraints(ca: &Certificate, path: &[&Certificate]) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// The subject's legacy e-mail addresses; an e-mailAddress attribute this crate cannot decode
+/// fails the path closed instead of disappearing from the name-constraint check.
+fn email_names(name: &crate::Name) -> Result<Vec<GeneralName>, Error> {
+    let mut out = Vec::new();
+    for a in name.rdns().iter().flatten() {
+        if a.oid == attr::EMAIL_ADDRESS {
+            match a.value_str() {
+                Some(v) => out.push(GeneralName::Email(v)),
+                None => return Err(Error::NameConstraintViolation),
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// A DNS name for constraint checks: lowercase, without one trailing dot.
@@ -780,8 +791,8 @@ fn subtree_match(base: &GeneralName, name: &GeneralName) -> Option<bool> {
             Some(n == b || n.ends_with(&format!(".{b}")))
         }
         (GeneralName::Ip(b), GeneralName::Ip(n)) => {
-            if b.len() != 2 * n.len() {
-                return Some(false);
+            if !matches!(n.len(), 4 | 16) || b.len() != 2 * n.len() {
+                return None;
             }
             let (addr, mask) = b.split_at(n.len());
             Some(
@@ -905,5 +916,37 @@ mod tests {
             ),
             None
         );
+        assert_eq!(
+            subtree_match(
+                &GeneralName::Ip(vec![10, 0, 0, 0]),
+                &GeneralName::Ip(vec![10, 0, 0, 1, 2])
+            ),
+            None
+        );
+        assert_eq!(
+            subtree_match(
+                &GeneralName::Ip(vec![10, 0, 0, 0, 255, 0]),
+                &GeneralName::Ip(vec![10, 0, 0, 1])
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn undecodable_email_attribute_fails_closed() {
+        use akio_crypto::der::{Writer, tag};
+        let mut val = Writer::new();
+        val.tlv(0x1b, b"a@b.test");
+        let mut name = Writer::new();
+        name.sequence(|w| {
+            w.nested(tag::SET, |w| {
+                w.sequence(|w| {
+                    w.oid(attr::EMAIL_ADDRESS);
+                    w.raw(val.as_bytes());
+                });
+            });
+        });
+        let name = crate::Name::from_der(name.as_bytes()).unwrap();
+        assert_eq!(email_names(&name), Err(Error::NameConstraintViolation));
     }
 }

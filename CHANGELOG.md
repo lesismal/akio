@@ -29,13 +29,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ### Security: low-severity audit remediation (M14-T05)
 
-- **akio-bittorrent, akio-core, akio-crypto, akio-dtls, akio-export, akio-ice, akio-kcp,
-  akio-media, akio-mux, akio-protobuf, akio-protobuf-build, akio-quic, akio-rtp, akio-sys,
-  akio-turn, akio-webdav, akio-ws**: first low-severity batch: redact key material from
-  Debug output, guard timestamp/RSA/extension arithmetic, bound filter and parser work,
-  reject malformed import paths, tighten compression/record naming and WebDAV versioning
-  lock checks, and cap per-frame packet assembly. Regression tests added for the changed
-  paths.
+- **akio-bittorrent, akio-http, akio-media, akio-tls, akio-dtls, akio-webdav, akio-webrtc,
+  akio-x509, akio-core, akio-kcp, akio-quic, akio-rtp, akio-socks, akio-sys, akio-turn,
+  akio-ws, akio-wasm and the other workspace crates**: completed the 122 low-severity
+  findings: redacted secret-bearing Debug output; bounded tracker, LSD, metric, telemetry,
+  TLS/DTLS, HTTP/2/3, WebRTC, RTSP/SRT/WHIP and WebDAV state; enforced WebDAV per-resource
+  authorization, lock and response limits; hardened parser, frame, timestamp and RSA
+  arithmetic; rejected malformed protobuf import paths; pinned CI and docs assets to
+  verified versions. Regression tests were added throughout and `cargo test --workspace`
+  passes.
 
 ## [1.0.0] - 2026-12-19
 

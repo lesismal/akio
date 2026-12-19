@@ -787,16 +787,42 @@ pub fn access_log() -> impl Middleware {
         let rid = ctx.local("request_id").map(str::to_owned);
         ctx.add_response_filter(move |resp: &mut Response, req| {
             let elapsed_us = t0.elapsed().as_micros() as u64;
-            let rid = rid.as_deref().unwrap_or("");
+            let method = log_escaped(req.method.as_str());
+            let target = log_escaped(req.raw_target());
+            let rid = log_escaped(rid.as_deref().unwrap_or(""));
+            let method: &str = &method;
+            let target: &str = &target;
+            let rid: &str = &rid;
             akio_log::info!(
                 target: "akio_http::access",
-                method = req.method.as_str(), target = req.raw_target(), status = resp.status,
+                method = method, target = target, status = resp.status,
                 peer:% = peer, elapsed_us = elapsed_us, request_id = rid;
-                "{} {} {} {}us", req.method.as_str(), req.raw_target(), resp.status, elapsed_us
+                "{} {} {} {}us", method, target, resp.status, elapsed_us
             );
         });
         next.call(ctx);
     }
+}
+
+/// Escapes control characters in a request-supplied value before it goes into an access log
+/// record (terminal escapes and other C0/DEL/C1 bytes would otherwise be written raw).
+fn log_escaped(s: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !s.chars().any(char::is_control) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c == '\t' {
+            out.push_str("\\t");
+        } else if c.is_control() {
+            use std::fmt::Write as _;
+            let _ = write!(out, "\\u{{{:x}}}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// An opt-in runtime debug endpoint (the counterpart of Go's `pprof` pages), answering JSON.
@@ -892,4 +918,17 @@ pub fn debug_handler(tel: Arc<Telemetry>, token: Option<String>) -> impl Service
 /// Constant-time equality for secrets.
 fn ct_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_escaped;
+
+    #[test]
+    fn access_log_escapes_control_characters() {
+        assert_eq!(log_escaped("plain"), "plain");
+        assert_eq!(log_escaped("a\x1b[31mb"), "a\\u{1b}[31mb");
+        assert_eq!(log_escaped("a\x7fb"), "a\\u{7f}b");
+        assert_eq!(log_escaped("a\tb"), "a\\tb");
+    }
 }

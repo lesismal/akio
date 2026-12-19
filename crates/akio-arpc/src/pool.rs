@@ -92,7 +92,7 @@ impl PoolBuilder {
         let until = Instant::now() + self.connect_timeout;
         let mut peers = Vec::with_capacity(self.size);
         let mut err = None;
-        for rx in pending {
+        for (rx, _) in &pending {
             let left = until.saturating_duration_since(Instant::now());
             match akio_core::blocking(|| rx.recv_timeout(left)) {
                 Ok(Ok(p)) => peers.push(p),
@@ -108,6 +108,12 @@ impl PoolBuilder {
             }
         }
         if let Some(e) = err {
+            // Close every attempt, including the dials whose handshake is still in flight:
+            // their handles mark the peers stopped, so a connection that opens later closes
+            // instead of attaching with no caller left to close it.
+            for (_, p) in &pending {
+                p.close();
+            }
             for p in &peers {
                 p.close();
             }

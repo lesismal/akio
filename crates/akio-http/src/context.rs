@@ -1538,8 +1538,14 @@ impl Context {
         }
         if let Some(mut sink) = self.sink.take() {
             sink(self, ev);
-            // Kept, unless it set another, or refused the body itself (`limit_body`).
-            if self.sink.is_none() && !self.body_stopped {
+            if let Some(RelaySide::Feed(r)) = &self.relay {
+                // The sink suspended the request from inside this call: `self.sink` was None, so
+                // the resumed context got no sink. Leave it for the relay to hand over.
+                if !self.body_stopped {
+                    r.adopt_sink(sink);
+                }
+            } else if self.sink.is_none() && !self.body_stopped {
+                // Kept, unless it set another, or refused the body itself (`limit_body`).
                 self.sink = Some(sink);
             }
         }
@@ -2212,7 +2218,7 @@ impl Context {
             },
             hooks: self.hooks.take(),
             relay: relay.map(RelaySide::Take),
-            body_seen: 0,
+            body_seen: self.body_seen,
             body_max: self.body_max,
             body_stopped: false,
             closes: false,
@@ -2382,6 +2388,9 @@ struct RelaySt {
     end: Option<Headers>,
     /// The resumed context, installed and idle.
     ctx: Option<Box<Context>>,
+    /// A sink that was being called when the request suspended inside it: it goes to the
+    /// resumed context once that one is installed.
+    pending_sink: Option<Sink>,
     /// The resumed context was installed (it takes the body from now on).
     installed: bool,
     /// A thread delivers to the resumed context now (it is out of `ctx`).
@@ -2464,7 +2473,7 @@ impl Relay {
 
     /// The resumed context takes the body: what was kept, then the rest as it arrives; the
     /// suspension's hold on the reads ends.
-    fn install(&self, ctx: Box<Context>) {
+    fn install(&self, mut ctx: Box<Context>) {
         {
             let mut st = lock_relay(&self.st);
             if st.done {
@@ -2474,10 +2483,44 @@ impl Relay {
             }
             st.installed = true;
             st.busy = true;
+            if ctx.sink.is_none() {
+                ctx.sink = st.pending_sink.take();
+            } else {
+                st.pending_sink = None;
+            }
         }
         self.drain(ctx, None);
         lock_relay(&self.st).suspended = false;
         self.apply();
+    }
+
+    /// A sink was being called when the request suspended inside it: keep it for the resumed
+    /// context (installed already, or not yet).
+    fn adopt_sink(&self, sink: Sink) {
+        let mut st = lock_relay(&self.st);
+        if st.done {
+            return;
+        }
+        if let Some(mut ctx) = st.ctx.take() {
+            if ctx.sink.is_none() {
+                ctx.sink = Some(sink);
+            }
+            st.ctx = Some(ctx);
+            return;
+        }
+        if st.pending_sink.is_none() {
+            st.pending_sink = Some(sink);
+        }
+    }
+
+    /// Gives the resumed context a sink that was handed over while a delivery was under way.
+    fn attach_pending(&self, ctx: &mut Context) {
+        if ctx.sink.is_none() {
+            let sink = lock_relay(&self.st).pending_sink.take();
+            if sink.is_some() {
+                ctx.sink = sink;
+            }
+        }
     }
 
     /// Delivers `first`, then whatever was kept meanwhile, to `ctx` (this thread is `busy`),
@@ -2485,6 +2528,7 @@ impl Relay {
     fn drain(&self, mut ctx: Box<Context>, first: Option<BodyEvent<'_>>) {
         if let Some(ev) = first {
             let end = matches!(ev, BodyEvent::End(_));
+            self.attach_pending(&mut ctx);
             ctx.deliver(ev);
             if end {
                 return self.finish(ctx);
@@ -2497,6 +2541,11 @@ impl Relay {
                     st.busy = false;
                     drop(st);
                     return drop(ctx);
+                }
+                if ctx.sink.is_none() {
+                    if let Some(sink) = st.pending_sink.take() {
+                        ctx.sink = Some(sink);
+                    }
                 }
                 if st.buf.is_empty() && st.end.is_none() {
                     st.ctx = Some(ctx);
@@ -2521,6 +2570,7 @@ impl Relay {
             let mut st = lock_relay(&self.st);
             st.done = true;
             st.busy = false;
+            st.pending_sink = None;
         }
         if !ctx.responded() && !ctx.detached {
             ctx.respond(Response::text(500, "handler did not respond"));
@@ -2538,6 +2588,7 @@ impl Relay {
             }
             st.done = true;
             st.buf = Vec::new();
+            st.pending_sink = None;
             st.ctx.take()
         };
         drop(ctx);
@@ -2743,7 +2794,7 @@ fn start_stream(
     // The filters run first, on the head as it would go: the compress middleware's picks the
     // body's coding (and drops a length it changes). An HTTP/1 body of a length given goes
     // framed by it (akit A35); `open_stream` settles the framing once they ran.
-    if is_chunked(&out) && h1_length(&resp).is_none() {
+    if is_chunked(&out) && !bodyless(resp.status) && h1_length(&resp).is_none() {
         resp.headers.set("Transfer-Encoding", "chunked");
     }
     if fin.asyncs.is_some() && req.get().method != Method::Connect {
@@ -3091,17 +3142,21 @@ fn open_stream(out: Out, mut resp: Response, req: &Request, end: EndGuard) -> Op
         .map(Box::new);
     let inner = match out {
         Out::H1(r) => {
+            let no_body = bodyless(resp.status);
+            if no_body {
+                // A bodyless status has no framing and no body: drop a coding a filter set.
+                resp.headers.remove("Transfer-Encoding");
+            }
             let len = h1_length(&resp);
-            let chunked = resp.headers.get("transfer-encoding").is_some()
-                || (len.is_none() && r.version == Version::Http11 && r.keep_alive);
+            let chunked = !no_body
+                && (resp.headers.get("transfer-encoding").is_some()
+                    || (len.is_none() && r.version == Version::Http11 && r.keep_alive));
             if chunked {
                 if resp.headers.get("transfer-encoding").is_none() {
                     resp.headers.set("Transfer-Encoding", "chunked");
                 }
-                if !bodyless(resp.status) {
-                    // Not beside `Transfer-Encoding` (RFC 9112, 6.3).
-                    resp.headers.remove("Content-Length");
-                }
+                // Not beside `Transfer-Encoding` (RFC 9112, 6.3).
+                resp.headers.remove("Content-Length");
             }
             let mut head = Vec::with_capacity(192);
             let close = resp.encode(r.version, r.keep_alive, r.head_only, &mut head);
@@ -3112,7 +3167,8 @@ fn open_stream(out: Out, mut resp: Response, req: &Request, end: EndGuard) -> Op
                 chunked,
                 keep_alive: r.keep_alive && !close,
                 close_asked: close,
-                head_only: r.head_only,
+                // A bodyless status sends no body and no chunked terminator, as a HEAD does.
+                head_only: r.head_only || no_body,
                 left: len.map(std::sync::atomic::AtomicU64::new),
             }
         }
@@ -3208,12 +3264,15 @@ impl BodyStream {
         r
     }
 
-    /// The encoder's last output, written before the stream ends.
-    fn end_coding(&mut self) {
+    /// The encoder's last output, written before the stream ends. Returns whether that write
+    /// failed: the caller then closes an HTTP/1 connection instead of leaving its framing
+    /// unfinished.
+    fn end_coding(&mut self) -> bool {
         if let Some(c) = self.coder.take() {
             let mut c = c.into_inner().unwrap_or_else(PoisonError::into_inner);
-            let _ = self.send(c.encode(&[], true));
+            return self.send(c.encode(&[], true)).is_err();
         }
+        false
     }
 
     /// Tells the tap how the body ended.
@@ -3274,13 +3333,13 @@ impl BodyStream {
     /// short, its tap hears [`TapEnd::Cut`](crate::TapEnd::Cut) and its request ends
     /// [`End::Gone`].
     pub fn finish(mut self) {
-        self.end_coding();
+        let force_close = self.end_coding();
         if self.inner.short() {
             self.end_tap(crate::TapEnd::Cut);
-            return self.inner.finish();
+            return self.inner.finish(force_close);
         }
         self.end_tap(crate::TapEnd::Finished);
-        self.inner.finish();
+        self.inner.finish(force_close);
         self.end.sent();
     }
 
@@ -3288,13 +3347,13 @@ impl BodyStream {
     /// the chunked trailer section on HTTP/1.1; an HTTP/1 body framed by its length or by the
     /// connection's close has none, and they are dropped).
     pub fn finish_with_trailers(mut self, trailers: Headers) {
-        self.end_coding();
+        let force_close = self.end_coding();
         if self.inner.short() {
             self.end_tap(crate::TapEnd::Cut);
-            return self.inner.finish();
+            return self.inner.finish(force_close);
         }
         self.end_tap(crate::TapEnd::Trailers);
-        self.inner.finish_with_trailers(trailers);
+        self.inner.finish_with_trailers(trailers, force_close);
         self.end.sent();
     }
 }
@@ -3365,7 +3424,7 @@ impl Inner {
         }
     }
 
-    fn finish(self) {
+    fn finish(self, force_close: bool) {
         match self {
             Inner::H1 {
                 conn,
@@ -3378,12 +3437,13 @@ impl Inner {
                 left,
             } => {
                 forget_gone(conn.as_ref(), gone, stream.seq());
-                if chunked && !head_only {
-                    let _ = stream.write(b"0\r\n\r\n".to_vec());
+                let mut close = force_close || !keep_alive;
+                if chunked && !head_only && stream.write(b"0\r\n\r\n".to_vec()).is_err() {
+                    close = true;
                 }
                 let short = !head_only && left.is_some_and(|l| l.into_inner() > 0);
                 stop_reads(conn.as_ref(), close_asked);
-                stream.finish(!keep_alive || short);
+                stream.finish(close || short);
             }
             Inner::H2(s) => s.finish(),
             Inner::Ext(s) => s.finish(None),
@@ -3391,7 +3451,7 @@ impl Inner {
         }
     }
 
-    fn finish_with_trailers(self, trailers: Headers) {
+    fn finish_with_trailers(self, trailers: Headers, force_close: bool) {
         match self {
             Inner::H1 {
                 conn,
@@ -3405,6 +3465,7 @@ impl Inner {
             } => {
                 forget_gone(conn.as_ref(), gone, stream.seq());
                 stop_reads(conn.as_ref(), close_asked);
+                let mut close = force_close || !keep_alive;
                 if chunked && !head_only {
                     let mut t = Vec::with_capacity(64);
                     t.extend_from_slice(b"0\r\n");
@@ -3415,9 +3476,11 @@ impl Inner {
                         t.extend_from_slice(b"\r\n");
                     }
                     t.extend_from_slice(b"\r\n");
-                    let _ = stream.write(t);
+                    if stream.write(t).is_err() {
+                        close = true;
+                    }
                 }
-                stream.finish(!keep_alive);
+                stream.finish(close);
             }
             Inner::H2(s) => s.finish_with(Some(trailers)),
             Inner::Ext(s) => s.finish(Some(trailers)),

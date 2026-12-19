@@ -1646,3 +1646,80 @@ fn duplicate_rtpmaps_are_deduplicated_and_capped() {
     let codecs = remote_codecs(&ConfigInner::default(), &parsed.media[0], MediaKind::Video);
     assert_eq!(codecs.len(), 128);
 }
+
+#[test]
+fn session_media_lines_are_capped_and_rtx_is_half_bounded() {
+    let now = Instant::now();
+    let mut a = Rtc::new(ConfigInner::default(), false, now).unwrap();
+    let mut b = Rtc::new(ConfigInner::default(), true, now).unwrap();
+    let mut ch = a.changes();
+    {
+        let mut api = SdpChanges(&mut ch);
+        for _ in 0..MAX_SESSION_MEDIA {
+            api.add_media(MediaKind::Audio, Direction::SendRecv, None, None);
+        }
+    }
+    let offer = a.apply(now, ch).unwrap().expect("an offer");
+    b.accept_offer(now, &offer).unwrap();
+    assert_eq!(b.media.len(), MAX_SESSION_MEDIA);
+    let mut ch = a.changes();
+    SdpChanges(&mut ch).add_media(MediaKind::Audio, Direction::SendRecv, None, None);
+    let offer = a.apply(now, ch).unwrap().expect("a second offer");
+    assert!(b.accept_offer(now, &offer).is_err());
+
+    // More FID pairs than the map's cap, and a duplicate pair, in one section.
+    let mut sdp = String::from("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n");
+    for i in 0..80u32 {
+        sdp.push_str(&format!(
+            "a=ssrc-group:FID {} {}\r\n",
+            1000 + i * 2,
+            1001 + i * 2
+        ));
+    }
+    sdp.push_str("a=ssrc-group:FID 1000 1001\r\n");
+    let parsed = Sdp::parse(&sdp).unwrap();
+    let mut line = MediaLine::new(
+        Mid::new("0"),
+        MediaKind::Video,
+        Direction::SendRecv,
+        None,
+        None,
+        &[],
+    );
+    read_ssrcs(&mut line, &parsed.media[0]);
+    assert_eq!(line.remote_rtx.len(), 32);
+}
+
+#[test]
+fn plain_negotiation_is_refused_with_concealed_candidates() {
+    let now = Instant::now();
+    let mut a = Rtc::new(
+        ConfigInner {
+            ice: false,
+            ..ConfigInner::default()
+        },
+        false,
+        now,
+    )
+    .unwrap();
+    let mut ch = a.changes();
+    SdpChanges(&mut ch).add_media(MediaKind::Audio, Direction::SendRecv, None, None);
+    let offer = a.apply(now, ch).unwrap().expect("a plain offer");
+    let mut b = Rtc::new(ConfigInner::default(), true, now).unwrap();
+    b.set_conceal(true);
+    assert!(b.accept_offer(now, &offer).is_err());
+
+    let mut c = Rtc::new(
+        ConfigInner {
+            ice: false,
+            ..ConfigInner::default()
+        },
+        false,
+        now,
+    )
+    .unwrap();
+    c.set_conceal(true);
+    let mut ch = c.changes();
+    SdpChanges(&mut ch).add_media(MediaKind::Audio, Direction::SendRecv, None, None);
+    assert!(c.apply(now, ch).is_err());
+}

@@ -64,15 +64,19 @@ impl Framer {
             None => Vec::new(),
         };
         let seal = |b: Vec<u8>| match crypt {
-            Some(c) => c.seal(b),
-            None => b,
+            Some(c) => c.try_seal(b),
+            None => Some(b),
         };
-        emit(seal(b));
+        if let Some(d) = seal(b) {
+            emit(d);
+        }
         for sh in parity {
             let mut b = Vec::with_capacity(ch + sh.len() + 16);
             b.resize(ch, 0);
             b.extend_from_slice(&sh);
-            emit(seal(b));
+            if let Some(d) = seal(b) {
+                emit(d);
+            }
         }
     }
 

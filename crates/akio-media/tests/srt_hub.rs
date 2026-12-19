@@ -9,7 +9,7 @@ use std::{
 
 use akio::{Engine, Listener};
 use akio_media::{
-    Codec, Hub, HubConfig, PeerInfo,
+    Codec, Hub, HubConfig, PeerInfo, Track,
     mpegts::demux::{Demuxer, Event as TsEvent},
     srt::{self, Config, RejectReason, SrtConfig, SrtError, SrtHandler, SrtServer, SrtSession},
 };
@@ -489,4 +489,44 @@ fn a_rendezvous_engine_shutdown_reaches_the_peer() {
         Some(SrtError::PeerClosed)
     );
     e2.shutdown();
+}
+
+/// The hub's subscribe hook is asked before the server reveals whether a play path is live.
+#[test]
+fn play_authorizes_before_learning_whether_the_path_is_live() {
+    let mut hc = HubConfig::default();
+    hc.on_subscribe = Some(Arc::new(|path: &str, info: &PeerInfo| {
+        if path == "live/denied" && info.query == "token=ok" {
+            Ok(())
+        } else {
+            Err("denied".into())
+        }
+    }));
+    let hub = Hub::new(hc);
+    let _p = hub
+        .publish(
+            "live/denied",
+            Arc::from(vec![Track::new(Codec::H264, Vec::new())]),
+            PeerInfo::default(),
+        )
+        .unwrap();
+    let (e, _srv) = engine(&hub, SrtConfig::default());
+    let addr = e.local_addrs()[0];
+
+    // A live but unauthorized path is refused by the hook.
+    let (c, _, closed) = collector();
+    let _x = srt::dial(&e, addr, Config::default().stream_id("live/denied"), c).unwrap();
+    assert_eq!(
+        closed.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Some(SrtError::Rejected(RejectReason::FORBIDDEN))
+    );
+    // A missing path is refused the same way (not NOT_FOUND) before its state is revealed.
+    let (c, _, closed) = collector();
+    let _x = srt::dial(&e, addr, Config::default().stream_id("live/missing"), c).unwrap();
+    assert_eq!(
+        closed.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Some(SrtError::Rejected(RejectReason::FORBIDDEN))
+    );
+    e.shutdown();
+    e.wait();
 }

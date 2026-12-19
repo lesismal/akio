@@ -779,7 +779,7 @@ impl<S: Service> Host for ServerHost<'_, S> {
         request.peer_certificates = peer_certs(self.certs, self.c);
         request.local = self.local;
         if self.c.is_early(self.id) {
-            request.headers.append("early-data", "1");
+            request.headers.set("early-data", "1");
         }
         let ws = request.protocol.as_deref() == Some("websocket");
         let mut st =
@@ -927,7 +927,7 @@ impl<S: Service> ServerConn<S> {
         if c.is_early(id) {
             // Arrived in 0-RTT (maybe a replay): marked as an RFC 8470 intermediary would, so
             // the application can answer 425 Too Early to what is not safe to repeat.
-            request.headers.append("early-data", "1");
+            request.headers.set("early-data", "1");
         }
         let tag = tag(id, head_only);
         if self.cfg.handlers_on_logical_pool {
@@ -1305,24 +1305,34 @@ fn check_request_frame(ty: u64) -> Result<(), Fail> {
 #[doc(hidden)]
 pub mod fuzzing;
 
+/// Whether a field value is free of control bytes other than HTAB (RFC 9113 §8.2.1 for an
+/// HTTP/2 hop, and the same rule for HTTP/3).
+fn field_value(v: &str) -> bool {
+    !v.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+}
+
 /// Appends regular fields to `out`; `None` if one is malformed (a pseudo-header, a name with an
-/// uppercase letter or a byte no token holds, a connection-specific name, a value with a NUL, CR
-/// or LF, `te` other than `trailers`, not UTF-8).
+/// uppercase letter or a byte no token holds, a connection-specific name, a value with a control
+/// byte other than HTAB, `te` other than `trailers`, not UTF-8). A client-supplied `early-data`
+/// field is dropped: the server sets that marker itself.
 fn header_list<'a>(
     fields: impl Iterator<Item = (&'a str, &'a str)>,
     out: &mut Headers,
 ) -> Option<()> {
     for (n, v) in fields {
         // RFC 9114 §4.2 (and RFC 9113 §8.2.1, which it follows): a name with a byte in
-        // 0x00-0x20, 0x41-0x5A (uppercase), 0x7F-0xFF or a colon, or a value with a NUL, CR or
-        // LF, is malformed; an HTTP/1.1 hop behind this server would read it differently.
+        // 0x00-0x20, 0x41-0x5A (uppercase), 0x7F-0xFF or a colon, or a value with a control
+        // byte other than HTAB (with NUL, CR or LF), is malformed.
         if n.is_empty()
             || !n
                 .bytes()
                 .all(|b| matches!(b, 0x21..=0x40 | 0x5b..=0x7e) && b != b':')
-            || v.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n'))
+            || !field_value(v)
         {
             return None;
+        }
+        if n == "early-data" {
+            continue;
         }
         if matches!(
             n,
@@ -1347,7 +1357,7 @@ fn request_head(fields: &FieldBuf, peer: SocketAddr) -> Option<(Request, bool)> 
     // field is refused by `header_list`.
     let mut fs = fields.strs()?.peekable();
     while let Some((n, v)) = fs.next_if(|(n, _)| n.starts_with(':')) {
-        if v.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n')) {
+        if !field_value(v) {
             return None;
         }
         let slot = match n {
@@ -2839,5 +2849,38 @@ mod tests {
         // Stream type, SETTINGS, length, then SETTINGS_QPACK_MAX_TABLE_CAPACITY = 0.
         assert_eq!(&p[..2], &[0x00, 0x04]);
         assert_eq!(&p[3..5], &[0x01, 0x00]);
+    }
+    #[test]
+    fn request_heads_drop_early_data_and_reject_control_bytes() {
+        let peer: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let head = |fields: &[(&str, &str)]| {
+            let mut b = Vec::new();
+            qpack::encode(fields.iter().copied(), &mut b);
+            let mut f = FieldBuf::default();
+            qpack::decode_into(&b, 1 << 16, &mut f).unwrap();
+            request_head(&f, peer)
+        };
+        let base = [
+            (":method", "GET"),
+            (":scheme", "https"),
+            (":authority", "a.example"),
+            (":path", "/p"),
+        ];
+        let (r, _) = head(&[&base[..], &[("early-data", "0")]].concat()).unwrap();
+        assert_eq!(r.headers.get("early-data"), None);
+        let (r, _) = head(&[&base[..], &[("x-a", "a\tb")]].concat()).unwrap();
+        assert_eq!(r.headers.get("x-a"), Some("a\tb"));
+        for bad in [
+            [&base[..], &[("x-a", "a\x1bb")]].concat(),
+            [&base[..], &[("x-a", "a\x7fb")]].concat(),
+            [
+                (":method", "GET"),
+                (":scheme", "https"),
+                (":path", "/a\x1bb"),
+            ]
+            .to_vec(),
+        ] {
+            assert!(head(&bad).is_none(), "{bad:?}");
+        }
     }
 }

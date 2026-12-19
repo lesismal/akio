@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     fmt,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -17,6 +17,15 @@ use super::{
 };
 
 const COOKIE_BUCKET: u64 = 60;
+
+/// A conclusion accepted this long ago cannot be replayed to create another session.
+const REPLAY_WINDOW: Duration = Duration::from_secs(2 * COOKIE_BUCKET);
+const MAX_RECENT: usize = 4096;
+/// Failed conclusions per source address in this window, then a short lockout.
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(10);
+const AUTH_FAIL_LIMIT: u32 = 16;
+const AUTH_LOCKOUT: Duration = Duration::from_secs(10);
+const AUTH_MAX_SOURCES: usize = 1024;
 
 /// What a caller asks for in its conclusion, for [`Listener`]'s accept decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +47,18 @@ pub struct Request {
 pub struct Listener {
     secret: [u8; 32],
     keks: HashMap<(String, [u8; 8], usize), Vec<u8>>,
+    /// Recently accepted conclusions by source address and caller socket ID, so a replay
+    /// within the cookie validity window cannot recreate an ended session.
+    recent: HashMap<(SocketAddr, u32), Instant>,
+    /// Failed conclusion attempts by source IP in the current window.
+    failures: HashMap<IpAddr, Failures>,
+}
+
+#[derive(Clone, Copy)]
+struct Failures {
+    count: u32,
+    since: Instant,
+    blocked_until: Option<Instant>,
 }
 
 impl fmt::Debug for Listener {
@@ -87,6 +108,8 @@ impl Listener {
         Listener {
             secret,
             keks: HashMap::new(),
+            recent: HashMap::new(),
+            failures: HashMap::new(),
         }
     }
 
@@ -121,6 +144,106 @@ impl Listener {
         let k = derive_kek(pass, salt, len);
         self.keks.insert(key, k.clone());
         k
+    }
+
+    fn blocked(&self, from: SocketAddr, now: Instant) -> bool {
+        self.failures
+            .get(&from.ip())
+            .is_some_and(|e| e.blocked_until.is_some_and(|u| now < u))
+    }
+
+    fn note_failure(&mut self, from: SocketAddr, now: Instant) {
+        let ip = from.ip();
+        if self.failures.len() >= AUTH_MAX_SOURCES && !self.failures.contains_key(&ip) {
+            self.failures.retain(|_, e| match e.blocked_until {
+                Some(u) => u > now,
+                None => now.saturating_duration_since(e.since) < AUTH_FAIL_WINDOW,
+            });
+            if self.failures.len() >= AUTH_MAX_SOURCES {
+                if let Some(k) = self
+                    .failures
+                    .iter()
+                    .min_by_key(|(_, e)| e.since)
+                    .map(|(k, _)| *k)
+                {
+                    self.failures.remove(&k);
+                }
+            }
+        }
+        let e = self.failures.entry(ip).or_insert(Failures {
+            count: 0,
+            since: now,
+            blocked_until: None,
+        });
+        if e.blocked_until.is_some_and(|u| now >= u)
+            || (e.blocked_until.is_none()
+                && now.saturating_duration_since(e.since) >= AUTH_FAIL_WINDOW)
+        {
+            e.count = 0;
+            e.since = now;
+            e.blocked_until = None;
+        }
+        e.count = e.count.saturating_add(1);
+        if e.count >= AUTH_FAIL_LIMIT {
+            e.blocked_until = Some(now + AUTH_LOCKOUT);
+        }
+    }
+
+    fn note_success(&mut self, from: SocketAddr) {
+        self.failures.remove(&from.ip());
+    }
+
+    fn replayed(&self, from: SocketAddr, socket_id: u32, now: Instant) -> bool {
+        self.recent
+            .get(&(from, socket_id))
+            .is_some_and(|&t| now.saturating_duration_since(t) < REPLAY_WINDOW)
+    }
+
+    fn remember(&mut self, from: SocketAddr, socket_id: u32, now: Instant) {
+        self.recent
+            .retain(|_, t| now.saturating_duration_since(*t) < REPLAY_WINDOW);
+        if self.recent.len() >= MAX_RECENT {
+            if let Some(k) = self.recent.iter().min_by_key(|(_, t)| **t).map(|(k, _)| *k) {
+                self.recent.remove(&k);
+            }
+        }
+        self.recent.insert((from, socket_id), now);
+    }
+
+    /// The [`Request`] of an authenticated conclusion, without accepting it: the cookie
+    /// matches this address and bucket, and it is not a recent replay or a blocked source.
+    /// Lets a server keep an existing session until a restart has passed authentication.
+    pub(crate) fn authenticated_request(
+        &self,
+        b: &[u8],
+        from: SocketAddr,
+        now: Instant,
+    ) -> Option<Request> {
+        let h = Header::parse(b)?;
+        if !h.ctrl || h.typ != CTRL_HANDSHAKE {
+            return None;
+        }
+        let hs = Handshake::parse(&b[HEADER_SIZE..])?;
+        if hs.typ != HS_CONCLUSION || self.blocked(from, now) {
+            return None;
+        }
+        let bucket = Listener::bucket();
+        if hs.cookie != self.cookie(from, bucket)
+            && hs.cookie != self.cookie(from, bucket.wrapping_sub(1))
+        {
+            return None;
+        }
+        if self.replayed(from, hs.socket_id, now) {
+            return None;
+        }
+        let ext = hs.hs.filter(|_| hs.version == 5 && !hs.hs_rsp)?;
+        Some(Request {
+            remote: from,
+            peer_socket_id: hs.socket_id,
+            stream_id: hs.stream_id.unwrap_or_default(),
+            encrypted: hs.km.is_some(),
+            latency: Duration::from_millis(u64::from(ext.rcv_delay.max(ext.snd_delay))),
+        })
     }
 
     /// Handles a handshake datagram from `from`: answers an induction (into `out`) and turns
@@ -168,12 +291,27 @@ impl Listener {
                 None
             }
             HS_CONCLUSION => {
+                if self.blocked(from, now) {
+                    return None;
+                }
                 if hs.cookie != self.cookie(from, bucket)
                     && hs.cookie != self.cookie(from, bucket.wrapping_sub(1))
                 {
+                    self.note_failure(from, now);
                     return None;
                 }
-                self.conclusion(&h, &hs, from, now, out, accept)
+                if self.replayed(from, hs.socket_id, now) {
+                    self.note_failure(from, now);
+                    return None;
+                }
+                let res = self.conclusion(&h, &hs, from, now, out, accept);
+                if res.is_some() {
+                    self.note_success(from);
+                    self.remember(from, hs.socket_id, now);
+                } else {
+                    self.note_failure(from, now);
+                }
+                res
             }
             _ => None,
         }
@@ -375,6 +513,88 @@ impl StreamId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A caller's conclusion datagram after the listener answered its induction.
+    fn conclusion(listener: &mut Listener, from: SocketAddr, now: Instant, cfg: Config) -> Vec<u8> {
+        let mut caller = Conn::caller(cfg, now).unwrap();
+        let mut out = Vec::new();
+        for b in caller.take_output() {
+            assert!(
+                listener
+                    .handle(&b, from, now, &mut out, |_| Ok(Config::default()))
+                    .is_none()
+            );
+        }
+        assert_eq!(out.len(), 1);
+        caller.handle(&out.pop().unwrap(), now);
+        let mut concl = caller.take_output();
+        assert_eq!(concl.len(), 1);
+        concl.pop().unwrap()
+    }
+
+    #[test]
+    fn a_conclusion_cannot_be_replayed() {
+        let now = Instant::now();
+        let from: SocketAddr = "127.0.0.1:9000".parse().unwrap();
+        let other: SocketAddr = "127.0.0.1:9002".parse().unwrap();
+        let mut l = Listener::new();
+        let c = conclusion(&mut l, from, now, Config::default());
+        assert!(l.authenticated_request(&c, from, now).is_some());
+        assert!(
+            l.authenticated_request(&c, other, now).is_none(),
+            "a conclusion authenticated for another source address"
+        );
+        let mut out = Vec::new();
+        assert!(
+            l.handle(&c, from, now, &mut out, |_| Ok(Config::default()))
+                .is_some()
+        );
+        assert!(l.authenticated_request(&c, from, now).is_none());
+        let mut out = Vec::new();
+        assert!(
+            l.handle(&c, from, now, &mut out, |_| Ok(Config::default()))
+                .is_none()
+        );
+        assert!(out.is_empty(), "a replayed conclusion was answered");
+    }
+
+    #[test]
+    fn failed_conclusions_lock_out_the_source() {
+        let now = Instant::now();
+        let from: SocketAddr = "127.0.0.1:9001".parse().unwrap();
+        let mut l = Listener::new();
+        let c = conclusion(&mut l, from, now, Config::default());
+        assert!(
+            l.handle(&c, from, now, &mut Vec::new(), |_| Ok(Config::default()))
+                .is_some()
+        );
+        for _ in 0..AUTH_FAIL_LIMIT {
+            let mut out = Vec::new();
+            assert!(
+                l.handle(&c, from, now, &mut out, |_| Ok(Config::default()))
+                    .is_none()
+            );
+            assert!(out.is_empty());
+        }
+        let fresh = conclusion(&mut l, from, now, Config::default());
+        let mut out = Vec::new();
+        assert!(
+            l.handle(&fresh, from, now, &mut out, |_| Ok(Config::default()))
+                .is_none(),
+            "a blocked source still reached the accept path"
+        );
+        assert!(out.is_empty());
+
+        let after = now + AUTH_LOCKOUT;
+        let fresh = conclusion(&mut l, from, after, Config::default());
+        assert!(
+            l.handle(&fresh, from, after, &mut Vec::new(), |_| Ok(
+                Config::default()
+            ))
+            .is_some(),
+            "the source was not released after the lockout"
+        );
+    }
 
     #[test]
     fn stream_ids() {

@@ -115,7 +115,9 @@ pub fn kcp_crypt(data: &[u8]) {
     let _ = c.open(rest.to_vec());
     let mut b = vec![0u8; c.header()];
     b.extend_from_slice(rest);
-    let sealed = c.seal(b);
+    let Some(sealed) = c.try_seal(b) else {
+        return;
+    };
     assert_eq!(
         c.open(sealed).as_deref(),
         Some(rest),
@@ -226,7 +228,8 @@ pub(crate) mod seeds {
             let k = crypt(c).unwrap();
             let mut b = vec![0u8; k.header()];
             b.extend_from_slice(b"\x07\x00\x00\x00\x51 a kcp packet");
-            v.push([&[c][..], &k.seal(b)].concat());
+            let sealed = k.try_seal(b).expect("OS randomness");
+            v.push([&[c][..], &sealed].concat());
         }
         v
     }

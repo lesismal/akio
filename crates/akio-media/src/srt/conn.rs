@@ -35,6 +35,9 @@ const DRIFT_WINDOW: u32 = 1000;
 const DRIFT_STEP: i64 = 1_000;
 /// A rendezvous waits this many times `handshake_timeout` for its peer (as libsrt does).
 const RENDEZVOUS_TIMEOUT_FACTOR: i64 = 10;
+/// Key refreshes accepted from a peer per second; each costs a PBKDF2 derivation.
+const KM_REFRESH_WINDOW: i64 = 1_000_000;
+const KM_REFRESH_MAX: u32 = 8;
 
 /// A connection's lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +334,9 @@ pub struct Conn {
     peer_avail: usize,
     pub(crate) km: Option<KeyMaterial>,
     km_msg: Option<Vec<u8>>,
+    /// Start and count of the current key-refresh allowance window.
+    km_refresh_since: i64,
+    km_refresh_count: u32,
     pub(crate) crypt: Option<Cryptor>,
     pub(crate) kk: u8,
     pub(crate) isn: u32,
@@ -445,6 +451,8 @@ impl Conn {
             peer_avail: fw,
             km: None,
             km_msg: None,
+            km_refresh_since: 0,
+            km_refresh_count: 0,
             crypt: None,
             kk: KK_NONE,
             isn: 0,
@@ -1383,6 +1391,14 @@ impl Conn {
         let Some(pass) = self.cfg.passphrase.clone() else {
             return;
         };
+        if now.saturating_sub(self.km_refresh_since) >= KM_REFRESH_WINDOW {
+            self.km_refresh_since = now;
+            self.km_refresh_count = 0;
+        }
+        if self.km_refresh_count >= KM_REFRESH_MAX {
+            return;
+        }
+        self.km_refresh_count += 1;
         let cur = self.km.clone();
         let res = KeyMaterial::decode(cif, |salt, len| match &cur {
             Some(k) if &k.salt == salt && k.key_len == len => k.kek.clone(),
@@ -1734,6 +1750,26 @@ impl Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_refresh_derivations_are_rate_limited() {
+        let now = Instant::now();
+        let mut c = Conn::caller(Config::default().passphrase("0123456789secret"), now).unwrap();
+        c.take_output();
+        let msg = KeyMaterial::generate(16, "0123456789secret").encode();
+        let t = 1_000_000i64;
+        for _ in 0..KM_REFRESH_MAX {
+            c.handle_km_refresh(&msg, t);
+        }
+        assert_eq!(c.take_output().len(), KM_REFRESH_MAX as usize);
+        c.handle_km_refresh(&msg, t);
+        assert!(
+            c.take_output().is_empty(),
+            "a refresh past the allowance still did PBKDF2 work"
+        );
+        c.handle_km_refresh(&msg, t + KM_REFRESH_WINDOW);
+        assert_eq!(c.take_output().len(), 1);
+    }
 
     #[test]
     fn incoming_nak_expansion_and_rate_are_bounded() {

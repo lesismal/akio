@@ -1003,6 +1003,70 @@ fn bulk_data_and_key_update() {
     transfer(&mut c, &mut s, &big);
 }
 
+#[test]
+fn empty_records_warnings_and_key_updates_are_bounded() {
+    let p = pki(Kind::P256, &["localhost"]);
+    let (scfg, ccfg) = (server(&p).build().unwrap(), client(&p).build().unwrap());
+    // Empty application-data records are bounded, and non-empty data resets the bound.
+    let (mut c, mut s) = connect(&scfg, &ccfg, "localhost").unwrap();
+    let mut plain = Vec::new();
+    let mut empty = |c: &mut Connection, s: &mut Connection| {
+        let mut wire = Vec::new();
+        c.seal(b"", &mut wire).unwrap();
+        s.recv(&wire, &mut plain, &mut Vec::new()).unwrap();
+    };
+    for _ in 0..32 {
+        empty(&mut c, &mut s);
+    }
+    transfer(&mut c, &mut s, b"application data");
+    for _ in 0..32 {
+        empty(&mut c, &mut s);
+    }
+    let mut wire = Vec::new();
+    c.seal(b"", &mut wire).unwrap();
+    let e = s.recv(&wire, &mut plain, &mut Vec::new()).unwrap_err();
+    assert_eq!(e.alert, Alert::UnexpectedMessage);
+
+    // Empty records do not reset the warning-alert counter.
+    let (mut c, mut s) = connect(&scfg, &ccfg, "localhost").unwrap();
+    let warning = [1, Alert::UserCanceled.code()];
+    for _ in 0..4 {
+        let mut wire = Vec::new();
+        c.test_record_layer()
+            .seal(CT_ALERT, &warning, &mut wire)
+            .unwrap();
+        s.recv(&wire, &mut Vec::new(), &mut Vec::new()).unwrap();
+    }
+    let mut wire = Vec::new();
+    c.seal(b"", &mut wire).unwrap();
+    s.recv(&wire, &mut Vec::new(), &mut Vec::new()).unwrap();
+    let mut wire = Vec::new();
+    c.test_record_layer()
+        .seal(CT_ALERT, &warning, &mut wire)
+        .unwrap();
+    let e = s.recv(&wire, &mut Vec::new(), &mut Vec::new()).unwrap_err();
+    assert_eq!(e.alert, Alert::UnexpectedMessage);
+
+    // Consecutive KeyUpdate messages are bounded, and non-empty application data resets it.
+    let (mut c, mut s) = connect(&scfg, &ccfg, "localhost").unwrap();
+    let key_update = |c: &mut Connection, s: &mut Connection| {
+        let mut wire = Vec::new();
+        c.test_send_key_update(&mut wire).unwrap();
+        s.recv(&wire, &mut Vec::new(), &mut Vec::new()).unwrap();
+    };
+    for _ in 0..32 {
+        key_update(&mut c, &mut s);
+    }
+    transfer(&mut c, &mut s, b"application data");
+    for _ in 0..32 {
+        key_update(&mut c, &mut s);
+    }
+    let mut wire = Vec::new();
+    c.test_send_key_update(&mut wire).unwrap();
+    let e = s.recv(&wire, &mut Vec::new(), &mut Vec::new()).unwrap_err();
+    assert_eq!(e.alert, Alert::UnexpectedMessage);
+}
+
 /// Records opened straight from the input (whole ones) and through the receive buffer (split
 /// ones), with KeyUpdates and a close_notify among them, in reads of awkward sizes.
 #[test]

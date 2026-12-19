@@ -19,6 +19,12 @@ const OCSP_BASIC: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01
 const OCSP_NONCE: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x02];
 /// ENUMERATED.
 const ENUMERATED: u8 = 0x0a;
+/// Largest OCSP response DER accepted by [`OcspResponse::from_der`].
+pub const MAX_OCSP_RESPONSE_LEN: usize = 1 << 20;
+/// Most `SingleResponse` entries accepted in one response.
+pub const MAX_OCSP_RESPONSES: usize = 1024;
+/// Most certificates accepted in one response's `certs` list.
+pub const MAX_OCSP_CERTIFICATES: usize = 32;
 
 /// `OCSPResponseStatus` (RFC 6960 §4.2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -258,6 +264,9 @@ impl BasicOcspResponse {
             let mut seq = cr.sequence()?;
             cr.finish()?;
             while !seq.is_empty() {
+                if certs.len() >= MAX_OCSP_CERTIFICATES {
+                    return Err(Error::Encoding);
+                }
                 certs.push(Certificate::from_der(seq.read_element(tag::SEQUENCE)?)?);
             }
         }
@@ -293,6 +302,9 @@ impl BasicOcspResponse {
         let mut responses = Vec::new();
         let mut list = t.sequence()?;
         while !list.is_empty() {
+            if responses.len() >= MAX_OCSP_RESPONSES {
+                return Err(Error::Encoding);
+            }
             responses.push(read_single(&mut list)?);
         }
         let mut extensions = Vec::new();
@@ -390,6 +402,7 @@ impl BasicOcspResponse {
             return issuer.public_key();
         }
         let mut err = Error::UnauthorizedResponder;
+        let mut budget = crate::verify::MAX_SIGNATURE_CHECKS;
         for c in self.certs.iter().filter(|c| self.responder_id.matches(c)) {
             let ok = c.issuer().as_der() == issuer.subject().as_der()
                 && c.ext_key_usage()
@@ -402,6 +415,10 @@ impl BasicOcspResponse {
             if !ok {
                 continue;
             }
+            if budget == 0 {
+                return Err(Error::TooManySignatures);
+            }
+            budget -= 1;
             match issuer.public_key().and_then(|k| c.verify_signed_by(&k)) {
                 Ok(()) => return c.public_key(),
                 Err(e) => err = e,
@@ -545,6 +562,9 @@ impl OcspResponse {
     /// Parses a DER response: a successful one must carry a `BasicOCSPResponse`, others none.
     pub fn from_der(der: impl Into<Vec<u8>>) -> Result<OcspResponse, Error> {
         let der = der.into();
+        if der.len() > MAX_OCSP_RESPONSE_LEN {
+            return Err(Error::Encoding);
+        }
         let mut r = Reader::new(&der);
         let mut s = r.sequence()?;
         r.finish()?;
@@ -824,5 +844,72 @@ impl OcspResponseParams {
             });
         });
         Ok(o.into_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CertificateParams;
+
+    fn key() -> PrivateKey {
+        PrivateKey::P256(akio_crypto::p256::SecretKey::generate().unwrap())
+    }
+
+    #[test]
+    fn response_size_and_certificate_count_are_bounded() {
+        assert_eq!(
+            OcspResponse::from_der(vec![0; MAX_OCSP_RESPONSE_LEN + 1]),
+            Err(Error::Encoding)
+        );
+        let cert = CertificateParams::new(["example.test"])
+            .self_signed(&key())
+            .unwrap();
+        let mut w = Writer::new();
+        w.sequence(|w| {
+            w.sequence(|_| {});
+            w.sequence(|_| {});
+            w.bit_string(&[]);
+            w.nested(tag::explicit(0), |w| {
+                w.sequence(|w| {
+                    for _ in 0..=MAX_OCSP_CERTIFICATES {
+                        w.raw(cert.as_der());
+                    }
+                });
+            });
+        });
+        assert!(matches!(
+            BasicOcspResponse::parse(w.as_bytes()),
+            Err(Error::Encoding)
+        ));
+    }
+
+    #[test]
+    fn signer_search_has_a_signature_check_budget() {
+        let issuer_key = key();
+        let issuer = CertificateParams::ca("Issuer")
+            .self_signed(&issuer_key)
+            .unwrap();
+        let mut rp = CertificateParams::new(["bad responder"]);
+        rp.extended_key_usage = vec![ext::OCSP_SIGNING.to_vec()];
+        // Claims the issuer's name but is signed by another key: passes the cheap checks and
+        // fails every signature verification.
+        let bad = rp.signed_by(&key().public_key(), &issuer, &key()).unwrap();
+        let b = BasicOcspResponse {
+            tbs: Vec::new(),
+            responder_id: ResponderId::ByName(bad.subject().clone()),
+            produced_at: 0,
+            responses: Vec::new(),
+            extensions: Vec::new(),
+            nonce: None,
+            unsupported_critical: None,
+            signature_algorithm: Err(akio_crypto::Error::Unsupported),
+            signature: Vec::new(),
+            certs: vec![bad; crate::MAX_SIGNATURE_CHECKS + 1],
+        };
+        assert_eq!(
+            b.signer_key(&issuer, crate::time::now(), 0).unwrap_err(),
+            Error::TooManySignatures
+        );
     }
 }

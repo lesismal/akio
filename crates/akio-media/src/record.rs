@@ -217,16 +217,76 @@ fn contained(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::av::{Codec, Track};
+
+    struct Nop;
+    impl Sink for Nop {
+        fn on_tracks(&mut self, _tracks: &Tracks) {}
+        fn on_packet(&mut self, _pkt: &Arc<Packet>) {}
+    }
 
     #[test]
     fn default_name_fits_a_file_name() {
         let name = default_name(&"x".repeat(1000), 7, UNIX_EPOCH, "ts");
         assert!(name.len() <= 120 + 1 + 13 + 1 + 1 + 1 + 2, "{name}");
     }
+
+    #[test]
+    fn closed_or_duplicate_subscription_is_not_installed() {
+        let hub = Hub::default();
+        let tracks: Tracks = Arc::from(vec![Track::new(Codec::H264, vec![])]);
+        let p = hub.publish("x", tracks, PeerInfo::default()).unwrap();
+        let active = Mutex::new(HashMap::new());
+
+        let closed = hub
+            .subscribe("x", Nop, SubscribeOptions::default())
+            .unwrap();
+        closed.close();
+        assert_eq!(
+            insert_active(&active, "x", 1, closed),
+            Err(HubError::Unpublished)
+        );
+        assert!(lock(&active).is_empty());
+
+        let first = hub
+            .subscribe("x", Nop, SubscribeOptions::default())
+            .unwrap();
+        assert!(insert_active(&active, "x", 2, first).is_ok());
+        let second = hub
+            .subscribe("x", Nop, SubscribeOptions::default())
+            .unwrap();
+        assert!(insert_active(&active, "x", 3, second).is_ok());
+        assert_eq!(lock(&active).get("x").map(|(id, _)| *id), Some(2));
+        assert_eq!(hub.stream_info("x").unwrap().subscribers, 1);
+        drop(p);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Installs a new subscription for `path` unless another start won meanwhile or the
+/// subscription was already closed (its `on_close` may have run before it was inserted).
+fn insert_active(
+    active: &Mutex<HashMap<String, (u64, Subscription)>>,
+    path: &str,
+    id: u64,
+    sub: Subscription,
+) -> Result<(), HubError> {
+    let mut g = lock(active);
+    if g.contains_key(path) {
+        drop(g);
+        return Ok(());
+    }
+    if sub.is_closed() {
+        drop(g);
+        return Err(HubError::Unpublished);
+    }
+    let old = g.insert(path.to_owned(), (id, sub));
+    drop(g);
+    drop(old);
+    Ok(())
 }
 
 fn dur_ns(d: Duration) -> Time {
@@ -340,9 +400,7 @@ impl Recorder {
         // Not under `active`: the hub calls the sink (which may take `active`) while
         // subscribing.
         let sub = self.0.hub.subscribe(path, sink, opts)?;
-        let old = lock(&self.0.active).insert(path.to_owned(), (id, sub));
-        drop(old);
-        Ok(())
+        insert_active(&self.0.active, path, id, sub)
     }
 
     /// Stops recording `path` (the file being written is closed); whether it was recorded.

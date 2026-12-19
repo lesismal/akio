@@ -222,3 +222,57 @@ fn alerts_and_close_notify_after_the_offload() {
     c.commit_offload();
     assert!(c.offloaded_key_update(&mut Vec::new()).is_err());
 }
+
+#[test]
+fn receive_offload_respects_record_size_limit() {
+    let p = pki(Kind::P256, &["localhost"]);
+    let scfg = server(&p).record_size_limit(512).build().unwrap();
+    let ccfg = client(&p).build().unwrap();
+    let (mut c, mut s) = connect_keep(&scfg, &ccfg);
+    exchange(&mut c, &mut s);
+    assert_eq!(s.record_size_limits().0, 512);
+    assert!(s.tx_offload_ready());
+    s.commit_tx_offload();
+    // The receive direction stays in user space so record.rs keeps enforcing the limit.
+    assert!(!s.rx_offload_ready());
+    assert!(s.rx_offload_keys().is_none());
+}
+
+#[test]
+fn kernel_records_sent_answers_the_next_key_update() {
+    let p = pki(Kind::P256, &["localhost"]);
+    let (mut c, mut s) = connect_keep(&server(&p).build().unwrap(), &client(&p).build().unwrap());
+    exchange(&mut c, &mut s);
+    c.commit_offload();
+    let mut ev = Vec::new();
+    assert!(
+        c.offloaded_record(CT_HANDSHAKE, &[24, 0, 0, 1, 1], &mut ev)
+            .unwrap()
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, OffloadEvent::Send(CT_HANDSHAKE, _)))
+    );
+    // A second request before application data is not answered again.
+    let mut ev = Vec::new();
+    assert!(
+        c.offloaded_record(CT_HANDSHAKE, &[24, 0, 0, 1, 1], &mut ev)
+            .unwrap()
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, OffloadEvent::Send(CT_HANDSHAKE, _)))
+    );
+    // Application data written through the kernel allows the next request to be answered.
+    c.kernel_records_sent(1).unwrap();
+    let mut ev = Vec::new();
+    assert!(
+        c.offloaded_record(CT_HANDSHAKE, &[24, 0, 0, 1, 1], &mut ev)
+            .unwrap()
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, OffloadEvent::Send(CT_HANDSHAKE, _)))
+    );
+    assert!(ev.iter().any(|e| matches!(e, OffloadEvent::TxKeys(_))));
+}

@@ -760,9 +760,9 @@ pub struct Telemetry {
     gone: Mutex<LoopCounters>,
     slow: Mutex<VecDeque<SlowRecord>>,
     open: AtomicUsize,
-    /// Of `open`, the connections that are not accepted TCP ones: dialed connections, UDP
-    /// peers, TUN devices (akit A30). Kept apart so that an accept costs no second atomic.
-    open_other: AtomicUsize,
+    /// Of `open`, the accepted TCP connections: kept separately so the accepted limit can be
+    /// checked against a single counter (a concurrent non-accepted open must not hide one).
+    accepted_open: AtomicUsize,
     pool: Mutex<Weak<Pool>>,
     started: Instant,
     log_level: Mutex<Option<akio_log::LevelFilter>>,
@@ -791,7 +791,7 @@ impl Default for Telemetry {
             gone: Mutex::new(LoopCounters::default()),
             slow: Mutex::new(VecDeque::new()),
             open: AtomicUsize::new(0),
-            open_other: AtomicUsize::new(0),
+            accepted_open: AtomicUsize::new(0),
             pool: Mutex::new(Weak::new()),
             started: Instant::now(),
             log_level: Mutex::new(None),
@@ -1015,7 +1015,6 @@ impl Telemetry {
     #[inline]
     pub fn conn_opened(&self, limited: bool) -> bool {
         if !limited {
-            self.open_other.fetch_add(1, Ordering::Relaxed);
             self.open.fetch_add(1, Ordering::Relaxed);
             return true;
         }
@@ -1025,9 +1024,11 @@ impl Telemetry {
             self.open.fetch_sub(1, Ordering::Relaxed);
             return false;
         }
-        // ADR-173: the accepted ones alone, `open` without the other kinds (on the same line).
+        // ADR-173: the accepted ones alone, checked against their own counter.
+        let accepted = self.accepted_open.fetch_add(1, Ordering::Relaxed);
         let max = self.live.max_accepted_connections();
-        if max != 0 && n.saturating_sub(self.open_other.load(Ordering::Relaxed)) >= max {
+        if max != 0 && accepted >= max {
+            self.accepted_open.fetch_sub(1, Ordering::Relaxed);
             self.open.fetch_sub(1, Ordering::Relaxed);
             return false;
         }
@@ -1040,8 +1041,8 @@ impl Telemetry {
     #[inline]
     pub fn conn_closed(&self, accepted: bool) {
         self.open.fetch_sub(1, Ordering::Relaxed);
-        if !accepted {
-            self.open_other.fetch_sub(1, Ordering::Relaxed);
+        if accepted {
+            self.accepted_open.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -1058,8 +1059,7 @@ impl Telemetry {
     /// engine. Two counters read without a lock: exact when no connection opens or closes
     /// during the call, off by those that do otherwise.
     pub fn open_accepted(&self) -> usize {
-        let other = self.open_other.load(Ordering::Relaxed);
-        self.open.load(Ordering::Relaxed).saturating_sub(other)
+        self.accepted_open.load(Ordering::Relaxed)
     }
 
     /// Bytes queued for sending across the engine's I/O threads (the sum of their
@@ -1894,5 +1894,24 @@ mod tests {
         t.conn_closed(true);
         t.conn_closed(false);
         assert_eq!((t.open_accepted(), t.open_connections()), (0, 0));
+    }
+
+    #[test]
+    fn accepted_limit_uses_the_accepted_counter() {
+        let t = Telemetry::new();
+        t.live().set_max_accepted_connections(2);
+        assert!(t.conn_opened(false));
+        assert!(t.conn_opened(true));
+        assert!(t.conn_opened(true));
+        assert!(!t.conn_opened(true));
+        // A non-accepted open neither frees an accepted slot nor changes the count.
+        assert!(t.conn_opened(false));
+        assert_eq!(t.open_accepted(), 2);
+        assert!(!t.conn_opened(true));
+        t.conn_closed(true);
+        assert!(t.conn_opened(true));
+        assert_eq!((t.open_accepted(), t.open_connections()), (2, 4));
+        t.conn_closed(false);
+        assert_eq!(t.open_accepted(), 2);
     }
 }

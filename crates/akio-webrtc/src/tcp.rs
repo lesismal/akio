@@ -27,7 +27,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,9 @@ pub(crate) struct TcpSide {
     /// the address its listener is bound to.
     so: OnceLock<(SocketAddr, SocketAddr)>,
     conns: Mutex<Conns>,
+    /// Slots reserved by `accept_loop` for connections handed to `Engine::adopt_tcp` and not
+    /// yet in `conns` (counted against `max_conns` until `passive_open` runs).
+    pending: AtomicUsize,
     /// A server's side: the bound follows its peer limit.
     server: bool,
     stop: AtomicBool,
@@ -109,6 +112,7 @@ impl TcpSide {
             bound: OnceLock::new(),
             so: OnceLock::new(),
             conns: Mutex::new(Conns::default()),
+            pending: AtomicUsize::new(0),
             server,
             stop: AtomicBool::new(false),
             hub: Arc::downgrade(hub),
@@ -277,6 +281,7 @@ impl TcpSide {
             side: self.me.clone(),
             active: Some(key),
             local: from,
+            reserved: false,
         };
         let me = self.me.clone();
         let failed = move |e: io::Error| {
@@ -376,13 +381,18 @@ impl TcpSide {
         }
     }
 
-    /// A passive connection opened (accepted).
-    fn passive_open(&self, c: &Conn<IceTcp>) -> bool {
-        if self.stop.load(Ordering::Acquire) {
-            return false;
-        }
+    /// A passive connection opened (accepted). `reserved`: `accept_loop` counted it in
+    /// `pending` against `max_conns`; the reservation ends here, under the same lock as the
+    /// insert so another accepted socket cannot take the slot meanwhile.
+    fn passive_open(&self, c: &Conn<IceTcp>, reserved: bool) -> bool {
         let (old, orphans) = {
             let mut cs = lock(&self.conns);
+            if reserved {
+                self.pending.fetch_sub(1, Ordering::AcqRel);
+            }
+            if self.stop.load(Ordering::Acquire) {
+                return false;
+            }
             if cs.len() >= self.max_conns() && !cs.passive.contains_key(&c.peer_addr()) {
                 return false;
             }
@@ -487,18 +497,31 @@ fn accept_loop(listener: &TcpListener, engine: &Weak<Engine>, side: &Weak<TcpSid
         if side.stop.load(Ordering::Acquire) {
             return;
         }
-        if lock(&side.conns).len() >= side.max_conns() {
-            continue; // dropped: refused
+        {
+            let cs = lock(&side.conns);
+            if cs.len() + side.pending.load(Ordering::Acquire) >= side.max_conns() {
+                continue; // dropped: refused
+            }
+            // Reserve the slot before handing the stream over: `passive_open` runs later on
+            // an I/O thread, so checking `conns.len()` alone let the accept thread queue many
+            // more than `max_conns`.
+            side.pending.fetch_add(1, Ordering::AcqRel);
         }
         let _ = s.set_nodelay(true);
+        let reserved = Arc::downgrade(&side);
         engine.adopt_tcp(
             s,
             TcpAcceptor {
                 side: Arc::downgrade(&side),
                 active: None,
                 local: None,
+                reserved: true,
             },
-            |_| {},
+            move |_| {
+                if let Some(side) = reserved.upgrade() {
+                    side.pending.fetch_sub(1, Ordering::AcqRel);
+                }
+            },
         );
     }
 }
@@ -521,6 +544,7 @@ impl Acceptor for RtcTcp {
             side: self.0.clone(),
             active: None,
             local: None,
+            reserved: false,
         }
         .on_open(c)
     }
@@ -545,6 +569,8 @@ struct TcpAcceptor {
     /// The candidate a dialed connection belongs to: the simultaneous-open one, or (`None`)
     /// the active one.
     local: Option<SocketAddr>,
+    /// `accept_loop` reserved a `TcpSide::pending` slot for this passive connection.
+    reserved: bool,
 }
 
 impl Acceptor for TcpAcceptor {
@@ -564,7 +590,7 @@ impl Acceptor for TcpAcceptor {
                     .unwrap_or_else(|| c.local_addr()),
             ),
             (Some(s), None) => {
-                let ok = s.passive_open(c);
+                let ok = s.passive_open(c, self.reserved);
                 if ok {
                     let target: Weak<dyn timer::Due> =
                         Arc::downgrade(&guard) as Weak<dyn timer::Due>;

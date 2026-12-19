@@ -264,7 +264,7 @@ impl EpollGroup {
         g.addr = b.addr;
         g.fds = b.fds();
         let mut st = lock(&g.state);
-        Self::install(&mut st, b, acceptor);
+        Self::install(&mut st, b, acceptor, None);
         drop(st);
         Ok(g)
     }
@@ -318,19 +318,28 @@ impl EpollGroup {
     }
 
     /// Makes `b` a listener of the group: every loop learns it, active loop `i` gets socket
-    /// `b.socks[i]`. Its key.
-    fn install(st: &mut State, b: Bound, acceptor: Arc<dyn DynAcceptor>) -> usize {
+    /// `b.socks[i]`. Its key. `filter` is installed in the shared cell before any socket or
+    /// listener command is posted, so no loop can accept without it.
+    fn install(
+        st: &mut State,
+        b: Bound,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> usize {
         let lid = st.listeners.len();
         let reuseport = matches!(b.listening, Listening::ReusePort { .. });
         // Connections inherit `TCP_NODELAY` from the listening socket (ADR-219).
         let nodelay = !b.unix && b.socks.iter().all(akio_sys::set_listener_nodelay);
+        let cell = Arc::new(FilterCell::default());
+        cell.set(filter);
         let ear = Arc::new(Ear {
             acceptor,
-            filter: Arc::new(FilterCell::default()),
+            filter: cell,
             unix: b.unix,
             reuseport,
             addr: b.addr,
             nodelay,
+            removed: AtomicBool::new(false),
         });
         // Every loop, retiring ones too (they may be revived), before any socket: commands of
         // one loop run in order.
@@ -532,22 +541,57 @@ impl EpollGroup {
     }
 
     /// Posts `StopListening` for listener `lid` (or all) to every loop; the countdown the
-    /// running active ones drop once their sockets are closed.
+    /// running ones (active or retiring) drop once their sockets are closed.
     fn post_stop(st: &State, lid: Option<usize>, drain: Option<Duration>, exit: bool) -> Countdown {
-        // The running active loops hold the listening sockets (and those on their way between
-        // loops, posted to them ahead of this); a retiring loop handed its own on, and an exited
-        // one acts on nothing, so the waits are for the former only.
+        // A loop that is not running cannot hold a listening socket in its poller, but its
+        // queued `AddListener` commands still own listening sockets: close those now, before
+        // `await_unlisted` may return. A running loop may be active or retiring (its `Retire`
+        // command has not been acted on yet), so it counts until it has processed this.
+        for s in &st.slots {
+            if !s.shared.stats.running() {
+                s.shared.drop_unstarted_listeners(lid);
+            }
+        }
         let done = Countdown::default();
-        for (i, s) in st.slots.iter().enumerate() {
-            let running = i < st.active && s.handle.is_some();
-            s.shared.post(Cmd::StopListening {
+        for s in &st.slots {
+            let running = s.shared.stats.running();
+            let token = running.then(|| done.token());
+            s.shared.post_if_running(Cmd::StopListening {
                 lid,
                 drain,
                 exit,
-                done: running.then(|| done.token()),
+                done: token,
             });
         }
         done
+    }
+
+    /// Adds a listener whose accept filter is installed before any of its sockets is handed to
+    /// a loop (the `Group::add_listener` plus later `set_listener_filter` path leaves a window
+    /// in which an already-running loop could accept without the filter).
+    #[doc(hidden)]
+    pub fn add_listener_with_filter(
+        &self,
+        socket: ListenSocket,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> io::Result<(usize, SocketAddr)> {
+        if !self.shared {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this group serves one listener",
+            ));
+        }
+        let mut st = lock(&self.state);
+        if st.stopping {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the engine is shutting down",
+            ));
+        }
+        let b = Bound::new(socket, st.active, self.cfg.telemetry.live().backlog())?;
+        let addr = b.addr;
+        Ok((Self::install(&mut st, b, acceptor, filter), addr))
     }
 }
 
@@ -626,6 +670,7 @@ impl Group for EpollGroup {
         st.unlisted = true;
         for l in &mut st.listeners {
             l.unlisted = true;
+            l.ear.removed.store(true, Ordering::Release);
             if let Listening::Shared(base) = &mut l.listening {
                 *base = None;
             }
@@ -660,22 +705,7 @@ impl Group for EpollGroup {
         socket: ListenSocket,
         acceptor: Arc<dyn DynAcceptor>,
     ) -> io::Result<(usize, SocketAddr)> {
-        if !self.shared {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this group serves one listener",
-            ));
-        }
-        let mut st = lock(&self.state);
-        if st.stopping {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "the engine is shutting down",
-            ));
-        }
-        let b = Bound::new(socket, st.active, self.cfg.telemetry.live().backlog())?;
-        let addr = b.addr;
-        Ok((Self::install(&mut st, b, acceptor), addr))
+        self.add_listener_with_filter(socket, acceptor, None)
     }
 
     fn remove_listener(&self, key: usize, drain: Option<Duration>) -> io::Result<()> {
@@ -690,6 +720,7 @@ impl Group for EpollGroup {
             return Ok(());
         }
         l.unlisted = true;
+        l.ear.removed.store(true, Ordering::Release);
         if let Listening::Shared(base) = &mut l.listening {
             *base = None;
         }

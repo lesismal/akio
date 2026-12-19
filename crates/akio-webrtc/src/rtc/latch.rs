@@ -165,6 +165,17 @@ impl Rtc {
             && self.latch.comps[i].latched
             && self.ice.send_pair_of(comp).is_some();
         if !keep {
+            if let Some(old) = self.latch.sdp[i] {
+                if old != sdp {
+                    // The description moved the remote: the old address must no longer route
+                    // to this peer (and is dropped by the endpoint in this same drive pass).
+                    self.xt.sdp_remotes.retain(|a| *a != old);
+                    self.xt.new_remotes.retain(|a| *a != old);
+                    if !self.xt.gone_remotes.contains(&old) && self.xt.gone_remotes.len() < 16 {
+                        self.xt.gone_remotes.push(old);
+                    }
+                }
+            }
             self.latch.sdp[i] = Some(sdp);
             self.latch.comps[i] = LatchComp::default();
         }

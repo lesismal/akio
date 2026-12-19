@@ -1330,9 +1330,41 @@ impl Hls {
         let sink = HlsSink::new(st.clone());
         let sub = self.0.hub.subscribe(path, sink, opts)?;
         *lock(&st.sub) = Some(sub);
-        lock(&self.0.muxers).insert((path.to_owned(), format), st.clone());
-        self.arm_idle(&st);
-        Ok(st)
+        let running = self.install_muxer((path.to_owned(), format), st.clone());
+        if Arc::ptr_eq(&running, &st) {
+            self.arm_idle(&st);
+        }
+        Ok(running)
+    }
+
+    /// Takes the running muxer for `key`, or installs `st` when none is running. A muxer
+    /// that raced into the map first wins and the newly subscribed `st` is stopped, so the
+    /// map never holds a replacement whose keys are not the playlist's.
+    fn install_muxer(&self, key: (String, SegmentFormat), st: Arc<Stream>) -> Arc<Stream> {
+        loop {
+            let existing = {
+                let mut muxers = lock(&self.0.muxers);
+                match muxers.get(&key) {
+                    Some(s) => Some(s.clone()),
+                    None => {
+                        muxers.insert(key.clone(), st.clone());
+                        return st;
+                    }
+                }
+            };
+            let Some(existing) = existing else {
+                unreachable!()
+            };
+            let ended = lock(&existing.state).ended;
+            if !ended {
+                st.stop();
+                return existing;
+            }
+            let mut muxers = lock(&self.0.muxers);
+            if muxers.get(&key).is_some_and(|s| Arc::ptr_eq(s, &existing)) {
+                muxers.remove(&key);
+            }
+        }
     }
 
     /// Runs the hub's per-play authorization for one HLS request. A muxer that is already
@@ -2522,6 +2554,30 @@ mod tests {
         let hls = Hls::new(Hub::default(), cfg);
         assert_eq!(hls.0.formats, [SegmentFormat::MpegTs, SegmentFormat::Fmp4]);
         assert_eq!(hls.0.cfg.prefix, "");
+    }
+
+    #[test]
+    fn muxer_creation_keeps_the_first_live_stream() {
+        let hls = Hls::new(Hub::default(), HlsConfig::default());
+        let fmt = hls.0.cfg.format;
+        let key = ("x".to_owned(), fmt);
+        let a = Arc::new(Stream::new("x", &hls.0.cfg, fmt, Arc::downgrade(&hls.0)));
+        let b = Arc::new(Stream::new("x", &hls.0.cfg, fmt, Arc::downgrade(&hls.0)));
+        let got = hls.install_muxer(key.clone(), a.clone());
+        assert!(Arc::ptr_eq(&got, &a));
+        let got = hls.install_muxer(key.clone(), b.clone());
+        assert!(
+            Arc::ptr_eq(&got, &a),
+            "the racing muxer replaced the live one"
+        );
+        assert!(Arc::ptr_eq(&hls.muxer("x", fmt).unwrap(), &a));
+        assert!(lock(&b.state).ended, "the losing muxer was not stopped");
+
+        a.stop();
+        let c = Arc::new(Stream::new("x", &hls.0.cfg, fmt, Arc::downgrade(&hls.0)));
+        let got = hls.install_muxer(key, c.clone());
+        assert!(Arc::ptr_eq(&got, &c), "an ended muxer was not replaced");
+        assert!(Arc::ptr_eq(&hls.muxer("x", fmt).unwrap(), &c));
     }
 
     #[test]

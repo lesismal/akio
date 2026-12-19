@@ -127,6 +127,68 @@ fn export_keychain(kc: &str, f: &mut Found) -> Option<Vec<u8>> {
 
 /// `security trust-settings-export [-d|-s]`: one domain's trust settings (user when `flag` is
 /// empty). It only writes to a file: a fresh private directory under the temporary directory.
+#[cfg(target_os = "macos")]
+fn make_trust_dir(dir: &Path) -> Option<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    // `create` fails if the path exists: nobody else's directory (or link) is used.
+    builder.create(dir).ok()?;
+    let ok = (|| {
+        let meta = std::fs::symlink_metadata(dir).ok()?;
+        if !meta.is_dir() {
+            return None;
+        }
+        // A file this process just created has our effective uid; it proves the fresh
+        // directory belongs to the current user too, without a libc call.
+        let marker = dir.join(".owner");
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(0x0100) // O_NOFOLLOW
+            .open(&marker)
+            .ok()?;
+        let owner = f.metadata().ok()?.uid();
+        drop(f);
+        let _ = std::fs::remove_file(&marker);
+        (meta.uid() == owner).then_some(())
+    })();
+    if ok.is_none() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    ok
+}
+
+#[cfg(not(target_os = "macos"))]
+fn make_trust_dir(dir: &Path) -> Option<()> {
+    std::fs::create_dir(dir).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn read_trust_file(file: &Path) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0x0100) // O_NOFOLLOW
+        .open(file)
+        .ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut xml = String::new();
+    f.read_to_string(&mut xml).ok()?;
+    Some(xml)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_trust_file(file: &Path) -> Option<String> {
+    std::fs::read_to_string(file).ok()
+}
+
 fn export_trust(
     flag: Option<&str>,
 ) -> Option<std::collections::HashMap<[u8; 20], crate::trust::Verdict>> {
@@ -134,8 +196,7 @@ fn export_trust(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     let dir = std::env::temp_dir().join(format!("akio-tls-trust-{}-{nanos}", std::process::id()));
-    // `create_dir` fails if the path exists: nobody else's directory (or link) is used.
-    std::fs::create_dir(&dir).ok()?;
+    make_trust_dir(&dir)?;
     let file = dir.join("trust.plist");
     let mut cmd = std::process::Command::new("/usr/bin/security");
     cmd.arg("trust-settings-export");
@@ -149,7 +210,7 @@ fn export_trust(
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
-    let xml = ok.then(|| std::fs::read_to_string(&file).ok()).flatten();
+    let xml = ok.then(|| read_trust_file(&file)).flatten();
     let _ = std::fs::remove_dir_all(&dir);
     match xml {
         Some(x) => crate::trust::trust_list(&x),
@@ -279,6 +340,31 @@ mod tests {
             "unspecified: other keychains' certificates do not count"
         );
         assert!(keep(&[None, None, None], &c, true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn trust_export_directory_is_private_and_no_follow() {
+        use std::os::unix::fs::PermissionsExt;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "akio-tls-trust-test-{}-{nanos}",
+            std::process::id()
+        ));
+        make_trust_dir(&dir).unwrap();
+        let meta = std::fs::symlink_metadata(&dir).unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+        let target = dir.join("target");
+        std::fs::write(&target, "trusted").unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(read_trust_file(&link).is_none());
+        assert_eq!(read_trust_file(&target).as_deref(), Some("trusted"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(target_os = "macos")]

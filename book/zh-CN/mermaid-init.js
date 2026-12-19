@@ -4,6 +4,8 @@
   var blocks = document.querySelectorAll("code.language-mermaid");
   if (blocks.length === 0) return;
   var s = document.createElement("script");
+  s.integrity = "sha384-WmdflGW9aGfoBdHc4rRyWzYuAjEmDwMdGdiPNacbwfGKxBW/SO6guzuQ76qjnSlr";
+  s.crossOrigin = "anonymous";
   s.src = "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js";
   s.onload = function () {
     var dark = /(coal|navy|ayu)/.test(document.documentElement.className);

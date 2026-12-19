@@ -180,6 +180,8 @@ impl std::fmt::Debug for WebDav {
 
 /// The bound of a `PUT` body gathered in memory when `max_put_bytes` sets none.
 pub(crate) const MEMORY_PUT_BYTES: u64 = 64 << 20;
+/// The default bound on resources one `PROPFIND` or report walks and answers for.
+const DEFAULT_MAX_RESPONSES: usize = 10_000;
 
 impl Inner {
     /// The most a `PUT` body gathered in memory may hold: `max_put_bytes`, or
@@ -205,7 +207,7 @@ impl Inner {
             hide: None,
             browse: true,
             max_xml: None,
-            max_responses: usize::MAX,
+            max_responses: DEFAULT_MAX_RESPONSES,
             extensions: true,
             principal: None,
             on_put: None,
@@ -456,7 +458,7 @@ impl WebDav {
     }
 
     /// The most resources one `PROPFIND` answers for: past it, the multistatus ends with a
-    /// response of 507 for the request's URL (default: no bound).
+    /// response of 507 for the request's URL (default: 10,000).
     #[must_use]
     pub fn max_propfind_responses(self, n: usize) -> WebDav {
         self.with(|i| i.max_responses = n)
@@ -1729,16 +1731,16 @@ impl Inner {
         if call.req.headers.get("content-range").is_some() {
             return Err(Box::new(status(400)));
         }
+        let write = self.need(call, path, Privilege::WriteContent);
+        let bind = self.need_parent(call, path, Privilege::Bind);
         let existing = self.meta(path).map_err(refuse)?;
+        if let Err(r) = if existing.is_some() { write } else { bind } {
+            return Err(r);
+        }
         if existing.as_ref().is_some_and(|m| m.is_dir) {
             return Err(Box::new(status(405).header("allow", ALLOW)));
         }
         self.parent_ok(path).map_err(refuse)?;
-        if existing.is_some() {
-            self.need(call, path, Privilege::WriteContent)?;
-        } else {
-            self.need_parent(call, path, Privilege::Bind)?;
-        }
         if let Some(r) = preconditions(call.req, existing.as_ref(), false) {
             return Err(Box::new(r));
         }
@@ -1866,6 +1868,10 @@ impl Inner {
 
     pub(crate) fn delete(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
+        if path.is_root() {
+            return status(403);
+        }
+        tri!(self.need_parent(call, path, Privilege::Unbind));
         let meta = match self.meta(path) {
             Ok(Some(m)) => m,
             Ok(None) => return status(404),
@@ -1880,10 +1886,6 @@ impl Inner {
         {
             return status(400);
         }
-        if path.is_root() {
-            return status(403);
-        }
-        tri!(self.need_parent(call, path, Privilege::Unbind));
         if let Some(r) = preconditions(call.req, Some(&meta), false) {
             return r;
         }
@@ -1911,15 +1913,15 @@ impl Inner {
         if !call.req.body.is_empty() {
             return status(415);
         }
+        tri!(self.need_parent(call, path, Privilege::Bind));
+        if let Err(c) = self.parent_ok(path) {
+            return status(c);
+        }
         match self.meta(path) {
             Ok(Some(_)) => return status(405).header("allow", ALLOW),
             Ok(None) => {}
             Err(c) => return status(c),
         }
-        if let Err(c) = self.parent_ok(path) {
-            return status(c);
-        }
-        tri!(self.need_parent(call, path, Privilege::Bind));
         if let Err(root) = self
             .locks
             .check(path, false, &call.tokens)
@@ -2157,7 +2159,7 @@ impl Inner {
         // One more than the bound, to tell a tree that fills it from one larger.
         let cap = self.max_responses.saturating_add(1);
         if found[0].1.is_dir {
-            self.walk_upto(path, max, &mut found, cap);
+            self.walk_upto(call, path, max, &mut found, cap);
         }
         let cut = found.len() > self.max_responses;
         if cut {
@@ -2225,13 +2227,20 @@ impl Inner {
 
     /// Adds the members below `path`, `depth` levels down, to `out` (members whose metadata
     /// cannot be read are left out).
-    pub(crate) fn walk(&self, path: &DavPath, depth: usize, out: &mut Vec<(DavPath, Metadata)>) {
-        self.walk_upto(path, depth, out, usize::MAX);
+    pub(crate) fn walk(
+        &self,
+        call: &Call<'_>,
+        path: &DavPath,
+        depth: usize,
+        out: &mut Vec<(DavPath, Metadata)>,
+    ) {
+        self.walk_upto(call, path, depth, out, usize::MAX);
     }
 
     /// [`walk`](Self::walk), stopping once `out` holds `cap` entries.
     pub(crate) fn walk_upto(
         &self,
+        call: &Call<'_>,
         path: &DavPath,
         depth: usize,
         out: &mut Vec<(DavPath, Metadata)>,
@@ -2257,8 +2266,8 @@ impl Inner {
             };
             let dir = m.is_dir;
             out.push((child.clone(), m));
-            if dir {
-                self.walk_upto(&child, depth - 1, out, cap);
+            if dir && self.can_read(call, &child) {
+                self.walk_upto(call, &child, depth - 1, out, cap);
             }
         }
     }
@@ -2524,12 +2533,12 @@ impl Inner {
 
     pub(crate) fn proppatch(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
+        tri!(self.need(call, path, Privilege::WriteProperties));
         let meta = match self.meta(path) {
             Ok(Some(m)) => m,
             Ok(None) => return status(404),
             Err(c) => return status(c),
         };
-        tri!(self.need(call, path, Privilege::WriteProperties));
         if let Err(root) = self.locks.check(path, false, &call.tokens) {
             return self.locked(&root);
         }
@@ -2670,20 +2679,20 @@ impl Inner {
             Some("0") => false,
             Some(_) => return status(400),
         };
+        let write = self.need(call, path, Privilege::WriteContent);
+        let bind = self.need_parent(call, path, Privilege::Bind);
         let existing = match self.meta(path) {
             Ok(m) => m,
             Err(c) => return status(c),
         };
+        tri!(if existing.is_some() { write } else { bind });
         if existing.is_none() {
             if let Err(c) = self.parent_ok(path) {
                 return status(c);
             }
-            tri!(self.need_parent(call, path, Privilege::Bind));
             if let Err(root) = self.locks.check_member(path, &call.tokens) {
                 return self.locked(&root);
             }
-        } else {
-            tri!(self.need(call, path, Privilege::WriteContent));
         }
         let lock = match self.locks.sys.lock(NewLock {
             root: path.clone(),
@@ -2741,12 +2750,12 @@ impl Inner {
 
     pub(crate) fn acl(&self, call: &Call<'_>) -> Response {
         let path = &call.path;
+        tri!(self.need(call, path, Privilege::WriteAcl));
         match self.meta(path) {
             Ok(Some(_)) => {}
             Ok(None) => return status(404),
             Err(c) => return status(c),
         }
-        tri!(self.need(call, path, Privilege::WriteAcl));
         let Ok(root) = xml::parse(&call.req.body) else {
             return status(400);
         };
@@ -2841,13 +2850,17 @@ impl Inner {
             let Some(base) = self.scope_path(call, &sc.href) else {
                 return dav_error(400, "<D:scope-in-range/>");
             };
+            if !self.can_read(call, &base) {
+                missing.push(sc.href.clone());
+                continue;
+            }
             let Ok(Some(m)) = self.meta(&base) else {
                 missing.push(sc.href.clone());
                 continue;
             };
             let mut found = vec![(base.clone(), m)];
             if found[0].1.is_dir {
-                self.walk(&base, sc.depth.unwrap_or(usize::MAX), &mut found);
+                self.walk(call, &base, sc.depth.unwrap_or(usize::MAX), &mut found);
             }
             for (p, m) in found {
                 if hits.iter().any(|(h, _)| *h == p) || !self.can_read(call, &p) {
@@ -2985,6 +2998,13 @@ pub(crate) fn options() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn propfind_has_a_finite_default_limit() {
+        let dav = WebDav::new(crate::MemFs::new());
+        assert_eq!(dav.inner.max_responses, DEFAULT_MAX_RESPONSES);
+        assert_eq!(dav.inner.max_responses, 10_000);
+    }
 
     #[test]
     fn dates() {

@@ -81,34 +81,39 @@ pub(crate) fn run(weak: &Weak<ClientInner>, socks: Vec<UdpSocket>) {
     let mut buf = vec![0u8; MAX_MESSAGE + 1];
     let mut window = Instant::now();
     let mut received = 0u32;
+    let mut next_scan = Instant::now();
     loop {
         let Some(client) = weak.upgrade() else { return };
         if client.closed.load(Ordering::Relaxed) {
             return;
         }
-        // Announce what is due.
+        // Announce what is due, at most once a second: a datagram flood must not re-run the
+        // per-torrent pass (and its locks and allocation) for every dropped packet.
         let now = Instant::now();
-        let mut due: Vec<InfoHash> = Vec::new();
-        for t in client.all() {
-            let mut st = t.lock();
-            if st.private || !st.running() || !st.lsd_wanted {
-                continue;
+        if now >= next_scan {
+            next_scan = now + Duration::from_secs(1);
+            let mut due: Vec<InfoHash> = Vec::new();
+            for t in client.all() {
+                let mut st = t.lock();
+                if st.private || !st.running() || !st.lsd_wanted {
+                    continue;
+                }
+                let at = st.last_lsd;
+                if at.is_none_or(|a| now.duration_since(a) >= INTERVAL)
+                    || (st.lsd_now && at.is_none_or(|a| now.duration_since(a) >= MIN_INTERVAL))
+                {
+                    st.last_lsd = Some(now);
+                    st.lsd_now = false;
+                    due.extend(st.hashes.iter().copied());
+                }
             }
-            let at = st.last_lsd;
-            if at.is_none_or(|a| now.duration_since(a) >= INTERVAL)
-                || (st.lsd_now && at.is_none_or(|a| now.duration_since(a) >= MIN_INTERVAL))
-            {
-                st.last_lsd = Some(now);
-                st.lsd_now = false;
-                due.extend(st.hashes.iter().copied());
-            }
-        }
-        let port = client.listen.port();
-        for chunk in due.chunks(MAX_INFO_HASHES) {
-            let mut a = Announce::new(port, chunk.to_vec());
-            a.cookie = Some(cookie.clone());
-            for (s, g) in socks.iter().zip(&groups) {
-                let _ = s.send_to(&a.encode(&g.to_string()), g);
+            let port = client.listen.port();
+            for chunk in due.chunks(MAX_INFO_HASHES) {
+                let mut a = Announce::new(port, chunk.to_vec());
+                a.cookie = Some(cookie.clone());
+                for (s, g) in socks.iter().zip(&groups) {
+                    let _ = s.send_to(&a.encode(&g.to_string()), g);
+                }
             }
         }
         drop(client);

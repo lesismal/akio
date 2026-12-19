@@ -317,7 +317,7 @@ impl WorkStealingGroup {
         let mut g = Self::assemble(rc, Some(b.addr), true, false, cfg, pool)?;
         g.addr = b.addr;
         g.fds = fds;
-        g.install(b, acceptor)?;
+        g.install(b, acceptor, None)?;
         Ok(g)
     }
 
@@ -390,13 +390,20 @@ impl WorkStealingGroup {
 
     /// Makes `socks` a listener of the group: socket `i` becomes an accept job of poller
     /// `i % pollers`, which registers it when it gets it. Its key.
-    fn install(&self, b: Bound, acceptor: Arc<dyn DynAcceptor>) -> io::Result<usize> {
+    fn install(
+        &self,
+        b: Bound,
+        acceptor: Arc<dyn DynAcceptor>,
+        accept_filter: Option<AcceptFilter>,
+    ) -> io::Result<usize> {
         let Bound {
             addr, unix, socks, ..
         } = b;
         let mut ls = lock(&self.listeners);
         let lid = ls.len();
         let filter = Arc::new(FilterCell::default());
+        // Before any listen job exists: a worker's first accept already sees the filter.
+        filter.set(accept_filter);
         let mut jobs = Vec::with_capacity(socks.len());
         for (i, l) in socks.into_iter().enumerate() {
             let home = &self.shareds[i % self.shareds.len()];
@@ -425,6 +432,36 @@ impl WorkStealingGroup {
     fn next_poller(&self) -> &Arc<PollerShared> {
         let i = self.rr.fetch_add(1, Ordering::Relaxed) % self.shareds.len();
         &self.shareds[i]
+    }
+}
+
+impl WorkStealingGroup {
+    /// Adds a listener whose accept filter is installed before any of its listen jobs is
+    /// posted (the `Group::add_listener` plus later `set_listener_filter` path leaves a window
+    /// in which a worker could accept without the filter).
+    #[doc(hidden)]
+    pub fn add_listener_with_filter(
+        &self,
+        socket: ListenSocket,
+        acceptor: Arc<dyn DynAcceptor>,
+        filter: Option<AcceptFilter>,
+    ) -> io::Result<(usize, SocketAddr)> {
+        if !self.shared {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this group serves one listener",
+            ));
+        }
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the engine is shutting down",
+            ));
+        }
+        let backlog = self.cfg.telemetry.live().backlog();
+        let b = bind_socks(socket, self.shareds.len(), self.workers.len(), backlog)?;
+        let addr = b.addr;
+        Ok((self.install(b, acceptor, filter)?, addr))
     }
 }
 
@@ -530,22 +567,7 @@ impl Group for WorkStealingGroup {
         socket: ListenSocket,
         acceptor: Arc<dyn DynAcceptor>,
     ) -> io::Result<(usize, SocketAddr)> {
-        if !self.shared {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this group serves one listener",
-            ));
-        }
-        if self.stopping.load(Ordering::SeqCst) {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "the engine is shutting down",
-            ));
-        }
-        let backlog = self.cfg.telemetry.live().backlog();
-        let b = bind_socks(socket, self.shareds.len(), self.workers.len(), backlog)?;
-        let addr = b.addr;
-        Ok((self.install(b, acceptor)?, addr))
+        self.add_listener_with_filter(socket, acceptor, None)
     }
 
     fn remove_listener(&self, key: usize, drain: Option<Duration>) -> io::Result<()> {

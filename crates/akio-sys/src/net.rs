@@ -5,6 +5,7 @@ use std::net::{
     IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, TcpListener, TcpStream,
 };
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+use std::sync::Mutex;
 
 pub(crate) fn cvt(r: ffi::c_int) -> io::Result<ffi::c_int> {
     if r < 0 {
@@ -624,11 +625,28 @@ pub fn connect_unix_nonblocking(path: &std::path::Path) -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
+/// Sets the process umask to `mask` and returns the old one.
+fn set_umask(mask: u32) -> u32 {
+    // SAFETY: `umask(2)` takes only a mode value and touches no memory.
+    #[cfg(target_os = "linux")]
+    let old = unsafe { ffi::umask(mask) };
+    #[cfg(target_os = "macos")]
+    let old = unsafe { u32::from(ffi::umask(mask as u16)) };
+    old as u32
+}
+
+/// Serializes this crate's umask changes (the umask is process-wide).
+static UMASK_LOCK: Mutex<()> = Mutex::new(());
+
 /// A non-blocking, close-on-exec Unix-domain stream socket listening at `path` (ADR-121), held
-/// as a `TcpListener` so the backends serve it as any listening socket. With `mode`, the socket
-/// file gets those permission bits after `bind` and before `listen`, so no one connects while
-/// it has the process umask's. A file already at `path` is `AddrInUse`; the path's rules are
-/// [`connect_unix_nonblocking`]'s. Blocking (`chmod`): call it off the I/O threads.
+/// as a `TcpListener` so the backends serve it as any listening socket. With `mode`, `bind`
+/// creates the socket file with those permission bits instead of changing the path afterwards
+/// (a path-based `chmod` could follow a symlink swapped in by another user), so no one can
+/// connect while it has the process umask's bits either. A file already at `path` is
+/// `AddrInUse`; the path's rules are [`connect_unix_nonblocking`]'s. The socket file's parent
+/// directory must not be writable by untrusted local users (they could otherwise replace the
+/// path while it is being set up). Blocking (it temporarily changes the process-wide umask):
+/// call it off the I/O threads.
 pub fn listen_unix(
     path: &std::path::Path,
     backlog: i32,
@@ -637,15 +655,20 @@ pub fn listen_unix(
     let (sun, len) = unix_sockaddr(path)?;
     let fd = unix_socket()?;
     let raw = std::os::fd::AsRawFd::as_raw_fd(&fd);
-    // SAFETY: `sun` is a valid sockaddr_un and `len` does not pass its end.
-    cvt(unsafe { ffi::bind(raw, (&raw const sun).cast::<ffi::sockaddr>(), len) })?;
-    if let Some(mode) = mode {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
-            let _ = std::fs::remove_file(path);
-            return Err(e);
-        }
-    }
+    let bound = if let Some(mode) = mode {
+        let guard = UMASK_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        // `bind` creates the socket file as 0777 masked by the umask.
+        let old = set_umask(0o777 & !(mode & 0o777));
+        // SAFETY: `sun` is a valid sockaddr_un and `len` does not pass its end.
+        let r = unsafe { ffi::bind(raw, (&raw const sun).cast::<ffi::sockaddr>(), len) };
+        set_umask(old);
+        drop(guard);
+        r
+    } else {
+        // SAFETY: `sun` is a valid sockaddr_un and `len` does not pass its end.
+        unsafe { ffi::bind(raw, (&raw const sun).cast::<ffi::sockaddr>(), len) }
+    };
+    cvt(bound)?;
     // SAFETY: plain syscall on an owned fd.
     if let Err(e) = cvt(unsafe { ffi::listen(raw, backlog) }) {
         let _ = std::fs::remove_file(path);

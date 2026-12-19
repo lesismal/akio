@@ -106,18 +106,25 @@ impl Budget {
         link: &Arc<dyn LoopLink>,
         stats: Option<&LoopStats>,
     ) -> bool {
-        if slot.load(Ordering::Acquire) == self.epoch.load(Ordering::Acquire) {
-            return true; // parked in this episode already
+        // Check `over` before trusting the slot: a stale `true` (from the relaxed load in
+        // `budget_held`) must not return held when this episode has not actually started.
+        if !self.over.load(Ordering::Acquire) {
+            return false;
         }
         let mut parked = lock(&self.parked);
         // Under the lock the release takes too: once the flag is down, no one parks.
-        if !self.over.load(Ordering::Relaxed) {
+        if !self.over.load(Ordering::Acquire) {
             return false;
         }
-        slot.store(self.epoch.load(Ordering::Relaxed), Ordering::Release);
-        parked.insert(id, link.clone());
-        if let Some(s) = stats {
-            s.budget_pauses.add(1);
+        let epoch = self.epoch.load(Ordering::Acquire);
+        // A slot equal to the epoch only means parked if this episode's map actually has it
+        // (a release may have emptied the map since the slot was written).
+        if slot.load(Ordering::Acquire) != epoch || !parked.contains_key(&id) {
+            slot.store(epoch, Ordering::Release);
+            parked.insert(id, link.clone());
+            if let Some(s) = stats {
+                s.budget_pauses.add(1);
+            }
         }
         true
     }
@@ -221,5 +228,37 @@ impl std::fmt::Debug for Budget {
             .field("max", &self.max())
             .field("over", &self.is_over())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Task;
+
+    struct Link;
+
+    impl LoopLink for Link {
+        fn wake_conn(&self, _id: u64) {}
+        fn close_conn(&self, _id: u64, _err: Option<std::io::Error>) {}
+        fn post_task(&self, _id: u64, _task: Task) {}
+    }
+
+    /// A connection claiming a stale epoch slot is still put in this episode's parked map, so
+    /// `release` wakes it.
+    #[test]
+    fn park_records_a_connection_with_a_stale_epoch_slot() {
+        let b = Budget::default();
+        let link: Arc<dyn LoopLink> = Arc::new(Link);
+        let slot = AtomicU64::new(1);
+        b.hold(); // epoch 1, over, nothing parked yet
+        assert!(b.park(7, &slot, &link, None));
+        assert!(b.parked.lock().unwrap().contains_key(&7));
+        // Asking again in the same episode is a hit and leaves one map entry.
+        assert!(b.park(7, &slot, &link, None));
+        assert_eq!(b.parked.lock().unwrap().len(), 1);
+        b.release();
+        assert!(!b.park(7, &slot, &link, None));
+        assert!(b.parked.lock().unwrap().is_empty());
     }
 }

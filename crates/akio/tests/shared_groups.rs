@@ -250,6 +250,40 @@ fn a_filter_applies_to_its_listener_only() {
 }
 
 #[test]
+fn a_filtered_listener_added_at_run_time_keeps_the_shared_group() {
+    if skip() {
+        return;
+    }
+    let closed = Arc::new(AtomicUsize::new(0));
+    let e = Engine::builder()
+        .config(quick())
+        .io_threads(2)
+        .listen(tagged(b'a', &closed))
+        .build()
+        .unwrap();
+    e.start().unwrap();
+    let id = e
+        .add_listener(tagged(b'n', &closed).filter(|_| false))
+        .unwrap();
+    let info = e.listeners().into_iter().find(|l| l.id == id).unwrap();
+    assert_eq!(info.threads, 2);
+    assert_eq!(
+        running_loops(&e),
+        2,
+        "the filtered listener shares the group"
+    );
+    let mut refused = connect(info.local_addr);
+    refused.write_all(b"x").unwrap();
+    let mut b = [0u8; 2];
+    assert!(matches!(refused.read(&mut b), Ok(0) | Err(_)));
+    e.clear_listener_filter(id).unwrap();
+    assert_eq!(tag_of(&mut connect(info.local_addr)), b'n');
+    e.remove_listener(id).unwrap();
+    assert_eq!(tag_of(&mut connect(e.local_addrs()[0])), b'a');
+    stop(&e);
+}
+
+#[test]
 fn resizing_a_shared_listener_resizes_the_group() {
     if skip() {
         return;

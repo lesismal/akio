@@ -437,46 +437,46 @@ impl Demuxer {
         let mut au = Vec::with_capacity(body.len() + 16);
         let mut key = false;
         let mut params_changed = false;
-        for n in h264::split_annexb(body) {
+        h264::for_each_annexb(body, |n| {
             if n.is_empty() {
-                continue;
+                return;
             }
             if hevc {
                 let t = h265::nal_type(n[0]);
                 match t {
-                    h265::NAL_AUD => continue,
+                    h265::NAL_AUD => return,
                     h265::NAL_VPS => {
                         params_changed |= set(&mut s.vps, n);
-                        continue;
+                        return;
                     }
                     h265::NAL_SPS => {
                         params_changed |= set(&mut s.sps, n);
-                        continue;
+                        return;
                     }
                     h265::NAL_PPS => {
                         params_changed |= set(&mut s.pps, n);
-                        continue;
+                        return;
                     }
                     _ => key |= h265::is_irap(t),
                 }
             } else {
                 let t = h264::nal_type(n[0]);
                 match t {
-                    h264::NAL_AUD => continue,
+                    h264::NAL_AUD => return,
                     h264::NAL_SPS => {
                         params_changed |= set(&mut s.sps, n);
-                        continue;
+                        return;
                     }
                     h264::NAL_PPS => {
                         params_changed |= set(&mut s.pps, n);
-                        continue;
+                        return;
                     }
                     h264::NAL_IDR => key = true,
                     _ => {}
                 }
             }
             h264::push_avcc(&mut au, n);
-        }
+        });
         if params_changed && !s.sps.is_empty() && !s.pps.is_empty() {
             let track = if hevc {
                 (!s.vps.is_empty())

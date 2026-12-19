@@ -193,8 +193,21 @@ impl SessionCache {
         self.inner.lock().ok()?.0.get(id).cloned()
     }
 
+    #[cfg(test)]
     pub(crate) fn take(&self, id: &[u8]) -> Option<Session> {
         let mut g = self.inner.lock().ok()?;
+        let s = g.0.remove(id)?;
+        g.1.retain(|k| k != id);
+        Some(s)
+    }
+
+    /// Removes the session at `id` only if it is still `expected`, atomically under the cache
+    /// lock. Used to consume a TLS 1.3 ticket only after its binder verified.
+    pub(crate) fn take_if(&self, id: &[u8], expected: &Session) -> Option<Session> {
+        let mut g = self.inner.lock().ok()?;
+        if g.0.get(id) != Some(expected) {
+            return None;
+        }
         let s = g.0.remove(id)?;
         g.1.retain(|k| k != id);
         Some(s)
@@ -580,6 +593,14 @@ mod tests {
         assert!(c.get(&[2]).is_some());
         assert!(c.take(&[3]).is_some());
         assert!(c.take(&[3]).is_none());
+        let s = session();
+        c.put(vec![4], s.clone());
+        let mut other = s.clone();
+        other.version = super::super::msgs::TLS12;
+        assert!(c.take_if(&[4], &other).is_none());
+        assert!(c.get(&[4]).is_some());
+        assert!(c.take_if(&[4], &s).is_some());
+        assert!(c.get(&[4]).is_none());
 
         let cc = ClientCache::new();
         for i in 0..10u8 {

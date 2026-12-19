@@ -380,10 +380,7 @@ impl SocksClient {
                 Err(e) => return on_error(e),
             };
             let timeout = match cmd {
-                Cmd::Bind => me
-                    .handshake_timeout
-                    .zip(me.bind_timeout)
-                    .map(|(a, b)| a + b),
+                Cmd::Bind => bind_handshake_timeout(me.handshake_timeout, me.bind_timeout),
                 _ => me.handshake_timeout,
             };
             let plan = Arc::new(TunnelPlan {
@@ -560,6 +557,15 @@ type BoundCb = Box<dyn FnOnce(SocketAddr) + Send>;
 type ErrCb = Box<dyn FnOnce(io::Error) + Send>;
 type DoneCb = Box<dyn FnOnce(io::Result<UdpAssociation>) + Send>;
 type OnDatagram = Arc<dyn Fn(&UdpAssociation, Dest, &[u8]) + Send + Sync>;
+
+/// The engine BIND handshake's total bound: both configured phases count when both are set,
+/// and a `None` phase does not discard the other phase's bound.
+fn bind_handshake_timeout(handshake: Option<Duration>, bind: Option<Duration>) -> Option<Duration> {
+    match (handshake, bind) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    }
+}
 
 /// Resolves `host:port` off the calling thread to its first IPv4 address (SOCKS4).
 fn resolve_v4(host: &str, port: u16, done: impl FnOnce(io::Result<SocketAddr>) + Send + 'static) {
@@ -1200,9 +1206,10 @@ fn read_reply(
     dl: &Deadline,
 ) -> io::Result<akio_ws::socks::Reply> {
     let mut b = [0u8; 1];
-    let _ = s.set_read_timeout(dl.left()?);
     loop {
-        dl.left()?;
+        // Recompute the socket timeout from the absolute deadline before every read: one set
+        // once can overshoot by the whole original timeout after bytes just before the end.
+        let _ = s.set_read_timeout(dl.left()?);
         match s.read(&mut b) {
             Ok(0) => {
                 return Err(io::Error::new(
@@ -1387,5 +1394,28 @@ mod unwind_tests {
     fn socks_client_stays_unwind_safe() {
         fn check<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
         check::<super::SocksClient>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_handshake_timeout;
+    use std::time::Duration;
+
+    #[test]
+    fn bind_handshake_timeout_keeps_a_single_configured_phase() {
+        assert_eq!(
+            bind_handshake_timeout(Some(Duration::from_secs(2)), None),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(
+            bind_handshake_timeout(None, Some(Duration::from_secs(5))),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(
+            bind_handshake_timeout(Some(Duration::from_secs(2)), Some(Duration::from_secs(5))),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(bind_handshake_timeout(None, None), None);
     }
 }

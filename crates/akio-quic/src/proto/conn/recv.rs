@@ -233,7 +233,7 @@ impl Connection {
     ) -> Outcome {
         match h.ty {
             PacketType::VersionNegotiation => {
-                self.on_version_negotiation(now, &h.token);
+                self.on_version_negotiation(now, &h.token, &h.scid);
                 return Outcome::Processed;
             }
             PacketType::Retry => {
@@ -487,8 +487,13 @@ impl Connection {
         Outcome::Processed
     }
 
-    fn on_version_negotiation(&mut self, now: Instant, list: &[u8]) {
+    fn on_version_negotiation(&mut self, now: Instant, list: &[u8], vn_dcid: &ConnectionId) {
         if self.side != Side::Client || self.got_server_packet || !self.is_handshaking() {
+            return;
+        }
+        // RFC 9000 section 6.2: the packet must echo the client's original Destination
+        // Connection ID, or it is discarded.
+        if vn_dcid != &self.orig_dcid {
             return;
         }
         let mut r = Reader::new(list);

@@ -886,6 +886,12 @@ impl Rtc {
 
     // ---- our descriptions ----
 
+    /// Sets whether the endpoint conceals host candidates (set when the peer is made); a plain
+    /// description would carry the real host address, so one is refused instead.
+    pub(crate) fn set_conceal(&mut self, conceal: bool) {
+        self.conceal = conceal;
+    }
+
     /// The local address and port a section without ICE is written with: the first host
     /// candidate of the current transport (component 1, and component 2's for `a=rtcp`).
     pub(super) fn plain_local(&self) -> (Option<SocketAddr>, Option<SocketAddr>) {

@@ -693,6 +693,7 @@ unsafe extern "C" {
     pub fn kill(pid: pid_t, sig: c_int) -> c_int;
     pub fn killpg(pgrp: pid_t, sig: c_int) -> c_int;
     pub fn geteuid() -> uid_t;
+    pub fn umask(mask: c_uint) -> c_uint;
     pub fn sched_setaffinity(pid: pid_t, size: size_t, set: *const cpu_set_t) -> c_int;
     pub fn sched_getaffinity(pid: pid_t, size: size_t, set: *mut cpu_set_t) -> c_int;
     pub fn sigemptyset(set: *mut sigset_t) -> c_int;

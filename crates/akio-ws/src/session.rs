@@ -1,6 +1,7 @@
 //! The WebSocket connection driver and the application-facing types.
 
 use std::{
+    io,
     net::SocketAddr,
     sync::{
         Arc, Mutex,
@@ -11,6 +12,7 @@ use std::{
 
 use akio_buf::SharedBuf;
 use akio_core::{ConnInner, Error, Result};
+use akio_crypto::rand::ChaChaRng;
 
 /// A transport other than a TCP connection that carries a WebSocket connection's bytes (an
 /// HTTP/3 request stream for RFC 9220). Used by akio-h3; `#[doc(hidden)]`, outside the semver
@@ -298,15 +300,19 @@ fn put_frame(
     rsv1: bool,
     payload: &[u8],
     out: &mut Vec<u8>,
-) {
+) -> Result<()> {
     match mask {
-        Some(m) => encode_frame_masked(op, fin, rsv1, payload, m.next_key(), out),
+        Some(m) => {
+            let key = m.next_key()?;
+            encode_frame_masked(op, fin, rsv1, payload, key, out);
+        }
         None => {
             let (h, n) = frame_header(op, fin, rsv1, payload.len(), None);
             out.extend_from_slice(&h[..n]);
             out.extend_from_slice(payload);
         }
     }
+    Ok(())
 }
 
 impl Tx {
@@ -334,7 +340,7 @@ impl Tx {
             &mut own
         };
         if body.is_empty() {
-            put_frame(mask.as_mut(), op, true, rsv1, body, out);
+            put_frame(mask.as_mut(), op, true, rsv1, body, out)?;
         } else {
             for (i, piece) in body.chunks(frame).enumerate() {
                 let first = i == 0;
@@ -345,7 +351,7 @@ impl Tx {
                     rsv1 && first,
                     piece,
                     out,
-                );
+                )?;
             }
         }
         if total <= SCRATCH_MAX {
@@ -358,7 +364,10 @@ impl Tx {
     /// Sends one control frame (payload already at most 125 bytes) from a stack buffer.
     fn send_control(&mut self, conn: &Link, op: Opcode, payload: &[u8]) -> Result<()> {
         let payload = &payload[..payload.len().min(125)];
-        let key = self.mask.as_mut().map(MaskGen::next_key);
+        let key = match self.mask.as_mut() {
+            Some(m) => Some(m.next_key()?),
+            None => None,
+        };
         let (h, n) = frame_header(op, true, false, payload.len(), key);
         let mut buf = [0u8; 14 + 125];
         buf[..n].copy_from_slice(&h[..n]);
@@ -370,31 +379,31 @@ impl Tx {
     }
 }
 
-/// Masking keys: a SplitMix64 stream seeded from the operating system's random source, one per
-/// connection (RFC 6455 section 10.3 asks for unpredictable keys; they only protect against
-/// cache poisoning by a peer that could predict them).
-struct MaskGen(u64);
+/// Masking keys: a ChaCha20 generator seeded from the operating system's random source, one
+/// per connection (RFC 6455 section 10.3 asks for unpredictable keys; they only protect
+/// against cache poisoning by a peer that could predict them). If the OS source is unavailable
+/// no predictable key is produced: sends fail.
+enum MaskGen {
+    Rng(ChaChaRng),
+    Unavailable,
+}
 
 impl MaskGen {
-    fn new() -> MaskGen {
-        let mut seed = [0u8; 8];
-        if akio_crypto::rand::fill_random(&mut seed).is_err() {
-            // Practically unreachable; still never hand out a constant stream.
-            let t = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos() as u64);
-            seed = t.to_le_bytes();
-        }
-        MaskGen(u64::from_le_bytes(seed))
+    fn new() -> io::Result<MaskGen> {
+        Ok(MaskGen::Rng(ChaChaRng::from_os()?))
     }
 
-    fn next_key(&mut self) -> [u8; 4] {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        (z as u32).to_ne_bytes()
+    fn failed() -> MaskGen {
+        MaskGen::Unavailable
+    }
+
+    fn next_key(&mut self) -> Result<[u8; 4]> {
+        match self {
+            MaskGen::Rng(rng) => Ok(rng.next_u32().to_ne_bytes()),
+            MaskGen::Unavailable => Err(Error::Io(io::Error::other(
+                "OS random source unavailable for WebSocket mask keys",
+            ))),
+        }
     }
 }
 
@@ -487,14 +496,14 @@ thread_local! {
 /// Encodes an uncompressed, unmasked message as frames of at most `frame` payload bytes (0: one).
 fn encode_plain(op: Opcode, payload: &[u8], frame: usize, out: &mut Vec<u8>) {
     if payload.is_empty() {
-        put_frame(None, op, true, false, payload, out);
+        let _ = put_frame(None, op, true, false, payload, out);
         return;
     }
     let frame = if frame == 0 { payload.len() } else { frame };
     let frames = payload.len().div_ceil(frame);
     for (i, piece) in payload.chunks(frame).enumerate() {
         let first = i == 0;
-        put_frame(
+        let _ = put_frame(
             None,
             if first { op } else { Opcode::Continue },
             i + 1 == frames,
@@ -976,9 +985,7 @@ impl WsSender {
             if let Some(r) = self.owner_send(p.len() + 2, || self.control_locked(op, payload)) {
                 return r;
             }
-            if let Some(r) =
-                self.late_send(p.len() + 2, |out| put_frame(None, op, true, false, p, out))
-            {
+            if let Some(r) = self.late_send(p.len() + 2, |out| encode_plain(op, p, 0, out)) {
                 return r;
             }
         }
@@ -1237,7 +1244,7 @@ impl WsSender {
                 c.set_max_queued_bytes(n);
                 Ok(())
             }
-            Link::Ext(_) => Err(Error::Io(std::io::ErrorKind::Unsupported.into())),
+            Link::Ext(_) => Err(Error::Io(io::ErrorKind::Unsupported.into())),
         }
     }
 }
@@ -1304,7 +1311,7 @@ impl WsSession {
         handler: Box<dyn WsHandler>,
         protocol: Option<String>,
         close_timeout: Duration,
-    ) -> WsSession {
+    ) -> io::Result<WsSession> {
         WsSession::client_on(Link::Tcp(conn), cfg, pmd, handler, protocol, close_timeout)
     }
 
@@ -1318,7 +1325,16 @@ impl WsSession {
         protocol: Option<String>,
         close_timeout: Duration,
     ) -> WsSession {
-        WsSession::client_on(Link::Ext(link), cfg, pmd, handler, protocol, close_timeout)
+        let mask = MaskGen::new().unwrap_or_else(|_| MaskGen::failed());
+        WsSession::client_with(
+            Link::Ext(link),
+            cfg,
+            pmd,
+            handler,
+            protocol,
+            close_timeout,
+            mask,
+        )
     }
 
     fn client_on(
@@ -1328,6 +1344,27 @@ impl WsSession {
         handler: Box<dyn WsHandler>,
         protocol: Option<String>,
         close_timeout: Duration,
+    ) -> io::Result<WsSession> {
+        let mask = MaskGen::new()?;
+        Ok(WsSession::client_with(
+            conn,
+            cfg,
+            pmd,
+            handler,
+            protocol,
+            close_timeout,
+            mask,
+        ))
+    }
+
+    fn client_with(
+        conn: Link,
+        cfg: &WsConfig,
+        pmd: Option<PmdParams>,
+        handler: Box<dyn WsHandler>,
+        protocol: Option<String>,
+        close_timeout: Duration,
+        mask: MaskGen,
     ) -> WsSession {
         let inflater = pmd.map(|p| Inflater::new(p.server_no_context_takeover));
         let deflater =
@@ -1335,7 +1372,7 @@ impl WsSession {
         let sender = WsSender::with_plain(conn, deflater, cfg.compress_min_bytes, false);
         {
             let mut tx = sender.lock();
-            tx.mask = Some(MaskGen::new());
+            tx.mask = Some(mask);
             tx.close_timeout = close_timeout;
             tx.protocol = protocol;
         }
@@ -1486,5 +1523,19 @@ mod tests {
         );
         assert_eq!(select_subprotocol(["mqtt"], &sup), None);
         assert_eq!(select_subprotocol(std::iter::empty(), &sup), None);
+    }
+
+    /// Mask keys come from an OS-seeded generator (fresh, distinct keys), and a generator that
+    /// could not be seeded yields an error rather than a predictable key.
+    #[test]
+    fn mask_keys_are_fresh_and_fail_closed() {
+        let mut a = MaskGen::new().unwrap();
+        let mut b = MaskGen::new().unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..8 {
+            assert!(seen.insert(a.next_key().unwrap()));
+        }
+        assert_ne!(a.next_key().unwrap(), b.next_key().unwrap());
+        assert!(MaskGen::failed().next_key().is_err());
     }
 }

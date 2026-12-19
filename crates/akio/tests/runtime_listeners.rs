@@ -272,6 +272,23 @@ fn listeners_added_while_running_serve_next_to_the_others() {
 }
 
 #[test]
+fn a_listener_removed_before_start_closes_its_listening_socket() {
+    let e = Engine::builder().config(quick()).build().unwrap();
+    let id = e
+        .add_listener(echo_listener(localhost(), 2).backend(akio::Backend::Epoll))
+        .unwrap();
+    let addr = e.listeners()[0].local_addr;
+    e.remove_listener(id).unwrap();
+    assert!(
+        refused(addr),
+        "the loop that never started still had a listening socket"
+    );
+    e.start().unwrap();
+    assert!(refused(addr));
+    stop(&e);
+}
+
+#[test]
 fn an_engine_without_listeners_gets_them_before_and_after_start() {
     let e = Arc::new(Engine::builder().config(quick()).build().unwrap());
     let early = e.add_listener(echo_listener(localhost(), 1)).unwrap();

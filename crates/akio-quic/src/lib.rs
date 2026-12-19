@@ -214,8 +214,9 @@ struct State {
 struct Shared {
     h: proto::ConnHandle,
     ep: Arc<Ep>,
-    /// Server: the local address of the UDP socket the connection was accepted on.
-    local: Option<SocketAddr>,
+    /// Server: the local address of the UDP socket the connection was accepted on (updated
+    /// when a validated path migration moves it to another local listener).
+    local: Mutex<Option<SocketAddr>>,
     /// Server: the peer address this connection is counted under (`Ep::peers`), until it
     /// drains.
     peer: Mutex<Option<SocketAddr>>,
@@ -283,7 +284,7 @@ impl Connection {
             Shared {
                 h,
                 ep,
-                local,
+                local: Mutex::new(local),
                 peer: Mutex::new(None),
                 me: me.clone(),
                 state: Mutex::new(State {
@@ -324,7 +325,7 @@ impl Connection {
     /// its port); on a client, its own socket's once that is open, an unspecified address
     /// (port 0) before.
     pub fn local_addr(&self) -> SocketAddr {
-        if let Some(a) = self.0.local {
+        if let Some(a) = *lock(&self.0.local) {
             return a;
         }
         lock(&self.0.ep.socks)
@@ -444,9 +445,10 @@ impl Connection {
     /// The socket this connection's pool work is posted through: the one its peer is on.
     fn pool_socket(&self) -> Option<Conn<Udp>> {
         let addr = self.remote_addr();
+        let local = *lock(&self.0.local);
         let socks = lock(&self.0.ep.socks);
         socks
-            .get(&addr)
+            .get(&(local, addr))
             .cloned()
             .or_else(|| socks.values().next().cloned())
     }
@@ -736,6 +738,26 @@ impl Connection {
                     proto::EndpointEvent::Migrated { remote } => {
                         if ep.factory.is_some() {
                             ep.count_peer(self, remote);
+                            // The validated path may have arrived on another local listener
+                            // (the server's preferred address): follow the socket that peer
+                            // address belongs to, when there is exactly one.
+                            let local = {
+                                let socks = lock(&ep.socks);
+                                let mut found = None;
+                                for ((l, p), _) in socks.iter() {
+                                    if *p == remote {
+                                        if found.is_some() {
+                                            found = None;
+                                            break;
+                                        }
+                                        found = *l;
+                                    }
+                                }
+                                found
+                            };
+                            if local.is_some() {
+                                *lock(&self.0.local) = local;
+                            }
                         } else {
                             ep.on_migrated();
                         }
@@ -786,6 +808,7 @@ impl Connection {
             }
             {
                 let mut sock = lock(&self.0.tx_sock);
+                let local = *lock(&self.0.local);
                 loop {
                     let t = lock(&self.0.outq).pop_front();
                     let Some(t) = t else { break };
@@ -794,9 +817,14 @@ impl Connection {
                             .ep
                             .transmit_probe((t.dest, t.segment_size, t.data, t.ecn));
                     } else {
-                        self.0
-                            .ep
-                            .transmit_via(&mut sock, t.dest, t.segment_size, t.data, t.ecn);
+                        self.0.ep.transmit_via(
+                            &mut sock,
+                            local,
+                            t.dest,
+                            t.segment_size,
+                            t.data,
+                            t.ecn,
+                        );
                     }
                 }
             }
@@ -899,8 +927,9 @@ type Factory = dyn Fn(&Connection) -> Box<dyn QuicHandler> + Send + Sync;
 struct Ep {
     endpoint: Mutex<proto::Endpoint>,
     conns: Mutex<proto::KeyedMap<proto::ConnHandle, Connection>>,
-    /// Client sockets by peer address, looked up for every datagram sent.
-    socks: Mutex<proto::KeyedMap<SocketAddr, Conn<Udp>>>,
+    /// Client/server sockets by (local address, peer address), looked up for every datagram
+    /// sent. A server's local address is the listener it accepted on; a client's is `None`.
+    socks: Mutex<proto::KeyedMap<(Option<SocketAddr>, SocketAddr), Conn<Udp>>>,
     /// Server: the connections whose current peer is each address. The peer's UDP socket
     /// (`socks`) closes once none is left, so a server that many short-lived clients reach
     /// from ever new ports does not keep a socket for each of them.
@@ -962,8 +991,34 @@ impl Ep {
         }
     }
 
-    fn transmit(&self, dest: SocketAddr, seg: Option<usize>, data: Vec<u8>, ecn: u8) {
-        let sock = lock(&self.socks).get(&dest).cloned();
+    /// The socket for a datagram from `local` to `dest`. A server connection whose path moved
+    /// to another listener was accepted on its old local address, and its peer's new address
+    /// only has the socket of the listener that received the migrated path; use that one. An
+    /// existing socket for the connection's own local always wins, so a datagram spoofed to
+    /// another listener's address cannot take over its replies.
+    fn sock_for(&self, local: Option<SocketAddr>, dest: SocketAddr) -> Option<Conn<Udp>> {
+        let socks = lock(&self.socks);
+        if let Some(s) = socks.get(&(local, dest)) {
+            return Some(s.clone());
+        }
+        if self.factory.is_some() {
+            return socks
+                .iter()
+                .find(|((_, peer), _)| *peer == dest)
+                .map(|(_, s)| s.clone());
+        }
+        None
+    }
+
+    fn transmit(
+        &self,
+        local: Option<SocketAddr>,
+        dest: SocketAddr,
+        seg: Option<usize>,
+        data: Vec<u8>,
+        ecn: u8,
+    ) {
+        let sock = self.sock_for(local, dest);
         let sock = match sock {
             Some(sock) => sock,
             None => {
@@ -973,7 +1028,7 @@ impl Ep {
                 // what waits there (a resumed client's 0-RTT ahead of its Initial, which the
                 // server drops) and nothing is queued after the last flush.
                 let mut backlog = lock(&self.backlog);
-                let Some(sock) = lock(&self.socks).get(&dest).cloned() else {
+                let Some(sock) = self.sock_for(local, dest) else {
                     if self.factory.is_none() {
                         backlog.push((dest, seg, data, ecn));
                     }
@@ -990,6 +1045,7 @@ impl Ep {
     fn transmit_via(
         &self,
         cache: &mut Option<Conn<Udp>>,
+        local: Option<SocketAddr>,
         dest: SocketAddr,
         seg: Option<usize>,
         data: Vec<u8>,
@@ -997,7 +1053,7 @@ impl Ep {
     ) {
         if self.factory.is_none() {
             // A client has one socket (or two while migrating): no table worth skipping.
-            return self.transmit(dest, seg, data, ecn);
+            return self.transmit(local, dest, seg, data, ecn);
         }
         if let Some(s) = cache.as_ref() {
             if s.peer_addr() == dest && s.is_open() {
@@ -1005,11 +1061,11 @@ impl Ep {
                 return;
             }
         }
-        let sock = lock(&self.socks).get(&dest).cloned();
+        let sock = self.sock_for(local, dest);
         *cache = sock;
         match cache.as_ref() {
             Some(s) => send_out(s, seg, data, ecn),
-            None => self.transmit(dest, seg, data, ecn),
+            None => self.transmit(local, dest, seg, data, ecn),
         }
     }
 
@@ -1059,9 +1115,17 @@ impl Ep {
             return;
         }
         peers.remove(&addr);
-        let sock = lock(&self.socks).get(&addr).cloned();
+        let socks: Vec<Conn<Udp>> = {
+            let mut table = lock(&self.socks);
+            let keys: Vec<(Option<SocketAddr>, SocketAddr)> = table
+                .keys()
+                .filter(|(_, peer)| *peer == addr)
+                .copied()
+                .collect();
+            keys.into_iter().filter_map(|k| table.remove(&k)).collect()
+        };
         drop(peers);
-        if let Some(s) = sock {
+        for s in socks {
             s.close();
         }
     }
@@ -1079,7 +1143,7 @@ impl Ep {
                 .cloned()
                 .collect();
             socks.clear();
-            socks.insert(new.peer_addr(), new);
+            socks.insert((None, new.peer_addr()), new);
             old
         };
         for s in old {
@@ -1147,7 +1211,10 @@ impl Ep {
         };
         match ev {
             None => {}
-            Some(proto::DatagramEvent::Respond(t)) => self.transmit(t.dest, None, t.data, t.ecn),
+            Some(proto::DatagramEvent::Respond(t)) => {
+                let local = self.factory.as_ref().map(|_| local);
+                self.transmit(local, t.dest, None, t.data, t.ecn)
+            }
             Some(proto::DatagramEvent::Conn(h)) => {
                 let c = lock(&self.conns).get(&h).cloned();
                 if let Some(c) = c {
@@ -1382,7 +1449,7 @@ impl Clone for QuicServer {
 impl Acceptor for QuicServer {
     type Handler = Udp;
     fn on_open(&self, c: &Conn<Udp>) -> Udp {
-        lock(&self.0.socks).insert(c.peer_addr(), c.clone());
+        lock(&self.0.socks).insert((Some(c.local_addr()), c.peer_addr()), c.clone());
         Udp::new(self.0.clone(), false)
     }
 
@@ -1492,11 +1559,19 @@ impl Handler for Udp {
         for p in std::mem::take(&mut self.pending) {
             p.drive();
         }
+        let key = (
+            if self.client {
+                None
+            } else {
+                Some(c.local_addr())
+            },
+            c.peer_addr(),
+        );
         let current = {
             let mut socks = lock(&self.ep.socks);
-            let current = socks.get(&c.peer_addr()).is_some_and(|s| s.id() == c.id());
+            let current = socks.get(&key).is_some_and(|s| s.id() == c.id());
             if current {
-                socks.remove(&c.peer_addr());
+                socks.remove(&key);
             }
             current
         };
@@ -1586,7 +1661,7 @@ impl Acceptor for ClientAcceptor {
                 send_out(c, seg, data, ecn);
             }
         }
-        lock(&self.0.socks).insert(peer, c.clone());
+        lock(&self.0.socks).insert((None, peer), c.clone());
         drop(backlog);
         Udp::new(self.0.clone(), true)
     }

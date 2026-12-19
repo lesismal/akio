@@ -352,6 +352,7 @@ unsafe extern "C" {
     pub fn kill(pid: pid_t, sig: c_int) -> c_int;
     pub fn killpg(pgrp: pid_t, sig: c_int) -> c_int;
     pub fn geteuid() -> uid_t;
+    pub fn umask(mask: u16) -> u16;
     pub fn sigemptyset(set: *mut sigset_t) -> c_int;
     pub fn sigaction(sig: c_int, act: *const sigaction, old: *mut sigaction) -> c_int;
 

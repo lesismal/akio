@@ -28,7 +28,7 @@ use std::{
     fmt,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -219,6 +219,9 @@ impl Default for WhipConfig {
 
 struct Entry {
     session: Box<dyn WebRtcSession>,
+    /// The effective query token the offer was authorized with (the URL query, or
+    /// `token=<Bearer>`), if it carried one. DELETE and PATCH must present it again.
+    auth: Option<String>,
 }
 
 struct Inner {
@@ -229,12 +232,16 @@ struct Inner {
     /// WHEP offers waiting for a publisher, bounded by [`WhipConfig::max_play_waiters`].
     waiters: Mutex<HashMap<u64, Arc<Waiter>>>,
     next_waiter: AtomicU64,
+    /// Set by [`WhipServer::close_all`]; no offer or wake may create a session afterwards.
+    closed: AtomicBool,
 }
 
 /// A WHEP offer waiting for its stream's publisher.
 struct Waiter {
     id: u64,
     state: Mutex<WaitState>,
+    /// The credential of the waiting offer, checked again when it creates its session.
+    auth: Option<String>,
 }
 
 #[derive(Default)]
@@ -318,6 +325,7 @@ impl WhipServer {
             sessions: Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
             next_waiter: AtomicU64::new(1),
+            closed: AtomicBool::new(false),
         }))
     }
 
@@ -344,6 +352,7 @@ impl WhipServer {
 
     /// Ends every session, and answers the offers waiting for a publisher 503.
     pub fn close_all(&self) {
+        self.0.closed.store(true, Ordering::Release);
         let waiting: Vec<Arc<Waiter>> = lock(&self.0.waiters).drain().map(|(_, w)| w).collect();
         for w in waiting {
             if let Some((d, _)) = self.finish(&w) {
@@ -419,40 +428,84 @@ impl WhipServer {
         ctx.respond(resp);
     }
 
-    /// Keeps the session of `answer` and builds its `201 Created`.
-    fn created(&self, answer: Answer) -> Response {
-        let id = random_id();
-        let location = format!("{}/{id}", self.0.cfg.resource_prefix.trim_end_matches('/'));
-        lock(&self.0.sessions).insert(
-            id.clone(),
-            Entry {
-                session: answer.session,
-            },
-        );
-        let mut resp = Response::with_body(201, "application/sdp", answer.sdp.into_bytes())
+    /// Keeps the session of `answer` and builds its `201 Created`, unless the server was
+    /// closed or `max_sessions` is reached. The bound is checked and the entry inserted
+    /// under the sessions lock, so concurrent offers cannot oversubscribe it.
+    fn created(&self, answer: Answer, auth: Option<String>) -> Result<Response, WhipError> {
+        let Answer { sdp, session } = answer;
+        let mut session = Some(session);
+        let max = self.0.cfg.max_sessions;
+        let (ended, rejected, made) = {
+            let mut map = lock(&self.0.sessions);
+            let ended_ids: Vec<String> = map
+                .iter()
+                .filter(|(_, e)| e.session.is_closed())
+                .map(|(k, _)| k.clone())
+                .collect();
+            let ended: Vec<Entry> = ended_ids.iter().filter_map(|k| map.remove(k)).collect();
+            let rejected = if self.0.closed.load(Ordering::Acquire) {
+                Some(HubError::Closed)
+            } else if max > 0 && map.len() >= max {
+                Some(HubError::Limit)
+            } else {
+                None
+            };
+            let made = if rejected.is_none() {
+                let id = random_id();
+                let location = format!("{}/{id}", self.0.cfg.resource_prefix.trim_end_matches('/'));
+                map.insert(
+                    id.clone(),
+                    Entry {
+                        session: session.take().expect("session"),
+                        auth,
+                    },
+                );
+                Some((id, location))
+            } else {
+                None
+            };
+            (ended, rejected, made)
+        };
+        drop(ended);
+        if let Some(e) = rejected {
+            if let Some(mut s) = session {
+                s.close();
+            }
+            return Err(WhipError::Hub(e));
+        }
+        let (id, location) = made.expect("created entry");
+        let mut resp = Response::with_body(201, "application/sdp", sdp.into_bytes())
             .header("Location", &location)
             .header("ETag", format!("\"{id}\""));
         for l in &self.0.cfg.ice_links {
             resp = resp.header("Link", l);
         }
-        self.cors(resp)
+        Ok(self.cors(resp))
     }
 
     /// Holds a WHEP offer for a stream with no publisher until the stream has tracks
     /// ([`WhipConfig::play_wait`]).
     fn wait_for_publisher(&self, ctx: &mut Context, info: OfferInfo) {
         let cfg = &self.0.cfg;
+        let auth = credential(ctx);
         let Some(mut d) = ctx.detach() else { return };
         let id = self.0.next_waiter.fetch_add(1, Ordering::Relaxed);
         let w = Arc::new(Waiter {
             id,
             state: Mutex::new(WaitState::default()),
+            auth,
         });
         {
             let mut map = lock(&self.0.waiters);
-            if map.len() >= cfg.max_play_waiters {
+            let closed = self.0.closed.load(Ordering::Acquire);
+            if closed || map.len() >= cfg.max_play_waiters {
                 drop(map);
-                return d.respond(self.error_response(&WhipError::Hub(HubError::Limit)));
+                let e = if closed {
+                    HubError::Closed
+                } else {
+                    HubError::Limit
+                };
+                return d.respond(self.error_response(&WhipError::Hub(e)));
             }
             map.insert(id, w.clone());
         }
@@ -515,6 +568,7 @@ impl WhipServer {
         };
         let result = match err {
             Some(e) => Err(WhipError::Hub(e)),
+            None if self.0.closed.load(Ordering::Acquire) => Err(WhipError::Hub(HubError::Closed)),
             None => {
                 let max = self.0.cfg.max_sessions;
                 if max > 0 && self.sessions() >= max {
@@ -525,7 +579,10 @@ impl WhipServer {
             }
         };
         let resp = match result {
-            Ok(a) => self.created(a),
+            Ok(a) => match self.created(a, w.auth.clone()) {
+                Ok(r) => r,
+                Err(e) => self.error_response(&e),
+            },
             Err(e) => self.error_response(&e),
         };
         d.respond(resp);
@@ -544,10 +601,14 @@ impl WhipServer {
         if path.is_empty() {
             return self.error(ctx, &WhipError::BadOffer("empty stream path".into()));
         }
+        if self.0.closed.load(Ordering::Acquire) {
+            return self.error(ctx, &WhipError::Hub(HubError::Closed));
+        }
         let max = self.0.cfg.max_sessions;
         if max > 0 && self.sessions() >= max {
             return self.error(ctx, &WhipError::Hub(HubError::Limit));
         }
+        let auth = credential(ctx);
         let offer_text = String::from_utf8_lossy(ctx.body()).into_owned();
         let offer = match sdp::Session::parse(&offer_text) {
             Ok(s) if !s.media.is_empty() => s,
@@ -587,7 +648,10 @@ impl WhipServer {
             }
         };
         let resp = match result {
-            Ok(a) => self.created(a),
+            Ok(a) => match self.created(a, auth) {
+                Ok(r) => r,
+                Err(e) => self.error_response(&e),
+            },
             Err(e) => self.error_response(&e),
         };
         ctx.respond(resp);
@@ -595,6 +659,10 @@ impl WhipServer {
 
     fn delete(&self, ctx: &mut Context) {
         let id = ctx.param("id").unwrap_or("").to_owned();
+        if session_forbidden(ctx, &self.0.sessions, &id) {
+            let resp = self.cors(Response::text(403, "forbidden"));
+            return ctx.respond(resp);
+        }
         let entry = lock(&self.0.sessions).remove(&id);
         let resp = match entry {
             Some(mut e) => {
@@ -621,6 +689,10 @@ impl WhipServer {
             return ctx.respond(resp);
         }
         let frag = String::from_utf8_lossy(ctx.body()).into_owned();
+        if session_forbidden(ctx, &self.0.sessions, &id) {
+            let resp = self.cors(Response::text(403, "forbidden"));
+            return ctx.respond(resp);
+        }
         let r = match lock(&self.0.sessions).get_mut(&id) {
             Some(e) => e.session.trickle(&frag),
             None => Err(WhipError::Hub(HubError::NotFound)),
@@ -632,6 +704,33 @@ impl WhipServer {
             }
             Err(e) => self.error(ctx, &e),
         }
+    }
+}
+
+/// The effective credential of a WHIP/WHEP request: the URL query, or with no query
+/// `token=<Bearer>` from the Authorization header (as the offer passes it to the hub).
+fn credential(ctx: &Context) -> Option<String> {
+    let mut query = ctx.req().query().unwrap_or("").to_owned();
+    if query.is_empty() {
+        if let Some(t) = ctx.header("authorization").and_then(|h| {
+            h.strip_prefix("Bearer ")
+                .or_else(|| h.strip_prefix("bearer "))
+        }) {
+            query = format!("token={}", t.trim());
+        }
+    }
+    (!query.is_empty()).then_some(query)
+}
+
+/// Whether a session operation names a session whose offer credential is not presented.
+fn session_forbidden(ctx: &Context, sessions: &Mutex<HashMap<String, Entry>>, id: &str) -> bool {
+    let map = lock(sessions);
+    let Some(e) = map.get(id) else {
+        return false;
+    };
+    match &e.auth {
+        None => false,
+        Some(a) => credential(ctx).as_deref() != Some(a.as_str()),
     }
 }
 
@@ -790,7 +889,7 @@ mod tests {
             http(
                 addr,
                 &format!(
-                    "PATCH {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/trickle-ice-sdpfrag\r\nContent-Length: {}\r\n\r\n{frag}",
+                    "PATCH {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer abc\r\nContent-Type: application/trickle-ice-sdpfrag\r\nContent-Length: {}\r\n\r\n{frag}",
                     frag.len()
                 ),
             )
@@ -809,7 +908,9 @@ mod tests {
         // delete ends the session and unpublishes
         let d = http(
             addr,
-            &format!("DELETE {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+            &format!(
+                "DELETE {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer abc\r\n\r\n"
+            ),
         );
         assert!(d.starts_with("HTTP/1.1 200"), "{d}");
         assert_eq!(closed.load(Ordering::SeqCst), 1);
@@ -817,7 +918,9 @@ mod tests {
         assert!(
             http(
                 addr,
-                &format!("DELETE {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                &format!(
+                    "DELETE {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer abc\r\n\r\n"
+                )
             )
             .starts_with("HTTP/1.1 404")
         );
@@ -870,7 +973,9 @@ mod tests {
         assert!(over.starts_with("HTTP/1.1 503"), "{over}");
         let d = http(
             addr,
-            &format!("DELETE {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+            &format!(
+                "DELETE {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer abc\r\n\r\n"
+            ),
         );
         assert!(d.starts_with("HTTP/1.1 200"), "{d}");
         assert!(post(addr, "/whip/live/3", "application/sdp", OFFER).starts_with("HTTP/1.1 201"));
@@ -1029,6 +1134,107 @@ mod tests {
         assert_eq!(srv.play_waiters(), 0);
         engine.shutdown();
         engine.wait();
+    }
+
+    /// DELETE and PATCH need the credential the offer was authorized with; without it the
+    /// session (and its publisher) stays live.
+    #[test]
+    fn session_resources_require_the_offer_credential() {
+        let hub = Hub::default();
+        let closed = Arc::new(AtomicUsize::new(0));
+        let srv = WhipServer::new(
+            hub.clone(),
+            Arc::new(Echo {
+                closed: closed.clone(),
+            }),
+            WhipConfig::default(),
+        );
+        let engine = Engine::builder()
+            .listen(
+                Listener::tcp("127.0.0.1:0".parse().unwrap())
+                    .serve(serve(srv.routes(Router::new()))),
+            )
+            .build()
+            .unwrap();
+        engine.start().unwrap();
+        let addr = engine.local_addrs()[0];
+        let r = post(addr, "/whip/live/sec", "application/sdp", OFFER);
+        assert!(r.starts_with("HTTP/1.1 201"), "{r}");
+        let loc = r
+            .lines()
+            .find_map(|l| l.strip_prefix("Location: "))
+            .unwrap()
+            .trim()
+            .to_owned();
+        const FRAG: &str = "a=candidate:1 1 udp 1 1.2.3.4 5 typ host";
+        let patch = |auth: &str| {
+            http(
+                addr,
+                &format!(
+                    "PATCH {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{auth}Content-Type: application/trickle-ice-sdpfrag\r\nContent-Length: {}\r\n\r\n{FRAG}",
+                    FRAG.len()
+                ),
+            )
+        };
+        assert!(patch("").starts_with("HTTP/1.1 403"));
+        assert!(patch("Authorization: Bearer other\r\n").starts_with("HTTP/1.1 403"));
+        assert!(patch("Authorization: Bearer abc\r\n").starts_with("HTTP/1.1 204"));
+        let delete = |auth: &str| {
+            http(
+                addr,
+                &format!("DELETE {loc} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{auth}\r\n"),
+            )
+        };
+        assert!(delete("").starts_with("HTTP/1.1 403"));
+        assert_eq!(srv.sessions(), 1);
+        assert!(hub.stream_info("live/sec").unwrap().publishing);
+        assert!(delete("Authorization: Bearer other\r\n").starts_with("HTTP/1.1 403"));
+        assert!(delete("Authorization: Bearer abc\r\n").starts_with("HTTP/1.1 200"));
+        assert_eq!(srv.sessions(), 0);
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        engine.shutdown();
+        engine.wait();
+    }
+
+    /// Session creation refuses a closed server and enforces max_sessions under its lock,
+    /// closing the session it rejects.
+    #[test]
+    fn created_enforces_closed_and_max_sessions() {
+        let closed = Arc::new(AtomicUsize::new(0));
+        let srv = WhipServer::new(
+            Hub::default(),
+            Arc::new(Echo {
+                closed: closed.clone(),
+            }),
+            WhipConfig {
+                max_sessions: 1,
+                ..WhipConfig::default()
+            },
+        );
+        let answer = || {
+            Answer::new(
+                "s=answer",
+                Box::new(EchoSession {
+                    closed: closed.clone(),
+                    _publisher: None,
+                }),
+            )
+        };
+        assert!(srv.created(answer(), None).is_ok());
+        assert!(matches!(
+            srv.created(answer(), None),
+            Err(WhipError::Hub(HubError::Limit))
+        ));
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        assert_eq!(srv.sessions(), 1);
+        srv.close_all();
+        assert_eq!(closed.load(Ordering::SeqCst), 2);
+        assert!(matches!(
+            srv.created(answer(), None),
+            Err(WhipError::Hub(HubError::Closed))
+        ));
+        assert_eq!(closed.load(Ordering::SeqCst), 3);
+        assert_eq!(srv.sessions(), 0);
     }
 
     /// A client that hangs up while its offer waits frees its place and its subscription.

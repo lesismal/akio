@@ -110,6 +110,9 @@ impl Connection {
             && self.write_keys.is_some()
             // The kernel writes full 16 KiB records: not under a peer's smaller limit.
             && self.rec.max_fragment(CT_APPLICATION_DATA) == MAX_PLAINTEXT
+            // The kernel reads full 16 KiB records too: only offload reads when our own
+            // advertised limit allows that, or the user-space record layer keeps enforcing it.
+            && self.kernel_read_limit_ok()
     }
 
     /// The keys for the kernel, `None` unless [`offload_ready`](Self::offload_ready). Nothing
@@ -166,6 +169,19 @@ impl Connection {
             && self.error.is_none()
             && !self.received_close
             && self.read_keys.is_some()
+            && self.kernel_read_limit_ok()
+    }
+
+    /// Whether the kernel may read records under our advertised `record_size_limit` without
+    /// letting a peer exceed it: no limit was negotiated, or it is the full protocol record.
+    fn kernel_read_limit_ok(&self) -> bool {
+        self.read_limit == 0
+            || usize::from(self.read_limit)
+                >= if self.m.version() == TLS13 {
+                    MAX_PLAINTEXT + 1
+                } else {
+                    MAX_PLAINTEXT
+                }
     }
 
     /// TLS 1.3 or not, and the AEAD, once [`tx_offload_ready`](Self::tx_offload_ready): what
@@ -240,17 +256,20 @@ impl Connection {
     /// allows.
     pub fn kernel_records_sent(&mut self, records: u64) -> Result<(), Fatal> {
         self.kernel_records = self.kernel_records.saturating_add(records);
-        if self.m.version() != TLS13
-            || self.kernel_records < self.key_update_after
-            || self.error.is_some()
-            || self.sent_close
+        let mut r = Ok(());
+        if self.m.version() == TLS13
+            && self.kernel_records >= self.key_update_after
+            && self.error.is_none()
+            && !self.sent_close
         {
-            return Ok(());
+            self.kernel_records = 0;
+            let mut ev = std::mem::take(&mut self.kernel_ev);
+            r = self.offloaded_key_update(&mut ev);
+            self.kernel_ev = ev;
         }
-        self.kernel_records = 0;
-        let mut ev = std::mem::take(&mut self.kernel_ev);
-        let r = self.offloaded_key_update(&mut ev);
-        self.kernel_ev = ev;
+        if records > 0 && r.is_ok() {
+            self.m.app_data_sent();
+        }
         r
     }
 

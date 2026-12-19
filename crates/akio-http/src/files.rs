@@ -1056,6 +1056,26 @@ impl Inner {
         }
     }
 
+    /// Whether a resolved path is hidden, tested with its slash-prefixed path below the root
+    /// (the same form `hide` receives for the path asked for).
+    fn hidden(&self, path: &Path) -> bool {
+        let Some(h) = self.hide.as_ref() else {
+            return false;
+        };
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return true;
+        };
+        let mut s = String::with_capacity(rel.as_os_str().len() + 1);
+        s.push('/');
+        for (i, c) in rel.components().enumerate() {
+            if i > 0 {
+                s.push('/');
+            }
+            s.push_str(&c.as_os_str().to_string_lossy());
+        }
+        h(&s)
+    }
+
     /// Answers a request from the disk (on the disk pool): `stat`, directory index, (re)loading
     /// the cache entry and its compressed twins. `list_as` is the path a directory without an
     /// index file is listed as, when it may be (see [`Files::list_directories`]).
@@ -1084,7 +1104,12 @@ impl Inner {
                     .map(|m| (p, m))
             });
             match found {
-                Some((p, m)) => (path, md) = (p, m),
+                Some((p, m)) => {
+                    if self.hidden(&p) {
+                        return self.error(404);
+                    }
+                    (path, md) = (p, m);
+                }
                 None => {
                     return match &at.title {
                         Some(title) if self.list_max > 0 => {
@@ -1226,6 +1251,9 @@ impl Inner {
             } else {
                 (full, md)
             };
+            if self.hidden(&file) {
+                continue;
+            }
             let Ok(c) = self.load_tracked(&file, &md, None) else {
                 continue;
             };
@@ -3464,5 +3492,24 @@ mod tests {
         );
         assert_eq!(Files::mime(Path::new("x.wasm")), "application/wasm");
         assert_eq!(Files::mime(Path::new("noext")), "application/octet-stream");
+    }
+    #[test]
+    fn hide_applies_to_resolved_index() {
+        let dir = scratch("hide-index");
+        let d = dir.join("d");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("secret.html"), b"secret").unwrap();
+        let f = Files::new(&dir)
+            .index_files(&["secret.html"])
+            .hide(|p| p == "/d/secret.html");
+        assert_eq!(get(&f, &d).status, 404);
+        // A try_paths candidate directory resolving to the hidden index is passed over.
+        let req = Request::new(Method::Get, "/d/");
+        let f2 = Files::new(&dir)
+            .index_files(&["secret.html"])
+            .try_paths(&["{path}"])
+            .hide(|p| p == "/d/secret.html");
+        assert_eq!(f2.inner.serve_tries(&req, "/d/").status, 404);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

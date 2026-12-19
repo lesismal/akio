@@ -12,7 +12,7 @@ use std::time::Instant;
 use akio_http::{Request, Response};
 
 use crate::acl::{self, Principal};
-use crate::dav::{Call, Find, Inner, Live, dav_error, status, xml_head, xml_response};
+use crate::dav::{Call, Find, Inner, Live, dav_error, status, status_line, xml_head, xml_response};
 use crate::path::DavPath;
 use crate::res::Res;
 use crate::xml::{self, DAV, Element, Name, escape};
@@ -160,6 +160,7 @@ impl Inner {
         };
         let now = Instant::now();
         let mut hits: Vec<Res> = Vec::new();
+        let mut cut = false;
         if body.child(DAV, "self").is_some() {
             match r {
                 Res::Principals => {
@@ -181,9 +182,22 @@ impl Inner {
             };
             let mut found = vec![(path.clone(), meta.clone())];
             if meta.is_dir {
-                self.walk(path, usize::MAX, &mut found);
+                self.walk_upto(
+                    call,
+                    path,
+                    usize::MAX,
+                    &mut found,
+                    self.max_responses.saturating_add(1),
+                );
+            }
+            cut = found.len() > self.max_responses;
+            if cut {
+                found.truncate(self.max_responses);
             }
             for (p, m) in found.into_iter().skip(1) {
+                if !self.can_read(call, &p) {
+                    continue;
+                }
                 if self.acls.owner(&p).is_some_and(|o| self.is_me(call, &o)) {
                     hits.push(Res::Fs(p, m));
                 }
@@ -195,6 +209,15 @@ impl Inner {
         s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
         for h in &hits {
             self.write_res(&mut s, call, h, &find, now);
+        }
+        if cut {
+            let collection = self.fs.metadata(&call.path).is_ok_and(|m| m.is_dir);
+            let _ = write!(
+                s,
+                "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
+                escape(&self.href(&call.path, collection)),
+                status_line(507)
+            );
         }
         s.push_str("</D:multistatus>");
         xml_response(207, s)

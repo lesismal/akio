@@ -765,7 +765,7 @@ fn principals_groups_and_reports() {
             Ace::grant(Principal::Group("staff".into()), &[Privilege::All]),
             Ace::grant(Principal::Authenticated, &[Privilege::Read]),
         ]);
-    let s = Server::start(dav);
+    let s = Server::start(dav.clone());
     let (ann, bob, eve) = (basic("ann"), basic("bob"), basic("eve"));
     // The principal collection and its members.
     let t = s
@@ -884,6 +884,17 @@ fn principals_groups_and_reports() {
     let pm = r#"<D:principal-match xmlns:D="DAV:"><D:principal-property><D:owner/></D:principal-property></D:principal-match>"#;
     let t = s.req("REPORT", "/", &[("Authorization", &bob)], pm).body;
     assert_eq!(hrefs(&t), ["/g"], "{t}");
+    // The owner no longer allowed to read the resource does not get its properties.
+    dav.set_acl(
+        "/g",
+        vec![
+            Ace::grant(Principal::User("ann".into()), &[Privilege::All]),
+            Ace::deny(Principal::User("bob".into()), &[Privilege::Read]),
+        ],
+    )
+    .unwrap();
+    let t = s.req("REPORT", "/", &[("Authorization", &bob)], pm).body;
+    assert!(!hrefs(&t).contains(&"/g".to_owned()), "{t}");
     // acl-principal-prop-set: the principals of /f's ACL.
     let apps = r#"<D:acl-principal-prop-set xmlns:D="DAV:"><D:prop><D:displayname/></D:prop></D:acl-principal-prop-set>"#;
     let t = s.req("REPORT", "/f", &[("Authorization", &ann)], apps).body;
@@ -912,6 +923,93 @@ fn search_query_schema() {
     assert!(r.body.contains("<D:any-other-property>"));
     let bad = r#"<D:query-schema-discovery xmlns:D="DAV:"><D:other/></D:query-schema-discovery>"#;
     assert_eq!(s.req("SEARCH", "/", &[], bad).status, 422);
+}
+
+#[test]
+fn versioning_propfind_respects_configured_limits() {
+    let s = Server::start(WebDav::new(MemFs::new()).max_propfind_responses(2));
+    for f in ["/a", "/b"] {
+        assert_eq!(s.req("PUT", f, &[], "x").status, 201);
+        assert_eq!(s.req("VERSION-CONTROL", f, &[], "").status, 200);
+    }
+    let r = s.req(
+        "PROPFIND",
+        "/.webdav/history/",
+        &[("Depth", "infinity")],
+        &props("<D:version-set/>"),
+    );
+    assert_eq!(r.status, 207);
+    assert!(r.body.contains("507 Insufficient Storage"), "{}", r.body);
+
+    let s = Server::start(WebDav::new(MemFs::new()).allow_infinite_depth(false));
+    assert_eq!(
+        s.req(
+            "PROPFIND",
+            "/.webdav/history/",
+            &[("Depth", "infinity")],
+            &props("<D:version-set/>"),
+        )
+        .status,
+        403
+    );
+    assert_eq!(
+        s.req(
+            "PROPFIND",
+            "/.webdav/history/",
+            &[("Depth", "bogus")],
+            &props("<D:version-set/>"),
+        )
+        .status,
+        400
+    );
+}
+
+#[test]
+fn principal_match_answers_are_bounded() {
+    let s = Server::start(WebDav::new(MemFs::new()).max_propfind_responses(1));
+    assert_eq!(s.req("PUT", "/a", &[], "a").status, 201);
+    assert_eq!(s.req("PUT", "/b", &[], "b").status, 201);
+    let pm = r#"<D:principal-match xmlns:D="DAV:"><D:principal-property><D:owner/></D:principal-property></D:principal-match>"#;
+    let r = s.req("REPORT", "/", &[], pm);
+    assert_eq!(r.status, 207);
+    assert!(r.body.contains("507 Insufficient Storage"), "{}", r.body);
+}
+
+#[test]
+fn update_rebinds_a_vcr_from_another_history() {
+    let s = mem();
+    assert_eq!(s.req("PUT", "/a.txt", &[], "one").status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/a.txt", &[], "").status, 200);
+    let r = s.req("BASELINE-CONTROL", "/", &[], "");
+    assert_eq!(r.status, 200);
+    let vcc = r.header("location").unwrap().to_owned();
+    assert_eq!(s.req("CHECKOUT", &vcc, &[], "").status, 200);
+    let r = s.req("CHECKIN", &vcc, &[], "");
+    assert_eq!(r.status, 201);
+    let baseline = r.header("location").unwrap().to_owned();
+    let dest = s.url("/old.txt");
+    assert_eq!(
+        s.req("MOVE", "/a.txt", &[("Destination", &dest)], "")
+            .status,
+        201
+    );
+    assert_eq!(s.req("PUT", "/a.txt", &[], "two").status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/a.txt", &[], "").status, 200);
+    let r = s.req("UPDATE", "/", &[], &update_to(&baseline));
+    assert_eq!(r.status, 207, "{}", r.body);
+    assert_eq!(s.req("GET", "/a.txt", &[], "").body, "one");
+    let t = s
+        .req(
+            "PROPFIND",
+            "/a.txt",
+            &[("Depth", "0")],
+            &props("<D:version-history/>"),
+        )
+        .body;
+    assert!(
+        t.contains("<D:version-history><D:href>/.webdav/history/1</D:href>"),
+        "{t}"
+    );
 }
 
 // --- Persistence -----------------------------------------------------------------------------

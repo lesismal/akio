@@ -1838,7 +1838,12 @@ impl Loop {
             self.push(e);
             self.wake_armed = true;
         }
-        let backoff_over = self.accept_retry_at.is_none_or(|t| Instant::now() >= t);
+        if self.accept_retry_at.is_some_and(|t| Instant::now() >= t) {
+            // The one-shot backoff is over: dropping the deadline also removes the 1 ms poll
+            // timeout in `run_inner` until another accept error arms it again.
+            self.accept_retry_at = None;
+        }
+        let backoff_over = self.accept_retry_at.is_none();
         if self.draining.is_none() && !self.retiring && backoff_over {
             let mut arm = Vec::new();
             for ls in &mut self.listeners {
@@ -1933,6 +1938,7 @@ impl Loop {
             }
             return;
         }
+        self.accept_retry_at = None;
         // SAFETY: the kernel just handed us this fresh descriptor; nothing else owns it.
         let stream = unsafe { TcpStream::from_raw_fd(res) };
         let unix = ear.ear.unix;
@@ -2599,9 +2605,8 @@ impl Loop {
         let Some(Slot::Conn(lc)) = self.slots.get_mut(&id) else {
             return;
         };
-        let want_read = !lc.inner.read_held()
-            && !lc.has(F_BP | F_RX_OFFLOAD | F_EOF)
-            && lc.inner.is_open();
+        let want_read =
+            !lc.inner.read_held() && !lc.has(F_BP | F_RX_OFFLOAD | F_EOF) && lc.inner.is_open();
         if want_read && lc.has(F_HELD_IN | F_HELD_EOF) {
             // Input held while paused goes first; `replay` comes back here (once it is out, or
             // paused again, so this does not loop).
@@ -2620,9 +2625,8 @@ impl Loop {
             n_entries += 1;
         } else if !want_read && lc.has(F_RECV_ARMED) && !lc.has(F_CANCEL_SENT) {
             lc.set(F_CANCEL_SENT, true);
-            entries[n_entries] = Some(
-                Sqe::async_cancel(ud(id, recv_op(lc.recv_bgid))).user_data(ud(id, OP_OTHER)),
-            );
+            entries[n_entries] =
+                Some(Sqe::async_cancel(ud(id, recv_op(lc.recv_bgid))).user_data(ud(id, OP_OTHER)));
             n_entries += 1;
         }
         if q > 0 && !lc.has(F_POLL_ARMED | F_SEND_ARMED) {
@@ -2839,7 +2843,11 @@ impl Loop {
     fn info(&self, id: u64, lc: &LoopConn, now: u64) -> ConnInfo {
         let mut ci = ConnInfo::new(id, &lc.inner, self.shared.stats.meta().clone());
         // A shared group's threads serve several listeners (ADR-130): name the connection's.
-        if let Some(e) = self.ears.get(self.conn_lid(id, lc)).and_then(Option::as_ref) {
+        if let Some(e) = self
+            .ears
+            .get(self.conn_lid(id, lc))
+            .and_then(Option::as_ref)
+        {
             ci.owner.listener = Some(e.ear.addr);
         }
         ci.age = Duration::from_millis(now.saturating_sub(lc.opened));
@@ -3225,9 +3233,9 @@ impl Loop {
         let ids: Vec<u64> = self.slots.keys().copied().collect();
         for id in ids {
             let target = match self.slots.get(&id) {
-                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == self.conn_lid(id, lc)) => {
-                    self.conn_acceptor(id, lc).map(|acc| (acc, lc.inner.clone()))
-                }
+                Some(Slot::Conn(lc)) if only.is_none_or(|l| l == self.conn_lid(id, lc)) => self
+                    .conn_acceptor(id, lc)
+                    .map(|acc| (acc, lc.inner.clone())),
                 Some(Slot::Connecting { .. }) if only.is_none() => {
                     if let Some(Slot::Connecting {
                         on_error: Some(f), ..
@@ -3745,7 +3753,14 @@ mod tests {
         }
         let mut g = BufGroup::alloc(4096, 0, None).unwrap();
         g.install(&ring).unwrap();
-        assert_eq!(g.live, if g.incremental { LIVE_MIN_INC } else { LIVE_MIN });
+        assert_eq!(
+            g.live,
+            if g.incremental {
+                LIVE_MIN_INC
+            } else {
+                LIVE_MIN
+            }
+        );
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (s, _) = l.accept().unwrap();

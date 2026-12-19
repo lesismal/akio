@@ -132,6 +132,11 @@ fn panic_error() -> Error {
     Error::Io(io::Error::other("handler panicked"))
 }
 
+/// Calls a dial's `on_error` callback without letting it unwind into the I/O loop.
+fn dial_error(on_error: Box<dyn FnOnce(io::Error) + Send>, err: io::Error) {
+    let _ = catch_unwind(AssertUnwindSafe(move || on_error(err)));
+}
+
 fn tcp_error(e: TcpError) -> io::Error {
     match e {
         TcpError::Refused => io::ErrorKind::ConnectionRefused.into(),
@@ -374,6 +379,23 @@ impl Loop {
             // No new connections; handshakes in progress are refused once they complete.
             self.iface.tcp_unlisten(port);
         }
+        // Pending dials of this group cannot become connections any more: abort them now so a
+        // late SYN-ACK finds no waiter.
+        let dials: Vec<TcpHandle> = self
+            .dials
+            .iter()
+            .filter(|(_, d)| d.gid == gid)
+            .map(|(&h, _)| h)
+            .collect();
+        for h in dials {
+            if let Some(d) = self.dials.remove(&h) {
+                self.iface.tcp_abort(h, Instant::now(), &mut self.port);
+                dial_error(
+                    d.on_error,
+                    io::Error::new(io::ErrorKind::NotConnected, "the engine shut down"),
+                );
+            }
+        }
         let ids: Vec<u64> = self
             .conns
             .iter()
@@ -421,16 +443,19 @@ impl Loop {
         // The stack has one interface: a scope id (or flow label) means nothing to it.
         let remote = SocketAddr::new(addr.ip(), addr.port());
         if !self.iface.has_family(remote.ip()) {
-            return on_error(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "the userspace stack has no IPv6 (set DpdkConfig::address6 or ipv6_slaac)",
-            ));
+            return dial_error(
+                on_error,
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "the userspace stack has no IPv6 (set DpdkConfig::address6 or ipv6_slaac)",
+                ),
+            );
         }
         if self.groups.get(&gid).is_none_or(|rt| rt.draining.is_some()) {
-            return on_error(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "the engine is shutting down",
-            ));
+            return dial_error(
+                on_error,
+                io::Error::new(io::ErrorKind::NotConnected, "the engine is shutting down"),
+            );
         }
         for _ in 0..256 {
             let local = self.ctl.ephemeral_for(udp, self.index, self.queues);
@@ -473,17 +498,20 @@ impl Loop {
                 }
                 Err(CallError::AddrInUse) => continue,
                 Err(_) => {
-                    return on_error(io::Error::new(
-                        io::ErrorKind::NetworkUnreachable,
-                        "no route to the destination (set DpdkConfig::gateway)",
-                    ));
+                    return dial_error(
+                        on_error,
+                        io::Error::new(
+                            io::ErrorKind::NetworkUnreachable,
+                            "no route to the destination (set DpdkConfig::gateway)",
+                        ),
+                    );
                 }
             }
         }
-        on_error(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            "no free local port",
-        ));
+        dial_error(
+            on_error,
+            io::Error::new(io::ErrorKind::AddrInUse, "no free local port"),
+        );
     }
 
     // ---- connections ----------------------------------------------------------------------
@@ -499,6 +527,9 @@ impl Loop {
         dialed: bool,
     ) -> Option<u64> {
         let rt = self.groups.get_mut(&gid)?;
+        if rt.draining.is_some() {
+            return None;
+        }
         let cfg = rt.spec.cfg.clone();
         let link = rt.link.clone();
         let udp = matches!(kind, Kind::Udp { .. });
@@ -606,7 +637,7 @@ impl Loop {
                 Event::Connected(h) => self.on_connected(h),
                 Event::ConnectFailed(h, err) => {
                     if let Some(d) = self.dials.remove(&h) {
-                        (d.on_error)(tcp_error(err));
+                        dial_error(d.on_error, tcp_error(err));
                     }
                 }
                 Event::Readable(h) => {
@@ -690,14 +721,14 @@ impl Loop {
             return;
         };
         let (Some(local), Some(peer)) = (self.iface.tcp_local(h), self.iface.tcp_peer(h)) else {
-            (d.on_error)(io::ErrorKind::ConnectionReset.into());
+            dial_error(d.on_error, io::ErrorKind::ConnectionReset.into());
             return;
         };
         match self.open(d.gid, d.acceptor, Kind::Tcp { h }, local, peer, true) {
             Some(id) => self.read_tcp(id),
             None => {
                 self.iface.tcp_abort(h, Instant::now(), &mut self.port);
-                (d.on_error)(io::Error::other("connection refused locally"));
+                dial_error(d.on_error, io::Error::other("connection refused locally"));
             }
         }
     }
@@ -1001,7 +1032,10 @@ impl Loop {
         for h in late {
             if let Some(d) = self.dials.remove(&h) {
                 self.iface.tcp_abort(h, now, &mut self.port);
-                (d.on_error)(io::Error::new(io::ErrorKind::TimedOut, "connect timed out"));
+                dial_error(
+                    d.on_error,
+                    io::Error::new(io::ErrorKind::TimedOut, "connect timed out"),
+                );
             }
         }
     }
@@ -1028,13 +1062,26 @@ impl Loop {
         for h in mine {
             if let Some(d) = self.dials.remove(&h) {
                 self.iface.tcp_abort(h, Instant::now(), &mut self.port);
-                (d.on_error)(io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    "the engine shut down",
-                ));
+                dial_error(
+                    d.on_error,
+                    io::Error::new(io::ErrorKind::NotConnected, "the engine shut down"),
+                );
             }
         }
         rt.link.stats.set_running(false);
         self.ctl.loop_done(&rt.spec);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panicking_dial_error_callback_is_contained() {
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            dial_error(Box::new(|_| panic!("boom")), io::Error::other("failed"));
+        }));
+        assert!(r.is_ok());
     }
 }

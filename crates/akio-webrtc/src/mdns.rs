@@ -61,6 +61,8 @@ use crate::{Hub, lock, timer};
 
 /// Names being resolved at once (more are dropped).
 const MAX_QUERIES: usize = 64;
+/// Names one peer may have queued at once: one peer cannot take the whole shared table.
+const MAX_QUERIES_PER_PEER: usize = MAX_QUERIES / 2;
 /// Peers waiting on one name.
 const MAX_WAITERS: usize = 16;
 /// Cached answers.
@@ -640,6 +642,15 @@ impl Mdns {
                 }
                 return;
             } else {
+                let peer_queries = st
+                    .queries
+                    .values()
+                    .filter(|q| q.waiters.iter().any(|w| w.peer == peer))
+                    .count();
+                if peer_queries >= MAX_QUERIES_PER_PEER {
+                    akio_log::debug!(target: "akio_webrtc", "mdns: too many names for one peer, {name} dropped");
+                    return;
+                }
                 if st.queries.len() >= MAX_QUERIES {
                     akio_log::debug!(target: "akio_webrtc", "mdns: too many names being resolved, {name} dropped");
                     return;

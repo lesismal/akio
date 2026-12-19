@@ -40,6 +40,7 @@
 #![warn(clippy::unwrap_used)]
 
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
     sync::{
         Arc, Mutex, OnceLock,
@@ -680,6 +681,91 @@ pub use client::{
 /// Username/password check for SOCKS5.
 pub type Auth = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
+/// Per-client failed username/password attempts, with an exponential lockout.
+///
+/// The callback receives only the credentials; the server tracks failures by the client's
+/// address so repeated guesses cannot be unlimited.
+struct AuthThrottle {
+    state: Mutex<HashMap<IpAddr, AuthFail>>,
+}
+
+#[derive(Clone, Copy)]
+struct AuthFail {
+    fails: u32,
+    blocked_until: Option<Instant>,
+    last: Instant,
+}
+
+impl AuthThrottle {
+    /// Failures allowed before the first lockout; the lockout then doubles per failure.
+    const AFTER: u32 = 5;
+    const BASE: Duration = Duration::from_millis(250);
+    const MAX_BACKOFF: Duration = Duration::from_secs(30);
+    const MAX_TRACKED: usize = 4096;
+
+    fn new() -> Arc<AuthThrottle> {
+        Arc::new(AuthThrottle {
+            state: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<IpAddr, AuthFail>> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whether `ip` may try the credentials now.
+    fn allow(&self, ip: IpAddr, now: Instant) -> bool {
+        let mut state = self.lock();
+        match state.get_mut(&ip) {
+            Some(s) => {
+                if s.blocked_until.is_some_and(|until| now < until) {
+                    return false;
+                }
+                s.blocked_until = None;
+                true
+            }
+            None => true,
+        }
+    }
+
+    /// Counts a failed check and starts (or lengthens) the lockout once [`Self::AFTER`] is hit.
+    fn failed(&self, ip: IpAddr, now: Instant) {
+        let mut state = self.lock();
+        if !state.contains_key(&ip) && state.len() >= Self::MAX_TRACKED {
+            // Bound the table: drop an entry whose lockout is over and that has been idle
+            // longest, else the oldest entry.
+            let idle = state
+                .iter()
+                .filter(|(_, s)| s.blocked_until.is_none_or(|until| now >= until))
+                .min_by_key(|(_, s)| s.last)
+                .map(|(&ip, _)| ip);
+            let victim =
+                idle.or_else(|| state.iter().min_by_key(|(_, s)| s.last).map(|(&ip, _)| ip));
+            if let Some(victim) = victim {
+                state.remove(&victim);
+            }
+        }
+        let s = state.entry(ip).or_insert(AuthFail {
+            fails: 0,
+            blocked_until: None,
+            last: now,
+        });
+        s.fails = s.fails.saturating_add(1);
+        s.last = now;
+        if s.fails >= Self::AFTER {
+            let shift = (s.fails - Self::AFTER).min(16);
+            let delay = Self::BASE
+                .saturating_mul(1u32 << shift)
+                .min(Self::MAX_BACKOFF);
+            s.blocked_until = Some(now + delay);
+        }
+    }
+
+    fn succeeded(&self, ip: IpAddr) {
+        self.lock().remove(&ip);
+    }
+}
+
 /// Access-control hook: whether a [`Request`] may proceed.
 pub type Allow = Arc<dyn Fn(&Request<'_>) -> bool + Send + Sync>;
 
@@ -791,6 +877,7 @@ impl<'a> Request<'a> {
 pub struct Socks {
     engine: EngineRef,
     auth: Option<Auth>,
+    auth_throttle: Arc<AuthThrottle>,
     gss: Option<Arc<GssServer>>,
     allow: Option<Allow>,
     allow_socks4: bool,
@@ -818,6 +905,7 @@ impl Socks {
         Socks {
             engine,
             auth: None,
+            auth_throttle: AuthThrottle::new(),
             gss: None,
             allow: None,
             allow_socks4: true,
@@ -860,6 +948,10 @@ impl Socks {
     }
 
     /// Requires SOCKS5 username/password authentication (and turns SOCKS4, which has none, off).
+    ///
+    /// Failed checks are throttled per client address: after 5 failures the address is refused
+    /// the authentication-failure reply without calling the check again, for a lockout that
+    /// doubles on each further failure (250 ms, up to 30 s). A successful check clears it.
     #[must_use]
     pub fn auth(mut self, check: impl Fn(&str, &str) -> bool + Send + Sync + 'static) -> Socks {
         self.auth = Some(Arc::new(check));
@@ -998,6 +1090,7 @@ enum St {
 pub struct SocksSession {
     engine: EngineRef,
     auth: Option<Auth>,
+    auth_throttle: Arc<AuthThrottle>,
     gss: Option<Arc<GssServer>>,
     /// In a mutex only to keep the session `Sync`; reached through `&mut self` (`get_mut`).
     gss_ctx: Mutex<Option<Box<dyn gssapi::GssContext>>>,
@@ -1045,6 +1138,7 @@ impl Acceptor for Socks {
         SocksSession {
             engine: self.engine.clone(),
             auth: self.auth.clone(),
+            auth_throttle: self.auth_throttle.clone(),
             gss: self.gss.clone(),
             gss_ctx: Mutex::new(None),
             protection: gssapi::Protection::None,
@@ -1260,13 +1354,7 @@ impl SocksSession {
                 reply_and_splice(splice.as_deref(), watch.as_deref(), &client, up, &buf[..n]);
             } else {
                 const SOCKS4_OK: [u8; 8] = [0, 0x5a, 0, 0, 0, 0, 0, 0];
-                reply_and_splice(
-                    splice.as_deref(),
-                    watch.as_deref(),
-                    &client,
-                    up,
-                    &SOCKS4_OK,
-                );
+                reply_and_splice(splice.as_deref(), watch.as_deref(), &client, up, &SOCKS4_OK);
             }
             client.hold_reads(false);
         };
@@ -1571,10 +1659,18 @@ impl SocksSession {
                     let user = String::from_utf8_lossy(&b[2..2 + ul]).into_owned();
                     let pass = String::from_utf8_lossy(&b[3 + ul..3 + ul + pl]).into_owned();
                     let n = 3 + ul + pl;
-                    let ok = self.auth.as_ref().is_some_and(|f| f(&user, &pass));
-                    if !ok {
+                    let client = akio_mux::proxy::client_addr(c);
+                    let ip = client.ip().to_canonical();
+                    let now = Instant::now();
+                    if !self.auth_throttle.allow(ip, now) {
                         return self.fail(c, vec![1, 1]);
                     }
+                    let ok = self.auth.as_ref().is_some_and(|f| f(&user, &pass));
+                    if !ok {
+                        self.auth_throttle.failed(ip, now);
+                        return self.fail(c, vec![1, 1]);
+                    }
+                    self.auth_throttle.succeeded(ip);
                     let _ = c.send(&[1, 0]);
                     self.buf.drain(..n);
                     self.user = Some(user);
@@ -1933,9 +2029,7 @@ impl Handler for SocksSession {
     // spliced tunnel, the client closes as before.
     fn on_eof(&mut self, c: &Conn<Self>) {
         if let Some(relay) = &self.relay {
-            if self.cfg.half_close
-                && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced)
-            {
+            if self.cfg.half_close && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced) {
                 relay.eof(End::A);
                 return;
             }
@@ -2492,7 +2586,10 @@ impl RawHandler for Tunnel {
         );
         let engine = self.engine.clone();
         self.client = Some(conn.inner().clone());
-        let literal = host.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, port));
+        let literal = host
+            .parse::<IpAddr>()
+            .ok()
+            .map(|ip| SocketAddr::new(ip, port));
         let dest = match literal {
             Some(a) => Dest::Addr(a),
             None => Dest::Name(host.clone(), port),
@@ -2605,9 +2702,7 @@ impl RawHandler for Tunnel {
     // phase 3, RFC 9110 §9.3.6). A spliced tunnel closes as before.
     fn on_eof(&mut self, conn: &RawConn) {
         if let Some(relay) = &self.relay {
-            if self.cfg.half_close
-                && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced)
-            {
+            if self.cfg.half_close && !self.splice.as_deref().is_some_and(SpliceCtl::is_spliced) {
                 relay.eof(End::A);
                 return;
             }
@@ -2728,5 +2823,34 @@ mod tests {
         assert_eq!(socks5_reply(REP_REFUSED, None)[..4], [5, 5, 0, 1]);
         let r = socks5_reply(REP_OK, Some("[::1]:443".parse().unwrap()));
         assert_eq!((r[3], r.len()), (4, 22));
+    }
+
+    #[test]
+    fn failed_auth_is_throttled_per_source() {
+        let t = AuthThrottle::new();
+        let now = Instant::now();
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        let other: IpAddr = "10.0.0.2".parse().unwrap();
+        for _ in 0..AuthThrottle::AFTER {
+            assert!(t.allow(ip, now));
+            t.failed(ip, now);
+        }
+        assert!(!t.allow(ip, now));
+        assert!(t.allow(other, now), "another source is unaffected");
+        // After the base lockout the source can try again; one more failure doubles it.
+        let after = now + AuthThrottle::BASE;
+        assert!(t.allow(ip, after));
+        t.failed(ip, after);
+        assert!(!t.allow(ip, after));
+        assert!(!t.allow(ip, after + AuthThrottle::BASE));
+        let later = after + AuthThrottle::BASE * 2;
+        assert!(t.allow(ip, later));
+        // A successful check clears the failure count.
+        t.succeeded(ip);
+        assert!(t.allow(ip, later));
+        for _ in 0..AuthThrottle::AFTER {
+            t.failed(ip, later);
+        }
+        assert!(!t.allow(ip, later));
     }
 }
