@@ -105,12 +105,16 @@ impl Inner {
 
     /// Makes `path` the version-controlled resource of version `n` of `h`: the content (a
     /// file) or the collection made, and the VCR bound. Missing ancestors are made too.
-    fn materialize(&self, call: &Call<'_>, path: &DavPath, h: u64, n: u32) -> io::Result<()> {
+    fn materialize(&self, call: &Call<'_>, path: &DavPath, h: u64, n: u32) -> Result<(), Response> {
         let coll = self
             .versions
             .history(h)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?
+            .ok_or_else(|| status(404))?
             .collection;
+        let existed = self.fs.metadata(path).ok();
+        if let Some(meta) = &existed {
+            self.need_target_write(call, path, meta.is_dir)?;
+        }
         let mut missing = Vec::new();
         let mut at = path.parent();
         while let Some(p) = at {
@@ -121,14 +125,21 @@ impl Inner {
             at = p.parent();
         }
         for p in missing.into_iter().rev() {
-            self.fs.create_dir(&p)?;
+            self.need_member_create(call, &p)?;
+            self.fs.create_dir(&p).map_err(|e| status(io_status(&e)))?;
+        }
+        if existed.is_none() {
+            self.need_member_create(call, path)?;
         }
         if coll {
             if self.fs.metadata(path).is_err() {
-                self.fs.create_dir(path)?;
+                self.fs
+                    .create_dir(path)
+                    .map_err(|e| status(io_status(&e)))?;
             }
         } else {
-            self.write_version_to(path, h, n)?;
+            self.write_version_to(path, h, n)
+                .map_err(|e| status(io_status(&e)))?;
         }
         if self.versions.vcr(path).is_some() {
             self.versions.update_vcr(path, |v| v.checked_in = n);
@@ -148,6 +159,35 @@ impl Inner {
         Ok(())
     }
 
+    fn need_target_write(
+        &self,
+        call: &Call<'_>,
+        path: &DavPath,
+        is_dir: bool,
+    ) -> Result<(), Response> {
+        if let Err(r) = self.need(call, path, Privilege::WriteContent) {
+            return Err(*r);
+        }
+        if let Err(root) = self.locks.check(path, is_dir, &call.tokens) {
+            return Err(self.locked(&root));
+        }
+        Ok(())
+    }
+
+    fn need_member_create(&self, call: &Call<'_>, path: &DavPath) -> Result<(), Response> {
+        if let Err(r) = self.need_parent(call, path, Privilege::Bind) {
+            return Err(*r);
+        }
+        if let Err(root) = self
+            .locks
+            .check(path, false, &call.tokens)
+            .and_then(|()| self.locks.check_member(path, &call.tokens))
+        {
+            return Err(self.locked(&root));
+        }
+        Ok(())
+    }
+
     /// Selects version `n` in the VCR at `path` (UPDATE): a file's content is replaced; a
     /// collection's version-controlled members follow the version's bindings.
     fn select_version(
@@ -157,14 +197,10 @@ impl Inner {
         h: u64,
         n: u32,
         updated: &mut Vec<String>,
-    ) -> io::Result<()> {
-        let hist = self
-            .versions
-            .history(h)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        let v = hist
-            .get(n)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    ) -> Result<(), Response> {
+        let hist = self.versions.history(h).ok_or_else(|| status(404))?;
+        let v = hist.get(n).ok_or_else(|| status(404))?;
+        self.need_target_write(call, path, hist.collection)?;
         if let Some(members) = &v.members {
             let current = self.members_of(path);
             for (name, mh) in members {
@@ -187,13 +223,24 @@ impl Inner {
                 }
                 if let Some(child) = path.join(&name) {
                     let dir = self.fs.metadata(&child).is_ok_and(|m| m.is_dir);
+                    if let Err(r) = self.need_parent(call, &child, Privilege::Unbind) {
+                        return Err(*r);
+                    }
+                    if let Err(root) = self
+                        .locks
+                        .check(&child, true, &call.tokens)
+                        .and_then(|()| self.locks.check_member(&child, &call.tokens))
+                    {
+                        return Err(self.locked(&root));
+                    }
                     let mut failed = Vec::new();
                     self.delete_tree(&child, dir, &mut failed);
                     updated.push(self.href(&child, dir));
                 }
             }
         } else {
-            self.write_version_to(path, h, n)?;
+            self.write_version_to(path, h, n)
+                .map_err(|e| status(io_status(&e)))?;
         }
         self.versions.update_vcr(path, |x| x.checked_in = n);
         let dir = hist.collection;
@@ -333,6 +380,11 @@ impl Inner {
         };
         if let Err(resp) = allowed {
             return *resp;
+        }
+        if !fs_path_read {
+            if let Err(resp) = self.need_meta_target(call, &r, write) {
+                return *resp;
+            }
         }
         match (method, &r) {
             ("OPTIONS", _) => self.options_for(call),
@@ -901,6 +953,9 @@ impl Inner {
             let Some(Res::Version(h, n)) = self.res_of_href(call.req, &href) else {
                 return pre(409, "must-be-version");
             };
+            if let Err(r) = self.need_meta_target(call, &Res::Version(h, n), false) {
+                return *r;
+            }
             if let Err(c) = self.parent_ok(path) {
                 return status(c);
             }
@@ -922,7 +977,7 @@ impl Inner {
             }
             return match self.materialize(call, path, h, n) {
                 Ok(()) => status(201),
-                Err(e) => status(io_status(&e)),
+                Err(r) => r,
             };
         }
         let Some(meta) = existing else {
@@ -1058,8 +1113,8 @@ impl Inner {
         };
         if hist.collection {
             let mut updated = Vec::new();
-            if let Err(e) = self.select_version(call, &call.path, v.history, base, &mut updated) {
-                return status(io_status(&e));
+            if let Err(r) = self.select_version(call, &call.path, v.history, base, &mut updated) {
+                return r;
             }
         } else if let Err(e) = self.write_version_to(&call.path, v.history, base) {
             return status(io_status(&e));
@@ -1121,8 +1176,8 @@ impl Inner {
                 } else {
                     self.materialize(call, &target, h, x)
                 };
-                if let Err(e) = res {
-                    return status(io_status(&e));
+                if let Err(r) = res {
+                    return r;
                 }
                 updated.push(self.href(&target, self.fs.metadata(&target).is_ok_and(|m| m.is_dir)));
             }
@@ -1147,7 +1202,7 @@ impl Inner {
         };
         match self.select_version(call, path, v.history, n, &mut updated) {
             Ok(()) => multistatus_ok(&updated),
-            Err(e) => status(io_status(&e)),
+            Err(r) => r,
         }
     }
 
@@ -1257,11 +1312,14 @@ impl Inner {
                 if hist.is_ancestor(cur, n) && tv.checked_out.is_none() {
                     // A descendant of what is there: take it.
                     let mut tmp = Vec::new();
-                    if let Err(e) = self.select_version(call, tp, h, n, &mut tmp) {
-                        return status(io_status(&e));
+                    if let Err(r) = self.select_version(call, tp, h, n, &mut tmp) {
+                        return r;
                     }
                 } else {
                     // Diverged: checked out with the version to merge in its merge set.
+                    if let Err(r) = self.need_target_write(call, tp, dir) {
+                        return r;
+                    }
                     if tv.checked_out.is_none() && no_checkout {
                         return pre(409, "checkout-not-allowed");
                     }
@@ -1341,6 +1399,9 @@ impl Inner {
             let Some(Res::Baseline(id, n)) = self.res_of_href(call.req, &href) else {
                 return pre(409, "must-be-baseline");
             };
+            if let Err(r) = self.need_meta_target(call, &Res::Baseline(id, n), false) {
+                return *r;
+            }
             let entries = self
                 .versions
                 .vcc(id)
@@ -1351,8 +1412,8 @@ impl Inner {
                 let target = DavPath::root()
                     .rebase(&rel, path)
                     .unwrap_or_else(|| path.clone());
-                if let Err(e) = self.materialize(call, &target, h, x) {
-                    return status(io_status(&e));
+                if let Err(r) = self.materialize(call, &target, h, x) {
+                    return r;
                 }
             }
         }

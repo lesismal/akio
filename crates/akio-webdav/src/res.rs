@@ -429,6 +429,7 @@ impl Inner {
                 .versions
                 .with(|m| m.histories.keys().copied().collect::<Vec<_>>())
                 .into_iter()
+                .filter(|h| self.meta_owner_readable(call, &Res::History(*h)))
                 .map(Res::History)
                 .collect(),
             Res::Activities => self
@@ -1002,6 +1003,99 @@ impl Inner {
             },
         )
     }
+
+    /// The versioning namespace has a second ACL gate on every file, history, baseline tree
+    /// entry and working resource it names. The namespace root check alone would let a
+    /// descendant deny ACE be bypassed.
+    pub(crate) fn need_meta_target(
+        &self,
+        call: &Call<'_>,
+        r: &Res,
+        write: bool,
+    ) -> Result<(), crate::dav::Refusal> {
+        let paths = self.meta_owner_paths(r);
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let privilege = if write {
+            Privilege::WriteContent
+        } else {
+            Privilege::Read
+        };
+        if matches!(r, Res::Baseline(..)) {
+            // A baseline is a configuration of the whole tree: reading or copying it names
+            // every member, so every member's ACL must allow the request.
+            for path in &paths {
+                self.need(call, path, privilege)?;
+            }
+            return Ok(());
+        }
+        let mut first_err = None;
+        for path in &paths {
+            match self.need(call, path, privilege) {
+                Ok(()) => return Ok(()),
+                Err(e) => first_err = first_err.or(Some(e)),
+            }
+        }
+        Err(first_err.expect("a non-empty owner list has an error"))
+    }
+
+    /// Whether the requester may read a versioning namespace child (used to keep denied
+    /// histories out of a collection PROPFIND).
+    pub(crate) fn meta_owner_readable(&self, call: &Call<'_>, r: &Res) -> bool {
+        let paths = self.meta_owner_paths(r);
+        paths.is_empty()
+            || paths
+                .iter()
+                .any(|p| self.need(call, p, Privilege::Read).is_ok())
+    }
+
+    fn meta_owner_paths(&self, r: &Res) -> Vec<DavPath> {
+        match r {
+            Res::History(h) | Res::Version(h, _) => self.versions.vcr_paths(*h),
+            Res::Working(w) => self
+                .versions
+                .working(*w)
+                .map_or_else(Vec::new, |wk| self.versions.vcr_paths(wk.history)),
+            Res::Vcc(v) => self
+                .versions
+                .vcc(*v)
+                .map_or_else(Vec::new, |vcc| vec![vcc.root.clone()]),
+            Res::Baseline(v, n) => {
+                let Some(vcc) = self.versions.vcc(*v) else {
+                    return Vec::new();
+                };
+                let Some(base) = vcc.get(*n) else {
+                    return Vec::new();
+                };
+                let mut paths: Vec<DavPath> = base
+                    .entries
+                    .iter()
+                    .filter_map(|(rel, _, _)| meta_under(&vcc.root, rel))
+                    .collect();
+                paths.push(vcc.root.clone());
+                paths
+            }
+            Res::Tree(v, _, rel) => self
+                .versions
+                .vcc(*v)
+                .and_then(|vcc| meta_under(&vcc.root, rel))
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn meta_under(root: &DavPath, rel: &DavPath) -> Option<DavPath> {
+    if rel.is_root() {
+        return Some(root.clone());
+    }
+    let mut path = root.clone();
+    for segment in rel.segments() {
+        path = path.join(segment)?;
+    }
+    Some(path)
 }
 
 fn xml_unescape(s: &str) -> String {

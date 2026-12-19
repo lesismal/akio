@@ -271,6 +271,16 @@ impl VersionStore {
         lock(&self.model).vcrs.get(path).cloned()
     }
 
+    /// The VCR paths that track history `id` (more than one after a copy).
+    pub(crate) fn vcr_paths(&self, id: u64) -> Vec<DavPath> {
+        lock(&self.model)
+            .vcrs
+            .iter()
+            .filter(|(_, v)| v.history == id)
+            .map(|(p, _)| p.clone())
+            .collect()
+    }
+
     pub(crate) fn history(&self, id: u64) -> Option<History> {
         lock(&self.model).histories.get(&id).cloned()
     }

@@ -1701,9 +1701,9 @@ impl Tcb {
     /// destination unreachable is fatal during the handshake, ignored afterwards (soft error).
     /// Fragmentation needed / packet too big lowers the MSS (path MTU discovery, RFC 1191 /
     /// RFC 8201).
-    pub(crate) fn on_icmp_error(&mut self, err: IcmpError, seq: u32) {
+    pub(crate) fn on_icmp_error(&mut self, err: IcmpError, seq: u32) -> bool {
         if !(seq_le(self.snd_una, seq) && seq_lt(seq, self.snd_max.wrapping_add(1))) {
-            return; // RFC 5927 4.1: must quote a segment in flight
+            return false; // RFC 5927 4.1: must quote a segment in flight
         }
         if let IcmpError::TooBig(mtu) = err {
             let (hdr, min) = if self.remote().is_ipv6() {
@@ -1717,11 +1717,12 @@ impl Tcb {
                 self.lost_end = self.snd_max;
                 self.rxt_now = true;
             }
-            return;
+            return true;
         }
         if matches!(self.state, State::SynSent | State::SynReceived) {
             self.fail(TcpError::Unreachable);
         }
+        true
     }
 
     // ---- timers ---------------------------------------------------------------------------

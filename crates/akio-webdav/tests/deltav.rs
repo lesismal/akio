@@ -597,6 +597,112 @@ fn baselines() {
 }
 
 #[test]
+fn versioning_namespace_and_targets_check_per_resource_acl() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("test", users)
+        .default_acl(vec![Ace::grant(
+            Principal::Authenticated,
+            &[Privilege::All],
+        )]);
+    let s = Server::start(dav.clone());
+    let admin = basic("ann");
+    let bob = basic("bob");
+    let admin_hdrs = [("Authorization", admin.as_str())];
+    let bob_hdrs = [("Authorization", bob.as_str())];
+
+    assert_eq!(s.req("PUT", "/f", &admin_hdrs, "one").status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/f", &admin_hdrs, "").status, 200);
+    assert_eq!(s.req("PUT", "/f", &admin_hdrs, "two").status, 204);
+    let r = s.req("GET", "/f", &admin_hdrs, "");
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body, "two");
+
+    let acl = vec![
+        Ace::grant(Principal::User("ann".into()), &[Privilege::All]).protected(),
+        Ace::deny(Principal::User("bob".into()), &[Privilege::Read]),
+    ];
+    dav.set_acl("/f", acl).unwrap();
+    assert_eq!(s.req("GET", "/f", &bob_hdrs, "").status, 403);
+    assert_eq!(
+        s.req("GET", "/.webdav/history/1/1", &bob_hdrs, "").status,
+        403
+    );
+    let t = s
+        .req(
+            "PROPFIND",
+            "/.webdav/history/",
+            &[("Authorization", bob.as_str()), ("Depth", "1")],
+            &props("<D:resourcetype/>"),
+        )
+        .body;
+    assert!(!t.contains("/.webdav/history/1"), "{t}");
+
+    // Bob may bind at the root, but the source version's VCR denies him read.
+    let vc = r#"<D:version-control xmlns:D="DAV:"><D:version><D:href>/.webdav/history/1/1</D:href></D:version></D:version-control>"#;
+    assert_eq!(s.req("VERSION-CONTROL", "/copy", &bob_hdrs, vc).status, 403);
+    assert_eq!(s.req("GET", "/copy", &admin_hdrs, "").status, 404);
+
+    // Build a baseline tree, then deny Bob both read and write on one member.
+    assert_eq!(s.req("MKCOL", "/proj", &admin_hdrs, "").status, 201);
+    assert_eq!(s.req("MKCOL", "/proj/src", &admin_hdrs, "").status, 201);
+    assert_eq!(s.req("PUT", "/proj/a.txt", &admin_hdrs, "a1").status, 201);
+    assert_eq!(
+        s.req("PUT", "/proj/src/b.txt", &admin_hdrs, "b1").status,
+        201
+    );
+    assert_eq!(
+        s.req("VERSION-CONTROL", "/proj/a.txt", &admin_hdrs, "")
+            .status,
+        200
+    );
+    assert_eq!(
+        s.req("VERSION-CONTROL", "/proj/src/b.txt", &admin_hdrs, "")
+            .status,
+        200
+    );
+    let r = s.req("BASELINE-CONTROL", "/proj", &admin_hdrs, "");
+    assert_eq!(r.status, 200);
+    let vcc = r.header("location").unwrap().to_owned();
+    let id = vcc.rsplit('/').next().unwrap();
+    let baseline = format!("/.webdav/baseline/{id}/1");
+    assert_eq!(
+        s.req("PUT", "/proj/src/b.txt", &admin_hdrs, "b2").status,
+        204
+    );
+
+    dav.set_acl(
+        "/proj/src/b.txt",
+        vec![
+            Ace::grant(Principal::User("ann".into()), &[Privilege::All]).protected(),
+            Ace::deny(
+                Principal::User("bob".into()),
+                &[Privilege::Read, Privilege::WriteContent],
+            ),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        s.req("UPDATE", "/proj", &bob_hdrs, &update_to(&baseline))
+            .status,
+        403
+    );
+    assert_eq!(s.req("GET", "/proj/src/b.txt", &admin_hdrs, "").body, "b2");
+    assert_eq!(
+        s.req("GET", &format!("{baseline}/tree/src/b.txt"), &bob_hdrs, "")
+            .status,
+        403
+    );
+    assert_eq!(s.req("MKCOL", "/copy2", &bob_hdrs, "").status, 201);
+    let bc = format!(
+        r#"<D:baseline-control xmlns:D="DAV:"><D:baseline><D:href>{baseline}</D:href></D:baseline></D:baseline-control>"#
+    );
+    assert_eq!(
+        s.req("BASELINE-CONTROL", "/copy2", &bob_hdrs, &bc).status,
+        403
+    );
+}
+
+#[test]
 fn version_controlled_collections() {
     let s = mem();
     s.req("MKCOL", "/c", &[], "");

@@ -21,6 +21,11 @@ All notable changes to `akio` are documented here. The format follows
   total samples, `akio_wasm` total table elements and brotli container chunks. Added
   regression tests for the changed limits and authorization checks. `cargo test --workspace`
   passes.
+- **akio-dpdk, akio-media, akio-webdav**: enforce DPDK TCP `write_timeout` and validate
+  ICMPv6 Packet Too Big against in-flight TCP state before changing PMTU; RTSP refused or
+  expired authorization now tears down established sessions and bounds media keepalive;
+  WebDAV versioning operations require per-resource ACLs, `expand-property` is bounded,
+  downloads are attachments with `nosniff`, and `LocalFs` refuses case/Unicode aliases.
 
 ## [1.0.0] - 2026-12-19
 

@@ -143,7 +143,8 @@ pub struct RtspConfig {
     /// [`Response`] returned answers the request instead (the server adds `CSeq` and does
     /// nothing else for it: a PLAY answered so does not start playing). `None` lets the
     /// server go on. A hook authorizing PLAY or RECORD checks
-    /// [`RequestInfo::session_path`], the stream they act on. Default `None`.
+    /// [`RequestInfo::session_path`], the stream they act on. A 401 or 403 for an established
+    /// session also tears it down and closes the connection. Default `None`.
     pub on_request: Option<RequestHook>,
     /// The realm of the authentication challenge.
     pub realm: String,
@@ -158,11 +159,12 @@ pub struct RtspConfig {
     /// Interval of the RTCP sender reports to players.
     pub sender_report_interval: Duration,
     /// The session timeout advertised in `Session: <id>;timeout=<s>` (in whole seconds, one at
-    /// least) and enforced: a connection that sends nothing (no request, no interleaved RTCP, and
-    /// for UDP transports no datagram from the client's ports) for this long is torn down and
-    /// closed. Clients keep sessions alive with RTCP receiver reports or `GET_PARAMETER`, as
-    /// RFC 2326 section 12.37 asks. Default 60 s; `Duration::ZERO` disables enforcement (60
-    /// is still advertised).
+    /// least) and enforced. A successfully authorized request grants a window of this length
+    /// in which interleaved RTCP and UDP datagrams may keep the session alive; without a new
+    /// successful request, media stops extending the deadline and the connection then closes
+    /// at the idle deadline. Clients keep sessions alive with `GET_PARAMETER` or RTCP receiver
+    /// reports, as RFC 2326 section 12.37 asks. Default 60 s; `Duration::ZERO` disables
+    /// enforcement (60 is still advertised).
     pub session_timeout: Duration,
     /// How long a connection without a session (none set up, or torn down) may send
     /// nothing before it is closed; once SETUP or ANNOUNCE makes a session,
@@ -494,7 +496,7 @@ fn read_udp(sock: &UdpSocket, server: &Weak<Inner>) {
         let Ok((n, from)) = r else { continue };
         let route = lock(&inner.routes).get(&from).map(|r| {
             if let Some(w) = r.watch.upgrade() {
-                w.touch();
+                w.touch_authorized();
             }
             (r.rec.clone(), r.media, r.rtcp)
         });
@@ -1019,7 +1021,6 @@ fn hub_status(e: &HubError) -> u16 {
 
 impl Handler for RtspSession {
     fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
-        self.watch.touch();
         // What one read brought arrived at once (the receiver reports' jitter): the clock is
         // read once, for the first RTP packet.
         let mut now = None;
@@ -1040,8 +1041,19 @@ impl Handler for RtspSession {
             match f {
                 Frame::Request(req) => {
                     let (resp, served) = match self.gate(c, &req) {
-                        Some(r) => (r, false),
-                        None => (self.handle(c, &req), true),
+                        Err(r) => {
+                            if self.registered && matches!(r.status, 401 | 403) {
+                                self.teardown();
+                                self.close_after = true;
+                            }
+                            (r, false)
+                        }
+                        Ok(authenticated) => {
+                            if authenticated {
+                                self.watch.authorize_touch(self.srv.cfg.session_timeout);
+                            }
+                            (self.handle(c, &req), true)
+                        }
                     };
                     let _ = c.send(&resp.encode(req.cseq()));
                     if served && req.method == "PLAY" && resp.status == 200 {
@@ -1055,6 +1067,7 @@ impl Handler for RtspSession {
                 }
                 Frame::Interleaved { channel, data } => {
                     self.interleaved(c, channel, &data, &mut now);
+                    self.watch.touch_authorized();
                 }
                 Frame::Response(_) | Frame::Reply(_) => {}
             }
@@ -1156,34 +1169,40 @@ impl RtspSession {
 
     /// What answers a request before the server handles it: 401 when
     /// [`RtspConfig::credentials`] refuses it, then [`RtspConfig::on_request`]'s answer.
-    /// `None`: the server handles it.
-    fn gate(&self, c: &Conn<Self>, req: &Request) -> Option<Response> {
+    /// `Ok`: the server handles it; the flag says the request was authenticated (or there
+    /// are no credentials configured) and may grant a new media-touch window.
+    fn gate(&self, c: &Conn<Self>, req: &Request) -> Result<bool, Response> {
         let cfg = &self.srv.cfg;
         let mut user = None;
-        if let Some(lookup) = &cfg.credentials {
+        let authenticated = if let Some(lookup) = &cfg.credentials {
             user = req
                 .header("authorization")
                 .and_then(|h| auth::verify(h, &req.method, &cfg.realm, &self.nonce, &**lookup));
             if user.is_none() && req.method != "OPTIONS" {
                 let [d, b] = auth::challenges(&cfg.realm, &self.nonce);
-                return Some(
-                    Response::new(401)
-                        .header("WWW-Authenticate", d)
-                        .header("WWW-Authenticate", b),
-                );
+                return Err(Response::new(401)
+                    .header("WWW-Authenticate", d)
+                    .header("WWW-Authenticate", b));
+            }
+            user.is_some()
+        } else {
+            true
+        };
+        if let Some(hook) = cfg.on_request.as_ref() {
+            let session_path = self.path.as_deref().filter(|_| self.registered);
+            if let Some(r) = hook(&RequestInfo {
+                method: &req.method,
+                uri: &req.uri,
+                headers: &req.headers,
+                session_path,
+                recording: session_path.is_some() && self.recorder.is_some(),
+                user: user.as_deref(),
+                peer: c.peer_addr(),
+            }) {
+                return Err(r);
             }
         }
-        let hook = cfg.on_request.as_ref()?;
-        let session_path = self.path.as_deref().filter(|_| self.registered);
-        hook(&RequestInfo {
-            method: &req.method,
-            uri: &req.uri,
-            headers: &req.headers,
-            session_path,
-            recording: session_path.is_some() && self.recorder.is_some(),
-            user: user.as_deref(),
-            peer: c.peer_addr(),
-        })
+        Ok(authenticated)
     }
 
     fn handle(&mut self, c: &Conn<Self>, req: &Request) -> Response {

@@ -83,6 +83,8 @@ struct LConn {
     kind: Kind,
     opened: Instant,
     last_active: Instant,
+    /// Last observed send progress while output was queued, for the write timeout.
+    write_mark: Option<(u64, Instant)>,
     bytes_in: u64,
     /// TCP: the peer sent FIN; the connection ends once its output has drained.
     peer_eof: bool,
@@ -544,6 +546,7 @@ impl Loop {
                 kind,
                 opened: now,
                 last_active: now,
+                write_mark: None,
                 bytes_in: 0,
                 peer_eof: false,
                 accepted,
@@ -953,6 +956,39 @@ impl Loop {
                 c.stats.idle_timeouts.add_local(1);
             }
             let e = io::Error::new(io::ErrorKind::TimedOut, "idle timeout");
+            self.finalize(id, Some(Error::Io(e)));
+        }
+        // Output that stops making progress on a TCP connection is pinned memory until it
+        // either drains or the write timeout closes it.
+        let mut write_timed_out = Vec::new();
+        for (&id, c) in self.conns.iter_mut() {
+            if matches!(c.kind, Kind::Udp { .. }) {
+                c.write_mark = None;
+                continue;
+            }
+            let Some(limit) = c.cfg.telemetry.live().write_timeout() else {
+                c.write_mark = None;
+                continue;
+            };
+            let (sent, pending, _, _) = c.inner.debug_state();
+            if pending == 0 {
+                c.write_mark = None;
+                continue;
+            }
+            match c.write_mark {
+                Some((mark, since)) if mark == sent => {
+                    if now.saturating_duration_since(since) >= limit {
+                        write_timed_out.push(id);
+                    }
+                }
+                _ => c.write_mark = Some((sent, now)),
+            }
+        }
+        for id in write_timed_out {
+            if let Some(c) = self.conns.get(&id) {
+                c.stats.write_timeouts.add_local(1);
+            }
+            let e = io::Error::new(io::ErrorKind::TimedOut, "write timeout");
             self.finalize(id, Some(Error::Io(e)));
         }
         // Dials that take too long.

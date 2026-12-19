@@ -34,6 +34,9 @@ pub(crate) struct Watch {
     start: Instant,
     /// Milliseconds since `start` of the last read.
     last: AtomicU64,
+    /// Milliseconds since `start` until which media may still extend the idle deadline after
+    /// a successfully authorized request. Zero: no media touch is authorized.
+    authorized_until: AtomicU64,
     /// Milliseconds since `start` (+1) when the pending partial message began; 0: none.
     partial: AtomicU64,
     ready: AtomicBool,
@@ -59,6 +62,30 @@ impl Watch {
     /// Bytes arrived.
     pub(crate) fn touch(&self) {
         self.last.store(self.now_ms(), Ordering::Relaxed);
+    }
+
+    /// A gate-approved request: refresh the idle deadline and allow media to do so until
+    /// `window` passes. A zero window keeps the authorization for the connection's lifetime.
+    pub(crate) fn authorize_touch(&self, window: Duration) {
+        let now = self.now_ms();
+        self.last.store(now, Ordering::Relaxed);
+        self.authorized_until.store(
+            if window.is_zero() {
+                u64::MAX
+            } else {
+                now.saturating_add(window.as_millis() as u64)
+            },
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Media or RTCP arrived: it keeps the session alive only while the last gate-approved
+    /// request's authorization window is still open.
+    pub(crate) fn touch_authorized(&self) {
+        let now = self.now_ms();
+        if now < self.authorized_until.load(Ordering::Relaxed) {
+            self.last.store(now, Ordering::Relaxed);
+        }
     }
 
     /// The handshake is done (the handshake deadline no longer applies).
@@ -149,6 +176,7 @@ pub(crate) fn watch(conn: &Arc<ConnInner>, d: Deadlines) -> Arc<Watch> {
     let w = Arc::new(Watch {
         start: Instant::now(),
         last: AtomicU64::new(0),
+        authorized_until: AtomicU64::new(0),
         partial: AtomicU64::new(0),
         ready: AtomicBool::new(false),
         started: AtomicBool::new(false),

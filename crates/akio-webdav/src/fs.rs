@@ -255,17 +255,39 @@ impl LocalFs {
     /// way sends the path through [`resolve_links`](Self::resolve_links).
     fn resolve(&self, path: &DavPath) -> io::Result<PathBuf> {
         let mut p = self.root.clone();
-        let mut exists = true;
-        for seg in path.segments() {
-            p.push(seg);
-            if !exists {
-                continue;
+        let mut segments = path.segments().peekable();
+        while let Some(seg) = segments.next() {
+            let last = segments.peek().is_none();
+            let dir = std::fs::read_dir(&p)?;
+            let mut found = false;
+            for entry in dir {
+                let entry = entry?;
+                if entry.file_name().as_os_str() == std::ffi::OsStr::new(seg) {
+                    found = true;
+                    break;
+                }
             }
+            if !found {
+                let mut candidate = p.clone();
+                candidate.push(seg);
+                if last
+                    && std::fs::symlink_metadata(&candidate)
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                {
+                    // The caller is creating this final name; no stored entry can alias it.
+                    return Ok(candidate);
+                }
+                // A case- or Unicode-folded file exists under a different spelling but is
+                // not this DavPath. Do not let the filesystem resolve the alias below.
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no such file or directory",
+                ));
+            }
+            p.push(seg);
             match std::fs::symlink_metadata(&p) {
                 Ok(m) if m.file_type().is_symlink() => return self.resolve_links(path),
                 Ok(_) => {}
-                // The rest does not exist yet: nothing below can be a link.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => exists = false,
                 Err(e) => return Err(e),
             }
         }
@@ -885,6 +907,25 @@ mod tests {
     fn local_fs() {
         let d = scratch("unit");
         exercise(&LocalFs::new(&d).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn local_fs_requires_exact_directory_entry_names() {
+        let d = scratch("exact");
+        let fs = LocalFs::new(&d).unwrap();
+        fs.write(&p("/Report.txt"), b"x").unwrap();
+        assert_eq!(
+            fs.metadata(&p("/report.txt")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        let composed = p("/\u{00e9}.txt");
+        let decomposed = p("/e\u{0301}.txt");
+        fs.write(&composed, b"y").unwrap();
+        assert_eq!(
+            fs.metadata(&decomposed).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

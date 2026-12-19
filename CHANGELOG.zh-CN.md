@@ -19,6 +19,10 @@ akio 的所有重要变更都记录在这里。格式遵循
   新增默认上限包括 `akio_bittorrent` piece 数、web-seed piece、`akio_media` MP4 总采样、
   `akio_wasm` 总表元素和 brotli 容器 chunk。补充了改动上限和授权检查的回归测试，
   `cargo test --workspace` 通过。
+- **akio-dpdk、akio-media、akio-webdav**：执行 DPDK TCP `write_timeout`，ICMPv6 Packet Too
+  Big 在校验在途 TCP 状态后才更新 PMTU；RTSP 拒绝或过期的授权会拆除已建立的会话并限制
+  媒体保活；WebDAV versioning 操作要求逐资源 ACL，`expand-property` 有界，下载强制
+  attachment 并带 `nosniff`，`LocalFs` 拒绝大小写/Unicode 别名。
 
 ## [1.0.0] - 2026-12-19
 

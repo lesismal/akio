@@ -2073,9 +2073,9 @@ impl Iface {
     }
 
     /// An ICMP / ICMPv6 error quoting one of our datagrams or segments.
-    fn on_icmp_error(&mut self, q: wire::Quoted, err: IcmpError, udp_hard: bool) {
+    fn on_icmp_error(&mut self, q: wire::Quoted, err: IcmpError, udp_hard: bool) -> bool {
         if q.src != self.net.src_for(q.dst) && !self.is_ours(q.src) {
-            return;
+            return false;
         }
         let remote = SocketAddr::new(q.dst, q.dst_port);
         match q.proto {
@@ -2085,19 +2085,25 @@ impl Iface {
                         port: q.src_port,
                         remote: Box::new(remote),
                     });
+                    return true;
                 }
+                false
             }
             PROTO_TCP => {
                 let Some(&idx) = self.table.get(&Key::new(q.src_port, remote)) else {
-                    return;
+                    return false;
                 };
-                if let Some(t) = self.slots[idx as usize].tcb.as_deref_mut() {
-                    t.on_icmp_error(err, q.seq);
+                let accepted = self.slots[idx as usize]
+                    .tcb
+                    .as_deref_mut()
+                    .is_some_and(|t| t.on_icmp_error(err, q.seq));
+                if accepted {
+                    self.mark_dirty(idx);
+                    self.settle(idx);
                 }
-                self.mark_dirty(idx);
-                self.settle(idx);
+                accepted
             }
-            _ => {}
+            _ => false,
         }
     }
 
@@ -2204,11 +2210,12 @@ impl Iface {
             wire6::ICMP6_PACKET_TOO_BIG => {
                 let mtu = u32::from_be_bytes(m.rest);
                 let Some(q) = m.quoted() else { return };
-                if let (Some(v6), IpAddr::V6(d)) = (self.net.v6.as_mut(), q.dst) {
-                    v6.learn_pmtu(d, mtu as usize, now);
-                }
                 let mtu = mtu.max(wire6::MIN_MTU as u32);
-                self.on_icmp_error(q, IcmpError::TooBig(mtu), false);
+                if self.on_icmp_error(q, IcmpError::TooBig(mtu), false) {
+                    if let (Some(v6), IpAddr::V6(d)) = (self.net.v6.as_mut(), q.dst) {
+                        v6.learn_pmtu(d, mtu as usize, now);
+                    }
+                }
             }
             wire6::ICMP6_UNREACHABLE => {
                 let Some(q) = m.quoted() else { return };

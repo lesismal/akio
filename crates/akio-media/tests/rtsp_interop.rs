@@ -1611,6 +1611,115 @@ fn on_request_sees_requests_and_answers_instead() {
     engine.shutdown();
 }
 
+/// A refused request for an established session revokes that session instead of leaving its
+/// subscription alive indefinitely.
+#[test]
+fn refused_request_tears_down_an_established_session() {
+    let hub = Hub::default();
+    let track = Track::video(Codec::H264, h264::Config::from_sets(SPS, PPS).encode());
+    let _p = hub
+        .publish("live/h", Arc::from(vec![track]), PeerInfo::default())
+        .unwrap();
+    let mut cfg = RtspConfig::default();
+    cfg.on_request = Some(Arc::new(|r: &RequestInfo<'_>| {
+        (r.header("x-token") != Some("ok")).then(|| Response::new(403))
+    }));
+    let (engine, addr) = start_on(hub.clone(), cfg);
+    let mut c = Client::connect(addr);
+    let url = format!("rtsp://{addr}/live/h");
+    assert_eq!(c.request("DESCRIBE", &url, "X-Token: ok\r\n", "").0, 200);
+    let (st, head, _) = c.request(
+        "SETUP",
+        &format!("{url}/trackID=0"),
+        "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nX-Token: ok\r\n",
+        "",
+    );
+    assert_eq!(st, 200, "{head}");
+    let session = session_of(&head);
+    let (st, _, _) = c.request(
+        "PLAY",
+        &url,
+        &format!("Session: {session}\r\nX-Token: ok\r\n"),
+        "",
+    );
+    assert_eq!(st, 200);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while hub.stream_info("live/h").unwrap().subscribers == 0 {
+        assert!(Instant::now() < deadline, "PLAY did not subscribe");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        c.request(
+            "GET_PARAMETER",
+            &url,
+            &format!("Session: {session}\r\n"),
+            ""
+        )
+        .0,
+        403
+    );
+    assert!(
+        closed_within(&mut c.s, Duration::from_secs(3)).is_some(),
+        "a refused session stayed open"
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while hub.stream_info("live/h").unwrap().subscribers != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "a refused session kept its subscription"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    engine.shutdown();
+}
+
+/// Interleaved media may refresh an authenticated session only while the window granted by
+/// its last approved request is open.
+#[test]
+fn interleaved_data_cannot_keep_a_revoked_session_alive() {
+    let (hub, engine, addr) = start(timeouts(5_000, 400));
+    let track = Track::video(Codec::H264, h264::Config::from_sets(SPS, PPS).encode());
+    let _p = hub
+        .publish("live/h", Arc::from(vec![track]), PeerInfo::default())
+        .unwrap();
+    let mut c = Client::connect(addr);
+    let url = format!("rtsp://{addr}/live/h");
+    let (st, head, _) = c.request(
+        "SETUP",
+        &format!("{url}/trackID=0"),
+        "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n",
+        "",
+    );
+    assert_eq!(st, 200, "{head}");
+    let session = session_of(&head);
+    assert_eq!(
+        c.request("PLAY", &url, &format!("Session: {session}\r\n"), "")
+            .0,
+        200
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while hub.stream_info("live/h").unwrap().subscribers == 0 {
+        assert!(Instant::now() < deadline, "PLAY did not subscribe");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let start = Instant::now();
+    let mut write_failed = false;
+    while start.elapsed() < Duration::from_millis(1600) {
+        // Empty interleaved frames are enough to exercise the media-touch path; the session
+        // has no publisher packets to confuse the read side.
+        if c.s.write_all(&[b'$', 0, 0, 0]).is_err() {
+            write_failed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        write_failed || closed_within(&mut c.s, Duration::from_secs(1)).is_some(),
+        "media kept an expired authorization window alive"
+    );
+    engine.shutdown();
+}
+
 /// A method the request hook saw and the user it was authenticated as.
 type Users = (String, Option<String>);
 
