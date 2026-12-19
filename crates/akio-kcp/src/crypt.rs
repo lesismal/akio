@@ -189,11 +189,13 @@ impl NonceCache {
 }
 
 thread_local! {
-    static NONCE_CACHE: std::cell::RefCell<NonceCache> = std::cell::RefCell::new(NonceCache {
-        pid: 0,
-        buf: [0; 1024],
-        used: 1024,
-    });
+    static NONCE_CACHE: std::cell::RefCell<NonceCache> = const {
+        std::cell::RefCell::new(NonceCache {
+            pid: 0,
+            buf: [0; 1024],
+            used: 1024,
+        })
+    };
 }
 
 /// The nonce: OS randomness (a nonce only has to be unpredictable and, for GCM, unique). On the

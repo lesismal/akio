@@ -7,9 +7,11 @@ mkdir -p "$DIR/bin" "$DIR/raw"
 cp "$DIR/src-cur/crates/akio-kcp/examples/kcp-bench.rs" "$DIR/src-base/crates/akio-kcp/examples/kcp-bench.rs"
 for side in base cur; do
   echo "# build kcp-bench-$side $(date -u +%FT%TZ)"
-  (cd "$DIR/src-$side" && flock -s /root/bench.lock env CARGO_TARGET_DIR="$DIR/target" \
+  # Separate target dirs: a shared one can consider the identically named example fresh
+  # after the other tree built it (cargo identifies it by name/version, not source path).
+  (cd "$DIR/src-$side" && flock -s /root/bench.lock env CARGO_TARGET_DIR="$DIR/target-$side" \
     cargo build --release -p akio-kcp --example kcp-bench)
-  cp "$DIR/target/release/examples/kcp-bench" "$DIR/bin/kcp-bench-$side"
+  cp "$DIR/target-$side/release/examples/kcp-bench" "$DIR/bin/kcp-bench-$side"
 done
 echo "# build kcp-go-bench $(date -u +%FT%TZ)"
 (cd "$DIR/src-cur/tools/interop/kcp" && flock -s /root/bench.lock \

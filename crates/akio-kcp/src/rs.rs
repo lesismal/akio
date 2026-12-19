@@ -4,7 +4,7 @@
 struct Gf {
     exp: [u8; 510],
     log: [u8; 256],
-    mul: Box<[[u8; 256]; 256]>,
+    mul: Vec<[u8; 256]>,
 }
 
 fn gf() -> &'static Gf {
@@ -13,7 +13,7 @@ fn gf() -> &'static Gf {
         let mut g = Gf {
             exp: [0; 510],
             log: [0; 256],
-            mul: Box::new([[0; 256]; 256]),
+            mul: vec![[0; 256]; 256],
         };
         let mut x: u32 = 1;
         for i in 0..255 {
