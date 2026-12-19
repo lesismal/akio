@@ -1,0 +1,5 @@
+date=2026-12-19T13:12:31+08:00
+kernel=Linux 7.0.0-44-generic
+cpus=16
+rounds=5 secs=2 srv_cpus=0-3 cli_cpus=4-7,12-15 xdp_cli_cpus=4-15 xdp_threads=12 conn_workers=16
+base=dd1bf4fcfc17b9608fea94d05defd7532e5be911 cur=ee9035b8166631dddf97c35577ed0b05ff558410

@@ -2649,6 +2649,38 @@ the packets dropped at XDP it pushes 1.76× more in native mode and 1.28× more 
 than when they go up the stack to a socket. Native XDP drops 1.52× the packets the socket path
 delivers.
 
+### eBPF acceleration tuning (M15-T19, 2026-12-19)
+
+On `gpu51` (Ryzen 7 7800X3D, Linux 7.0.0-44-generic, root) under `quiet.sh`,
+`2026-12-19 13:12:31-13:16:42 +08:00`: same-run A/B, base `dd1bf4fcf` (`main`) vs cur
+`ee9035b81`, 5 alternating rounds, 2 s each (1 s warm-up for echo), 80 rows, 0 failed; details
+in [report.md](../bench/results/ebpf-2026-12-19/report.md).
+
+The steering-hash eBPF program now reads the port word directly from `sk_reuseport_md.data`
+(direct packet access) and the IPv4 source with a 4-byte load; the non-shared tier reads its
+251-entry slot table through a direct map-value pointer instead of `bpf_map_lookup_elem`.
+`Steering::Cpu` uses an AND for power-of-two thread counts, the relay verdict drops a dead
+branch and XDP cap/cost use one-instruction immediates.
+
+`bpf_stats_enabled=1` (two alternating rounds, sum of `run_time_ns / run_cnt`):
+
+| Program (workload) | base ns/call | cur ns/call | cur/base |
+|---|---:|---:|---:|
+| `akio_steer_hash` (UDP echo, every datagram) | 123.02 | **102.87** | **0.836 (−16.4%)** |
+| `akio_steer_cpu` (UDP echo) | 62.20 | 62.15 | 0.999 |
+| `akio_relay` (socks sockmap) | 114.33 | 112.55 | 0.984 |
+| `akio_xdp_limit` (generic veth flood) | 130.04 | 130.41 | 1.003 |
+
+End-to-end medians (5 rounds; paired cur/base in parentheses is the median of per-round ratios,
+min–max): TCP echo CPU steering 731,183 → 732,481 req/s (`1.004`, `0.972–1.017`); TCP echo
+hash steering 657,199 → 692,826 (`1.069`, `0.952–1.157`); UDP echo hash steering 954,928 →
+886,798 (`0.941`, `0.791–0.976`); SOCKS sockmap upload 219.98 → 219.55 Gbit/s (`1.002`,
+`0.983–1.003`); XDP native/generic dropped (12-thread veth flood) 1.756/3.934 → 1.759/3.915
+Mpps (`0.999`/`0.996`). The hash-steering TCP/UDP rows are dominated by per-run hash placement
+(new ephemeral ports per run) and cannot resolve the ~20 ns/call saving; the deterministic
+CPU-steering, socks and XDP rows are neutral, and the per-call `bpf_stats` table is the
+sensitive measurement.
+
 ### Connectionless UDP
 
 **`DatagramsHandler` against per-peer UDP** (2026-11-21, ADR-065; gpu51, Ryzen 7 7800X3D, Linux

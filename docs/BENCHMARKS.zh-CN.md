@@ -2230,6 +2230,35 @@ psock backlog 工作线程中转发。按字节计它在这里并不更省：走
 native 模式下多推 1.76×，在 generic 模式下多推 1.28×（相对于包进入协议栈送往 socket 的情形）。
 native XDP 丢弃的包数是 socket 路径接收量的 1.52×。
 
+### eBPF 加速调优（M15-T19，2026-12-19）
+
+在 `gpu51`（Ryzen 7 7800X3D，Linux 7.0.0-44-generic，root）上用 `quiet.sh` 实测，
+`2026-12-19 13:12:31-13:16:42 +08:00`：同轮 A/B，base `dd1bf4fcf`（`main`）对 cur
+`ee9035b81`，5 轮交替，每轮 2 秒（echo 预热 1 秒），80 行，0 失败；细节见
+[report.md](../bench/results/ebpf-2026-12-19/report.md)。
+
+steering hash 的 eBPF 程序现在直接从 `sk_reuseport_md.data` 读端口字（直接包访问），IPv4
+源地址只读 4 字节；非共享层通过直接 map value 指针读取 251 项 slot 表，不再调用
+`bpf_map_lookup_elem`。`Steering::Cpu` 在线程数为 2 的幂时用 AND，relay verdict 去掉一个死
+分支，XDP cap/cost 在能放进 `i32` 时用单条立即数。
+
+`bpf_stats_enabled=1`（两轮交替，累加 `run_time_ns / run_cnt`）：
+
+| 程序（负载） | base ns/次 | cur ns/次 | cur/base |
+|---|---:|---:|---:|
+| `akio_steer_hash`（UDP echo，每个数据报） | 123.02 | **102.87** | **0.836（−16.4%）** |
+| `akio_steer_cpu`（UDP echo） | 62.20 | 62.15 | 0.999 |
+| `akio_relay`（socks sockmap） | 114.33 | 112.55 | 0.984 |
+| `akio_xdp_limit`（generic veth 洪泛） | 130.04 | 130.41 | 1.003 |
+
+端到端中位数（5 轮；括号中为每轮比值的中位数与最小–最大）：TCP echo CPU steering 731,183 →
+732,481 req/s（`1.004`，`0.972–1.017`）；TCP echo hash steering 657,199 → 692,826
+（`1.069`，`0.952–1.157`）；UDP echo hash steering 954,928 → 886,798（`0.941`，`0.791–0.976`）；
+SOCKS sockmap 上传 219.98 → 219.55 Gbit/s（`1.002`，`0.983–1.003`）；XDP native/generic 丢弃
+（12 线程 veth 洪泛）1.756/3.934 → 1.759/3.915 Mpps（`0.999`/`0.996`）。hash steering 的
+TCP/UDP 行被每次运行的新临时端口哈希分布噪声支配，分辨不出约 20 ns/次的节省；确定性的 CPU
+steering、socks 与 XDP 行持平，`bpf_stats` 的每次调用表才是敏感的测量。
+
 ### 无连接 UDP
 
 **`DatagramsHandler` 对比每对端连接的 UDP**（2026-11-21，ADR-065；gpu51，Ryzen 7 7800X3D，Linux

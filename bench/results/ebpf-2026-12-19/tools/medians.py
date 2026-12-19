@@ -32,17 +32,25 @@ def main(path):
             return "-" if v is None else ("%.3f" % v)
         print(f"| {case} | {tree} | {len(rs)} | {fmt(vals[0])} | {fmt(vals[1])} | {fmt(vals[2])} |")
     print()
-    print("| case | cur/base a (median of medians) | cur/base b | cur/base c |")
-    print("|---|---:|---:|---:|")
+    print("| case | paired a median (min-max) | paired b median (min-max) | paired c median (min-max) |")
+    print("|---|---|---|---|")
+    by_round = {}
+    for r in rows:
+        by_round.setdefault((r["case"], int(r["round"])), {})[r["tree"]] = r
     for case in sorted({c for c, _ in groups}):
-        b = med.get((case, "base"))
-        c = med.get((case, "cur"))
-        if not b or not c:
-            continue
-        out = []
-        for i in range(3):
-            out.append("-" if not b[i] or not c[i] else "%.3f" % (c[i] / b[i]))
-        print(f"| {case} | {out[0]} | {out[1]} | {out[2]} |")
+        cols = []
+        for k in "abc":
+            xs = []
+            for (c, _), d in by_round.items():
+                if c != case or "base" not in d or "cur" not in d:
+                    continue
+                b, t = num(d["base"][k]), num(d["cur"][k])
+                if b and t and b > 0 and t > 0:
+                    xs.append(t / b)
+            cols.append(
+                "-" if not xs else "%.3f (%.3f-%.3f)" % (statistics.median(xs), min(xs), max(xs))
+            )
+        print(f"| {case} | {cols[0]} | {cols[1]} | {cols[2]} |")
 
 
 if __name__ == "__main__":

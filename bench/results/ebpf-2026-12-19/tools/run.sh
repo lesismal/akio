@@ -20,7 +20,7 @@ RAW=${RAW:-raw}
 KH=/tmp/known_hosts_t19
 SSH=(ssh -i "$KEY" -o UserKnownHostsFile="$KH" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$HOST")
 RSH="ssh -i $KEY -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=accept-new"
-EXCLUDES=(--exclude '/.git' --exclude '/target' --exclude '/.claude' --exclude '/fuzz' --exclude '/book' --exclude '/api')
+EXCLUDES=(--exclude '/.git' --exclude '/target' --exclude '/.claude' --exclude '/book' --exclude '/api')
 
 fetch() {
   mkdir -p "$RES/$RAW"

@@ -25,6 +25,20 @@ akio 的所有重要变更都记录在这里。格式遵循
   保留接收批次 cork。公共 API、依赖和线格式均未改；kcp-go v5 互通的六种加密/FEC 组合双向和
   每 7 个丢 1 个的中继全部通过。报告：`bench/results/kcp-fec-2026-12-19/report.md`。
 
+### 性能：eBPF 加速调优（M15-T19）
+
+- **akio-ebpf**：在 `gpu51` `quiet.sh` 下（`2026-12-19 13:12:31-13:16:42 +08:00`；base
+  `dd1bf4fcf` 对 cur `ee9035b81`，5 轮交替，80 行，0 失败；
+  `bench/results/ebpf-2026-12-19/report.md`）调优手写 eBPF 程序。`Steering::Hash` 直接从
+  `sk_reuseport_md.data` 读端口字、IPv4 源地址只读 4 字节；非共享层通过直接 map value 指针
+  读取 slot 表，不再调用 `bpf_map_lookup_elem`；CPU steering 在线程数为 2 的幂时用 AND，
+  relay verdict 去掉死分支，XDP cap/cost 用单条立即数。`bpf_stats_enabled=1`（两轮累加
+  `run_time_ns/run_cnt`）：`akio_steer_hash` **123.02 → 102.87 ns/次（−16.4%）**；
+  `akio_steer_cpu` 62.20→62.15、`akio_relay` 114.33→112.55（−1.6%）、`akio_xdp_limit`
+  130.04→130.41。端到端对照持平：TCP echo CPU steering 1.004（0.972–1.017）、SOCKS sockmap
+  1.002、XDP native/generic 0.994/0.996；hash steering 的 TCP/UDP 端到端随每次运行的临时端口
+  哈希放置变化（0.952–1.157 / 0.791–0.976），不作为效果指标。公开 API 不变。DEV-PLAN 行 是/是。
+
 ### 性能：事件循环内存优化后续（M15-T55，ADR-233）
 
 - **akio-epoll、akio-uring、akio-http**：将 `LoopConn` / `Slot` 在 `akio-epoll` 上从 136 缩至

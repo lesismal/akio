@@ -27,6 +27,23 @@ All notable changes to `akio` are documented here. The format follows
   crypt/FEC combinations (both directions, drop-every-7th relay). Report:
   `bench/results/kcp-fec-2026-12-19/report.md`.
 
+### Performance: eBPF acceleration tuning (M15-T19)
+
+- **akio-ebpf**: tuned the hand-assembled eBPF programs on `gpu51` under `quiet.sh`
+  (`2026-12-19 13:12:31-13:16:42 +08:00`; base `dd1bf4fcf` vs cur `ee9035b81`, 5 alternating
+  rounds, 80 rows, 0 failed; `bench/results/ebpf-2026-12-19/report.md`). `Steering::Hash`
+  reads the port word directly from `sk_reuseport_md.data` and the IPv4 source in 4 bytes;
+  the non-shared tier reads its slot table through a direct map-value pointer instead of
+  `bpf_map_lookup_elem`; CPU steering uses an AND for power-of-two thread counts, the relay
+  verdict drops a dead branch, and XDP cap/cost use one-instruction immediates.
+  `bpf_stats_enabled=1` (`run_time_ns/run_cnt` over two rounds): `akio_steer_hash` **123.02 →
+  102.87 ns/call (−16.4%)**; `akio_steer_cpu` 62.20→62.15, `akio_relay` 114.33→112.55
+  (−1.6%), `akio_xdp_limit` 130.04→130.41. End-to-end controls unchanged: TCP echo CPU
+  steering 1.004 (0.972–1.017), SOCKS sockmap 1.002, XDP native/generic 0.994/0.996;
+  hash-steering TCP/UDP end-to-end varies with the per-run ephemeral-port hash placement
+  (0.952–1.157 / 0.791–0.976) and is not the measure. Public API unchanged. DEV-PLAN row
+  `yes` / `yes`.
+
 ### Performance: Event-loop memory optimization follow-up (M15-T55, ADR-233)
 
 - **akio-epoll, akio-uring, akio-http**: shrunk `LoopConn` / `Slot` from 136 → **64 B** (exact

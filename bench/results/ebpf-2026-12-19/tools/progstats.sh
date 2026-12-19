@@ -41,16 +41,18 @@ xdp_setup() {
 xdp_setup
 
 port=24000
-for r in 1 2 3; do
+for r in 1 2; do
   if [ $((r % 2)) -eq 0 ]; then order=(cur base); else order=(base cur); fi
   for tree in "${order[@]}"; do
-    # Steering: 16 workers opening and closing connections for one second.
+    # Steering: UDP datagrams (a connectionless listener selects a socket for every datagram,
+    # so the program's per-call cost is exercised without ephemeral TCP ports or hash-driven
+    # connection-placement noise).
     for mode in cpu hash; do
       port=$((port + 1))
-      AKIO_ACCEL=$mode taskset -c 0-3 "$BIN/bench-server-$tree" tcp "127.0.0.1:$port" 4 epoll >/dev/null 2>&1 &
+      AKIO_ACCEL=$mode taskset -c 0-3 "$BIN/bench-server-$tree" udp-dgram "127.0.0.1:$port" 4 epoll >/dev/null 2>&1 &
       local_pid=$!
       sleep 0.4
-      taskset -c 4-11 "$BIN/echo-bench" "127.0.0.1:$port" 16 64 1 8 connect >/dev/null 2>&1 || true
+      taskset -c 4-11 "$BIN/echo-bench" "127.0.0.1:$port" 64 64 1 8 udp >/dev/null 2>&1 || true
       add "$r" "akio_steer_$mode" "$tree"
       kill "$local_pid" 2>/dev/null || true
       wait "$local_pid" 2>/dev/null || true

@@ -35,12 +35,17 @@ fail_row() {
   row "$1" "$2" "$3" FAIL FAIL FAIL
 }
 
+positive() {
+  case "${1:-}" in '' | *[!0-9.]*) return 1 ;; esac
+  awk -v x="$1" 'BEGIN { exit !(x > 0) }'
+}
+
 run_steer_echo() { # round tree mode
   local r=$1 tree=$2 mode=$3
   port=$((port + 1))
   AKIO_ACCEL=$mode taskset -c "$SRV_CPUS" "$BIN/bench-server-$tree" tcp "127.0.0.1:$port" 4 epoll >/dev/null 2>&1 &
   server_pid=$!
-  sleep 0.5
+  sleep 0.8
   taskset -c "$CLI_CPUS" "$BIN/echo-bench" "127.0.0.1:$port" 256 64 "$WARM" 8 tcp >/dev/null 2>&1 || true
   local out rate
   out=$(taskset -c "$CLI_CPUS" "$BIN/echo-bench" "127.0.0.1:$port" 256 64 "$SECS" 8 tcp 2>/dev/null | tail -1)
@@ -48,7 +53,7 @@ run_steer_echo() { # round tree mode
   wait "$server_pid" 2>/dev/null || true
   server_pid=
   rate=$(printf '%s\n' "$out" | awk '{for(i=1;i<=NF;i++) if($i=="req/s"){print $(i-1); exit}}')
-  if [ -n "$rate" ]; then row "$r" "$tree" "steer-echo-$mode" "$rate" - -; else fail_row "$r" "$tree" "steer-echo-$mode"; fi
+  if positive "$rate"; then row "$r" "$tree" "steer-echo-$mode" "$rate" - -; else fail_row "$r" "$tree" "steer-echo-$mode"; fi
 }
 
 run_steer_connect() { # round tree mode
@@ -56,7 +61,7 @@ run_steer_connect() { # round tree mode
   port=$((port + 1))
   AKIO_ACCEL=$mode taskset -c "$SRV_CPUS" "$BIN/bench-server-$tree" tcp "127.0.0.1:$port" 4 epoll >/dev/null 2>&1 &
   server_pid=$!
-  sleep 0.5
+  sleep 0.8
   taskset -c "$CLI_CPUS" "$BIN/echo-bench" "127.0.0.1:$port" "$CONN_WORKERS" 64 "$WARM" 8 connect >/dev/null 2>&1 || true
   local out rate
   out=$(taskset -c "$CLI_CPUS" "$BIN/echo-bench" "127.0.0.1:$port" "$CONN_WORKERS" 64 "$SECS" 8 connect 2>/dev/null | tail -1)
@@ -64,7 +69,7 @@ run_steer_connect() { # round tree mode
   wait "$server_pid" 2>/dev/null || true
   server_pid=
   rate=$(printf '%s\n' "$out" | awk '{for(i=1;i<=NF;i++) if($i=="connections/s"){print $(i-1); exit}}')
-  if [ -n "$rate" ]; then row "$r" "$tree" "steer-connect-$mode" "$rate" - -; else fail_row "$r" "$tree" "steer-connect-$mode"; fi
+  if positive "$rate"; then row "$r" "$tree" "steer-connect-$mode" "$rate" - -; else fail_row "$r" "$tree" "steer-connect-$mode"; fi
 }
 
 run_steer_udp() { # round tree mode
@@ -72,7 +77,7 @@ run_steer_udp() { # round tree mode
   port=$((port + 1))
   AKIO_ACCEL=$mode taskset -c "$SRV_CPUS" "$BIN/bench-server-$tree" udp-dgram "127.0.0.1:$port" 4 epoll >/dev/null 2>&1 &
   server_pid=$!
-  sleep 0.5
+  sleep 0.8
   taskset -c "$CLI_CPUS" "$BIN/echo-bench" "127.0.0.1:$port" 64 64 "$WARM" 8 udp >/dev/null 2>&1 || true
   local out rate
   out=$(taskset -c "$CLI_CPUS" "$BIN/echo-bench" "127.0.0.1:$port" 64 64 "$SECS" 8 udp 2>/dev/null | tail -1)
@@ -80,7 +85,7 @@ run_steer_udp() { # round tree mode
   wait "$server_pid" 2>/dev/null || true
   server_pid=
   rate=$(printf '%s\n' "$out" | awk '{for(i=1;i<=NF;i++) if($i=="req/s"){print $(i-1); exit}}')
-  if [ -n "$rate" ]; then row "$r" "$tree" "steer-udp-$mode" "$rate" - -; else fail_row "$r" "$tree" "steer-udp-$mode"; fi
+  if positive "$rate"; then row "$r" "$tree" "steer-udp-$mode" "$rate" - -; else fail_row "$r" "$tree" "steer-udp-$mode"; fi
 }
 
 run_socks() { # round tree mode
@@ -147,13 +152,15 @@ run_xdp() { # round tree mode
 } >"$RAW/meta.txt"
 
 xdp_setup
+# The connection-churn mode is deliberately not part of the end-to-end rows: tens of thousands
+# of short connections per second fill the 64k loopback ephemeral ports with TIME_WAIT entries
+# and the later rows then fail. Per-SYN program cost is measured through bpf_stats instead
+# (progstats.sh).
 for r in $(seq 1 "$ROUNDS"); do
   if [ $((r % 2)) -eq 0 ]; then order=(cur base); else order=(base cur); fi
   for tree in "${order[@]}"; do
     run_steer_echo "$r" "$tree" cpu
     run_steer_echo "$r" "$tree" hash
-    run_steer_connect "$r" "$tree" cpu
-    run_steer_connect "$r" "$tree" hash
     run_steer_udp "$r" "$tree" hash
     run_socks "$r" "$tree" userspace
     run_socks "$r" "$tree" sockmap
