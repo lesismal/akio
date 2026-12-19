@@ -90,6 +90,7 @@ pub fn small_instance_limits() -> InstanceLimits {
     InstanceLimits {
         max_memory: 16 << 16,
         max_table_elements: 1000,
+        max_total_table_elements: 1000,
         max_value_stack: 16 << 10,
         max_call_depth: 200,
     }

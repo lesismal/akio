@@ -391,6 +391,17 @@ fn groups_are_limited() {
 }
 
 #[test]
+fn capture_working_memory_has_a_cross_product_limit() {
+    // Individually under the instruction and group limits, but the insts x slots matrix is
+    // over the budget.
+    let group = format!("({})", "a?".repeat(8));
+    assert_eq!(
+        Regex::new(&group.repeat(1000)).unwrap_err().message(),
+        "pattern too large"
+    );
+}
+
+#[test]
 #[cfg_attr(miri, ignore = "long inputs: minutes under Miri")]
 fn captures_are_linear() {
     let long = "a".repeat(20_000);

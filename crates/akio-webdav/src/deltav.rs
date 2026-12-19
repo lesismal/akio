@@ -771,7 +771,12 @@ impl Inner {
             "expand-property" => {
                 let mut s = xml_head();
                 s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
-                s.push_str(&self.expand(call, r, &body, 0));
+                let mut left = 1024usize;
+                let mut active = Vec::new();
+                let Some(expanded) = self.expand(call, r, &body, 0, &mut left, &mut active) else {
+                    return status(507);
+                };
+                s.push_str(&expanded);
                 s.push_str("</D:multistatus>");
                 xml_response(207, s)
             }

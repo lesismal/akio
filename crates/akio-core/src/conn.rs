@@ -3472,6 +3472,7 @@ impl ConnInner {
             close: false,
         });
         self.advance(o);
+        self.check_held(o);
     }
 
     /// Writes to a streaming position. Written straight to the socket when it is first in line,
@@ -3480,12 +3481,13 @@ impl ConnInner {
         let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
         let i = (seq - o.head) as usize;
+        let held = o.held;
         match o.entries.get_mut(i) {
             Some(Entry::Stream(s)) if !s.finished => {
                 if i == 0 && s.live {
                     return self.send_owned(data);
                 }
-                if s.pending.len() + data.len() > self.max_queued_bytes() {
+                if !self.held_room(held, data.len()) {
                     return Err(Error::Overloaded);
                 }
                 s.pending.extend_from_slice(&data);
@@ -3507,12 +3509,13 @@ impl ConnInner {
         let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
         let i = (seq - o.head) as usize;
+        let held = o.held;
         match o.entries.get_mut(i) {
             Some(Entry::Stream(s)) if !s.finished => {
                 if i == 0 && s.live {
                     return self.send(data);
                 }
-                if s.pending.len() + data.len() > self.max_queued_bytes() {
+                if !self.held_room(held, data.len()) {
                     return Err(Error::Overloaded);
                 }
                 s.pending.extend_from_slice(data);
@@ -3535,12 +3538,13 @@ impl ConnInner {
         let mut g = self.ordered_lock();
         let o: &mut Ordered = g.get_or_insert_with(Box::default);
         let i = (seq - o.head) as usize;
+        let held = o.held;
         match o.entries.get_mut(i) {
             Some(Entry::Stream(s)) if !s.finished => {
                 if i == 0 && s.live {
                     return self.send_slices(a, b, c);
                 }
-                if s.pending.len() + total > self.max_queued_bytes() {
+                if !self.held_room(held, total) {
                     return Err(Error::Overloaded);
                 }
                 s.pending.extend_from_slice(a);
@@ -3622,6 +3626,38 @@ impl ConnInner {
         if o.held > max || o.held + queued > max {
             self.ordered_sent(Err(Error::Overloaded));
         }
+    }
+
+    /// Whether `extra` more held bytes keep both the held bytes and the held-plus-queued
+    /// total within the connection's limit.
+    fn held_room(&self, held: usize, extra: usize) -> bool {
+        let w = self.lock();
+        let max = self.max_queued(&w);
+        let queued = w.queued + w.file_bytes as usize;
+        held.saturating_add(extra) <= max
+            && held.saturating_add(queued).saturating_add(extra) <= max
+    }
+
+    /// Bytes accepted for one stream that are not yet written: the connection's send queue
+    /// plus that stream's pending bytes behind the head position.
+    fn stream_queued_bytes(&self, seq: u64) -> usize {
+        let g = self.ordered_lock();
+        let pending = g
+            .as_ref()
+            .and_then(|o| {
+                let i = usize::try_from(seq.checked_sub(o.head)?).ok()?;
+                let entry = if i == 0 {
+                    o.entries.head.as_ref()
+                } else {
+                    o.entries.rest.get(i - 1)
+                };
+                match entry {
+                    Some(Entry::Stream(s)) => Some(s.pending.len()),
+                    _ => None,
+                }
+            })
+            .unwrap_or(0);
+        self.queued_bytes().saturating_add(pending)
     }
 
     /// Pauses reads while too many ordered responses are pending, or too many bytes are held
@@ -4676,7 +4712,9 @@ impl ResponseStream {
 
     /// Bytes accepted but not yet written to the socket, for pacing the producer.
     pub fn queued_bytes(&self) -> usize {
-        self.inner.as_ref().map_or(0, |i| i.queued_bytes())
+        self.inner
+            .as_ref()
+            .map_or(0, |i| i.stream_queued_bytes(self.seq))
     }
 
     /// Ends the response; later pipelined responses may go out.
@@ -5176,6 +5214,29 @@ mod coalesce_tests {
         let mut got2 = [0u8; 15];
         peer.read_exact(&mut got2).unwrap();
         assert_eq!(&got2, b"H2:live-2\r\nok\r\n");
+    }
+
+    #[test]
+    fn streamed_responses_share_one_aggregate_memory_bound() {
+        let (c, _peer) = conn();
+        c.set_max_queued_bytes(Some(30));
+        let s0 = c.reserve();
+        c.stream_open(s0, vec![b'H'; 10]);
+        let s1 = c.reserve();
+        c.stream_open(s1, vec![b'A'; 15]);
+        let s2 = c.reserve();
+        c.stream_open(s2, vec![b'B'; 15]);
+        assert_eq!(c.pending_responses(), (3, 30));
+        let stream = ResponseStream {
+            inner: Some(c.clone()),
+            seq: s2,
+        };
+        assert_eq!(stream.queued_bytes(), c.queued_bytes() + 15);
+        assert!(matches!(
+            c.stream_write_slice(s2, b"x"),
+            Err(Error::Overloaded)
+        ));
+        assert_eq!(c.pending_responses().1, 30);
     }
 }
 

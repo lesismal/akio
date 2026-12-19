@@ -44,6 +44,17 @@ pub(crate) fn server_config(cfg: &tls::ServerConfig, cid: Option<u8>) -> io::Res
         )
     };
     let p = cfg.__parts();
+    if p.client_auth.is_some()
+        && (p.client_ocsp != tls::RevocationPolicy::Off
+            || p.client_crls
+                .as_ref()
+                .is_some_and(|(_, policy)| *policy != tls::RevocationPolicy::Off))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "turn dtls: client-certificate revocation checking is not supported",
+        ));
+    }
     let key = akio_crypto::pkey::PrivateKey::from_pkcs8_der(&p.key_pkcs8)
         .map_err(|e| bad("private key", &e))?;
     let identity = Identity::new(p.chain.clone(), key).map_err(|e| bad("certificate", &e))?;

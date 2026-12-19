@@ -190,6 +190,8 @@ impl Acceptor for RtmpServer {
             app: String::new(),
             app_query: String::new(),
             tc_url: String::new(),
+            connected: false,
+            rejected: false,
             publish: None,
             play: None,
             play_stream: 0,
@@ -234,6 +236,8 @@ pub struct RtmpSession {
     app: String,
     app_query: String,
     tc_url: String,
+    connected: bool,
+    rejected: bool,
     publish: Option<Ingest>,
     play: Option<Subscription>,
     /// The stream id `play` plays on.
@@ -366,6 +370,9 @@ impl RtmpSession {
     }
 
     fn chunks(&mut self, c: &Conn<Self>, data: &[u8]) {
+        if self.rejected {
+            return;
+        }
         let Ok(msgs) = self.reader.feed(data) else {
             return c.close();
         };
@@ -377,7 +384,7 @@ impl RtmpSession {
         }
         for m in msgs {
             self.message(c, m);
-            if !c.is_open() {
+            if self.rejected || !c.is_open() {
                 return;
             }
         }
@@ -454,6 +461,7 @@ impl RtmpSession {
         let tx = vals.get(1).and_then(Value::as_f64).unwrap_or(0.0);
         match name {
             "connect" => {
+                self.connected = false;
                 let obj = vals.get(2);
                 let app = obj
                     .and_then(|o| o.get("app"))
@@ -482,9 +490,11 @@ impl RtmpSession {
                             ],
                         );
                         c.close_after_send();
+                        self.rejected = true;
                         return;
                     }
                 }
+                self.connected = true;
                 let enc = obj
                     .and_then(|o| o.get("objectEncoding"))
                     .and_then(Value::as_f64)
@@ -565,6 +575,18 @@ impl RtmpSession {
                 }
             }
             "publish" => {
+                if !self.connected {
+                    self.on_status(
+                        c,
+                        stream_id,
+                        "error",
+                        "NetConnection.Connect.Rejected",
+                        "connect required",
+                    );
+                    c.close_after_send();
+                    self.rejected = true;
+                    return;
+                }
                 let n = vals.get(3).and_then(Value::as_str).unwrap_or("");
                 let (path, q) = stream_path(&format!("{}?{}", self.app, self.app_query), n);
                 if path.is_empty() || n.is_empty() || self.publish.is_some() {
@@ -651,6 +673,18 @@ impl RtmpSession {
     }
 
     fn on_play(&mut self, c: &Conn<Self>, stream_id: u32, vals: &[Value]) {
+        if !self.connected {
+            self.on_status(
+                c,
+                stream_id,
+                "error",
+                "NetConnection.Connect.Rejected",
+                "connect required",
+            );
+            c.close_after_send();
+            self.rejected = true;
+            return;
+        }
         let n = vals.get(3).and_then(Value::as_str).unwrap_or("");
         let (path, q) = stream_path(&format!("{}?{}", self.app, self.app_query), n);
         if self.play.is_some() || path.is_empty() || n.is_empty() {

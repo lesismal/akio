@@ -72,9 +72,7 @@ impl DestRef<'_> {
     fn into_owned(self) -> Dest {
         match self {
             DestRef::Addr(a) => Dest::Addr(a),
-            DestRef::Name(raw, port) => {
-                Dest::Name(String::from_utf8_lossy(raw).into_owned(), port)
-            }
+            DestRef::Name(raw, port) => Dest::Name(String::from_utf8_lossy(raw).into_owned(), port),
         }
     }
 }
@@ -92,7 +90,11 @@ pub(crate) fn parse_header_ref(d: &[u8]) -> Option<(u8, DestRef<'_>, usize)> {
             let b: &[u8; 6] = b.get(..6)?.try_into().ok()?;
             let ip = Ipv4Addr::new(b[0], b[1], b[2], b[3]);
             let port = u16::from_be_bytes([b[4], b[5]]);
-            Some((frag, DestRef::Addr(SocketAddr::new(IpAddr::V4(ip), port)), 10))
+            Some((
+                frag,
+                DestRef::Addr(SocketAddr::new(IpAddr::V4(ip), port)),
+                10,
+            ))
         }
         4 => {
             let b: &[u8; 18] = b.get(..18)?.try_into().ok()?;
@@ -101,7 +103,7 @@ pub(crate) fn parse_header_ref(d: &[u8]) -> Option<(u8, DestRef<'_>, usize)> {
             let port = u16::from_be_bytes([b[16], b[17]]);
             Some((
                 frag,
-                DestRef::Addr(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(o)), port)),
+                DestRef::Addr(canon(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(o)), port))),
                 22,
             ))
         }
@@ -400,9 +402,7 @@ impl Assoc {
         }
         // The socket's family decides how the address is written.
         let wire = match (self.local_is_v6, to.ip()) {
-            (true, IpAddr::V4(v4)) => {
-                SocketAddr::new(IpAddr::V6(v4.to_ipv6_mapped()), to.port())
-            }
+            (true, IpAddr::V4(v4)) => SocketAddr::new(IpAddr::V6(v4.to_ipv6_mapped()), to.port()),
             (false, IpAddr::V6(_)) => return None, // unreachable from this socket
             _ => to,
         };
@@ -596,9 +596,7 @@ impl RelayPeer {
         if self.assoc.allowed_outcome(&dest) == AllowOutcome::Denied {
             return;
         }
-        if let Frag::Complete(dest, whole) =
-            self.reasm.push(Instant::now(), frag, &dest, payload)
-        {
+        if let Frag::Complete(dest, whole) = self.reasm.push(Instant::now(), frag, &dest, payload) {
             self.relay_to_owned(c, dest, &whole);
         }
     }
@@ -808,6 +806,13 @@ mod tests {
         assert_eq!((f, n), (0, 22));
         assert_eq!(d, DestRef::Addr("[2001:db8::1]:443".parse().unwrap()));
         assert_eq!(&v6[n..], b"abc");
+
+        // IPv4-mapped destinations are canonicalized before the Allow hook and cache use
+        // them, so they match the IPv4 address the relay actually sends to.
+        let mut mapped = Vec::new();
+        push_header(&mut mapped, "[::ffff:127.0.0.1]:80".parse().unwrap());
+        let (_, d, _) = parse_header_ref(&mapped).unwrap();
+        assert_eq!(d, DestRef::Addr("127.0.0.1:80".parse().unwrap()));
 
         let dom = b"\x00\x00\x02\x03\x09localhost\x00\x35ok";
         let (f, d, n) = parse_header_ref(dom).unwrap();

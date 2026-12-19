@@ -27,6 +27,9 @@ use crate::{
 
 /// Largest compiled program, in instructions.
 const MAX_INSTS: usize = 20_000;
+/// Most capture cells (instructions times capture slots) the Pike VM may allocate. The
+/// instructions and group count have separate limits; their product also needs one.
+const MAX_CAPTURE_CELLS: usize = 8 << 20;
 /// The most nodes compiling a pattern may visit. Repetitions of what compiles to nothing
 /// (`(?:){1000}{1000}{1000}`) push no instruction, so [`MAX_INSTS`] alone does not bound the
 /// work; this does.
@@ -366,6 +369,16 @@ impl Prog {
         let whole = parsed.opts.whole;
         let insts = Compiler::program(&parsed, false)?;
         let caps = Compiler::program(&parsed, true)?;
+        if caps
+            .len()
+            .saturating_mul(parsed.names.len().saturating_mul(2))
+            > MAX_CAPTURE_CELLS
+        {
+            return Err(Error {
+                pos: 0,
+                msg: "pattern too large",
+            });
+        }
         let looks = |f: fn(Look) -> bool| insts.iter().any(|i| matches!(i, Inst::Look(l) if f(*l)));
         let word_looks = looks(|l| matches!(l, Look::Word | Look::NotWord));
         let line_looks = looks(|l| matches!(l, Look::StartLine | Look::EndLine));

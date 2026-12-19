@@ -21,6 +21,12 @@ pub(crate) const MAX_RANGE: u64 = 4 << 20;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Web seeds kept per torrent.
 pub(crate) const MAX_WEB_SEEDS: usize = 16;
+/// Largest piece fetched through a web seed. Larger pieces use peers; cap the assembly
+/// buffer and its range requests instead of letting torrent metadata scale both without a
+/// bound.
+pub(crate) const MAX_PIECE: u32 = 16 << 20;
+/// Most web-seed piece fetches a torrent starts at the same time.
+pub(crate) const MAX_ACTIVE: usize = 2;
 
 /// One HTTP range of a piece fetch.
 #[derive(Debug, Clone)]
@@ -95,6 +101,11 @@ pub(crate) fn plan(base: &str, info: &Info, piece: u32) -> Fetch {
         size: info.piece_size(piece as usize) as usize,
         ranges,
     }
+}
+
+/// Whether a piece is within the web-seed fetch bounds.
+pub(crate) fn can_fetch(info: &Info, piece: u32) -> bool {
+    piece < info.num_pieces() as u32 && info.piece_size(piece as usize) <= MAX_PIECE
 }
 
 struct Assembly {
@@ -177,6 +188,7 @@ pub(crate) fn start(client: &Arc<ClientInner>, t: &Arc<TorrentShared>, f: Fetch)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bencode::{self, Value};
     use crate::metainfo::{Builder, TorrentVersion};
 
     #[test]
@@ -213,5 +225,25 @@ mod tests {
         let p2 = plan("http://h/s/", &multi.info, 2);
         assert_eq!(p2.ranges[0].url, "http://h/s/t/y");
         assert!(p2.ranges[0].whole_file);
+    }
+
+    #[test]
+    fn oversized_piece_is_not_fetched_from_web_seed() {
+        let info = |piece_length: u32, length: u32| {
+            let v = Value::dict()
+                .with("name", "big.bin")
+                .with("piece length", i64::from(piece_length))
+                .with("length", i64::from(length))
+                .with("pieces", vec![0u8; 20]);
+            Info::parse(&bencode::encode(&v)).unwrap()
+        };
+        assert!(!can_fetch(&info(MAX_PIECE * 2, MAX_PIECE * 2), 0));
+
+        let small = Builder::new("small.bin")
+            .piece_length(MAX_PIECE)
+            .build_bytes(&[1])
+            .unwrap();
+        assert!(can_fetch(&small.info, 0));
+        assert!(can_fetch(&info(MAX_PIECE, MAX_PIECE), 0));
     }
 }

@@ -911,6 +911,9 @@ struct PendingFec {
 struct Media {
     /// The fixed header (zeros until known) and the body bytes (zeros where unknown).
     pkt: Vec<u8>,
+    /// Body length declared by a rebuilt header. The vector grows only when rebuilt bytes
+    /// actually arrive; an attacker-supplied FEC length must not preallocate a full packet.
+    len: Option<usize>,
     /// The fixed header and the length are known.
     header: bool,
     /// Known body byte ranges, sorted and disjoint.
@@ -923,6 +926,7 @@ impl Media {
     fn received(packet: &[u8]) -> Media {
         Media {
             pkt: packet.to_vec(),
+            len: Some(packet.len() - 12),
             header: true,
             known: vec![(0, packet.len() - 12)],
             done: true,
@@ -932,7 +936,7 @@ impl Media {
     /// Whether body bytes `s..e` are known (bytes past a known length are zeros).
     fn covers(&self, s: usize, e: usize) -> bool {
         let e = if self.header {
-            e.min(self.pkt.len() - 12)
+            e.min(self.len.unwrap_or(0))
         } else {
             e
         };
@@ -948,7 +952,7 @@ impl Media {
     /// Stores body bytes from `s` (cut at the length once it is known).
     fn store(&mut self, s: usize, data: &[u8]) {
         let e = if self.header {
-            (s + data.len()).min(self.pkt.len() - 12)
+            (s + data.len()).min(self.len.unwrap_or(0))
         } else {
             s + data.len()
         };
@@ -973,8 +977,14 @@ impl Media {
 
     /// Sets the rebuilt fixed header and body length.
     fn set_header(&mut self, head: &[u8; 12], len: usize) {
-        self.pkt.resize(12 + len, 0);
+        if self.pkt.len() < 12 {
+            self.pkt.resize(12, 0);
+        }
+        if self.pkt.len() > 12 + len {
+            self.pkt.truncate(12 + len);
+        }
         self.pkt[..12].copy_from_slice(head);
+        self.len = Some(len);
         self.header = true;
         for r in &mut self.known {
             r.1 = r.1.min(len);
@@ -983,7 +993,7 @@ impl Media {
     }
 
     fn complete(&self) -> bool {
-        self.header && self.covers(0, self.pkt.len() - 12)
+        self.header && self.covers(0, self.len.unwrap_or(0))
     }
 }
 
@@ -1069,7 +1079,7 @@ impl FecDecoder {
             packet[0] &= !0x20;
             out.push(PartialPacket {
                 packet,
-                length: m.pkt.len() - 12,
+                length: m.len.unwrap_or_else(|| m.pkt.len() - 12),
             });
         }
         out
@@ -1228,7 +1238,7 @@ impl FecDecoder {
             if need_header {
                 pxcc ^= m.pkt[0] & 0x3f;
                 mpt ^= m.pkt[1];
-                len ^= (m.pkt.len() - 12) as u16;
+                len ^= m.len.unwrap_or_else(|| m.pkt.len() - 12) as u16;
                 ts ^= be32(&m.pkt, 4);
             }
             m.xor_into(level.start, &mut data);
@@ -1365,5 +1375,41 @@ pub mod red {
         out[1] = (out[1] & 0x80) | (primary.pt & 0x7f);
         out.extend_from_slice(primary.data);
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declared_recovered_length_does_not_preallocate_the_packet() {
+        let ssrc: u32 = 9;
+        let mut known = vec![0u8; 112];
+        known[0] = 0x80;
+        known[2..4].copy_from_slice(&10u16.to_be_bytes());
+        known[8..12].copy_from_slice(&ssrc.to_be_bytes());
+        let mut dec = FecDecoder::new(FecScheme::Ulpfec, ssrc);
+        assert!(dec.on_media(&known).is_empty());
+
+        let h = FecHeader {
+            pxcc_recovery: 0,
+            mpt_recovery: 0,
+            length_recovery: (known.len() - 12) as u16 ^ 0xffff,
+            ts_recovery: 0,
+            ssrc: None,
+            base_seq: 10,
+            offsets: vec![0, 1],
+            header_len: 14,
+            protection_len: 1,
+            ulp_levels: Vec::new(),
+        };
+        let mut fec = h.write(FecScheme::Ulpfec);
+        fec.push(0);
+        assert!(dec.on_fec(&fec).is_empty());
+
+        let recovered = dec.media.values().find(|m| m.len == Some(65535)).unwrap();
+        assert_eq!(recovered.pkt.len(), 13);
+        assert_eq!(recovered.known, [(0, 1)]);
     }
 }

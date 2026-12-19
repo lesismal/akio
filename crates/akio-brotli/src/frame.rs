@@ -25,6 +25,13 @@ use crate::{
 const SIGNATURE: [u8; 4] = [0x91, 0x0a, 0x42, 0x52];
 /// Container flag bit 2: several resources, metadata and a final footer.
 const MULTI: u8 = 4;
+/// Most chunks kept from one container. A one-byte zero varint is a valid empty padding
+/// chunk, so the decoded-content limit alone does not bound the chunk metadata.
+const MAX_CHUNKS: usize = 1 << 16;
+/// Most prefixes one shared-brotli dictionary may concatenate.
+const MAX_PREFIXES: usize = 15;
+/// Largest shared-brotli dictionary prefix.
+const MAX_PREFIX_BYTES: usize = (1 << 30) - 1;
 
 const PADDING: u8 = 0;
 const METADATA: u8 = 1;
@@ -462,7 +469,8 @@ struct Building {
 /// chunks by pointer, or by hash through `dictionary`, which returns the dictionary's bytes for
 /// a hash or `None`), or the continuation of the previous chunk's stream. All decoded content
 /// together (dictionaries and metadata included) must fit in `limit` bytes, or the result is
-/// [`Error::TooLarge`].
+/// [`Error::TooLarge`]. At most 65,536 chunks are accepted, so empty padding chunks cannot
+/// allocate unbounded chunk metadata.
 ///
 /// Fails with [`Error::BadContainer`] if the container is malformed, with
 /// [`Error::MissingDictionary`] if `dictionary` does not know a hash, and with the error of a
@@ -508,6 +516,9 @@ fn read(
     };
     let mut chunks = Vec::new();
     while r.pos < r.end {
+        if chunks.len() >= MAX_CHUNKS {
+            return bad();
+        }
         let c = parse_chunk(&mut r)?;
         r.pos = c.end;
         chunks.push(c);
@@ -660,7 +671,10 @@ fn resolve(
     let mut serialized: Option<SharedDictionary> = None;
     let mut prefixes = 0;
     for d in refs {
-        let bytes: Vec<u8> = match d.source {
+        if prefixes >= MAX_PREFIXES {
+            return bad();
+        }
+        let bytes: Cow<'_, [u8]> = match d.source {
             0 => {
                 // A whole resource: its first data chunk, earlier, complete.
                 if d.pointer >= pos {
@@ -673,7 +687,7 @@ fn resolve(
                 if !b.complete {
                     return bad();
                 }
-                b.res.data.clone()
+                Cow::Borrowed(&b.res.data)
             }
             1 => {
                 if d.pointer >= pos {
@@ -684,10 +698,10 @@ fn resolve(
                 }
                 contents
                     .binary_search_by_key(&d.pointer, |(p, _)| *p)
-                    .map(|i| contents[i].1.clone())
+                    .map(|i| Cow::Borrowed(contents[i].1.as_slice()))
                     .or_else(|_| bad())?
             }
-            _ => lookup(&d.hash).ok_or(Error::MissingDictionary)?,
+            _ => Cow::Owned(lookup(&d.hash).ok_or(Error::MissingDictionary)?),
         };
         if d.serialized {
             if serialized.is_some() {
@@ -697,15 +711,29 @@ fn resolve(
             if !s.prefix().is_empty() {
                 prefixes += 1;
             }
+            if prefix
+                .len()
+                .checked_add(s.prefix().len())
+                .is_none_or(|n| n > MAX_PREFIX_BYTES)
+            {
+                return bad();
+            }
             prefix.extend_from_slice(s.prefix());
             serialized = Some(s);
         } else {
             prefixes += 1;
+            if prefix
+                .len()
+                .checked_add(bytes.len())
+                .is_none_or(|n| n > MAX_PREFIX_BYTES)
+            {
+                return bad();
+            }
             prefix.extend_from_slice(&bytes);
         }
     }
     // At most 15 prefixes (Google's compound dictionary), and a prefix within a window.
-    if prefixes > 15 || prefix.len() > (1 << 30) - 1 {
+    if prefixes > MAX_PREFIXES || prefix.len() > MAX_PREFIX_BYTES {
         return bad();
     }
     Ok(match serialized {
@@ -1327,5 +1355,34 @@ mod tests {
             end: 9,
         };
         assert_eq!(r.varint(), Err(Error::BadContainer));
+    }
+
+    #[test]
+    fn shared_dictionary_prefix_work_stops_at_limit() {
+        let refs: Vec<DictRef> = (0..255u8)
+            .map(|i| DictRef {
+                source: 2,
+                serialized: false,
+                pointer: 0,
+                hash: [i; 32],
+            })
+            .collect();
+        let mut calls = 0;
+        let r = resolve(&refs, 0, &[], &[], &[], &mut |_| {
+            calls += 1;
+            Some(Vec::new())
+        });
+        assert!(matches!(r, Err(Error::BadContainer)));
+        assert_eq!(calls, MAX_PREFIXES);
+    }
+
+    #[test]
+    fn chunk_metadata_is_bounded() {
+        let mut c = vec![0x91, 0x0a, 0x42, 0x52, 0];
+        c.resize(5 + MAX_CHUNKS + 1, 0);
+        assert!(matches!(
+            read_container(&c, 1 << 24, &mut |_| None),
+            Err(Error::BadContainer)
+        ));
     }
 }

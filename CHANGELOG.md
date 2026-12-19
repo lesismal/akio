@@ -8,6 +8,20 @@ All notable changes to `akio` are documented here. The format follows
 [docs/api-stability.md](docs/api-stability.md). Deprecations follow
 [docs/deprecation.md](docs/deprecation.md). All crates of the workspace share one version.
 
+## [Unreleased]
+
+### Security: high-severity audit remediation (M14-T04)
+
+- **akio-bittorrent, akio-brotli, akio-grpc, akio-media, akio-protobuf, akio-regex,
+  akio-rtp, akio-socks, akio-tls, akio-turn, akio-wasm, akio-webdav, akio-webrtc, akio-core**:
+  bounded untrusted metadata, capture, compression, sample, frame, connection and stream
+  state; forged or missing protocol authorization state is now rejected; WebDAV versioning
+  expansion is bounded and file downloads are forced attachments with `nosniff`. New
+  default caps include `akio_bittorrent` piece counts, web-seed pieces, `akio_media` MP4
+  total samples, `akio_wasm` total table elements and brotli container chunks. Added
+  regression tests for the changed limits and authorization checks. `cargo test --workspace`
+  passes.
+
 ## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`

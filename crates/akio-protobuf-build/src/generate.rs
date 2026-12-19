@@ -602,12 +602,11 @@ fn doc(out: &mut String, indent: &str, text: &str, fallback: &str) {
             continue;
         }
         out.push(' ');
-        if line.starts_with("```") {
-            out.push_str(if !fence && line == "```" {
-                "```text"
-            } else {
-                line
-            });
+        if line.starts_with("```") || line.starts_with("~~~") {
+            // A `.proto` comment is untrusted input to the generated crate. Always replace
+            // any fence (including a language-tagged or tilde fence) with a text fence so
+            // rustdoc never collects it as a runnable doctest.
+            out.push_str(if fence { "```" } else { "```text" });
             fence = !fence;
         } else if fence {
             out.push_str(line);
@@ -615,6 +614,10 @@ fn doc(out: &mut String, indent: &str, text: &str, fallback: &str) {
             out.push_str(&markdown_safe(line));
         }
         out.push('\n');
+    }
+    if fence {
+        out.push_str(indent);
+        out.push_str("/// ```\n");
     }
 }
 
@@ -2180,5 +2183,24 @@ mod tests {
             markdown_safe("[d](https://x.org)"),
             "\\[d\\](<https://x.org>)"
         );
+    }
+
+    #[test]
+    fn doc_fences_cannot_become_rust_doctests() {
+        let mut out = String::new();
+        doc(
+            &mut out,
+            "",
+            "before\n```rust\nfn main() {}\n```\n~~~\nlet x = 1;\n~~~\nafter",
+            "fallback",
+        );
+        assert!(!out.contains("```rust"));
+        assert!(!out.contains("~~~"));
+        let fences: Vec<&str> = out.lines().filter(|l| l.contains("```")).collect();
+        assert_eq!(fences, ["/// ```text", "/// ```", "/// ```text", "/// ```"]);
+
+        let mut unclosed = String::new();
+        doc(&mut unclosed, "", "```rust\nfn main() {}", "fallback");
+        assert_eq!(unclosed, "/// ```text\n/// fn main() {}\n/// ```\n");
     }
 }

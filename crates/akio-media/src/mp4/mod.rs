@@ -145,6 +145,9 @@ pub struct Limits {
     pub max_tracks: usize,
     /// Most samples in a track. Default 2^24 (more than 77 hours at 60 fps).
     pub max_samples: u32,
+    /// Most samples in all tracks together. Default 2^24: per-track limits cannot bound
+    /// the total when a movie has many tracks.
+    pub max_total_samples: u64,
     /// Most edit list entries of a track. Default 1024.
     pub max_edits: usize,
     /// Most segments [`Plan::new`] cuts. Default 2^20.
@@ -158,6 +161,7 @@ impl Default for Limits {
             max_boxes: 1 << 16,
             max_tracks: 64,
             max_samples: 1 << 24,
+            max_total_samples: 1 << 24,
             max_edits: 1024,
             max_segments: 1 << 20,
         }

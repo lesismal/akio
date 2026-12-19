@@ -95,7 +95,9 @@ impl Plan {
             }
             cuts.push((k, at));
             while due <= at {
-                due = due.saturating_add(target);
+                due = due
+                    .checked_add(target)
+                    .ok_or(Mp4Error::Limit("segment deadline"))?;
             }
             Ok(())
         };

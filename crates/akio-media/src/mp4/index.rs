@@ -235,6 +235,8 @@ enum Cts {
 pub struct SampleIndex {
     len: u32,
     sizes: Sizes,
+    /// Cumulative sizes (`len + 1` entries) when sizes vary; empty for a constant size.
+    prefix: Vec<u64>,
     times: Vec<TimeRun>,
     end_dts: u64,
     cts: Cts,
@@ -273,9 +275,20 @@ impl SampleIndex {
         let sync = t.stss.map(|b| stss(b, len)).transpose()?;
         let (chunk_first, chunk_offset, data_bytes) =
             chunks(t.stsc, t.chunks, t.co64, len, &sizes, file_size)?;
+        let mut prefix = Vec::new();
+        if !matches!(sizes, Sizes::Constant(_)) {
+            prefix.reserve_exact(len as usize + 1);
+            prefix.push(0);
+            let mut total = 0u64;
+            for i in 0..len {
+                total += u64::from(sizes.get(i as usize));
+                prefix.push(total);
+            }
+        }
         Ok(SampleIndex {
             len,
             sizes,
+            prefix,
             times,
             end_dts,
             cts,
@@ -293,7 +306,8 @@ impl SampleIndex {
     /// sample, where the index keeps 1, 2 or 4 by the largest). It counts 4 bytes a sample
     /// for an `stsz` (by the field size for `stz2`, none when constant), 16 bytes an `stts`
     /// entry, the lesser of 8 bytes a `ctts` entry and 4 a sample, 4 bytes a sync sample and
-    /// 12 a chunk; entry counts over the sample count are taken as the sample count.
+    /// 12 a chunk, and an 8-byte cumulative-size prefix when sizes vary; entry counts over
+    /// the sample count are taken as the sample count.
     pub fn estimate_bytes(c: &TableCounts) -> usize {
         let n = c.samples as usize;
         let sizes = match c.size_bits {
@@ -301,6 +315,11 @@ impl SampleIndex {
             4 | 8 => n,
             16 => n.saturating_mul(2),
             _ => n.saturating_mul(4),
+        };
+        let prefix = if c.size_bits == 0 {
+            0
+        } else {
+            n.saturating_add(1).saturating_mul(8)
         };
         let times = (c.stts as usize).min(n) * size_of::<TimeRun>();
         let runs = (c.ctts as usize).min(n);
@@ -312,6 +331,7 @@ impl SampleIndex {
         let sync = c.stss.map_or(0, |k| (k as usize).min(n) * 4);
         let chunks = (c.chunks as usize).max(1).saturating_mul(12);
         sizes
+            .saturating_add(prefix)
             .saturating_add(times)
             .saturating_add(cts)
             .saturating_add(sync)
@@ -335,8 +355,8 @@ impl SampleIndex {
         }
         let r = self.times[self.time_run(i)];
         let c = self.chunk_of(i);
-        let first = self.chunk_first[c] as usize;
-        let offset = self.chunk_offset[c] + self.sizes.sum(first, i as usize);
+        let first = self.chunk_first[c];
+        let offset = self.chunk_offset[c] + self.offset_within(first, i as usize);
         Some(Sample {
             index: i,
             offset,
@@ -370,10 +390,18 @@ impl SampleIndex {
                 s.sync = v.partition_point(|&k| k < from);
             }
             s.chunk = self.chunk_of(from);
-            let first = self.chunk_first[s.chunk] as usize;
-            s.offset = self.chunk_offset[s.chunk] + self.sizes.sum(first, from as usize);
+            let first = self.chunk_first[s.chunk];
+            s.offset = self.chunk_offset[s.chunk] + self.offset_within(first, from as usize);
         }
         s
+    }
+
+    fn offset_within(&self, first: u32, to: usize) -> u64 {
+        if self.prefix.is_empty() {
+            self.sizes.sum(first as usize, to)
+        } else {
+            self.prefix[to] - self.prefix[first as usize]
+        }
     }
 
     /// Samples `from..to` in decode order.
@@ -468,6 +496,7 @@ impl SampleIndex {
             Cts::Dense(v) => v.capacity() * 4,
         };
         self.sizes.heap_bytes()
+            + self.prefix.capacity() * 8
             + self.times.capacity() * size_of::<TimeRun>()
             + cts
             + self.sync.as_ref().map_or(0, |v| v.capacity() * 4)

@@ -867,7 +867,21 @@ impl Inner {
 
     /// RFC 3253's `DAV:expand-property` for `r`: the properties `spec` names, each `DAV:href`
     /// in a value that `spec` expands replaced by a response for the resource it names.
-    pub(crate) fn expand(&self, call: &Call<'_>, r: &Res, spec: &Element, depth: usize) -> String {
+    pub(crate) fn expand(
+        &self,
+        call: &Call<'_>,
+        r: &Res,
+        spec: &Element,
+        depth: usize,
+        left: &mut usize,
+        active: &mut Vec<(String, String)>,
+    ) -> Option<String> {
+        let key = (self.res_href(r), spec.name.local.clone());
+        if *left == 0 || active.contains(&key) {
+            return None;
+        }
+        *left -= 1;
+        active.push(key);
         let now = Instant::now();
         let mut ok = String::new();
         let mut missing = String::new();
@@ -927,7 +941,15 @@ impl Inner {
                     };
                     let href = xml_unescape(&after[..end]);
                     match self.res_of_href(call.req, &href) {
-                        Some(target) => out.push_str(&self.expand(call, &target, p, depth + 1)),
+                        Some(target) => {
+                            match self.expand(call, &target, p, depth + 1, left, active) {
+                                Some(v) => out.push_str(&v),
+                                None => {
+                                    active.pop();
+                                    return None;
+                                }
+                            }
+                        }
                         None => {
                             let _ = write!(
                                 out,
@@ -959,7 +981,8 @@ impl Inner {
             }
         }
         s.push_str("</D:response>");
-        s
+        active.pop();
+        Some(s)
     }
 
     /// Reads of the versioning namespace need `DAV:read` on the root, changes

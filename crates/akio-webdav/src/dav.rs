@@ -1674,6 +1674,10 @@ impl Inner {
         };
         resp.headers.set("etag", etag);
         resp.headers.set("accept-ranges", "bytes");
+        // The Content-Type comes from the uploaded file's name. Never let an uploaded HTML
+        // or SVG document render inline under the WebDAV origin with the user's cookies.
+        resp.headers.set("x-content-type-options", "nosniff");
+        resp.headers.set("content-disposition", "attachment");
         resp
     }
 

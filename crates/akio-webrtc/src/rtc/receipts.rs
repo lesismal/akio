@@ -363,9 +363,18 @@ impl Rtc {
                 }
             }
         }
+        // Bound the total expanded sequence numbers processed from one RTCP packet. A
+        // single 64 KiB packet can otherwise carry many RLE blocks that each span 65535
+        // sequence numbers.
+        let mut rle_left = 65_535usize;
         for b in blocks {
             match b {
                 XrBlock::LossRle(r) => {
+                    let n = r.reported_seqs().count();
+                    if n > rle_left {
+                        continue;
+                    }
+                    rle_left -= n;
                     let i = entry(&mut sums, r.ssrc);
                     for (_, got) in r.decode() {
                         if got {
@@ -376,6 +385,11 @@ impl Rtc {
                     }
                 }
                 XrBlock::DuplicateRle(r) => {
+                    let n = r.reported_seqs().count();
+                    if n > rle_left {
+                        continue;
+                    }
+                    rle_left -= n;
                     let i = entry(&mut sums, r.ssrc);
                     sums[i].3 += r.decode().iter().filter(|(_, single)| !single).count() as u64;
                 }

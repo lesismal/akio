@@ -1236,8 +1236,12 @@ impl Hls {
     /// at once if every rendition is ready, else parks the request (checked every 50 ms).
     fn master(&self, name: &str, m: Arc<Multivariant>, format: SegmentFormat, ctx: &mut Context) {
         for path in m.paths() {
-            if let Ok(st) = self.stream(path, format, ctx) {
-                lock(&st.state).last_access = Some(Instant::now());
+            match self.stream(path, format, ctx) {
+                Ok(st) => {
+                    lock(&st.state).last_access = Some(Instant::now());
+                }
+                Err(HubError::Denied(r)) => return ctx.text(403, r),
+                Err(_) => {}
             }
         }
         let query = ctx.req().query().unwrap_or("").to_owned();
@@ -1314,6 +1318,7 @@ impl Hls {
         let running = self.muxer(path, format);
         if let Some(s) = running {
             if !lock(&s.state).ended {
+                self.authorize(path, ctx)?;
                 return Ok(s);
             }
         }
@@ -1330,6 +1335,14 @@ impl Hls {
         Ok(st)
     }
 
+    /// Runs the hub's per-play authorization for one HLS request. A muxer that is already
+    /// running does not pass through `Hub::subscribe`, so every resource path must check
+    /// explicitly; a new playlist subscription has its own check in `Hub::subscribe`.
+    fn authorize(&self, path: &str, ctx: &Context) -> Result<(), HubError> {
+        let info = PeerInfo::new("hls", Some(ctx.peer()), ctx.req().query().unwrap_or(""));
+        self.0.hub.authorize_subscribe(path, &info)
+    }
+
     /// Answers a request for key `n` of `path` (`key-<n>.key`, `?format=` naming the muxer
     /// when it is not the default format's).
     fn serve_key(&self, path: &str, n: &str, ctx: &mut Context) {
@@ -1339,10 +1352,19 @@ impl Hls {
         let Some(st) = self.format_of(ctx).and_then(|f| self.muxer(path, f)) else {
             return ctx.text(404, "not found");
         };
+        if let Err(e) = self.authorize(path, ctx) {
+            return match e {
+                HubError::Denied(r) => ctx.text(403, r),
+                _ => ctx.text(404, "not found"),
+            };
+        }
         let raw = {
             let mut g = lock(&st.state);
             g.last_access = Some(Instant::now());
-            g.keys.iter().find(|k| k.n == n).map(|k| k.raw)
+            g.keys
+                .iter()
+                .find(|k| k.n == n && k.uri.is_none())
+                .map(|k| k.raw)
         };
         let Some(raw) = raw else {
             return ctx.text(404, "not found");
@@ -1538,6 +1560,12 @@ impl Service for Hls {
                 Err(e) => return ctx.text(404, e.to_string()),
             }
         } else {
+            if let Err(e) = self.authorize(path, ctx) {
+                return match e {
+                    HubError::Denied(r) => ctx.text(403, r),
+                    _ => ctx.text(404, "not found"),
+                };
+            }
             match self.muxer(path, format) {
                 Some(s) => s,
                 None => return ctx.text(404, "not found"),

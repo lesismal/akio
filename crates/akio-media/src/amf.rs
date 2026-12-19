@@ -287,6 +287,29 @@ struct Amf3 {
     strings: Vec<String>,
     objects: Vec<Value>,
     traits: Vec<(Vec<String>, bool)>,
+    /// Bytes cloned from the string/object reference tables so far. References copy whole
+    /// values, so repeated references can otherwise multiply memory without more input.
+    cloned_bytes: usize,
+}
+
+/// Most bytes decoded by cloning an AMF3 reference in one message.
+const AMF3_CLONE_BUDGET: usize = 16 << 20;
+
+fn value_cost(v: &Value) -> usize {
+    let own = size_of::<Value>();
+    match v {
+        Value::String(s) => own.saturating_add(s.len()),
+        Value::Bytes(b) => own.saturating_add(b.len()),
+        Value::Array(a) => a.iter().fold(
+            own.saturating_add(a.capacity().saturating_mul(own)),
+            |n, v| n.saturating_add(value_cost(v)),
+        ),
+        Value::Object(p) | Value::EcmaArray(p) => p.iter().fold(
+            own.saturating_add(p.capacity().saturating_mul(size_of::<(String, Value)>())),
+            |n, (k, v)| n.saturating_add(k.len()).saturating_add(value_cost(v)),
+        ),
+        Value::Number(_) | Value::Bool(_) | Value::Null | Value::Undefined | Value::Date(_) => own,
+    }
 }
 
 struct Amf3Reader<'r, 'a> {
@@ -295,6 +318,14 @@ struct Amf3Reader<'r, 'a> {
 }
 
 impl Amf3Reader<'_, '_> {
+    fn charge(&mut self, bytes: usize) -> Result<(), AmfError> {
+        if self.t.cloned_bytes.saturating_add(bytes) > AMF3_CLONE_BUDGET {
+            return Err(AmfError::Invalid);
+        }
+        self.t.cloned_bytes += bytes;
+        Ok(())
+    }
+
     fn u29(&mut self) -> Result<u32, AmfError> {
         let mut v = 0u32;
         for i in 0..4 {
@@ -313,12 +344,10 @@ impl Amf3Reader<'_, '_> {
     fn string(&mut self) -> Result<String, AmfError> {
         let h = self.u29()?;
         if h & 1 == 0 {
-            return self
-                .t
-                .strings
-                .get((h >> 1) as usize)
-                .cloned()
-                .ok_or(AmfError::Invalid);
+            let i = (h >> 1) as usize;
+            let n = self.t.strings.get(i).ok_or(AmfError::Invalid)?.len();
+            self.charge(n)?;
+            return Ok(self.t.strings[i].clone());
         }
         let s = self.r.str_n((h >> 1) as usize)?;
         if !s.is_empty() {
@@ -327,12 +356,11 @@ impl Amf3Reader<'_, '_> {
         Ok(s)
     }
 
-    fn obj_ref(&self, h: u32) -> Result<Value, AmfError> {
-        self.t
-            .objects
-            .get((h >> 1) as usize)
-            .cloned()
-            .ok_or(AmfError::Invalid)
+    fn obj_ref(&mut self, h: u32) -> Result<Value, AmfError> {
+        let i = (h >> 1) as usize;
+        let n = value_cost(self.t.objects.get(i).ok_or(AmfError::Invalid)?);
+        self.charge(n)?;
+        Ok(self.t.objects[i].clone())
     }
 
     fn value(&mut self, depth: usize) -> Result<Value, AmfError> {
@@ -403,11 +431,21 @@ impl Amf3Reader<'_, '_> {
                     return self.obj_ref(h);
                 }
                 let (names, dynamic) = if h & 2 == 0 {
-                    self.t
+                    let i = (h >> 2) as usize;
+                    let n = self
+                        .t
                         .traits
-                        .get((h >> 2) as usize)
-                        .cloned()
+                        .get(i)
                         .ok_or(AmfError::Invalid)?
+                        .0
+                        .iter()
+                        .fold(0usize, |n, name| {
+                            n.saturating_add(size_of::<String>())
+                                .saturating_add(name.len())
+                        });
+                    self.charge(n)?;
+                    let (names, dynamic) = &self.t.traits[i];
+                    (names.clone(), *dynamic)
                 } else {
                     if h & 4 != 0 {
                         return Err(AmfError::Marker(0x0a)); // externalizable
@@ -586,5 +624,16 @@ mod tests {
         // AMF0 switching to AMF3.
         assert_eq!(decode_all(&[0x11, 0x03]).unwrap(), vec![Value::Bool(true)]);
         assert!(decode_amf3_all(&[0x06, 0x02]).is_err());
+    }
+
+    #[test]
+    fn amf3_reference_expansion_is_bounded() {
+        // One array [true], then 30 arrays that each reference the previous array twice.
+        // The input is linear; materialising the references would double the value each time.
+        let mut b = vec![0x09, 0x03, 0x01, 0x03];
+        for i in 0..30u8 {
+            b.extend_from_slice(&[0x09, 0x05, 0x01, 0x09, i * 2, 0x09, i * 2]);
+        }
+        assert_eq!(decode_amf3_all(&b), Err(AmfError::Invalid));
     }
 }

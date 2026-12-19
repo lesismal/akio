@@ -57,7 +57,7 @@ pub(super) fn print(m: &DynamicMessage, opts: &PrintOptions) -> String {
         opts,
         indent: 0,
     };
-    p.message(m);
+    p.message(m, 0);
     if opts.single_line {
         while p.out.ends_with(' ') {
             p.out.pop();
@@ -100,8 +100,11 @@ impl Printer<'_> {
         self.end_line();
     }
 
-    fn message(&mut self, m: &DynamicMessage) {
-        if m.descriptor().full_name() == "google.protobuf.Any" && self.any(m) {
+    fn message(&mut self, m: &DynamicMessage, depth: usize) {
+        if m.descriptor().full_name() == "google.protobuf.Any"
+            && depth < RECURSION_LIMIT
+            && self.any(m, depth)
+        {
             return;
         }
         for (fd, v) in m.fields() {
@@ -120,17 +123,17 @@ impl Printer<'_> {
                     };
                     for (k, x) in map {
                         self.open(&name);
-                        self.value_field("key", &kf, &k.to_value());
-                        self.value_field("value", &vf, x);
+                        self.value_field("key", &kf, &k.to_value(), depth);
+                        self.value_field("value", &vf, x, depth);
                         self.close();
                     }
                 }
                 Value::List(l) => {
                     for x in l {
-                        self.value_field(&name, &fd, x);
+                        self.value_field(&name, &fd, x, depth);
                     }
                 }
-                v => self.value_field(&name, &fd, v),
+                v => self.value_field(&name, &fd, v, depth),
             }
         }
         if self.opts.print_unknown_fields {
@@ -138,10 +141,10 @@ impl Printer<'_> {
         }
     }
 
-    fn value_field(&mut self, name: &str, fd: &FieldDescriptor, v: &Value) {
+    fn value_field(&mut self, name: &str, fd: &FieldDescriptor, v: &Value, depth: usize) {
         if let Value::Message(m) = v {
             self.open(name);
-            self.message(m);
+            self.message(m, depth + 1);
             self.close();
             return;
         }
@@ -185,7 +188,7 @@ impl Printer<'_> {
 
     /// An `Any` whose type is known, expanded (as `[type URL] { ... }`); false (nothing written)
     /// otherwise.
-    fn any(&mut self, m: &DynamicMessage) -> bool {
+    fn any(&mut self, m: &DynamicMessage, depth: usize) -> bool {
         let (url, value) = (m.get_by_name("type_url"), m.get_by_name("value"));
         let (Some(Value::String(url)), Some(Value::Bytes(value))) =
             (url.as_deref(), value.as_deref())
@@ -215,7 +218,7 @@ impl Printer<'_> {
             return false;
         }
         self.open(&format!("[{url}]"));
-        self.message(&inner);
+        self.message(&inner, depth + 1);
         self.close();
         if self.opts.print_unknown_fields {
             self.unknown(m.unknown_fields().as_bytes(), 0);

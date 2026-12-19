@@ -1778,44 +1778,62 @@ impl TorrentState {
                 length: BLOCK_SIZE.min(size - begin),
             });
         }
-        // 2. A new piece: random among the first few, then rarest first.
-        let cands: Vec<u32> = (0..info.num_pieces() as u32)
-            .filter(|&i| {
-                !self.have.get(i as usize)
-                    && p.have.get(i as usize)
-                    && !self.downloading.contains_key(&i)
-                    && !self.verifying.contains(&i)
-                    && !self.blocked.get(i as usize)
-                    && ok_piece(i)
-                    && !self.web_busy(i)
-                    && self.rank(i) > 0
-            })
-            .collect();
+        // 2. A new piece: random among the first few, then rarest first. Scan the piece space
+        // twice without materialising it: a remote v2 info dictionary may declare up to
+        // MAX_PIECES pieces, and a per-request Vec of them is itself a large allocation.
+        let n = info.num_pieces() as u32;
+        let eligible = |i: u32| {
+            !self.have.get(i as usize)
+                && p.have.get(i as usize)
+                && !self.downloading.contains_key(&i)
+                && !self.verifying.contains(&i)
+                && !self.blocked.get(i as usize)
+                && ok_piece(i)
+                && !self.web_busy(i)
+                && self.rank(i) > 0
+        };
         // The highest rank first: pieces reads wait for and readers' readahead in order, then
         // high-priority files, then the rest.
-        let top = cands.iter().map(|&i| self.rank(i)).max().unwrap_or(0);
-        let cands: Vec<u32> = if self.reading() || top > 1 {
-            cands.into_iter().filter(|&i| self.rank(i) == top).collect()
-        } else {
-            cands
-        };
-        if !cands.is_empty() {
-            let i = if top >= RANK_WINDOW || self.sequential {
-                cands[0] // in order: a reader reads on from here, or a sequential download
-            } else if self.have.count() < RANDOM_FIRST {
-                cands[crate::rand_u32() as usize % cands.len()]
+        let top = (0..n)
+            .filter(|&i| eligible(i))
+            .map(|i| self.rank(i))
+            .max()
+            .unwrap_or(0);
+        let only_top = self.reading() || top > 1;
+        let ordered = top >= RANK_WINDOW || self.sequential;
+        let random_first = self.have.count() < RANDOM_FIRST;
+        let mut ordered_first = None;
+        let mut chosen = None;
+        let mut seen = 0u64;
+        let mut min_available = u16::MAX;
+        for i in 0..n {
+            if !eligible(i) || (only_top && self.rank(i) != top) {
+                continue;
+            }
+            ordered_first.get_or_insert(i);
+            if ordered {
+                break;
+            }
+            if random_first {
+                seen += 1;
+                if u64::from(crate::rand_u32()) % seen == 0 {
+                    chosen = Some(i);
+                }
             } else {
-                let min = cands
-                    .iter()
-                    .map(|&i| self.availability[i as usize])
-                    .min()
-                    .unwrap_or(0);
-                let rarest: Vec<u32> = cands
-                    .into_iter()
-                    .filter(|&i| self.availability[i as usize] == min)
-                    .collect();
-                rarest[crate::rand_u32() as usize % rarest.len()]
-            };
+                let available = self.availability[i as usize];
+                if available < min_available {
+                    min_available = available;
+                    seen = 1;
+                    chosen = Some(i);
+                } else if available == min_available {
+                    seen += 1;
+                    if u64::from(crate::rand_u32()) % seen == 0 {
+                        chosen = Some(i);
+                    }
+                }
+            }
+        }
+        if let Some(i) = if ordered { ordered_first } else { chosen } {
             let size = info.piece_size(i as usize);
             let nb = block_count(size);
             let mut pd = PieceDl {
@@ -2073,14 +2091,12 @@ impl TorrentState {
                     cx.close.push(p.link.clone());
                     return;
                 };
-                for i in p.have.ones().collect::<Vec<_>>() {
+                let old = std::mem::replace(&mut p.have, bf.clone());
+                for i in old.ones() {
                     self.availability[i] = self.availability[i].saturating_sub(1);
                 }
                 for i in bf.ones() {
                     self.availability[i] += 1;
-                }
-                if let Some(p) = self.peers.get_mut(&key) {
-                    p.have = bf;
                 }
                 self.update_interest(key);
                 self.fill_requests(key);
@@ -2093,14 +2109,14 @@ impl TorrentState {
                     p.early_all = true;
                     return;
                 }
-                for i in p.have.ones().collect::<Vec<_>>() {
+                let old = std::mem::replace(&mut p.have, Bitfield::full(n));
+                for i in old.ones() {
                     self.availability[i] = self.availability[i].saturating_sub(1);
                 }
-                for a in &mut self.availability {
-                    *a += 1;
-                }
-                if let Some(p) = self.peers.get_mut(&key) {
-                    p.have = Bitfield::full(n);
+                for i in 0..n {
+                    if !old.get(i) {
+                        self.availability[i] += 1;
+                    }
                 }
                 self.update_interest(key);
                 self.fill_requests(key);
@@ -2159,12 +2175,13 @@ impl TorrentState {
                 }
             }
             Message::AllowedFast(i) => {
-                if let Some(p) = self.peers.get_mut(&key) {
-                    if (i as usize) < n || !has_info {
-                        p.allowed_fast.insert(i);
-                    }
+                let accepted = self
+                    .peers
+                    .get_mut(&key)
+                    .is_some_and(|p| add_allowed_fast(&mut p.allowed_fast, i, n, has_info));
+                if accepted {
+                    self.fill_requests(key);
                 }
-                self.fill_requests(key);
             }
             Message::Port(port) => {
                 if let Some(p) = self.peers.get(&key) {
@@ -3079,7 +3096,11 @@ impl TorrentState {
         let Some(info) = self.info.clone() else {
             return;
         };
+        let mut active = self.web_seeds.iter().filter(|w| w.piece.is_some()).count();
         for w in 0..self.web_seeds.len() {
+            if active >= webseed::MAX_ACTIVE {
+                break;
+            }
             if self.web_seeds[w].piece.is_some() || self.web_seeds[w].next_try > now {
                 continue;
             }
@@ -3087,7 +3108,8 @@ impl TorrentState {
                 return;
             }
             let free = |st: &Self, i: u32| {
-                st.rank(i) > 0
+                webseed::can_fetch(&info, i)
+                    && st.rank(i) > 0
                     && !st.have.get(i as usize)
                     && !st.downloading.contains_key(&i)
                     && !st.verifying.contains(&i)
@@ -3119,6 +3141,7 @@ impl TorrentState {
             let Some(i) = pick else { return };
             let ws = &mut self.web_seeds[w];
             ws.piece = Some(i);
+            active += 1;
             let fetch = webseed::plan(&ws.url, &info, i);
             self.took_download(u64::from(info.piece_size(i as usize)));
             cx.web.push(fetch);
@@ -3404,5 +3427,28 @@ fn allowed_fast_for(ih: &InfoHash, addr: SocketAddr, n: usize, index: u32) -> bo
     match addr.ip() {
         IpAddr::V4(ip) => allowed_fast_set(ih, ip, n as u32, ALLOWED_FAST).contains(&index),
         IpAddr::V6(_) => false,
+    }
+}
+
+/// Records one peer's AllowedFast index if it is meaningful and within the fast-set bound.
+/// A peer that sends it before the info dictionary cannot make us retain an unbounded set.
+fn add_allowed_fast(set: &mut HashSet<u32>, index: u32, n: usize, has_info: bool) -> bool {
+    has_info && (index as usize) < n && set.len() < ALLOWED_FAST && set.insert(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_fast_requires_info_and_is_bounded() {
+        let mut set = HashSet::new();
+        assert!(!add_allowed_fast(&mut set, 0, 100, false));
+        assert!(set.is_empty());
+        for i in 0..ALLOWED_FAST * 2 {
+            add_allowed_fast(&mut set, i as u32, 100, true);
+        }
+        assert_eq!(set.len(), ALLOWED_FAST);
+        assert!(!add_allowed_fast(&mut set, 99, 100, true));
     }
 }

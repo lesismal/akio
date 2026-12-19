@@ -65,6 +65,11 @@ impl std::error::Error for DemuxError {}
 const MAX_PENDING: usize = 1024;
 /// Largest PES reassembled.
 const MAX_PES: usize = 8 << 20;
+/// Largest in-band parameter set accepted (an SPS, PPS or VPS); real sets are a few KiB.
+const MAX_PARAM_SET: usize = 64 << 10;
+/// Most track-list re-announcements emitted for one program. Valid streams change codec
+/// configuration rarely; repeated alternation must not clone all tracks without limit.
+const MAX_REANNOUNCE: usize = 1024;
 /// How long (stream time) a stream may go without configuration before the tracks are
 /// announced without it.
 const CONFIG_WAIT: Time = 2 * SECOND;
@@ -112,6 +117,7 @@ pub struct Demuxer {
     first_time: Option<Time>,
     last_raw: Option<i64>,
     unwrapped: i64,
+    announcements: usize,
 }
 
 impl Demuxer {
@@ -620,6 +626,9 @@ impl Demuxer {
 
     /// Announces the tracks the streams have; `first` also flushes the held packets.
     fn announce(&mut self, first: bool, emit: &mut dyn FnMut(Event)) {
+        if !first && self.announcements >= MAX_REANNOUNCE {
+            return;
+        }
         let mut tracks = Vec::new();
         for (i, s) in self.streams.iter().enumerate() {
             self.track_of[i] = s.track.as_ref().map(|t| {
@@ -630,6 +639,7 @@ impl Demuxer {
         if tracks.is_empty() {
             return;
         }
+        self.announcements = self.announcements.saturating_add(1);
         let tracks: Tracks = Arc::from(tracks);
         self.announced = Some(tracks.clone());
         emit(Event::Tracks(tracks));
@@ -650,6 +660,9 @@ fn signed33(d: i64) -> i64 {
 }
 
 fn set(slot: &mut Vec<u8>, v: &[u8]) -> bool {
+    if v.len() > MAX_PARAM_SET {
+        return false;
+    }
     if slot.as_slice() == v {
         return false;
     }

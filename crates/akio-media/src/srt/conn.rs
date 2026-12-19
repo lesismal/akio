@@ -27,6 +27,8 @@ const ACK_INTERVAL: i64 = 10_000;
 const LIGHT_ACK_PACKETS: u32 = 64;
 const MIN_NAK_INTERVAL: i64 = 20_000;
 const MAX_NAK_RANGES: usize = 128;
+/// Most retransmission indices one received NAK can add to the send queue.
+const MAX_NAK_INDICES: usize = 1024;
 const ACK_HISTORY: usize = 64;
 const SND_DROP_MIN: i64 = 1_000_000;
 const DRIFT_WINDOW: u32 = 1000;
@@ -359,6 +361,9 @@ pub struct Conn {
     next_deliver: Option<i64>,
     last_recv: i64,
     next_nak: i64,
+    /// Start of the current incoming-NAK budget window and what is left in it.
+    nak_recv_at: i64,
+    nak_recv_budget: usize,
     next_ack: i64,
     pub(crate) ack_acked: u32,
     avail_sent: usize,
@@ -470,6 +475,8 @@ impl Conn {
             next_deliver: None,
             last_recv: 0,
             next_nak: 0,
+            nak_recv_at: 0,
+            nak_recv_budget: MAX_NAK_INDICES,
             next_ack: 0,
             ack_acked: 0,
             avail_sent: 0,
@@ -1313,11 +1320,25 @@ impl Conn {
 
     fn handle_nak(&mut self, cif: &[u8], now: i64) {
         self.stats.naks_received += 1;
+        let interval = self.nak_interval();
+        if now - self.nak_recv_at >= interval {
+            self.nak_recv_at = now;
+            self.nak_recv_budget = MAX_NAK_INDICES;
+        }
+        if self.nak_recv_budget == 0 {
+            return;
+        }
+        let budget = self.nak_recv_budget;
         let mut gone: Option<LossRange> = None;
         let base = self.snd_base;
         let sent = self.snd_sent as i64;
         let mut want = Vec::new();
+        let mut ranges = 0usize;
         parse_loss_list(cif, |mut from, to| {
+            if ranges >= MAX_NAK_RANGES || want.len() >= budget {
+                return;
+            }
+            ranges += 1;
             if seq_diff(from, base) < 0 {
                 let last = if seq_diff(to, base) >= 0 {
                     seq_add(base, -1)
@@ -1336,11 +1357,12 @@ impl Conn {
             let start = seq_diff(from, base);
             let end = seq_diff(to, base).min(sent - 1);
             let mut i = start;
-            while i <= end {
+            while i <= end && want.len() < budget {
                 want.push(i as usize);
                 i += 1;
             }
         });
+        self.nak_recv_budget = budget - want.len();
         for i in want {
             if let Some(p) = self.snd.get_mut(i) {
                 if !p.queued {
@@ -1428,15 +1450,17 @@ impl Conn {
         }
         let mut data = Some(payload.to_vec());
         let kk = ((h.info & KK_MASK) >> KK_SHIFT) as u8;
-        if kk != KK_NONE {
-            let ok = match (&self.crypt, data.as_mut()) {
-                (Some(c), Some(d)) => c.xor(kk, seq, d),
-                _ => false,
-            };
-            if !ok {
-                self.stats.packets_undecrypt += 1;
-                data = None;
-            }
+        // An encrypted connection must carry a key parity, never plaintext. Without a
+        // connection key only plaintext is valid. A malformed parity (3) is not even or odd.
+        let ok = match (&self.crypt, data.as_mut(), kk) {
+            (Some(c), Some(d), KK_EVEN) => c.xor(kk, seq, d),
+            (Some(c), Some(d), KK_ODD) => c.xor(kk, seq, d),
+            (None, _, KK_NONE) => true,
+            _ => false,
+        };
+        if !ok {
+            self.stats.packets_undecrypt += 1;
+            data = None;
         }
         let ts = self.unwrap_ts(h.ts);
         self.rcv[slot] = Some(RcvPacket { ts, payload: data });
@@ -1704,5 +1728,47 @@ impl Conn {
         if seq_diff(self.rcv_max, self.rcv_base) < 0 {
             self.rcv_max = self.rcv_base;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incoming_nak_expansion_and_rate_are_bounded() {
+        let now = Instant::now();
+        let mut c = Conn::caller(Config::default(), now).unwrap();
+        c.state = State::Connected;
+        c.peer_id = 2;
+        c.peer_flow_window = 8192;
+        c.peer_avail = 8192;
+        c.out.clear();
+        for _ in 0..8192 {
+            c.write(b"x", now).unwrap();
+        }
+        c.out.clear();
+        assert_eq!(c.snd_sent, 8192);
+
+        let from = c.snd_base;
+        let to = seq_add(from, 8191);
+        let mut cif = Vec::new();
+        write_loss_list(&mut cif, &[LossRange { from, to }]);
+        let mut nak = Vec::new();
+        Header {
+            ctrl: true,
+            typ: CTRL_NAK,
+            dst: c.socket_id,
+            ..Header::default()
+        }
+        .write(&mut nak);
+        nak.extend_from_slice(&cif);
+
+        let at = now + Duration::from_millis(200);
+        let before = c.stats().packets_retrans;
+        c.handle(&nak, at);
+        assert_eq!(c.stats().packets_retrans - before, MAX_NAK_INDICES as u64);
+        c.handle(&nak, at);
+        assert_eq!(c.stats().packets_retrans - before, MAX_NAK_INDICES as u64);
     }
 }

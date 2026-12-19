@@ -131,6 +131,7 @@ pub(crate) struct Frame {
 pub(crate) struct Runtime {
     pub(crate) id: u64,
     pub(crate) limits: InstanceLimits,
+    pub(crate) total_table_elements: u64,
     pub(crate) types: Vec<FuncType>,
     type_ids: HashMap<FuncType, u32>,
     pub(crate) funcs: Vec<FuncEntity>,
@@ -533,6 +534,7 @@ impl<S> Store<S> {
                 rt: Runtime {
                     id: NEXT_STORE.fetch_add(1, Ordering::Relaxed),
                     limits,
+                    total_table_elements: 0,
                     types: Vec::new(),
                     type_ids: HashMap::new(),
                     funcs: Vec::new(),
@@ -671,6 +673,17 @@ impl<S> Store<S> {
                 "table over InstanceLimits::max_table_elements",
             ));
         }
+        if self
+            .inner
+            .rt
+            .total_table_elements
+            .checked_add(u64::from(ty.limits.min))
+            .is_none_or(|n| n > self.inner.rt.limits.max_total_table_elements)
+        {
+            return Err(Trap::BadCall(
+                "tables over InstanceLimits::max_total_table_elements",
+            ));
+        }
         let init = init
             .to_slot(self.inner.rt.id)
             .ok_or(Trap::BadCall("a function of another store"))?;
@@ -689,6 +702,7 @@ impl<S> Store<S> {
             declared_max: ty.limits.max,
             elem: ty.elem,
         });
+        self.inner.rt.total_table_elements += u64::from(ty.limits.min);
         Table {
             store: self.inner.rt.id,
             index,
@@ -935,6 +949,19 @@ impl<S> Store<S> {
                 return Err(InstantiateError::Limit("max_table_elements"));
             }
         }
+        let new_tables = m.tables[m.imported_tables as usize..]
+            .iter()
+            .try_fold(0u64, |n, t| n.checked_add(u64::from(t.limits.min)))
+            .ok_or(InstantiateError::Limit("max_total_table_elements"))?;
+        if self
+            .inner
+            .rt
+            .total_table_elements
+            .checked_add(new_tables)
+            .is_none_or(|n| n > self.inner.rt.limits.max_total_table_elements)
+        {
+            return Err(InstantiateError::Limit("max_total_table_elements"));
+        }
         if let (Some(mt), false) = (m.memory, m.memory_imported) {
             if mt.limits.min > self.inner.rt.max_pages() {
                 return Err(InstantiateError::Limit("max_memory"));
@@ -1100,9 +1127,7 @@ impl<S> Store<S> {
             hosts: &self.hosts,
             interrupt: budget.interrupt_flag(),
         };
-        let r = self
-            .inner
-            .invoke(&ctx, f.index, args, results, &mut meter);
+        let r = self.inner.invoke(&ctx, f.index, args, results, &mut meter);
         self.inner.fuel_used = meter.used();
         if let Err(t) = &r {
             self.inner.end_on(t);

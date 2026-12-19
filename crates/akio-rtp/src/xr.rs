@@ -729,12 +729,21 @@ impl RleReport {
     /// whichever of the chunks and the interval ends first.
     #[must_use]
     pub fn decode(&self) -> Vec<(u16, bool)> {
-        let mut values = Vec::new();
-        for &c in &self.chunks {
+        let want = self.reported_seqs().count();
+        let mut values = Vec::with_capacity(want);
+        'chunks: for &c in &self.chunks {
+            if values.len() >= want {
+                break;
+            }
             if c & 0x8000 != 0 {
-                values.extend((0..15).map(|b| c & (1 << (14 - b)) != 0));
+                for b in 0..15 {
+                    if values.len() >= want {
+                        break 'chunks;
+                    }
+                    values.push(c & (1 << (14 - b)) != 0);
+                }
             } else {
-                let n = usize::from(c & 0x3fff);
+                let n = usize::from(c & 0x3fff).min(want - values.len());
                 values.extend(std::iter::repeat_n(c & 0x4000 != 0, n));
             }
         }

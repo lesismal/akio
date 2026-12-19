@@ -446,6 +446,21 @@ fn tables_grow_up_to_the_limit() {
 }
 
 #[test]
+fn tables_share_one_total_limit() {
+    let mut b = Builder::default();
+    b.table(4, None);
+    b.table(4, None);
+    let m = b.load();
+    let mut limits = InstanceLimits::default();
+    limits.max_total_table_elements = 7;
+    let mut s = Store::new((), limits);
+    assert_eq!(
+        s.instantiate(&m, &[], &Budget::unlimited()),
+        Err(InstantiateError::Limit("max_total_table_elements"))
+    );
+}
+
+#[test]
 fn out_of_bounds_accesses_trap() {
     let mut b = Builder::default();
     b.memory(1, None);

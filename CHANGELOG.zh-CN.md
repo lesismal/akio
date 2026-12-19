@@ -8,6 +8,18 @@ akio 的所有重要变更都记录在这里。格式遵循
 [docs/api-stability.zh-CN.md](docs/api-stability.zh-CN.md)。弃用遵循
 [docs/deprecation.zh-CN.md](docs/deprecation.zh-CN.md)。workspace 中所有 crate 共用一个版本号。
 
+## [Unreleased]
+
+### 安全：高危审计问题修复（M14-T04）
+
+- **akio-bittorrent、akio-brotli、akio-grpc、akio-media、akio-protobuf、akio-regex、
+  akio-rtp、akio-socks、akio-tls、akio-turn、akio-wasm、akio-webdav、akio-webrtc、akio-core**：
+  对不可信元数据、捕获矩阵、压缩容器、采样、帧、连接和流状态设置上限；拒绝缺失或伪造的
+  协议授权状态；WebDAV versioning 展开有界，文件下载强制 attachment 并带 `nosniff`。
+  新增默认上限包括 `akio_bittorrent` piece 数、web-seed piece、`akio_media` MP4 总采样、
+  `akio_wasm` 总表元素和 brotli 容器 chunk。补充了改动上限和授权检查的回归测试，
+  `cargo test --workspace` 通过。
+
 ## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布

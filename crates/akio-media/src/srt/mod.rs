@@ -66,6 +66,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::srt::packet::{HEADER_SIZE, KK_MASK};
 
     /// A caller and a listener wired back to back through a lossy, delaying link, driven by a
     /// simulated clock.
@@ -283,6 +284,34 @@ mod tests {
         assert!(sim.server.as_ref().unwrap().encrypted());
         check_all_in_order(&sim);
         assert_eq!(sim.server.as_ref().unwrap().stats().packets_undecrypt, 0);
+    }
+
+    #[test]
+    fn encrypted_session_rejects_plaintext_data() {
+        let mut sim = run(Some("0123456789abc"), Some("0123456789abc"), 0);
+        sim.got.clear();
+        sim.caller.write(b"forged!", sim.now).unwrap();
+        let mut packets = sim.caller.take_output();
+        let p = packets
+            .iter_mut()
+            .find(|p| p[0] & 0x80 == 0)
+            .expect("a data packet");
+        let info = u32::from_be_bytes([p[4], p[5], p[6], p[7]]) & !KK_MASK;
+        p[4..8].copy_from_slice(&info.to_be_bytes());
+        p[HEADER_SIZE..].copy_from_slice(b"forged!");
+        let before = sim.server.as_ref().unwrap().stats().packets_undecrypt;
+        sim.server.as_mut().unwrap().handle(p, sim.now);
+        assert_eq!(
+            sim.server.as_ref().unwrap().stats().packets_undecrypt,
+            before + 1
+        );
+        for _ in 0..200 {
+            sim.step(Duration::from_millis(5), &Config::default());
+        }
+        assert!(
+            sim.got.is_empty(),
+            "plaintext was delivered as encrypted data"
+        );
     }
 
     #[test]

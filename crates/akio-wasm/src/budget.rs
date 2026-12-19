@@ -25,6 +25,9 @@ pub struct InstanceLimits {
     pub max_memory: usize,
     /// The most elements a table may have (10 M); `table.grow` past it returns `-1`.
     pub max_table_elements: u32,
+    /// The most elements all tables in a store may hold together (10 M). Per-table limits
+    /// alone let a module with many tables allocate multiples of this.
+    pub max_total_table_elements: u64,
     /// The value stack, in 8-byte slots (1 Mi, 8 MiB): every frame's locals and operands. A call
     /// whose frame would pass it traps with [`Trap::ValueStackExhausted`].
     pub max_value_stack: u32,
@@ -37,6 +40,7 @@ impl Default for InstanceLimits {
         Self {
             max_memory: 128 << 20,
             max_table_elements: 10_000_000,
+            max_total_table_elements: 10_000_000,
             max_value_stack: 1 << 20,
             max_call_depth: 10_000,
         }

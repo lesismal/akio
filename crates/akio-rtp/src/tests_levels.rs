@@ -391,6 +391,21 @@ fn xr_rle_rfc3611_examples() {
 }
 
 #[test]
+fn rle_decode_never_expands_past_reported_interval() {
+    let r = RleReport {
+        ssrc: 1,
+        thinning: 0,
+        begin_seq: 0,
+        end_seq: 5,
+        // Each chunk alone would add 16383 entries; the interval reports only five.
+        chunks: vec![0x7fff; 64],
+    };
+    let decoded = r.decode();
+    assert_eq!(decoded.len(), 5);
+    assert_eq!(decoded, (0..5).map(|seq| (seq, true)).collect::<Vec<_>>());
+}
+
+#[test]
 fn rle_encode_decode_round_trips() {
     let mut rng = Rng(3);
     for case in 0..300 {

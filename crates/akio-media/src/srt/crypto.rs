@@ -255,7 +255,12 @@ impl Cryptor {
 
     /// XORs `data` (the payload of packet `seq`) with key `kk`; `false` without that key.
     pub(crate) fn xor(&self, kk: u8, seq: u32, data: &mut [u8]) -> bool {
-        let Some(aes) = (if kk == KK_ODD { &self.odd } else { &self.even }) else {
+        let key = match kk {
+            KK_EVEN => &self.even,
+            KK_ODD => &self.odd,
+            _ => return false,
+        };
+        let Some(aes) = key else {
             return false;
         };
         let mut iv = [0u8; 16];

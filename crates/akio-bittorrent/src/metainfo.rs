@@ -27,6 +27,11 @@ use akio_crypto::hash::Sha1;
 use crate::bencode::{self, Value};
 use crate::merkle::{self, Hash};
 
+/// Largest piece count an info dictionary may declare. A v2 info dictionary can name an
+/// enormous piece count in a few hundred bytes; this bounds the per-piece bitfield,
+/// availability table and piece-picker scan before any of them is allocated.
+const MAX_PIECES: usize = 1 << 20;
+
 /// The 20-byte hash peers, trackers and the DHT name a torrent by: the SHA-1 of the info
 /// dictionary (v1 and hybrid torrents), or the v2 hash truncated to 20 bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -255,8 +260,21 @@ fn safe_component(c: &str) -> bool {
     !c.is_empty()
         && c != "."
         && c != ".."
-        && !c.contains(['/', '\\', '\0'])
-        && !(c.len() >= 2 && c.as_bytes()[1] == b':') // a Windows drive
+        && !c.contains(['/', '\\', '\0', ':'])
+        // Win32 (CreateFileW and friends) strips trailing dots and spaces from a component,
+        // so `.. ` or `. ` would otherwise turn into a parent/current directory name there.
+        && !c.ends_with(['.', ' '])
+        && !is_windows_device(c)
+}
+
+/// A DOS device name (also reserved on Windows with an extension): writing it would address
+/// the device rather than a file below the download directory.
+fn is_windows_device(c: &str) -> bool {
+    let stem = c.split('.').next().unwrap_or(c).to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
 }
 
 /// A v2 file from the file tree.
@@ -484,10 +502,14 @@ impl Info {
             }
             (None, None) => return Err(MetaError::Invalid("pieces")),
         };
+        let num_pieces = total_length.div_ceil(pl);
+        if num_pieces > MAX_PIECES as u64 {
+            return Err(MetaError::Invalid("too many pieces"));
+        }
         Ok(Info {
             name,
             piece_length,
-            num_pieces: total_length.div_ceil(pl) as usize,
+            num_pieces: num_pieces as usize,
             pieces,
             files,
             single_file,
@@ -1805,5 +1827,44 @@ mod tests {
         let h = InfoHash::of(b"x");
         assert_eq!(InfoHash::from_hex(&h.to_hex()), Some(h));
         assert_eq!(InfoHash::from_hex("zz"), None);
+    }
+
+    #[test]
+    fn windows_unsafe_components_refused() {
+        for bad in [
+            ".. ", ". ", "a.", "a ", "...", "a:b", "CON", "con.txt", "COM1", "LPT9.bin",
+        ] {
+            assert!(!safe_component(bad), "{bad:?}");
+        }
+        for good in ["a", "a..b", "..a", ".a", "a.b", "COM0", "LPT10"] {
+            assert!(safe_component(good), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn enormous_v2_piece_count_is_refused() {
+        let raw = |length: u64| {
+            let leaf = Value::dict().with(
+                "",
+                Value::dict()
+                    .with("length", length as i64)
+                    .with("pieces root", vec![0u8; 32]),
+            );
+            let info = Value::dict()
+                .with("meta version", 2)
+                .with("name", "n")
+                .with("piece length", 16384)
+                .with("file tree", Value::dict().with("big.bin", leaf));
+            bencode::encode(&info)
+        };
+        let boundary = MAX_PIECES as u64 * 16384;
+        assert_eq!(
+            Info::parse(&raw(boundary)).unwrap().num_pieces(),
+            MAX_PIECES
+        );
+        assert!(matches!(
+            Info::parse(&raw(boundary + 16384)),
+            Err(MetaError::Invalid(_))
+        ));
     }
 }

@@ -372,10 +372,19 @@ fn remote_codecs(cfg: &ConfigInner, m: &Media, kind: MediaKind) -> Vec<CodecPara
         let name = f.next().unwrap_or("").to_owned();
         let clock = f.next().and_then(|c| c.parse().ok()).unwrap_or(0);
         let ch = f.next().and_then(|c| c.parse().ok());
+        if maps.iter().any(|x| x.0 == pt) {
+            continue;
+        }
+        if maps.len() >= 128 {
+            break;
+        }
         maps.push((pt, name, clock, ch));
     }
     // Static payload types without rtpmap.
     for f in &m.fmts {
+        if maps.len() >= 128 {
+            break;
+        }
         if let Ok(pt) = f.parse::<u8>() {
             if maps.iter().any(|x| x.0 == pt) {
                 continue;

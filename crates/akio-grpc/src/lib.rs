@@ -174,6 +174,13 @@ pub const DEFAULT_MAX_MESSAGE: usize = 4 << 20;
 /// Default most bytes of messages gathered for one call by [`GrpcClient::collect`] /
 /// [`GrpcClient::unary`] (responses) and by [`GrpcServer::client_stream`] (requests): 64 MiB.
 pub const DEFAULT_MAX_COLLECT: usize = 64 << 20;
+/// Collected messages are charged at least this much, so an unlimited stream of empty frames
+/// cannot grow the message vector for free.
+const COLLECT_MESSAGE_OVERHEAD: usize = size_of::<Vec<u8>>();
+
+fn collect_cost(len: usize) -> usize {
+    len.max(COLLECT_MESSAGE_OVERHEAD)
+}
 
 /// Default longest deadline a client may ask for with `grpc-timeout`
 /// ([`GrpcServer::max_deadline`]): 24 hours.
@@ -663,7 +670,7 @@ impl GrpcServer {
                     if sink.is_finished() {
                         return;
                     }
-                    total = total.saturating_add(m.len());
+                    total = total.saturating_add(collect_cost(m.len()));
                     if total > max {
                         all = Vec::new();
                         return sink.finish(Status::new(
@@ -700,8 +707,9 @@ impl GrpcServer {
     }
 
     /// Most bytes of request messages a [`client_stream`](Self::client_stream) method gathers
-    /// for one call (default [`DEFAULT_MAX_COLLECT`], 64 MiB). Applies to the methods
-    /// registered after it is set.
+    /// for one call (default [`DEFAULT_MAX_COLLECT`], 64 MiB). Each message is charged at
+    /// least `size_of::<Vec<u8>>()` bytes so empty messages are bounded too. Applies to the
+    /// methods registered after it is set.
     #[must_use]
     pub fn max_collect_bytes(mut self, n: usize) -> GrpcServer {
         self.max_collect = n;
@@ -942,7 +950,7 @@ impl OnPool {
         let start = {
             let mut st = self.state();
             if let Some(b) = &m {
-                st.queued = st.queued.saturating_add(b.len());
+                st.queued = st.queued.saturating_add(collect_cost(b.len()));
                 if st.queued > self.max_queued {
                     st.queue.clear();
                     drop(st);
@@ -1010,7 +1018,7 @@ impl OnPool {
                 let mut st = self.state();
                 match st.queue.pop_front() {
                     Some(m) => {
-                        st.queued -= m.as_ref().map_or(0, Vec::len);
+                        st.queued -= m.as_ref().map_or(0, |b| collect_cost(b.len()));
                         m
                     }
                     None => {
@@ -1173,8 +1181,9 @@ impl GrpcClient {
     }
 
     /// Most bytes of response messages [`collect`](Self::collect) and
-    /// [`unary`](Self::unary) gather for one call (default [`DEFAULT_MAX_COLLECT`], 64 MiB);
-    /// past it the call returns `RESOURCE_EXHAUSTED` at once.
+    /// [`unary`](Self::unary) gather for one call (default [`DEFAULT_MAX_COLLECT`], 64 MiB).
+    /// Each message is charged at least `size_of::<Vec<u8>>()` bytes so empty messages are
+    /// bounded too; past the limit the call returns `RESOURCE_EXHAUSTED` at once.
     #[must_use]
     pub fn max_collect_bytes(mut self, n: usize) -> GrpcClient {
         self.max_collect = n;
@@ -1354,7 +1363,7 @@ impl GrpcClient {
                 if g.1 > max {
                     return; // over already: the call has returned
                 }
-                g.1 = g.1.saturating_add(m.len());
+                g.1 = g.1.saturating_add(collect_cost(m.len()));
                 if g.1 > max {
                     g.0 = Vec::new();
                     drop(g);
@@ -1704,6 +1713,11 @@ mod tests {
         assert_eq!(sum(&[400, 599]), (Some("999".into()), Code::Ok));
         assert_eq!(sum(&[400, 600]), (Some("1000".into()), Code::Ok));
         assert_eq!(sum(&[400, 601]), (None, Code::ResourceExhausted));
+        // Empty messages still cost one Vec entry, so a stream of them is bounded too.
+        assert_eq!(collect_cost(0), COLLECT_MESSAGE_OVERHEAD);
+        let empty = |n: usize| c.collect("/t.S/Sum", vec![Vec::new(); n], o()).1.code;
+        assert_eq!(empty(41), Code::Ok);
+        assert_eq!(empty(42), Code::ResourceExhausted);
         let c = c.max_collect_bytes(1000);
         let (m, st) = c.collect("/t.S/Many", vec![b"4".to_vec()], o());
         assert_eq!((m.len(), st.code), (4, Code::Ok), "at the limit");

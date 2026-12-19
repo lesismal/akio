@@ -1626,3 +1626,23 @@ fn simulcast_fec_check(m: FecMechanism, scheme: FecScheme, seed: u64) {
         }
     }
 }
+
+#[test]
+fn duplicate_rtpmaps_are_deduplicated_and_capped() {
+    let sdp = format!(
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n{}",
+        "a=rtpmap:96 VP8/90000\r\n".repeat(1000)
+    );
+    let parsed = Sdp::parse(&sdp).unwrap();
+    let codecs = remote_codecs(&ConfigInner::default(), &parsed.media[0], MediaKind::Video);
+    assert_eq!(codecs.len(), 1);
+    assert_eq!(codecs[0].pt, 96);
+
+    let mut sdp = String::from("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n");
+    for pt in 1..=200 {
+        sdp.push_str(&format!("a=rtpmap:{pt} VP8/90000\r\n"));
+    }
+    let parsed = Sdp::parse(&sdp).unwrap();
+    let codecs = remote_codecs(&ConfigInner::default(), &parsed.media[0], MediaKind::Video);
+    assert_eq!(codecs.len(), 128);
+}

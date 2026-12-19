@@ -91,6 +91,24 @@ fn any() {
 }
 
 #[test]
+fn nested_any_expansion_stops_at_recursion_limit() {
+    let url = "type.googleapis.com/google.protobuf.Any";
+    let mut any = Any {
+        type_url: url.into(),
+        value: Vec::new(),
+    };
+    for _ in 0..RECURSION_LIMIT + 1 {
+        any = Any {
+            type_url: url.into(),
+            value: any.encode_to_vec(),
+        };
+    }
+    let text = to_string(&any).unwrap();
+    assert_eq!(text.matches("type_url: ").count(), 1);
+    assert!(text.contains("value: "));
+}
+
+#[test]
 fn strings_and_escapes() {
     let pool = well_known::descriptor_pool();
     let sv = pool

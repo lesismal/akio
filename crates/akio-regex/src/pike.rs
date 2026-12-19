@@ -14,6 +14,9 @@ use crate::exec::{EDGE, Inst, Prog, look_ok};
 
 /// No position recorded in a slot.
 pub(crate) const NONE: usize = usize::MAX;
+/// Keep per-thread scratch at most this many capture cells; larger working sets are released
+/// after their search instead of being retained on the thread.
+const RETAINED_CAPTURE_CELLS: usize = 256 * 1024;
 
 /// A set of threads: the instructions, in priority order, and the slots of each.
 #[derive(Debug, Default)]
@@ -163,6 +166,11 @@ pub(crate) fn search(prog: &Prog, text: &str, start: usize, out: &mut [usize]) -
         .flatten()
         .unwrap_or_default();
     let found = run(prog, text, start, out, &mut sc);
+    if sc.clist.caps.capacity() > RETAINED_CAPTURE_CELLS
+        || sc.nlist.caps.capacity() > RETAINED_CAPTURE_CELLS
+    {
+        sc = Box::default();
+    }
     let _ = SCRATCH.try_with(|c| c.set(Some(sc)));
     found
 }
@@ -231,4 +239,27 @@ fn run(prog: &Prog, text: &str, start: usize, out: &mut [usize], sc: &mut Scratc
         prev = next;
     }
     matched
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Regex;
+
+    #[test]
+    fn large_scratch_is_released_after_search() {
+        let re = Regex::new(&"(a?)".repeat(300)).unwrap();
+        let text = "a".repeat(1000);
+        let mut out = vec![NONE; re.captures_len() * 2];
+        let mut sc = Scratch::default();
+        run(&re.prog, &text, 0, &mut out, &mut sc);
+        assert!(sc.clist.caps.capacity() > RETAINED_CAPTURE_CELLS);
+        drop(sc);
+        assert!(search(&re.prog, &text, 0, &mut out));
+        SCRATCH.with(|cell| {
+            let sc = cell.take().unwrap_or_default();
+            assert!(sc.clist.caps.capacity() <= RETAINED_CAPTURE_CELLS);
+            assert!(sc.nlist.caps.capacity() <= RETAINED_CAPTURE_CELLS);
+        });
+    }
 }

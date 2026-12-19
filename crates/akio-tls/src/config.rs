@@ -492,6 +492,10 @@ pub struct ServerParts {
     pub alpn: Vec<Vec<u8>>,
     /// Client-auth roots (DER) and whether a certificate is required.
     pub client_auth: Option<(Vec<Vec<u8>>, bool)>,
+    /// Client-certificate CRL policy, as configured on the builder.
+    pub client_crls: Option<(Crls, RevocationPolicy)>,
+    /// Client-certificate OCSP policy, as configured on the builder.
+    pub client_ocsp: RevocationPolicy,
     /// Session cache entries.
     pub session_cache: usize,
     /// Stateless tickets.
@@ -1231,6 +1235,8 @@ impl ServerConfigBuilder {
             sni: sni_parts,
             alpn: self.alpn.clone(),
             client_auth: self.client_auth.as_ref().map(|(r, req)| (r.ders(), *req)),
+            client_crls: self.client_crls.clone(),
+            client_ocsp: self.client_ocsp,
             session_cache: self.session_cache,
             tickets: self.tickets,
             tls13_only: self.tls13_only,

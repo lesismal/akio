@@ -132,6 +132,14 @@ pub(super) fn movie(moov: &[u8], at: &MoovLocation, limits: &Limits) -> Result<M
         t.shift = shift(&t.edits, m.timescale, t.timescale);
         m.tracks.push(t);
     }
+    let total_samples = m
+        .tracks
+        .iter()
+        .try_fold(0u64, |n, t| n.checked_add(u64::from(t.index.len())))
+        .ok_or(Mp4Error::Limit("samples"))?;
+    if total_samples > limits.max_total_samples {
+        return Err(Mp4Error::Limit("samples"));
+    }
     Ok(m)
 }
 
