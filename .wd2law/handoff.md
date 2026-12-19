@@ -1,9 +1,9 @@
 ---
-created_at: "2026-12-19T01:26:03+08:00"
+created_at: "2026-12-19T14:33:56+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: f4fc4b1b4
+commit: 04ccf9e36
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -17,10 +17,10 @@ sessions:
 
 ## S20261210-011256 [open] lead TM1: Benchmark and optimization backlog
 - by lesismal (agent:dsh) [main], since 12-10 01:12, tasks 
-- last: TM1: M15-T55 (9c26ecce0f), M15-T48 (f488aeaecc) and M15-T54 (0a2af41b9d) reviewed and merged after full-access cargo test passed; T54 doc fixes plus T55/T48 doc conflict rebases verified. 43/47 M15 tasks merged; merge queue empty.
-- next: T05 needs a multi-node NUMA host
+- last: TM1: M15-T19 eBPF tuning merged (04ccf9e362; hash steering 123.02→102.87 ns/call, -16.4%) and new M15-T56 KCP bulk-with-FEC merged (e290fb21c2; aes+FEC 1164→2372 Mbit/s, 2.038× main and 1.455× kcp-go, RcvbufErrors 16008→0, retrans 212130→0; plain/echo level). Full cargo test merge gates passed; 45/48 M15 tasks merged. The stale open-todos entries for crypto primitives and io_uring ring sends were already done (ADR-222/106), so the new task targets the real remaining KCP FEC gap instead.
+- next: T05 needs a multi-node NUMA host (dual-socket, or a 5995WX board with working NPS2/NPS4)
 - next: T07 needs an aarch64 host
-- next: T19/T20 need eBPF/DPDK/real-NIC hardware. Resume the team when such hardware is available.
+- next: T20 needs a real-NIC DPDK host. Resume the team when hardware is available.
 
-team TM1 · Benchmark and optimization backlog · 3 members · impl 4 · done 43
+team TM1 · Benchmark and optimization backlog · 3 members · impl 3 · done 45
 Next todo: M15-T07 Benchmark: Crypto on aarch64
