@@ -27,6 +27,11 @@ impl Framer {
         })
     }
 
+    /// Whether both FEC shard counts are on.
+    pub(crate) fn has_fec(&self) -> bool {
+        self.enc.is_some()
+    }
+
     /// Bytes the framing adds to a KCP packet.
     pub(crate) fn overhead(&self, crypt: Option<&Crypt>) -> usize {
         let c = crypt.map_or(0, |c| c.header() + c.trailer());

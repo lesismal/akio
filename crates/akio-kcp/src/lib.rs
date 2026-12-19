@@ -187,6 +187,9 @@ struct State {
     armed: Option<Instant>,
     /// A send was refused (`Full`): `on_writable` once the queue is down to half.
     want_writable: bool,
+    /// A handler is running on its I/O loop; that loop already corks this connection for its
+    /// receive batch, so do not flush the handler's reply in the middle of it.
+    in_handler: bool,
 }
 
 struct Shared {
@@ -244,6 +247,7 @@ impl Session {
                 closed: None,
                 armed: None,
                 want_writable: false,
+                in_handler: false,
             }),
             handler: Mutex::new(None),
             client: owner.is_none(),
@@ -343,11 +347,10 @@ impl Session {
         } else {
             Vec::new()
         };
+        let batch = st.fr.has_fec() && !st.in_handler && out.len() >= 8;
         drop(st);
         if let Some(c) = conn {
-            for d in out {
-                let _ = c.send_owned(d);
-            }
+            send_out(&c, out, batch);
         }
         if dead {
             self.close_with(CloseReason::DeadLink);
@@ -412,13 +415,18 @@ impl Session {
         if writable {
             st.want_writable = false;
         }
+        let call_handler = !msgs.is_empty() || writable;
+        if call_handler {
+            st.in_handler = true;
+        }
         if flush {
             self.unlock(st);
         } else {
             drop(st);
         }
-        if !msgs.is_empty() || writable {
+        if call_handler {
             self.deliver(msgs, writable);
+            lock(&self.0.state).in_handler = false;
         }
     }
 
@@ -463,11 +471,10 @@ impl Session {
         st.armed = None;
         let conn = st.conn.take();
         let out = std::mem::take(&mut st.out);
+        let batch = st.fr.has_fec() && !st.in_handler && out.len() >= 8;
         drop(st);
         if let Some(c) = conn {
-            for d in out {
-                let _ = c.send_owned(d);
-            }
+            send_out(&c, out, batch);
             if self.0.client {
                 c.close_after_send();
             }
@@ -492,6 +499,25 @@ impl Session {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sends a flush outside a receive-batch callback. With FEC, and only when there are enough
+/// datagrams for a burst (echo replies and parity or a handful are left to akio-core's loop
+/// batch), cork them so the UDP layer sends them in one `sendmmsg` / GSO batch instead of one
+/// syscall each. Plain sessions keep their direct path: batching a non-FEC burst through GSO
+/// measured slower than sending its datagrams.
+fn send_out(c: &Conn<Udp>, out: Vec<Vec<u8>>, batch: bool) {
+    if !batch {
+        for d in out {
+            let _ = c.send_owned(d);
+        }
+        return;
+    }
+    c.cork();
+    for d in out {
+        let _ = c.send_owned(d);
+    }
+    let _ = c.flush();
 }
 
 // ---- the timer thread shared by every session ----
