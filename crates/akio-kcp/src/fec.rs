@@ -253,10 +253,7 @@ mod tests {
 
     #[test]
     fn decoder_reuses_and_evicts_sets() {
-        let (mut enc, mut dec) = (
-            Encoder::new(10, 3).unwrap(),
-            Decoder::new(10, 3).unwrap(),
-        );
+        let (mut enc, mut dec) = (Encoder::new(10, 3).unwrap(), Decoder::new(10, 3).unwrap());
         let mut wire = Vec::new();
         for i in 0u8..50 {
             let mut pkt = vec![i; HEADER + 2 + 20];
@@ -285,7 +282,10 @@ mod tests {
 
         let ids: Vec<u32> = dec.sets.iter().filter_map(|s| s.id).collect();
         assert_eq!(ids.len(), 4);
-        assert!(!ids.contains(&0), "oldest group evicted after four newer ones");
+        assert!(
+            !ids.contains(&0),
+            "oldest group evicted after four newer ones"
+        );
         assert!(dec.sets.iter().all(|s| s.shards.len() == 13));
     }
 }
