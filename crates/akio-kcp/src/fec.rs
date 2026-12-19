@@ -246,3 +246,46 @@ impl Decoder {
         recovered
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoder_reuses_and_evicts_sets() {
+        let (mut enc, mut dec) = (
+            Encoder::new(10, 3).unwrap(),
+            Decoder::new(10, 3).unwrap(),
+        );
+        let mut wire = Vec::new();
+        for i in 0u8..50 {
+            let mut pkt = vec![i; HEADER + 2 + 20];
+            let parity = enc.add(&mut pkt, 0);
+            wire.push(pkt);
+            wire.extend(parity);
+        }
+        assert_eq!(wire.len(), 65);
+
+        let mut got = Vec::new();
+        for (at, d) in wire.iter().enumerate() {
+            let (group, pos) = (at / 13, at % 13);
+            if pos == 0 || (group % 2 == 1 && pos == 3) {
+                continue;
+            }
+            dec.decode(d, &mut |p| got.push(p.to_vec()));
+        }
+        let mut want = Vec::new();
+        for g in 0..5u8 {
+            want.push(vec![g * 10; 20]);
+            if g % 2 == 1 {
+                want.push(vec![g * 10 + 3; 20]);
+            }
+        }
+        assert_eq!(got, want);
+
+        let ids: Vec<u32> = dec.sets.iter().filter_map(|s| s.id).collect();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(&0), "oldest group evicted after four newer ones");
+        assert!(dec.sets.iter().all(|s| s.shards.len() == 13));
+    }
+}

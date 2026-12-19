@@ -291,6 +291,17 @@ mod tests {
         assert!(Crypt::new("aes", &[1; 8]).is_err());
     }
 
+    #[test]
+    fn nonces_are_fresh_across_buffer_refills() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..100 {
+            let mut b = [0u8; 16];
+            random(&mut b);
+            assert_ne!(b, [0u8; 16]);
+            assert!(seen.insert(b), "duplicate nonce");
+        }
+    }
+
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len())
             .step_by(2)
