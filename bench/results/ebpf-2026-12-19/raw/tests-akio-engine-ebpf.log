@@ -1,0 +1,52 @@
+   Compiling version_check v0.9.5
+   Compiling log v0.4.35
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling typenum v1.20.1
+   Compiling zeroize v1.9.1
+   Compiling akio-crypto v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-crypto)
+   Compiling cfg-if v1.0.5
+   Compiling untrusted v0.9.0
+   Compiling akio-brotli v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-brotli)
+   Compiling rustls v0.23.46
+   Compiling keccak v0.1.6
+   Compiling akio-zstd v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-zstd)
+   Compiling rand_core v0.6.4
+   Compiling once_cell v1.21.4
+   Compiling subtle v2.6.1
+   Compiling getrandom v0.2.17
+   Compiling rustls-pki-types v1.16.0
+   Compiling kem v0.3.0-pre.0
+   Compiling cc v1.11.1
+   Compiling generic-array v0.14.7
+   Compiling akio-log v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-log)
+   Compiling akio-pool v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-pool)
+   Compiling hybrid-array v0.2.3
+   Compiling akio-core v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-core)
+   Compiling ring v0.17.14
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling sha3 v0.10.9
+   Compiling ml-kem v0.2.3
+   Compiling akio-uring v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-uring)
+   Compiling akio-ebpf v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-ebpf)
+   Compiling akio-epoll v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-epoll)
+   Compiling rustls-webpki v0.103.17
+   Compiling akio-x509 v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-x509)
+   Compiling akio-deflate v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-deflate)
+   Compiling akio-tls v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio-tls)
+   Compiling akio v1.0.0-rc.1 (/root/m15-t19/src-cur/crates/akio)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.49s
+     Running tests/ebpf.rs (/root/m15-t19/target/debug/build/akio/5a0ec091e2729ad9/out/ebpf-5a0ec091e2729ad9)
+
+running 7 tests
+test cpu_steering_puts_each_connection_on_the_thread_of_its_cpu ... ok
+test pinned_threads_run_on_the_cpus_of_their_residue ... ok
+test sockmap_relay_splices_proxied_only_connections ... ok
+test hash_steering_by_source_ip_keeps_each_udp_host_on_one_thread ... ok
+test hash_steering_is_deterministic_for_tcp_connections ... ok
+test tunnel_writes_first_then_relays_and_drains_on_close ... ok
+test conn_byte_counts_follow_a_live_connection ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s

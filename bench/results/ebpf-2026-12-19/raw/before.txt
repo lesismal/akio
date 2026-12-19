@@ -1,0 +1,10 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  458G  391G   44G  91% /
+               total        used        free      shared  buff/cache   available
+Mem:            61Gi       4.4Gi        40Gi       5.2Mi        18Gi        57Gi
+Swap:             0B          0B          0B
+ 12:59:26 up 12 days, 19:06,  6 users,  load average: 1.93, 2.26, 1.92
+1.93 2.26 1.92 1/779 3567612
+active
+active
+1

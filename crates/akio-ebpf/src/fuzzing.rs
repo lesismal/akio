@@ -99,6 +99,7 @@ pub fn cbpf_steer(data: &[u8]) {
     // The eBPF tier computes the same hash; it leaves packets it cannot parse to the kernel.
     if let Steering::Hash(key) = steering {
         let mut vm = Vm::new();
+        vm.sk_reuseport = true;
         vm.add_map(3, SimMap::hash(4, 8, n));
         vm.add_map(4, SimMap::hash(4, 4, SLOTS));
         for (s, &i) in slot_table(n).iter().enumerate() {
@@ -115,6 +116,32 @@ pub fn cbpf_steer(data: &[u8]) {
             assert!(
                 flow(pkt).is_none(),
                 "a parsable packet was left to the kernel"
+            );
+        }
+        // The non-shared tier reads the same slot table through a direct map-value pointer.
+        let mut vm = Vm::new();
+        vm.sk_reuseport = true;
+        vm.add_map(3, SimMap::hash(4, 8, n));
+        vm.add_map(5, SimMap::hash(4, SLOTS * 4, 1));
+        let mut table = vec![0u8; SLOTS * 4];
+        for (s, &i) in slot_table(n).iter().enumerate() {
+            table[s * 4..s * 4 + 4].copy_from_slice(&u32::from(i).to_ne_bytes());
+        }
+        vm.update(5, &0u32.to_ne_bytes(), &table)
+            .expect("slot table");
+        let (ret, fx) = vm
+            .run(&ebpf::reuseport_hash_value(3, 5, key), pkt)
+            .unwrap_or_else(|e| panic!("eBPF value-table hash program: {e}"));
+        assert_eq!(ret, 1, "SK_PASS");
+        if let Some(sel) = fx.selected {
+            assert_eq!(
+                sel as usize, got,
+                "eBPF value-table and classic BPF disagree"
+            );
+        } else {
+            assert!(
+                flow(pkt).is_none(),
+                "a parsable packet was left to the kernel (value table)"
             );
         }
     }

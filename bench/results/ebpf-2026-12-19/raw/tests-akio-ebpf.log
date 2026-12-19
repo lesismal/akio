@@ -1,0 +1,74 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running unittests src/lib.rs (/root/m15-t19/target/debug/build/akio-ebpf/5b44a755368539f3/out/akio_ebpf-5b44a755368539f3)
+
+running 25 tests
+test cbpf::tests::cpu_program_is_cpu_mod_n ... ok
+test ebpf::tests::jumps_stay_inside_and_go_forward ... ok
+test ebpf::tests::programs_have_the_expected_shape ... ok
+test fuzzing::tests::write_fuzz_seeds ... ignored
+test cbpf::tests::src_ip_ignores_the_port ... ok
+test shared::tests::bad_sizes_are_rejected_before_the_kernel ... ok
+test shared::tests::steering_codes_round_trip ... ok
+test steer::tests::cpu_sets_follow_the_steering_residue ... ok
+test steer::tests::expected_index_is_none_for_cpu_steering ... ok
+test sys::tests::cpu_lists ... ok
+test vm::tests::xdp_passes_what_it_does_not_understand ... ok
+test xdp::tests::acks ... ok
+test vm::tests::xdp_limits_each_source_to_its_burst_then_its_rate ... ok
+test xdp::tests::setlink_message_layout ... ok
+test xsk::tests::config_limits ... ok
+test xdp::tests::source_keys_map_ipv4 ... ok
+test xdp::tests::bucket_parameters ... ok
+test vm::tests::xdp_syn_mode_counts_only_syns ... ok
+test vm::tests::ebpf_hash_leaves_unparsable_packets_to_the_kernel ... ok
+test fuzzing::tests::seeds_run_clean ... ok
+test steer::tests::slot_table_is_balanced_and_consistent ... ok
+test fuzzing::tests::replay_corpora ... ok
+test vm::tests::ebpf_hash_value_slot_table_matches_the_userspace_hash ... ok
+test vm::tests::ebpf_hash_matches_the_classic_program_and_the_userspace_hash ... ok
+test cbpf::tests::hash_programs_match_the_userspace_hash ... ok
+
+test result: ok. 24 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/linux.rs (/root/m15-t19/target/debug/build/akio-ebpf/cd42ed51b9662627/out/linux-cd42ed51b9662627)
+
+running 9 tests
+test cpu_pinning_sets_cover_the_allowed_cpus ... ok
+test byte_counts_report_unread_and_consumed_bytes ... ok
+test relay_refuses_kernels_with_the_eagain_bug ... ok
+test raw_splice_reports_base_counters ... ok
+test cbpf_cpu_steering_follows_the_receiving_cpu ... ok
+test ebpf_cpu_steering_with_a_socket_array ... ok
+test ebpf_hash_steering_names_sockets_explicitly ... ok
+test cbpf_hash_steering_matches_expected_index ... ok
+test sockmap_relay_splices_two_connections ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests/shared.rs (/root/m15-t19/target/debug/build/akio-ebpf/e8748c8d424b1b6e/out/shared-e8748c8d424b1b6e)
+
+running 5 tests
+test shared_slots_reject_a_bad_range ... ok
+test shared_slots_follow_their_owner ... ok
+test closing_listener_migrates_its_accept_queue ... ok
+test without_migration_the_accept_queue_is_reset ... ok
+test closing_listener_migrates_pending_handshakes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+
+     Running tests/xdp.rs (/root/m15-t19/target/debug/build/akio-ebpf/a34d138259c92f77/out/xdp-a34d138259c92f77)
+
+running 5 tests
+test invalid_configurations ... ok
+test netlink_attachment_and_exclusivity ... ok
+test native_mode_on_loopback_is_refused ... ok
+test syn_flood_protection_leaves_established_connections_alone ... ok
+test udp_flood_is_cut_to_the_burst_per_source ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+   Doc-tests akio_ebpf
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

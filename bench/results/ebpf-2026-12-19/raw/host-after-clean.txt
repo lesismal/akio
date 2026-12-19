@@ -1,0 +1,9 @@
+2026-12-19T13:16:59+08:00
+ls: cannot access '/root/m15-t19': No such file or directory
+quiet-state-absent
+no-bench-procs
+no-xbench-netns
+active
+active
+/dev/nvme0n1p6  458G  388G   47G  90% /
+ 13:16:59 up 12 days, 19:23,  6 users,  load average: 7.40, 8.86, 6.67
