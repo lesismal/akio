@@ -386,6 +386,24 @@ impl Inner {
                 return *resp;
             }
         }
+        if !fs_path_read
+            && matches!(
+                method,
+                "PROPPATCH"
+                    | "PUT"
+                    | "DELETE"
+                    | "MOVE"
+                    | "COPY"
+                    | "CHECKOUT"
+                    | "CHECKIN"
+                    | "UNCHECKOUT"
+                    | "LABEL"
+            )
+        {
+            if let Err(root) = self.locks.check(&call.path, false, &call.tokens) {
+                return self.locked(&root);
+            }
+        }
         match (method, &r) {
             ("OPTIONS", _) => self.options_for(call),
             ("GET" | "HEAD", _) => self.res_get(call, &r),
@@ -526,6 +544,13 @@ impl Inner {
         };
         if let Err(r) = self.need_meta(call, true) {
             return *r;
+        }
+        if let Err(root) = self
+            .locks
+            .check(&call.path, false, &call.tokens)
+            .and_then(|()| self.locks.check_member(&call.path, &call.tokens))
+        {
+            return self.locked(&root);
         }
         if !call.req.body.is_empty() {
             return status(415);

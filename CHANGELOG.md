@@ -27,6 +27,16 @@ All notable changes to `akio` are documented here. The format follows
   WebDAV versioning operations require per-resource ACLs, `expand-property` is bounded,
   downloads are attachments with `nosniff`, and `LocalFs` refuses case/Unicode aliases.
 
+### Security: low-severity audit remediation (M14-T05)
+
+- **akio-bittorrent, akio-core, akio-crypto, akio-dtls, akio-export, akio-ice, akio-kcp,
+  akio-media, akio-mux, akio-protobuf, akio-protobuf-build, akio-quic, akio-rtp, akio-sys,
+  akio-turn, akio-webdav, akio-ws**: first low-severity batch: redact key material from
+  Debug output, guard timestamp/RSA/extension arithmetic, bound filter and parser work,
+  reject malformed import paths, tighten compression/record naming and WebDAV versioning
+  lock checks, and cap per-frame packet assembly. Regression tests added for the changed
+  paths.
+
 ## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`

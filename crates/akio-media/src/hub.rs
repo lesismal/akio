@@ -84,7 +84,7 @@ const AUDIO_WINDOW: Time = SECOND;
 const PACKET_OVERHEAD: usize = 64;
 
 /// Describes a publisher or subscriber, for hooks and statistics.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PeerInfo {
     /// The protocol: "rtmp", "rtsp", "srt", "http-flv", "ws-flv", "hls", "whip"...
@@ -93,6 +93,16 @@ pub struct PeerInfo {
     pub remote: Option<SocketAddr>,
     /// The query string of the URL (where tokens travel), without `?`.
     pub query: String,
+}
+
+impl fmt::Debug for PeerInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PeerInfo")
+            .field("protocol", &self.protocol)
+            .field("remote", &self.remote)
+            .field("query_len", &self.query.len())
+            .finish()
+    }
 }
 
 impl PeerInfo {
@@ -680,15 +690,9 @@ impl Hub {
 
     fn claim(&self, path: &str, info: PeerInfo) -> Result<Publisher, HubError> {
         if let Some(hook) = &self.0.cfg.on_publish {
-            // Refuse a busy path before the (possibly slow) hook, which runs without locks.
-            if let Ok(st) = self.stream(path, false) {
-                let g = st.lock();
-                let busy = g.publisher.is_some();
-                st.release(g);
-                if busy {
-                    return Err(HubError::StreamBusy);
-                }
-            } else if self.0.closed.load(Ordering::Acquire) {
+            // Authorize first: a busy-path answer before the hook would tell an unauthorized
+            // caller which live stream paths exist.
+            if self.0.closed.load(Ordering::Acquire) {
                 return Err(HubError::Closed);
             }
             hook(path, &info).map_err(HubError::Denied)?;
@@ -1320,6 +1324,14 @@ impl Timeline {
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_info_debug_redacts_query() {
+        let info = PeerInfo::new("rtsp", None, "token=top-secret");
+        let text = format!("{info:?}");
+        assert!(!text.contains("top-secret"));
+        assert!(text.contains("query_len"));
+    }
     use crate::av::{Codec, MILLISECOND, Track};
 
     #[derive(Default)]

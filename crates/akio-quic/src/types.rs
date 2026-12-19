@@ -141,19 +141,24 @@ impl fmt::Display for ConnectionError {
             ConnectionError::ConnectionClosed { code, reason } => write!(
                 f,
                 "aborted by peer: error {code:#x}: {}",
-                String::from_utf8_lossy(reason)
+                escape_reason(reason)
             ),
-            ConnectionError::ApplicationClosed { code, reason } => write!(
-                f,
-                "closed by peer: error {code}: {}",
-                String::from_utf8_lossy(reason)
-            ),
+            ConnectionError::ApplicationClosed { code, reason } => {
+                write!(f, "closed by peer: error {code}: {}", escape_reason(reason))
+            }
             ConnectionError::Reset => f.write_str("reset by peer"),
             ConnectionError::TimedOut => f.write_str("timed out"),
             ConnectionError::LocallyClosed => f.write_str("closed"),
             ConnectionError::CidsExhausted => f.write_str("connection ids exhausted"),
         }
     }
+}
+
+fn escape_reason(reason: &[u8]) -> String {
+    String::from_utf8_lossy(reason)
+        .chars()
+        .flat_map(char::escape_default)
+        .collect()
 }
 
 impl std::error::Error for ConnectionError {}
@@ -664,6 +669,12 @@ mod tests {
             reason: "bad".into(),
         };
         assert_eq!(e.to_string(), "transport error 0x1: bad");
+        let e = ConnectionError::ApplicationClosed {
+            code: 7,
+            reason: b"bye\r\nX: y".to_vec(),
+        };
+        assert!(!e.to_string().contains(['\r', '\n']));
+        assert!(e.to_string().contains("\\r\\n"));
         assert_eq!(ConnectionStats::default().udp_tx, UdpStats::default());
         assert_eq!(TransportConfig::default().congestion, Congestion::Cubic);
     }

@@ -457,3 +457,15 @@ fn clock_jump_starts_over() {
     assert_eq!(pb.stats().resyncs, 0);
     assert_eq!(pb.stats().played, 60);
 }
+
+#[test]
+fn accumulated_media_time_does_not_overflow_playout_math() {
+    let t0 = Instant::now();
+    let mut pb = VideoPlayout::new(1, PlayoutDelay::default());
+    let mut ts = 0u32;
+    for i in 0..5_000u64 {
+        ts = ts.wrapping_add(0x7000_0000);
+        pb.push(ts, t0, VideoFrameFlags::NONE, i, 1);
+        let _ = pb.pop(t0 + Duration::from_millis(i));
+    }
+}

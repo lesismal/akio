@@ -1,6 +1,6 @@
 //! H.264 payload format (RFC 6184, packetization-mode 1).
 
-use super::{CodecError, Depacketizer, Packetizer};
+use super::{CodecError, Depacketizer, Packetizer, ensure_frame_room};
 
 const STAP_A: u8 = 24;
 const FU_A: u8 = 28;
@@ -193,6 +193,7 @@ impl Depacketizer for H264Depacketizer {
         match b0 & 0x1f {
             1..=23 => {
                 self.in_fu = false;
+                ensure_frame_room(out, START_CODE.len() + payload.len())?;
                 out.extend_from_slice(&START_CODE);
                 out.extend_from_slice(payload);
             }
@@ -209,6 +210,7 @@ impl Depacketizer for H264Depacketizer {
                     }
                     let (nal, tail) = tail.split_at(len);
                     if !nal.is_empty() {
+                        ensure_frame_room(out, START_CODE.len() + nal.len())?;
                         out.extend_from_slice(&START_CODE);
                         out.extend_from_slice(nal);
                     }
@@ -218,12 +220,16 @@ impl Depacketizer for H264Depacketizer {
             FU_A => {
                 let fu = *payload.get(1).ok_or(CodecError::Truncated)?;
                 let data = &payload[2..];
-                if fu & 0x80 != 0 {
+                let start = fu & 0x80 != 0;
+                if !start && !self.in_fu {
+                    return Err(CodecError::FragmentWithoutStart);
+                }
+                let header = START_CODE.len() + usize::from(start);
+                ensure_frame_room(out, header + data.len())?;
+                if start {
                     out.extend_from_slice(&START_CODE);
                     out.push((b0 & 0xe0) | (fu & 0x1f));
                     self.in_fu = true;
-                } else if !self.in_fu {
-                    return Err(CodecError::FragmentWithoutStart);
                 }
                 out.extend_from_slice(data);
                 if fu & 0x40 != 0 {

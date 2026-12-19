@@ -201,6 +201,7 @@ fn default_name(stream: &str, index: u64, started: SystemTime, ext: &str) -> Str
                 '_'
             }
         })
+        .take(120)
         .collect();
     format!("{s}-{ms}-{index}.{ext}")
 }
@@ -211,6 +212,17 @@ fn contained(name: &str) -> bool {
     !name.is_empty()
         && p.components().all(|c| matches!(c, Component::Normal(_)))
         && p.file_name().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_name_fits_a_file_name() {
+        let name = default_name(&"x".repeat(1000), 7, UNIX_EPOCH, "ts");
+        assert!(name.len() <= 120 + 1 + 13 + 1 + 1 + 1 + 2, "{name}");
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

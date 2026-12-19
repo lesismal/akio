@@ -336,7 +336,7 @@ impl Response {
     pub fn encode(&self, cseq: Option<&str>) -> Vec<u8> {
         let mut s = format!("RTSP/1.0 {} {}\r\n", self.status, reason(self.status));
         if let Some(c) = cseq {
-            let _ = write!(s, "CSeq: {c}\r\n");
+            let _ = write!(s, "CSeq: {}\r\n", c.replace(['\r', '\n'], ""));
         }
         for (n, v) in &self.headers {
             let _ = write!(s, "{n}: {}\r\n", v.replace(['\r', '\n'], ""));
@@ -596,6 +596,13 @@ impl fmt::Display for Transport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cseq_cannot_inject_response_headers() {
+        let out = String::from_utf8(Response::new(200).encode(Some("1\r\nX-Evil: yes"))).unwrap();
+        assert!(!out.contains("\r\nX-Evil:"));
+        assert!(out.contains("CSeq: 1X-Evil: yes\r\n"));
+    }
 
     #[test]
     fn requests_interleaved_and_responses() {

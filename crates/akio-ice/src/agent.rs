@@ -1,8 +1,8 @@
 //! The ICE agent: checklist, connectivity checks, nomination, consent freshness.
 
-use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
+use std::{collections::VecDeque, fmt};
 
 use akio_turn::stun::{Class, Message, MessageBuilder, Method, attr};
 
@@ -179,7 +179,6 @@ enum PairState {
     Failed,
 }
 
-#[derive(Debug)]
 struct Tx {
     tid: [u8; 12],
     packet: Vec<u8>,
@@ -193,6 +192,22 @@ struct Tx {
     controlling: bool,
     priority: u32,
     key: String,
+}
+
+impl fmt::Debug for Tx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tx")
+            .field("tid", &self.tid)
+            .field("sends", &self.sends)
+            .field("rto", &self.rto)
+            .field("next", &self.next)
+            .field("use_candidate", &self.use_candidate)
+            .field("nominating", &self.nominating)
+            .field("controlling", &self.controlling)
+            .field("priority", &self.priority)
+            .field("key", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -276,7 +291,6 @@ impl Comp {
     }
 }
 
-#[derive(Debug)]
 struct ConsentTx {
     tid: [u8; 12],
     key: String,
@@ -286,6 +300,20 @@ struct ConsentTx {
     sends: u32,
     rto: Duration,
     next: Instant,
+}
+
+impl fmt::Debug for ConsentTx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConsentTx")
+            .field("tid", &self.tid)
+            .field("local", &self.local)
+            .field("remote", &self.remote)
+            .field("sends", &self.sends)
+            .field("rto", &self.rto)
+            .field("next", &self.next)
+            .field("key", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 /// Pair priority, RFC 8445 §6.1.2.3.
@@ -1925,5 +1953,39 @@ impl IceAgent {
         self.ecn_check = None;
         self.pairs.iter_mut().for_each(|p| p.tx = None);
         self.triggered.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn debug_redacts_remote_password_keys() {
+        let tx = Tx {
+            tid: [0; 12],
+            packet: Vec::new(),
+            sends: 0,
+            rto: Duration::ZERO,
+            next: Instant::now(),
+            use_candidate: false,
+            nominating: false,
+            controlling: true,
+            priority: 0,
+            key: "peer-password".into(),
+        };
+        assert!(!format!("{tx:?}").contains("peer-password"));
+        let consent = ConsentTx {
+            tid: [0; 12],
+            key: "peer-password".into(),
+            local: "127.0.0.1:1".parse().unwrap(),
+            remote: "127.0.0.1:2".parse().unwrap(),
+            packet: Vec::new(),
+            sends: 0,
+            rto: Duration::ZERO,
+            next: Instant::now(),
+        };
+        assert!(!format!("{consent:?}").contains("peer-password"));
     }
 }

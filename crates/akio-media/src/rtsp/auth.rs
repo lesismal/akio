@@ -59,7 +59,8 @@ pub(crate) fn verify(
         let raw = B64.decode(rest.trim()).ok()?;
         let s = String::from_utf8(raw).ok()?;
         let (u, p) = s.split_once(':')?;
-        return (lookup(u)? == p).then(|| u.to_owned());
+        let secret = lookup(u)?;
+        return akio_crypto::ct_eq(p.as_bytes(), secret.as_bytes()).then(|| u.to_owned());
     }
     if !scheme.eq_ignore_ascii_case("digest") {
         return None;
@@ -78,7 +79,8 @@ pub(crate) fn verify(
         (Some(qop), Some(nc), Some(cn)) => md5_hex(&format!("{ha1}:{nonce}:{nc}:{cn}:{qop}:{ha2}")),
         _ => md5_hex(&format!("{ha1}:{nonce}:{ha2}")),
     };
-    (get("response")?.eq_ignore_ascii_case(&want)).then(|| user.to_owned())
+    let response = get("response")?.to_ascii_lowercase();
+    akio_crypto::ct_eq(response.as_bytes(), want.as_bytes()).then(|| user.to_owned())
 }
 
 /// The Digest `response` (RFC 2617 section 3.2.2.1, MD5): with `qop` = `Some((nc, cnonce))`

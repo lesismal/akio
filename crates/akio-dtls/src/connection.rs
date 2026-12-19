@@ -1,8 +1,8 @@
 //! [`Connection`]: the public sans-io connection, running the DTLS 1.2 or the DTLS 1.3 state
 //! machine and switching to DTLS 1.2 when the peer turns out to speak only that.
 
-use std::sync::Arc;
 use std::time::Instant;
+use std::{fmt, sync::Arc};
 
 use crate::conn::{Conn12, Event, HandshakeInfo, Role};
 use crate::conn13::Conn13;
@@ -17,15 +17,29 @@ use crate::{Config, Error, Session, Version};
 /// The versions come from [`Config::with_versions`]: with DTLS 1.3 enabled the connection
 /// starts as DTLS 1.3 (a client's ClientHello also offers DTLS 1.2 when that is enabled too)
 /// and continues as DTLS 1.2 when the peer only speaks DTLS 1.2.
-#[derive(Debug)]
 pub struct Connection {
     inner: Inner,
 }
 
-#[derive(Debug)]
 enum Inner {
     V12(Box<Conn12>),
     V13(Box<Conn13>),
+}
+
+impl fmt::Debug for Connection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Connection").field(&self.inner).finish()
+    }
+}
+
+impl fmt::Debug for Inner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Conn12/Conn13 hold handshake, traffic and PSK secrets in derivable state.
+        f.write_str(match self {
+            Inner::V12(_) => "V12(..)",
+            Inner::V13(_) => "V13(..)",
+        })
+    }
 }
 
 impl Connection {

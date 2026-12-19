@@ -548,6 +548,10 @@ impl Builder<'_> {
         scope: &str,
         out: &mut Vec<u8>,
     ) -> DResult<()> {
+        const MAX_OPTION_PATH: usize = 128;
+        if path.is_empty() || path.len() > MAX_OPTION_PATH {
+            return Err("option path is too deep".to_owned());
+        }
         let (_, f) = self.lookup(msg, &path[0], scope)?;
         if self.source_only(f) {
             return Ok(());

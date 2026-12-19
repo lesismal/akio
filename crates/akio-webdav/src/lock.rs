@@ -217,31 +217,27 @@ pub trait LockSystem: Send + Sync + 'static {
     fn remove_tree(&self, path: &DavPath) -> Result<(), LockError>;
 }
 
-/// A new `urn:uuid:` lock token.
-pub fn new_token() -> String {
+fn try_new_token() -> Option<String> {
     let mut b = [0u8; 16];
     if akio_crypto::rand::fill_random(&mut b).is_err() {
-        // The system's generator failing is not expected; fall back to a unique, if guessable,
-        // token rather than refuse the lock.
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let t = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        b[..8].copy_from_slice(&n.to_be_bytes());
-        b[8..].copy_from_slice(&(t as u64).to_be_bytes());
+        return None;
     }
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!(
+    Some(format!(
         "urn:uuid:{}-{}-{}-{}-{}",
         &h[..8],
         &h[8..12],
         &h[12..16],
         &h[16..20],
         &h[20..]
-    )
+    ))
+}
+
+/// A new `urn:uuid:` lock token.
+pub fn new_token() -> String {
+    try_new_token().expect("WebDAV lock tokens require an OS random source")
 }
 
 /// Locks in memory, by token, at most [`max`](Self::set_max) of them (no bound by default).
@@ -349,8 +345,10 @@ impl LockSystem for MemLocks {
         if t.len() >= self.max() {
             return Err(LockError::TooManyLocks);
         }
+        let token = try_new_token()
+            .ok_or_else(|| LockError::Unavailable("OS random source unavailable".to_owned()))?;
         let lock = Lock {
-            token: new_token(),
+            token,
             root: new.root,
             deep: new.deep,
             exclusive: new.exclusive,

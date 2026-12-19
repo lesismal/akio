@@ -163,12 +163,23 @@ enum Protocol {
     Grpc,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct OtlpCfg {
     endpoint: String,
     protocol: Protocol,
     headers: Vec<(String, String)>,
     metrics: bool,
+}
+
+impl std::fmt::Debug for OtlpCfg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OtlpCfg")
+            .field("endpoint", &self.endpoint)
+            .field("protocol", &self.protocol)
+            .field("header_count", &self.headers.len())
+            .field("metrics", &self.metrics)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1349,6 +1360,18 @@ impl Collector for StatsCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn otlp_debug_redacts_headers() {
+        let builder = ExporterBuilder::default().otlp_http_with(
+            "http://127.0.0.1:4318",
+            Encoding::Protobuf,
+            &[("authorization", "Bearer s3cret")],
+        );
+        let text = format!("{builder:?}");
+        assert!(!text.contains("s3cret"));
+        assert!(text.contains("header_count"));
+    }
 
     #[test]
     fn backoff_doubles_with_jitter_and_honours_retry_after() {

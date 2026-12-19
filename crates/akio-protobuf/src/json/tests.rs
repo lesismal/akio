@@ -51,6 +51,12 @@ fn well_known_types() {
         &any,
         r#"{"@type":"type.googleapis.com/google.protobuf.Duration","value":"1s"}"#,
     );
+    assert!(
+        from_str::<Any>(
+            r#"{"@type":"type.googleapis.com/google.protobuf.Duration","value":"1s","value":"2s"}"#
+        )
+        .is_err()
+    );
     let any = Any::pack(&well_known::Empty {});
     roundtrip(
         &any,

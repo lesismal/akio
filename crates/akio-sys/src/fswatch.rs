@@ -215,7 +215,9 @@ mod linux {
         /// Reads every queued event.
         fn drain(&self, out: &mut Vec<FsEvent>) -> io::Result<()> {
             let mut buf = [0u8; 16 << 10];
-            loop {
+            // A flood of inotify events must not make one wait call consume unbounded CPU or
+            // memory; whatever remains stays queued for the next call.
+            for _ in 0..64 {
                 // SAFETY: reads at most `buf.len()` bytes into `buf`.
                 let n =
                     unsafe { ffi::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
@@ -233,6 +235,7 @@ mod linux {
                 }
                 parse(&buf[..n], out);
             }
+            Ok(())
         }
 
         pub(super) fn wake(&self) {

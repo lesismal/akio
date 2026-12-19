@@ -1274,7 +1274,7 @@ mod build {
                     .map(|r| {
                         (
                             r.start.unwrap_or(0).max(0) as u32,
-                            (r.end.unwrap_or(0) - 1).max(0) as u32,
+                            r.end.unwrap_or(0).saturating_sub(1).max(0) as u32,
                         )
                     })
                     .collect(),

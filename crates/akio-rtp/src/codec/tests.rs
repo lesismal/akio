@@ -536,6 +536,24 @@ fn av1_depacketizer_errors_and_keyframe() {
     assert_eq!(out, [0x32, 0x04, 1, 2, 3, 4]);
 }
 
+#[test]
+fn depacketizers_refuse_to_exceed_max_frame_size() {
+    use crate::codec::{H264Depacketizer, H265Depacketizer, MAX_FRAME_SIZE};
+    let mut out = vec![0u8; MAX_FRAME_SIZE];
+    assert_eq!(
+        Av1Depacketizer::new().depacketize(&[0x00, 0x01, 0x30], &mut out),
+        Err(CodecError::FrameTooLarge)
+    );
+    assert_eq!(
+        H264Depacketizer::new().depacketize(&[0x65, 0], &mut out),
+        Err(CodecError::FrameTooLarge)
+    );
+    assert_eq!(
+        H265Depacketizer::new().depacketize(&[0x26, 0x01, 0], &mut out),
+        Err(CodecError::FrameTooLarge)
+    );
+}
+
 // ---- round trips ----
 
 #[test]

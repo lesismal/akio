@@ -95,14 +95,8 @@ pub use crate::tcp::TcpPeer;
 
 pub(crate) fn fill_random(buf: &mut [u8]) {
     if akio_crypto::rand::fill_random(buf).is_err() {
-        // No OS randomness: fall back to a time-seeded mix (never expected in practice).
-        let mut x = Instant::now().elapsed().as_nanos() as u64 ^ 0x9e37_79b9_7f4a_7c15;
-        for b in buf {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            *b = x as u8;
-        }
+        // Never fall back to a time-seeded stream for keys, nonces or transaction ids.
+        panic!("TURN requires an OS random source");
     }
 }
 

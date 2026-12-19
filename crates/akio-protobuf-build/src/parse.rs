@@ -543,6 +543,7 @@ struct Parser<'a> {
     pos: usize,
     file: &'a str,
     edition: Edition,
+    depth: usize,
 }
 
 type PResult<T> = Result<T, String>;
@@ -551,6 +552,7 @@ type PResult<T> = Result<T, String>;
 type Reserved = (Vec<(i64, i64)>, Vec<String>);
 
 const MAX_FIELD: i64 = (1 << 29) - 1;
+const MAX_NESTING: usize = 128;
 
 impl Parser<'_> {
     fn err<T>(&self, m: impl std::fmt::Display) -> PResult<T> {
@@ -560,6 +562,16 @@ impl Parser<'_> {
             .or_else(|| self.toks.last())
             .map_or(0, |t| t.line);
         Err(format!("{}:{line}: {m}", self.file))
+    }
+
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        if self.depth >= MAX_NESTING {
+            return self.err("nesting too deep");
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
     }
 
     fn peek(&self) -> Option<&Tok> {
@@ -720,6 +732,10 @@ impl Parser<'_> {
 
     /// A text-format message: `{ a: 1 b { c: "x" } d: [1, 2] [ext.name]: 3 }` (or `< ... >`).
     fn aggregate(&mut self) -> PResult<Constant> {
+        self.nested(|p| p.aggregate_inner())
+    }
+
+    fn aggregate_inner(&mut self) -> PResult<Constant> {
         let close = if self.eat_sym('{') {
             '}'
         } else {
@@ -1013,6 +1029,15 @@ impl Parser<'_> {
     }
 
     fn message_body(
+        &mut self,
+        name: String,
+        doc: String,
+        visibility: Option<bool>,
+    ) -> PResult<MessageDef> {
+        self.nested(|p| p.message_body_inner(name, doc, visibility))
+    }
+
+    fn message_body_inner(
         &mut self,
         name: String,
         doc: String,
@@ -1503,6 +1528,7 @@ pub(crate) fn parse(src: &str, name: &str) -> Result<File, String> {
         pos: 0,
         file: name,
         edition: Edition::Proto2,
+        depth: 0,
     };
     let f = p.file(name)?;
     check(&f).map_err(|m| format!("{name}: {m}"))?;

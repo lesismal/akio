@@ -409,6 +409,9 @@ fn any(m: &mut DynamicMessage, v: &Json, o: &ParseOptions, depth: usize) -> JRes
         let mut value = None;
         for (k, x) in &rest {
             if k == "value" {
+                if value.is_some() {
+                    return err("value given twice");
+                }
                 value = Some(x);
             } else if !o.ignore_unknown_fields {
                 return err(format!(

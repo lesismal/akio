@@ -62,7 +62,10 @@ impl Plan {
             })
             .min()
             .unwrap_or(0);
-        let delay = (-earliest).max(0);
+        let delay = earliest
+            .checked_neg()
+            .ok_or(Mp4Error::Invalid("presentation time"))?
+            .max(0);
         let end = live()
             .map(|t| t.time(t.index.end_dts() as i64))
             .max()
@@ -153,7 +156,7 @@ impl Plan {
         if i >= self.cuts.len() {
             return 0;
         }
-        (self.start(i + 1) - self.start(i)).max(0)
+        self.start(i + 1).saturating_sub(self.start(i)).max(0)
     }
 
     /// The segment presenting `t` (the first for a time before it, the last for one after).
@@ -168,7 +171,7 @@ impl Plan {
     /// least 1 (RFC 8216 4.3.3.1).
     pub fn target_duration(&self) -> u64 {
         (0..self.len())
-            .map(|i| ((self.duration(i) + SECOND / 2) / SECOND) as u64)
+            .map(|i| (self.duration(i).saturating_add(SECOND / 2) / SECOND) as u64)
             .max()
             .unwrap_or(0)
             .max(1)
@@ -391,4 +394,22 @@ fn widen_nal_lengths(b: &[u8], n: usize) -> Result<Vec<u8>, Mp4Error> {
         rest = &rest[n + len..];
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_arithmetic_saturates_extreme_times() {
+        let plan = Plan {
+            reference: None,
+            cuts: vec![(0, i64::MIN), (1, i64::MAX)],
+            end: i64::MAX,
+            delay: 0,
+        };
+        assert_eq!(plan.duration(0), i64::MAX);
+        assert_eq!(plan.duration(1), 0);
+        assert!(plan.target_duration() >= 1);
+    }
 }

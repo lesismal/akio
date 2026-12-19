@@ -65,6 +65,10 @@ impl std::error::Error for DemuxError {}
 const MAX_PENDING: usize = 1024;
 /// Largest PES reassembled.
 const MAX_PES: usize = 8 << 20;
+/// Aggregate PES bytes across all elementary streams of one program.
+const MAX_PES_TOTAL: usize = 32 << 20;
+/// Capacity an empty PES buffer keeps for reuse.
+const MAX_PES_RETAIN: usize = 64 << 10;
 /// Largest in-band parameter set accepted (an SPS, PPS or VPS); real sets are a few KiB.
 const MAX_PARAM_SET: usize = 64 << 10;
 /// Most track-list re-announcements emitted for one program. Valid streams change codec
@@ -332,6 +336,7 @@ impl Demuxer {
     }
 
     fn es(&mut self, i: usize, pusi: bool, cc: u8, payload: &[u8], emit: &mut dyn FnMut(Event)) {
+        let pes_limit = (MAX_PES_TOTAL / self.streams.len().max(1)).min(MAX_PES);
         let s = &mut self.streams[i];
         if let Some(prev) = s.cc {
             if cc == prev {
@@ -341,7 +346,7 @@ impl Demuxer {
                 // Discontinuity: the PES in progress is damaged.
                 s.cc = Some(cc);
                 s.started = false;
-                s.pes.clear();
+                clear_pes(s);
                 return;
             }
         }
@@ -350,7 +355,7 @@ impl Demuxer {
             self.finish_pes(i, emit);
             let s = &mut self.streams[i];
             s.started = true;
-            s.pes.clear();
+            clear_pes(s);
             s.pes_len = 0;
             if payload.len() >= 6 && payload[..3] == [0, 0, 1] {
                 let n = usize::from(u16::from_be_bytes([payload[4], payload[5]]));
@@ -361,9 +366,9 @@ impl Demuxer {
         if !s.started {
             return;
         }
-        if s.pes.len() + payload.len() > MAX_PES {
+        if s.pes.len().saturating_add(payload.len()) > pes_limit {
             s.started = false;
-            s.pes.clear();
+            clear_pes(s);
             return;
         }
         s.pes.extend_from_slice(payload);
@@ -416,7 +421,7 @@ impl Demuxer {
             Kind::Av1(start_codes) => self.av1(i, start_codes, dts_ns, pts_ns, body, emit),
         }
         self.streams[i].pes = pes;
-        self.streams[i].pes.clear();
+        clear_pes(&mut self.streams[i]);
     }
 
     fn video(
@@ -668,6 +673,13 @@ fn set(slot: &mut Vec<u8>, v: &[u8]) -> bool {
     }
     *slot = v.to_vec();
     true
+}
+
+fn clear_pes(s: &mut Stream) {
+    s.pes.clear();
+    if s.pes.capacity() > MAX_PES_RETAIN {
+        s.pes.shrink_to(MAX_PES_RETAIN);
+    }
 }
 
 /// PTS, DTS (raw 33-bit ticks) and the payload of a PES packet.

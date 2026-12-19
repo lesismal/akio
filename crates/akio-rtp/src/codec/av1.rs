@@ -1,6 +1,6 @@
 //! AV1 payload format (RTP Payload Format for AV1, aomediacodec).
 
-use super::{CodecError, Depacketizer, MAX_FRAME_SIZE, Packetizer};
+use super::{CodecError, Depacketizer, MAX_FRAME_SIZE, Packetizer, ensure_frame_room};
 
 const Z: u8 = 0x80;
 const Y: u8 = 0x40;
@@ -316,6 +316,18 @@ fn emit_obu(obu: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
     if t == OBU_TEMPORAL_DELIMITER || t == OBU_TILE_LIST {
         return Ok(());
     }
+    let size_len = if h & 0x02 != 0 {
+        0
+    } else {
+        let mut n = obu.len() - hlen;
+        let mut len = 1;
+        while n >= 0x80 {
+            n >>= 7;
+            len += 1;
+        }
+        len
+    };
+    ensure_frame_room(out, obu.len() + size_len)?;
     if h & 0x02 != 0 {
         // Already sized: the size must cover the rest of the element exactly.
         let (v, n) = read_leb128(&obu[hlen..]).ok_or(CodecError::Truncated)?;

@@ -521,13 +521,16 @@ impl Decoder {
     fn unwrap_ts(&mut self, ts: u32) -> Time {
         if let Some(last) = self.last_ts {
             if ts < last && last - ts > 1 << 31 {
-                self.wraps += 1;
+                self.wraps = self.wraps.saturating_add(1);
             } else if ts > last && ts - last > 1 << 31 && self.wraps > 0 {
-                self.wraps -= 1;
+                self.wraps = self.wraps.saturating_sub(1);
             }
         }
         self.last_ts = Some(ts);
-        (i64::from(ts) + (self.wraps << 32)) * MILLISECOND
+        let ticks = i128::from(ts) + (i128::from(self.wraps) << 32);
+        ticks
+            .saturating_mul(i128::from(MILLISECOND))
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
     }
 
     /// Feeds one tag (`tag_type` [`TAG_VIDEO`], [`TAG_AUDIO`] or [`TAG_SCRIPT`]) with its
@@ -572,7 +575,7 @@ impl Decoder {
                         let p = Packet::new(
                             0,
                             dts,
-                            dts + i64::from(v.cts) * MILLISECOND,
+                            dts.saturating_add(i64::from(v.cts) * MILLISECOND),
                             key,
                             strip_aud(v.data),
                         );
@@ -1045,5 +1048,16 @@ mod tests {
         assert_eq!(dec.unwrap_ts(5), ((1i64 << 32) + 5) * MILLISECOND);
         let mut d = Demuxer::new();
         assert_eq!(d.feed(b"NOT A FLV FILE").unwrap_err(), FlvError::Signature);
+    }
+
+    #[test]
+    fn repeated_timestamp_wraps_saturate_instead_of_overflowing() {
+        let mut dec = Decoder::new();
+        for _ in 0..3_000 {
+            let _ = dec.unwrap_ts(0);
+            let _ = dec.unwrap_ts(0x8000_0000);
+            let _ = dec.unwrap_ts(u32::MAX);
+        }
+        assert_eq!(dec.unwrap_ts(0), i64::MAX);
     }
 }

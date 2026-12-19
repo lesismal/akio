@@ -634,6 +634,12 @@ impl DatagramPort {
             self.rb = rb;
             self.rx = new_rx(&self.cfg, rb);
         }
+        self.out.cap = self
+            .cfg
+            .telemetry
+            .live()
+            .max_queued_bytes()
+            .max(MAX_DATAGRAM + MSG_OVERHEAD);
     }
 
     /// Shutdown: `on_shutdown`, then what it queued is sent; reading stops.
@@ -730,21 +736,24 @@ impl DatagramPort {
                 }
             }
         };
-        let filter = self.filter.as_mut().and_then(FilterView::current);
         let mut refused = 0;
         for i in 0..n {
             let (Some(peer), Some((d, seg))) = (rx.addr(i), rx.data(i)) else {
                 continue;
             };
-            if filter.is_some_and(|f| !FilterView::check(f, &peer)) {
-                refused += 1;
-                continue;
-            }
             if seg > 0 && seg < d.len() {
                 // GRO coalesced several datagrams of this peer: restore the boundaries.
                 let mut off = 0;
                 while off < d.len() {
                     let len = seg.min(d.len() - off);
+                    let allowed = self.filter.as_mut().is_none_or(|view| {
+                        view.current().is_none_or(|f| FilterView::check(f, &peer))
+                    });
+                    if !allowed {
+                        refused += 1;
+                        off += len;
+                        continue;
+                    }
                     self.entries.push(Entry {
                         peer,
                         slot: i as u32,
@@ -753,13 +762,19 @@ impl DatagramPort {
                     });
                     off += len;
                 }
-            } else {
+            } else if self
+                .filter
+                .as_mut()
+                .is_none_or(|view| view.current().is_none_or(|f| FilterView::check(f, &peer)))
+            {
                 self.entries.push(Entry {
                     peer,
                     slot: i as u32,
                     off: 0,
                     len: d.len() as u32,
                 });
+            } else {
+                refused += 1;
             }
         }
         if refused > 0 {
@@ -773,17 +788,15 @@ impl DatagramPort {
     fn receive(&mut self, _fd: i32) -> Option<bool> {
         let buf = &mut self.rx;
         let sock = &self.out.sender.sock;
-        let filter = self.filter.as_mut().and_then(FilterView::current).cloned();
         let mut off = 0;
         let mut received = 0;
         while received < BATCH && buf.len() - off >= self.rb {
             match sock.recv_from(&mut buf[off..off + self.rb]) {
                 Ok((n, peer)) => {
                     received += 1;
-                    if filter
-                        .as_ref()
-                        .is_some_and(|f| !FilterView::check(f, &peer))
-                    {
+                    if !self.filter.as_mut().is_none_or(|view| {
+                        view.current().is_none_or(|f| FilterView::check(f, &peer))
+                    }) {
                         self.out.sender.stats.filtered.add_local(1);
                         continue;
                     }

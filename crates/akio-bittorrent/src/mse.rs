@@ -159,7 +159,6 @@ enum IState {
 }
 
 /// The side that dials: knows the torrent, sends the BitTorrent handshake as the initial payload.
-#[derive(Debug)]
 pub struct Initiator {
     state: IState,
     private: [u8; 20],
@@ -170,6 +169,18 @@ pub struct Initiator {
     enc: Option<Rc4>,
     dec: Option<Rc4>,
     vc_enc: [u8; 8],
+}
+
+impl fmt::Debug for Initiator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Initiator")
+            .field("state", &self.state)
+            .field("info_hash", &self.info_hash)
+            .field("provide", &self.provide)
+            .field("private", &"<redacted>")
+            .field("buf_len", &self.buf.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Initiator {
@@ -310,7 +321,6 @@ enum RState {
 }
 
 /// The side that accepts: learns the torrent from the handshake.
-#[derive(Debug)]
 pub struct Receiver {
     state: RState,
     private: [u8; 20],
@@ -321,6 +331,18 @@ pub struct Receiver {
     skey: InfoHash,
     dec: Option<Rc4>,
     enc: Option<Rc4>,
+}
+
+impl fmt::Debug for Receiver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Receiver")
+            .field("state", &self.state)
+            .field("accept", &self.accept)
+            .field("private", &"<redacted>")
+            .field("secret", &"<redacted>")
+            .field("buf_len", &self.buf.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Receiver {
@@ -772,5 +794,17 @@ mod tests {
         let mut y = [0u8; 10];
         b.apply(&mut y);
         assert_eq!(x, y);
+    }
+
+    #[test]
+    fn debug_redacts_key_material() {
+        let (initiator, _) = Initiator::new(InfoHash::of(b"dbg"), CRYPTO_RC4, Vec::new());
+        let text = format!("{initiator:?}");
+        assert!(!text.contains(&format!("{:?}", initiator.private)));
+        assert!(text.contains("<redacted>"));
+        let receiver = Receiver::new(CRYPTO_RC4);
+        let text = format!("{receiver:?}");
+        assert!(!text.contains("secret: ["));
+        assert!(text.contains("<redacted>"));
     }
 }

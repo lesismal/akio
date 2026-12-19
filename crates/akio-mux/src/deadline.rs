@@ -19,6 +19,7 @@ const MAX_TICK: Duration = Duration::from_secs(1);
 struct Watchdog {
     tick_ms: AtomicU64,
     shards: [Mutex<Vec<Weak<Pending>>>; SHARDS],
+    thread: Mutex<Option<std::thread::Thread>>,
 }
 
 fn watchdog(tick: Duration) -> &'static Watchdog {
@@ -27,12 +28,14 @@ fn watchdog(tick: Duration) -> &'static Watchdog {
         let w: &'static Watchdog = Box::leak(Box::new(Watchdog {
             tick_ms: AtomicU64::new(tick.as_millis() as u64),
             shards: std::array::from_fn(|_| Mutex::new(Vec::new())),
+            thread: Mutex::new(None),
         }));
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("akio-mux-sniff".into())
             .spawn(move || {
                 loop {
-                    std::thread::sleep(Duration::from_millis(w.tick_ms.load(Ordering::Relaxed)));
+                    let tick = w.tick_ms.load(Ordering::Relaxed);
+                    std::thread::park_timeout(Duration::from_millis(tick));
                     let now = Instant::now();
                     for s in &w.shards {
                         s.lock().unwrap_or_else(|p| p.into_inner()).retain(|weak| {
@@ -52,6 +55,7 @@ fn watchdog(tick: Duration) -> &'static Watchdog {
                 }
             })
             .expect("akio-mux sniff thread");
+        *w.thread.lock().unwrap_or_else(|p| p.into_inner()) = Some(thread.thread().clone());
         w
     })
 }
@@ -69,8 +73,12 @@ impl Pending {
         // The deadline is met within a quarter of the timeout.
         let tick = (d / 4).clamp(MIN_TICK, MAX_TICK);
         let w = watchdog(tick);
-        w.tick_ms
-            .fetch_min(tick.as_millis() as u64, Ordering::Relaxed);
+        let new = tick.as_millis() as u64;
+        if w.tick_ms.fetch_min(new, Ordering::Relaxed) > new {
+            if let Some(t) = w.thread.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+                t.unpark();
+            }
+        }
         let p = Arc::new(Pending {
             conn: conn.clone(),
             deadline: Instant::now() + d,

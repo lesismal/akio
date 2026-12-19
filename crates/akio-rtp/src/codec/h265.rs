@@ -1,7 +1,7 @@
 //! H.265 payload format (RFC 7798), without DONL (`sprop-max-don-diff` 0).
 
 use super::h264::{START_CODE, annexb_nals};
-use super::{CodecError, Depacketizer, Packetizer};
+use super::{CodecError, Depacketizer, Packetizer, ensure_frame_room};
 
 const AP: u8 = 48;
 const FU: u8 = 49;
@@ -168,6 +168,7 @@ impl Depacketizer for H265Depacketizer {
                     }
                     let (nal, tail) = tail.split_at(len);
                     if !nal.is_empty() {
+                        ensure_frame_room(out, START_CODE.len() + nal.len())?;
                         out.extend_from_slice(&START_CODE);
                         out.extend_from_slice(nal);
                     }
@@ -178,13 +179,17 @@ impl Depacketizer for H265Depacketizer {
                 let [fu, data @ ..] = rest else {
                     return Err(CodecError::Truncated);
                 };
-                if fu & 0x80 != 0 {
+                let start = fu & 0x80 != 0;
+                if !start && !self.in_fu {
+                    return Err(CodecError::FragmentWithoutStart);
+                }
+                let header = START_CODE.len() + if start { 2 } else { 0 };
+                ensure_frame_room(out, header + data.len())?;
+                if start {
                     out.extend_from_slice(&START_CODE);
                     out.push((b0 & 0x81) | ((fu & 0x3f) << 1));
                     out.push(*b1);
                     self.in_fu = true;
-                } else if !self.in_fu {
-                    return Err(CodecError::FragmentWithoutStart);
                 }
                 out.extend_from_slice(data);
                 if fu & 0x40 != 0 {
@@ -194,6 +199,7 @@ impl Depacketizer for H265Depacketizer {
             t @ PACI..=63 => return Err(CodecError::UnsupportedType(t)),
             _ => {
                 self.in_fu = false;
+                ensure_frame_room(out, START_CODE.len() + payload.len())?;
                 out.extend_from_slice(&START_CODE);
                 out.extend_from_slice(payload);
             }

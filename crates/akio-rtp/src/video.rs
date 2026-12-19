@@ -292,8 +292,18 @@ impl<T> VideoPlayout<T> {
                 u64::from(ts)
             }
             Some(r) => {
-                let v = r as i64 + i64::from(ts.wrapping_sub(r as u32) as i32);
-                if v < 0 { u64::from(ts) } else { v as u64 }
+                let v = i64::try_from(r)
+                    .ok()
+                    .and_then(|r| r.checked_add(i64::from(ts.wrapping_sub(r as u32) as i32)));
+                match v {
+                    Some(v) if v >= 0 => v as u64,
+                    Some(_) => u64::from(ts),
+                    None => {
+                        self.base_ts = u64::from(ts);
+                        self.frame_ticks = None;
+                        u64::from(ts)
+                    }
+                }
             }
         };
         if let Some(prev) = self.last_ts.filter(|&p| ext > p) {
@@ -308,7 +318,8 @@ impl<T> VideoPlayout<T> {
 
     fn media_us(&self, ext_ts: u64) -> i64 {
         let d = i128::from(ext_ts) - i128::from(self.base_ts);
-        (d * 1_000_000 / i128::from(self.clock)) as i64
+        (d * 1_000_000 / i128::from(self.clock)).clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+            as i64
     }
 
     fn frame_us(&self) -> i64 {
@@ -325,7 +336,7 @@ impl<T> VideoPlayout<T> {
             (Some(t), Some(off)) => t.saturating_add(off),
             _ => e.completed_us,
         };
-        let capped = ideal.min(e.completed_us + us(self.bounds.max()));
+        let capped = ideal.min(e.completed_us.saturating_add(us(self.bounds.max())));
         capped
             .max(e.completed_us)
             .max(self.shortened_us)
@@ -348,7 +359,10 @@ impl<T> VideoPlayout<T> {
         let ext = self.extend_ts(ts);
         let ts_us = self.media_us(ext);
         if let Some((m, c)) = self.last_push {
-            if ((ts_us - m) - (now_us - c)).abs() > RESYNC_US {
+            let jump = ts_us
+                .saturating_sub(m)
+                .saturating_sub(now_us.saturating_sub(c));
+            if jump.saturating_abs() > RESYNC_US {
                 self.resync(now_us);
             }
         }
@@ -374,12 +388,12 @@ impl<T> VideoPlayout<T> {
                 self.size.break_chain();
                 self.size_prev = None;
             }
-            let dv = self
-                .size_prev
-                .map_or(0, |(m, c)| (now_us - c) - (ts_us - m));
+            let dv = self.size_prev.map_or(0, |(m, c)| {
+                (now_us - c).saturating_sub(ts_us.saturating_sub(m))
+            });
             self.size.update(dv, bytes);
             self.size_prev = Some((ts_us, now_us));
-            let (d, _) = self.est.sample(now_us, now_us - ts_us);
+            let (d, _) = self.est.sample(now_us, now_us.saturating_sub(ts_us));
             if keyframe {
                 self.keys.rotate_right(1);
                 self.keys[0] = Some((now_us, d));
@@ -405,7 +419,7 @@ impl<T> VideoPlayout<T> {
 
     /// The target from the percentile, the recent keyframes and repairs.
     fn retarget(&mut self, now_us: i64) {
-        let recent = |t: i64| now_us - t <= MEMORY_US;
+        let recent = |t: i64| now_us.saturating_sub(t) <= MEMORY_US;
         let key = self
             .keys
             .iter()
@@ -426,10 +440,10 @@ impl<T> VideoPlayout<T> {
     /// Moves the playout offset towards the target as the type documentation says.
     fn adapt(&mut self, now_us: i64, ts_us: i64, keyframe: bool) {
         let min = match self.est.min_transit() {
-            i64::MAX => now_us - ts_us,
+            i64::MAX => now_us.saturating_sub(ts_us),
             m => m,
         };
-        let want = min + self.target_us;
+        let want = min.saturating_add(self.target_us);
         let Some(off) = self.offset_us else {
             self.offset_us = Some(want);
             self.last_decrease_us = now_us;
@@ -444,10 +458,11 @@ impl<T> VideoPlayout<T> {
             self.shorten(now_us, want);
             return;
         }
-        let excess = off - want;
+        let excess = off.saturating_sub(want);
         let frame = self.frame_us();
-        if excess >= frame / 2 && now_us - self.last_decrease_us >= DECREASE_EVERY_US {
-            self.shorten(now_us, off - excess.min(frame));
+        if excess >= frame / 2 && now_us.saturating_sub(self.last_decrease_us) >= DECREASE_EVERY_US
+        {
+            self.shorten(now_us, off.saturating_sub(excess.min(frame)));
         }
     }
 
@@ -494,7 +509,9 @@ impl<T> VideoPlayout<T> {
     /// taking it as a frame.
     fn peek_media_us(&self, ts: u32) -> Option<i64> {
         let r = self.last_ts?;
-        let v = r as i64 + i64::from(ts.wrapping_sub(r as u32) as i32);
+        let v = i64::try_from(r)
+            .ok()?
+            .checked_add(i64::from(ts.wrapping_sub(r as u32) as i32))?;
         (v >= 0).then(|| self.media_us(v as u64))
     }
 

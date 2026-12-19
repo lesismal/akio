@@ -274,6 +274,30 @@ impl Kcp {
         }
     }
 
+    /// The number of new segments sending `len` bytes would queue now (stream mode can fill
+    /// the tail segment first).
+    pub fn send_segments(&self, len: usize) -> Result<usize, KcpError> {
+        if len == 0 {
+            return Err(KcpError::Empty);
+        }
+        let mss = self.mss as usize;
+        let mut remaining = len;
+        if self.stream {
+            if let Some(last) = self.snd_queue.back() {
+                let room = mss.saturating_sub(last.data.len());
+                remaining = remaining.saturating_sub(room);
+            }
+        }
+        if remaining == 0 {
+            return Ok(0);
+        }
+        let count = remaining.div_ceil(mss);
+        if !self.stream && count >= MAX_FRAGMENTS {
+            return Err(KcpError::TooBig);
+        }
+        Ok(count)
+    }
+
     /// Queues a message (split into segments of MSS bytes).
     pub fn send(&mut self, mut b: &[u8]) -> Result<(), KcpError> {
         if b.is_empty() {

@@ -68,6 +68,14 @@ pub use vp9::{Vp9Depacketizer, Vp9Packetizer};
 /// dropped.
 pub const MAX_FRAME_SIZE: usize = 4 << 20;
 
+pub(crate) fn ensure_frame_room(out: &[u8], add: usize) -> Result<(), CodecError> {
+    if out.len().saturating_add(add) > MAX_FRAME_SIZE {
+        Err(CodecError::FrameTooLarge)
+    } else {
+        Ok(())
+    }
+}
+
 /// The media codec of an RTP stream, which selects the payload format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CodecKind {
@@ -174,7 +182,8 @@ pub trait Depacketizer: Send + fmt::Debug {
     ///
     /// # Errors
     ///
-    /// [`CodecError`] when the payload is malformed or uses an unsupported packet type.
+    /// [`CodecError`] when the payload is malformed, uses an unsupported packet type, or
+    /// appending would exceed [`MAX_FRAME_SIZE`].
     fn depacketize(&mut self, payload: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError>;
 
     /// Whether this packet starts a partition that can begin a frame (VP8 S=1 and PID=0, VP9 B=1

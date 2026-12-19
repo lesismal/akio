@@ -55,7 +55,9 @@ impl IcmpListener {
     /// skipped. `Ok(None)` once nothing is left to read.
     pub fn recv(&self) -> io::Result<Option<(IcmpPacket, IpAddr)>> {
         let mut buf = [0u8; 576];
-        loop {
+        // Unrelated ICMP messages are skipped in a bounded batch; the socket stays readable
+        // and the caller can come back for the rest.
+        for _ in 0..64 {
             // SAFETY: sockaddr_storage is plain-old-data; all-zero is a valid value.
             let mut ss: ffi::sockaddr_storage = unsafe { std::mem::zeroed() };
             let mut iov = ffi::iovec {
@@ -88,6 +90,7 @@ impl IcmpListener {
             };
             return Ok(Some((p, from.ip())));
         }
+        Ok(None)
     }
 }
 

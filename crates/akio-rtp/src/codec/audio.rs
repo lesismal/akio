@@ -1,6 +1,6 @@
 //! Pass-through payload format: Opus (RFC 7587), G.711 and G.722 (RFC 3551), unknown codecs.
 
-use super::{CodecError, Depacketizer, Packetizer};
+use super::{CodecError, Depacketizer, Packetizer, ensure_frame_room};
 
 /// One payload per frame, the frame itself, marker clear. Frames larger than `mtu` are still
 /// sent whole (audio frames cannot be split).
@@ -42,6 +42,7 @@ impl PassthroughDepacketizer {
 
 impl Depacketizer for PassthroughDepacketizer {
     fn depacketize(&mut self, payload: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
+        ensure_frame_room(out, payload.len())?;
         out.extend_from_slice(payload);
         Ok(())
     }

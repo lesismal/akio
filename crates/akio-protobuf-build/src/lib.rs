@@ -50,7 +50,7 @@ mod wkt;
 use std::{
     collections::HashSet,
     io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// Code generation settings. [`compile`] is `Config::new().compile(..)`.
@@ -276,6 +276,16 @@ impl Config {
             };
             let f = parse::parse(&src, &name).map_err(invalid)?;
             for i in &f.imports {
+                if i.is_empty()
+                    || i.contains('\\')
+                    || !Path::new(i)
+                        .components()
+                        .all(|c| matches!(c, Component::Normal(_)))
+                {
+                    return Err(invalid(format!(
+                        "import {i:?} escapes the include directories"
+                    )));
+                }
                 queue.push((i.clone(), None));
             }
             files.push(f);

@@ -299,6 +299,11 @@ impl Session {
             st.want_writable = true;
             return Err(KcpError::Full);
         }
+        let add = st.kcp.send_segments(msg.len())?;
+        if st.kcp.wait_send().saturating_add(add) > self.0.write_queue {
+            st.want_writable = true;
+            return Err(KcpError::Full);
+        }
         st.kcp.send(msg)?;
         let now = self.now_ms();
         self.flush_locked(&mut st, now);

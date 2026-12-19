@@ -267,7 +267,7 @@ fn sps_fields(sps: &[u8]) -> Option<(SpsInfo, (u32, u32))> {
                     for _ in 0..size {
                         if next != 0 {
                             let delta = r.se()?;
-                            next = (last + delta + 256) % 256;
+                            next = scaling_next(last, delta);
                         }
                         if next != 0 {
                             last = next;
@@ -343,6 +343,10 @@ fn sps_fields(sps: &[u8]) -> Option<(SpsInfo, (u32, u32))> {
         frame_mbs_only,
     };
     Some((info, (w, h)))
+}
+
+fn scaling_next(last: i32, delta: i32) -> i32 {
+    (i64::from(last) + i64::from(delta) + 256).rem_euclid(256) as i32
 }
 
 /// The slice-relevant fields of a sequence parameter set (NAL header included).
@@ -564,6 +568,12 @@ mod tests {
         0x10, 0x00, 0x00, 0x03, 0x03, 0x20, 0xf1, 0x42, 0x99, 0x60,
     ];
     pub(crate) const PPS: &[u8] = &[0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
+
+    #[test]
+    fn scaling_list_delta_uses_wider_math() {
+        assert_eq!(scaling_next(8, i32::MAX), 7);
+        assert!((0..256).contains(&scaling_next(8, i32::MIN)));
+    }
 
     /// Slice header lengths match what ffmpeg's `trace_headers` bitstream filter reports for
     /// every slice of the sample (x264 with B-frames, weighted prediction and CABAC): the

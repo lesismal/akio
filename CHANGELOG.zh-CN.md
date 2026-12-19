@@ -24,6 +24,15 @@ akio 的所有重要变更都记录在这里。格式遵循
   媒体保活；WebDAV versioning 操作要求逐资源 ACL，`expand-property` 有界，下载强制
   attachment 并带 `nosniff`，`LocalFs` 拒绝大小写/Unicode 别名。
 
+### 安全：低危审计问题修复（M14-T05）
+
+- **akio-bittorrent、akio-core、akio-crypto、akio-dtls、akio-export、akio-ice、akio-kcp、
+  akio-media、akio-mux、akio-protobuf、akio-protobuf-build、akio-quic、akio-rtp、akio-sys、
+  akio-turn、akio-webdav、akio-ws**：第一批低危修复：从 Debug 输出隐藏密钥材料，保护
+  时间戳/RSA/扩展范围算术，限制过滤器和解析器工作量，拒绝畸形 import 路径，收紧压缩/
+  录制命名和 WebDAV versioning 锁检查，并限制逐帧包组装的帧大小。补充了对应路径的
+  回归测试。
+
 ## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布

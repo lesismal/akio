@@ -1,6 +1,6 @@
 //! VP8 payload format (RFC 7741).
 
-use super::{CodecError, Depacketizer, Packetizer};
+use super::{CodecError, Depacketizer, Packetizer, ensure_frame_room};
 
 /// Descriptor size the packetizer writes: required octet, X octet, 2-octet PictureID.
 const DESC_LEN: usize = 4;
@@ -106,7 +106,9 @@ impl Vp8Depacketizer {
 impl Depacketizer for Vp8Depacketizer {
     fn depacketize(&mut self, payload: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
         let d = parse_descriptor(payload)?;
-        out.extend_from_slice(payload.get(d.len..).unwrap_or_default());
+        let body = payload.get(d.len..).unwrap_or_default();
+        ensure_frame_room(out, body.len())?;
+        out.extend_from_slice(body);
         Ok(())
     }
 

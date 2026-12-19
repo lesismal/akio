@@ -1,6 +1,6 @@
 //! VP9 payload format (RFC 9628).
 
-use super::{CodecError, Depacketizer, Packetizer};
+use super::{CodecError, Depacketizer, Packetizer, ensure_frame_room};
 
 /// Required octet plus the 2-octet PictureID.
 const DESC_LEN: usize = 3;
@@ -235,7 +235,9 @@ fn picture_start(d: &Descriptor) -> bool {
 impl Depacketizer for Vp9Depacketizer {
     fn depacketize(&mut self, payload: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
         let d = parse_descriptor(payload)?;
-        out.extend_from_slice(payload.get(d.len..).unwrap_or_default());
+        let body = payload.get(d.len..).unwrap_or_default();
+        ensure_frame_room(out, body.len())?;
+        out.extend_from_slice(body);
         Ok(())
     }
 

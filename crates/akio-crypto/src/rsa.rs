@@ -474,6 +474,11 @@ impl PrivateKey {
     ) -> Result<PrivateKey, Error> {
         let public = PublicKey::from_components(n, e)?;
         let k = public.n.limbs();
+        // Neither factor can be larger than the modulus. Reject before allocating limbs or
+        // multiplying an attacker-sized p/q.
+        if p.len() > public.len || q.len() > public.len {
+            return Err(Error::InvalidKey);
+        }
         let kp = p.len().div_ceil(8).max(1);
         let kq = q.len().div_ceil(8).max(1);
         let pl = bignum::from_be(p, kp).ok_or(Error::InvalidKey)?;
@@ -559,7 +564,7 @@ impl PrivateKey {
     fn new_blinding(&self) -> Result<Blinding, Error> {
         let n = &self.public.n;
         let k = n.limbs();
-        loop {
+        for _ in 0..64 {
             let mut bytes = vec![0u8; 8 * k];
             crate::rand::fill_random(&mut bytes).map_err(|_| Error::Random)?;
             let r = n.reduce(&bignum::from_be(&bytes, k).ok_or(Error::Random)?);
@@ -586,6 +591,7 @@ impl PrivateKey {
                 r_inv: r_inv_m,
             });
         }
+        Err(Error::InvalidKey)
     }
 
     /// `m2 + q·(qinv·(m1 - m2) mod p)` for `m1` mod p and `m2` mod q (normal form).
