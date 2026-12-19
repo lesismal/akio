@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Push export for [`akio`](https://docs.rs/akio): metrics, spans and log records to an
+//! Push export for [`akio`](https://docs.rs/akio-rs): metrics, spans and log records to an
 //! OpenTelemetry collector over OTLP (HTTP with protobuf or JSON, or gRPC; plain or TLS), and
 //! metrics to StatsD / DogStatsD over UDP, from one background thread, without third-party
 //! dependencies.

@@ -24,12 +24,12 @@ akio-ws = { workspace = true }
 fuzzing = ["akio-core/fuzzing"]
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
 # Test certificates for the TLS-to-the-proxy tests.
-akio-x509 = { workspace = true }
+akio-x509 = { path = "../akio-x509" }
 # CONNECT on HTTP/3 streams (tests/connect_streams.rs).
 akio-h3 = { path = "../akio-h3" }
-akio-quic = { workspace = true }
+akio-quic = { path = "../akio-quic" }
 # Small, fixed socket buffers for the client whose reader waits on its writer.
 libc = "0.2"
 

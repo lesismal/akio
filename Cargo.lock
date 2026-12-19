@@ -47,67 +47,44 @@ dependencies = [
 ]
 
 [[package]]
-name = "akio"
-version = "1.0.0-rc.1"
-dependencies = [
- "akio-buf",
- "akio-core",
- "akio-crypto",
- "akio-dpdk",
- "akio-ebpf",
- "akio-epoll",
- "akio-log",
- "akio-sys",
- "akio-tls",
- "akio-tun",
- "akio-uring",
- "akio-wasm",
- "akio-x509",
- "libc",
- "log",
- "ml-kem",
- "rustls",
-]
-
-[[package]]
 name = "akio-arpc"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-buf",
  "akio-core",
  "akio-deflate",
+ "akio-rs",
 ]
 
 [[package]]
 name = "akio-bittorrent"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-crypto",
  "akio-http",
  "akio-pool",
+ "akio-rs",
  "akio-sys",
 ]
 
 [[package]]
 name = "akio-brotli"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-deflate",
 ]
 
 [[package]]
 name = "akio-buf"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "loom",
 ]
 
 [[package]]
 name = "akio-core"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-buf",
  "akio-log",
@@ -119,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "akio-crypto"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -144,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "akio-deflate"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-crypto",
  "flate2",
@@ -152,12 +129,12 @@ dependencies = [
 
 [[package]]
 name = "akio-dpdk"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-ebpf",
  "akio-kcp",
+ "akio-rs",
  "akio-sys",
  "cc",
  "pkg-config",
@@ -165,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "akio-dtls"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-crypto",
  "akio-x509",
@@ -173,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "akio-ebpf"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-core",
  "akio-sys",
@@ -182,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "akio-epoll"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-buf",
  "akio-core",
@@ -193,9 +170,8 @@ dependencies = [
 
 [[package]]
 name = "akio-export"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-crypto",
  "akio-grpc",
@@ -203,40 +179,40 @@ dependencies = [
  "akio-log",
  "akio-protobuf",
  "akio-protobuf-build",
+ "akio-rs",
  "akio-tls",
  "akio-x509",
 ]
 
 [[package]]
 name = "akio-grpc"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-deflate",
  "akio-http",
  "akio-protobuf",
  "akio-protobuf-build",
+ "akio-rs",
  "akio-x509",
  "prost",
 ]
 
 [[package]]
 name = "akio-h3"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-http",
  "akio-quic",
+ "akio-rs",
  "akio-x509",
 ]
 
 [[package]]
 name = "akio-http"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-brotli",
  "akio-buf",
  "akio-core",
@@ -245,6 +221,7 @@ dependencies = [
  "akio-log",
  "akio-mux",
  "akio-regex",
+ "akio-rs",
  "akio-sys",
  "akio-ws",
  "akio-x509",
@@ -255,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "akio-ice"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-core",
  "akio-crypto",
@@ -264,16 +241,16 @@ dependencies = [
 
 [[package]]
 name = "akio-kcp"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-crypto",
+ "akio-rs",
 ]
 
 [[package]]
 name = "akio-log"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-regex",
  "log",
@@ -281,16 +258,16 @@ dependencies = [
 
 [[package]]
 name = "akio-lz4"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 
 [[package]]
 name = "akio-media"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-crypto",
  "akio-http",
+ "akio-rs",
  "akio-rtp",
  "akio-webrtc",
  "akio-x509",
@@ -298,58 +275,81 @@ dependencies = [
 
 [[package]]
 name = "akio-mux"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-http",
+ "akio-rs",
  "akio-x509",
 ]
 
 [[package]]
 name = "akio-pool"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-log",
 ]
 
 [[package]]
 name = "akio-protobuf"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 
 [[package]]
 name = "akio-protobuf-build"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-protobuf",
 ]
 
 [[package]]
 name = "akio-quic"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-buf",
  "akio-core",
  "akio-crypto",
+ "akio-rs",
  "akio-tls",
  "akio-x509",
 ]
 
 [[package]]
 name = "akio-regex"
-version = "1.0.0-rc.1"
+version = "1.0.0"
+
+[[package]]
+name = "akio-rs"
+version = "1.0.0"
+dependencies = [
+ "akio-buf",
+ "akio-core",
+ "akio-crypto",
+ "akio-dpdk",
+ "akio-ebpf",
+ "akio-epoll",
+ "akio-log",
+ "akio-sys",
+ "akio-tls",
+ "akio-tun",
+ "akio-uring",
+ "akio-wasm",
+ "akio-x509",
+ "libc",
+ "log",
+ "ml-kem",
+ "rustls",
+]
 
 [[package]]
 name = "akio-rtp"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-core",
 ]
 
 [[package]]
 name = "akio-sctp"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-core",
  "akio-crypto",
@@ -357,18 +357,18 @@ dependencies = [
 
 [[package]]
 name = "akio-snappy"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 
 [[package]]
 name = "akio-socks"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-h3",
  "akio-http",
  "akio-mux",
  "akio-quic",
+ "akio-rs",
  "akio-ws",
  "akio-x509",
  "libc",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "akio-srtp"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-core",
  "akio-crypto",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "akio-sys"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-buf",
  "libc",
@@ -392,11 +392,11 @@ dependencies = [
 
 [[package]]
 name = "akio-timer"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 
 [[package]]
 name = "akio-tls"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-brotli",
  "akio-core",
@@ -411,22 +411,22 @@ dependencies = [
 
 [[package]]
 name = "akio-tun"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
+ "akio-rs",
  "akio-sys",
  "libc",
 ]
 
 [[package]]
 name = "akio-turn"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-crypto",
  "akio-dtls",
+ "akio-rs",
  "akio-sys",
  "akio-x509",
  "libc",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "akio-uring"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-core",
  "akio-log",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "akio-wasm"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-crypto",
  "akio-deflate",
@@ -452,25 +452,25 @@ dependencies = [
 
 [[package]]
 name = "akio-webdav"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-crypto",
  "akio-http",
  "akio-pool",
+ "akio-rs",
  "akio-sys",
 ]
 
 [[package]]
 name = "akio-webrtc"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-core",
  "akio-crypto",
  "akio-dtls",
  "akio-ice",
  "akio-log",
+ "akio-rs",
  "akio-rtp",
  "akio-sctp",
  "akio-srtp",
@@ -481,21 +481,21 @@ dependencies = [
 
 [[package]]
 name = "akio-ws"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-buf",
  "akio-core",
  "akio-crypto",
  "akio-deflate",
  "akio-http",
+ "akio-rs",
  "akio-x509",
  "httparse",
 ]
 
 [[package]]
 name = "akio-x509"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-crypto",
  "rcgen",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "akio-zstd"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-deflate",
 ]
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "ct-dudect"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "akio-crypto",
 ]
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "echo-bench"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "rustls",
 ]
@@ -1170,13 +1170,13 @@ dependencies = [
 
 [[package]]
 name = "protobuf-test"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
- "akio",
  "akio-grpc",
  "akio-http",
  "akio-protobuf",
  "akio-protobuf-build",
+ "akio-rs",
  "prost",
 ]
 

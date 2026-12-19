@@ -9,7 +9,7 @@
 # TCP echo 64 B x 256 connections (echo-bench). The server runs on $SRV_CPUS with $THREADS
 # threads (lib.sh); placement works inside that set (the CPUs the process may use). Needs
 # http-bench, bench-server and echo-bench built into $CARGO_TARGET_DIR (build.sh, or
-# `cargo build --release -p akio-http --example http-bench -p akio --example bench-server`
+# `cargo build --release -p akio-http --example http-bench -p akio-rs --example bench-server`
 # and `cargo build --release` in tools/echo-bench).
 set -u
 . "$(dirname "$0")/lib.sh"

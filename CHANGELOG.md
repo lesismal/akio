@@ -8,7 +8,13 @@ All notable changes to `akio` are documented here. The format follows
 [docs/api-stability.md](docs/api-stability.md). Deprecations follow
 [docs/deprecation.md](docs/deprecation.md). All crates of the workspace share one version.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-19
+
+### Packaging: the engine is published as `akio-rs`
+
+- **akio-rs**: the crates.io package for the engine is `akio-rs`; its library crate remains
+  `akio`, so `use akio::...` is unchanged. All workspace crates are released together at
+  `1.0.0` and depend on each other with exact `=1.0.0` versions.
 
 ### Performance: KCP bulk with FEC drops gone and ahead of kcp-go (M15-T56)
 
@@ -6354,7 +6360,7 @@ equals the connection's (16 MiB matched the baseline on gpu51).
 - `Engine::adopt_tcp(stream, acceptor, on_error)` serves a TCP stream accepted outside the engine
   like a dialed connection (epoll and io_uring).
 - Interop: `tools/interop/socks/run.sh` (curl, PySocks, BIND and UDP edge cases; Dante as the
-  reference server). ADR-012. Additive API (`api/akio-socks.txt`, `api/akio.txt`).
+  reference server). ADR-012. Additive API (`api/akio-socks.txt`, `api/akio-rs.txt`).
 
 ### Added: `AKIO_LOG` filter directives and compile-time log level caps
 
@@ -7916,5 +7922,6 @@ Versioning: all crates are at `1.0.0-rc.1` and depend on each other with exact (
 `akio-sys`, `akio-buf`, `akio-timer`, `akio-pool`, `akio-epoll` and `akio-uring` are internal
 crates without a semver promise of their own (see docs/api-stability.md).
 
-[Unreleased]: https://github.com/lesismal/akio/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/lesismal/akio/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/lesismal/akio/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/lesismal/akio/releases/tag/v1.0.0-rc.1

@@ -37,8 +37,8 @@ regex = []
 fuzzing = ["akio-core/fuzzing"]
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
-akio-x509 = { workspace = true }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
+akio-x509 = { path = "../akio-x509" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 libc = "0.2"
 

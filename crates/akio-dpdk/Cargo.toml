@@ -36,9 +36,9 @@ pmd = ["dep:cc", "dep:pkg-config"]
 fuzzing = []
 
 [dev-dependencies]
-akio = { workspace = true, features = ["dpdk"] }
-akio-core = { workspace = true, features = ["fuzzing"] }
-akio-kcp = { workspace = true }
+akio = { path = "../akio", package = "akio-rs", features = ["dpdk"] }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
+akio-kcp = { path = "../akio-kcp" }
 
 [lints]
 workspace = true

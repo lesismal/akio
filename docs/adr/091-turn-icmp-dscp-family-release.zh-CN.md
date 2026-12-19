@@ -131,7 +131,7 @@ gpu51 上的 `tools/interop/webrtc/turn-dual.sh`（Docker，回环，127.0.0.1 �
   指示。旧的 akio_turn 客户端忽略它们（没有 `DATA`）；`relay_icmp(false)` 可关闭。
 - 在 `bind_udp_icmp` 的 socket 上，`UdpBinding::send_to` 在 ICMP 错误之后可能调用两次 `sendmsg`；其他 socket
   不会。
-- 公开 API：只有新增（`api/akio.txt`、`api/akio-core.txt`、`api/akio-sys.txt`、`api/akio-turn.txt`）。
+- 公开 API：只有新增（`api/akio-rs.txt`、`api/akio-core.txt`、`api/akio-sys.txt`、`api/akio-turn.txt`）。
 - 性能：gpu51 上与 main `5cc005c0` 的 UDP 中继 A/B（`turn-relay-bench 8 6 4`，`quiet.sh` 下交替 8 轮）：
   branch / main 逐轮比值中位数 1.061（各轮波动约 ±20%）：没有可测出的变化。每个数据报都标记 DSCP EF + ECT(0)
   与都只标记 ECT(0) 相比：中位数 0.973，平均 1.022，开销相同。表格见 docs/BENCHMARKS.zh-CN.md。

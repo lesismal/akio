@@ -24,7 +24,7 @@ fuzzing = []
 
 [dev-dependencies]
 libc = "0.2"
-akio-core = { workspace = true, features = ["fuzzing"] }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
 
 [lints]
 workspace = true

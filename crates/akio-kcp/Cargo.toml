@@ -22,7 +22,7 @@ akio-crypto = { workspace = true }
 fuzzing = []
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
 
 [lints]
 workspace = true

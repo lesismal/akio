@@ -6,14 +6,14 @@
 - 生产环境用 Linux（io_uring 需要 5.19+ 内核，否则任何支持 epoll 的内核都可以）。macOS 上
   用 kqueue 后端做开发。不支持 Windows。
 
-## 在项目中引入 akio
+## 在项目中引入 akio-rs
 
-这些 crate 还没有发布到 crates.io，请直接依赖仓库。按需选择：`akio` 是引擎，其他是协议。
+按需选择：`akio-rs` 是引擎包（库名为 `akio`），其他是协议。
 
 ```toml
 [dependencies]
-akio      = { git = "https://github.com/lesismal/akio" }
-akio-http = { git = "https://github.com/lesismal/akio" }   # HTTP/1.1、HTTP/2、Router
+akio-rs   = "1"
+akio-http = "1"   # HTTP/1.1、HTTP/2、Router
 # akio-ws、akio-grpc、akio-arpc、akio-socks、akio-mux、
 # akio-quic、akio-h3、akio-kcp：写法相同
 ```
@@ -32,7 +32,7 @@ TLS（`akio::tls`）和 eBPF 分流（`akio::ebpf`）都包含在 `akio` crate �
 运行并测试：
 
 ```console
-$ cargo run --release -p akio --example echo -- 127.0.0.1:7000
+$ cargo run --release -p akio-rs --example echo -- 127.0.0.1:7000
 $ nc 127.0.0.1 7000
 hello
 hello
@@ -67,9 +67,9 @@ $ curl --http2-prior-knowledge localhost:8080/   # 同一端口上的 HTTP/2
 
 | 示例 | 主题 |
 |---|---|
-| `cargo run -p akio --example guide-basics` | handler、`Conn`、线程池、顺序、dial、停机 |
-| `cargo run -p akio --example guide-config` | 所有配置项、后端、指标、热更新、UDP |
-| `cargo run -p akio --example guide-tls` | TLS 服务端与客户端 |
+| `cargo run -p akio-rs --example guide-basics` | handler、`Conn`、线程池、顺序、dial、停机 |
+| `cargo run -p akio-rs --example guide-config` | 所有配置项、后端、指标、热更新、UDP |
+| `cargo run -p akio-rs --example guide-tls` | TLS 服务端与客户端 |
 | `cargo run -p akio-http --example guide-http` | 路由、中间件、静态文件、流式、客户端 |
 | `cargo run -p akio-http --example guide-observe` | Prometheus、调试端点、访问日志、热更新 |
 | `cargo run -p akio-http --example guide-metrics` | 自定义计数器、仪表、直方图与 collector |

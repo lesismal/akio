@@ -19,9 +19,9 @@ akio-core = { workspace = true }
 akio-sys = { workspace = true }
 
 [dev-dependencies]
-akio = { workspace = true, features = ["tun"] }
+akio = { path = "../akio", package = "akio-rs", features = ["tun"] }
 # tests/device.rs lists the interface's addresses.
-akio-sys = { workspace = true }
+akio-sys = { path = "../akio-sys" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # tests/device.rs: a network namespace per test (`unshare`).

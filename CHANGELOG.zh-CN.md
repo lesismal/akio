@@ -8,7 +8,12 @@ akio 的所有重要变更都记录在这里。格式遵循
 [docs/api-stability.zh-CN.md](docs/api-stability.zh-CN.md)。弃用遵循
 [docs/deprecation.zh-CN.md](docs/deprecation.zh-CN.md)。workspace 中所有 crate 共用一个版本号。
 
-## [Unreleased]
+## [1.0.0] - 2026-12-19
+
+### 打包：引擎以 `akio-rs` 发布
+
+- **akio-rs**：引擎的 crates.io 包名是 `akio-rs`；库名仍为 `akio`，所以 `use akio::...` 不变。
+  所有 workspace crate 以 `1.0.0` 一起发布，彼此依赖使用精确的 `=1.0.0` 版本。
 
 ### 性能：KCP 带 FEC 的大块传输不再丢包，领先 kcp-go（M15-T56）
 
@@ -5201,7 +5206,7 @@ HLS 分段在 `max_bytes` 处切分；hub 每路径 1024 个流 / 1000 个订阅
 - `Engine::adopt_tcp(stream, acceptor, on_error)` 把在 engine 之外 accept 的 TCP 流当作拨号连接来
   服务（epoll 与 io_uring）。
 - 互操作：`tools/interop/socks/run.sh`（curl、PySocks、BIND 与 UDP 边界情况；以 Dante 作为参考
-  服务器）。ADR-012。新增 API（`api/akio-socks.txt`、`api/akio.txt`）。
+  服务器）。ADR-012。新增 API（`api/akio-socks.txt`、`api/akio-rs.txt`）。
 
 ### 新增：`AKIO_LOG` 过滤指令与编译期日志级别上限
 
@@ -6464,5 +6469,6 @@ DynHandler}` 再导出、`akio_http::transport`、`akio_ws::WsSession`、
 `akio-timer`、`akio-pool`、`akio-epoll` 和 `akio-uring` 是内部 crate，自身不作 semver 承诺
 （见 docs/api-stability.zh-CN.md）。
 
-[Unreleased]: https://github.com/lesismal/akio/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/lesismal/akio/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/lesismal/akio/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/lesismal/akio/releases/tag/v1.0.0-rc.1

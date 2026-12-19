@@ -6,15 +6,15 @@
 - Linux for production (kernel 5.19+ for io_uring; any kernel with epoll otherwise). macOS works
   with the kqueue backend for development. Windows is not supported.
 
-## Adding `akio` to a project
+## Adding `akio-rs` to a project
 
-The crates are not published on crates.io yet; depend on the repository. Pick the crates you
-need: `akio` is the engine, the others are protocols.
+Pick the crates you need: `akio-rs` is the engine package (its library crate is `akio`); the
+others are protocols.
 
 ```toml
 [dependencies]
-akio      = { git = "https://github.com/lesismal/akio" }
-akio-http = { git = "https://github.com/lesismal/akio" }   # HTTP/1.1, HTTP/2, Router
+akio-rs   = "1"
+akio-http = "1"   # HTTP/1.1, HTTP/2, Router
 # akio-ws, akio-grpc, akio-arpc, akio-socks, akio-mux,
 # akio-quic, akio-h3, akio-kcp: same form
 ```
@@ -34,7 +34,7 @@ thread.
 Run it and talk to it:
 
 ```console
-$ cargo run --release -p akio --example echo -- 127.0.0.1:7000
+$ cargo run --release -p akio-rs --example echo -- 127.0.0.1:7000
 $ nc 127.0.0.1 7000
 hello
 hello
@@ -70,9 +70,9 @@ exercise it with a client and exit:
 
 | Example | Topic |
 |---|---|
-| `cargo run -p akio --example guide-basics` | handlers, `Conn`, pool, ordering, dial, shutdown |
-| `cargo run -p akio --example guide-config` | every config knob, backends, metrics, reload, UDP |
-| `cargo run -p akio --example guide-tls` | TLS server and client |
+| `cargo run -p akio-rs --example guide-basics` | handlers, `Conn`, pool, ordering, dial, shutdown |
+| `cargo run -p akio-rs --example guide-config` | every config knob, backends, metrics, reload, UDP |
+| `cargo run -p akio-rs --example guide-tls` | TLS server and client |
 | `cargo run -p akio-http --example guide-http` | router, middleware, files, streaming, clients |
 | `cargo run -p akio-http --example guide-observe` | Prometheus, debug endpoint, access log, reload |
 | `cargo run -p akio-http --example guide-metrics` | your own counters, gauges, histograms, collectors |

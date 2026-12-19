@@ -23,8 +23,8 @@ akio-deflate = { workspace = true }
 fuzzing = ["akio-core/fuzzing"]
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
-akio-deflate = { workspace = true }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
+akio-deflate = { path = "../akio-deflate" }
 
 [lints]
 workspace = true

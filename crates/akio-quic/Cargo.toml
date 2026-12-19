@@ -31,7 +31,7 @@ fuzzing = ["dep:akio-x509"]
 testing = []
 
 [dev-dependencies]
-akio-x509 = { workspace = true }
+akio-x509 = { path = "../akio-x509" }
 
 [lints]
 workspace = true

@@ -14,8 +14,8 @@
 //! clients' total throughput, the machine's CPU seconds per GB, and the process's peak resident
 //! memory (`VmHWM`).
 //!
-//! `cargo run --release -p akio --example bigsend-bench -- run 5 16 64 epoll 4`
-//! `AKIO_DEFAULT_SCHEDULING=event-loops cargo run --release -p akio --example bigsend-bench -- run 5 16 64 epoll 4`
+//! `cargo run --release -p akio-rs --example bigsend-bench -- run 5 16 64 epoll 4`
+//! `AKIO_DEFAULT_SCHEDULING=event-loops cargo run --release -p akio-rs --example bigsend-bench -- run 5 16 64 epoll 4`
 //!
 //! Uses only API that exists both before and after ADR-190, so the same file builds against
 //! either tree.

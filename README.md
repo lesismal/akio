@@ -41,8 +41,10 @@ Measured performance (one machine, see the caveats): [docs/BENCHMARKS.md](docs/B
 
 ```toml
 [dependencies]
-akio = { git = "https://github.com/lesismal/akio" }
+akio-rs = "1"
 ```
+
+The published package is `akio-rs`; its library crate is `akio`.
 
 ```rust
 use akio::{Conn, Engine, Handler, Listener, fn_acceptor};
@@ -64,7 +66,7 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-More: `cargo run -p akio --example guide-basics`, `cargo run -p akio-http --example hello`,
+More: `cargo run -p akio-rs --example guide-basics`, `cargo run -p akio-http --example hello`,
 and the other `guide-*` examples listed in the book's
 [Getting started](https://lesismal.github.io/akio/en/getting-started.html).
 
@@ -75,10 +77,9 @@ the M7 protocols (media, WebRTC, BitTorrent) are not. Linux is the first-class p
 for development; Windows is not supported. Plan and progress: [docs/ROADMAP.md](docs/ROADMAP.md),
 [docs/DEV-PLAN.md](docs/DEV-PLAN.md), design decisions in [docs/adr](docs/adr/README.md).
 
-The current version is `1.0.0-rc.1`: the API is frozen for review. From 1.0.0 on `akio` follows
-semver as described in [docs/api-stability.md](docs/api-stability.md) (covered crates, MSRV 1.86,
-platform tiers) and [docs/deprecation.md](docs/deprecation.md); changes are listed in
-[CHANGELOG.md](CHANGELOG.md).
+The current version is `1.0.0`. `akio` follows semver as described in
+[docs/api-stability.md](docs/api-stability.md) (covered crates, MSRV 1.86, platform tiers) and
+[docs/deprecation.md](docs/deprecation.md); changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Building the docs
 

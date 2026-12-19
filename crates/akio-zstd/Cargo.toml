@@ -16,7 +16,7 @@ categories = ["compression"]
 
 [dev-dependencies]
 # The benchmark compares ratios with akio-deflate (zlib level 9) on the same data.
-akio-deflate = { workspace = true }
+akio-deflate = { path = "../akio-deflate" }
 
 [features]
 # Fuzz entry points for `fuzz/` (`akio_zstd::fuzzing`); not a public API.

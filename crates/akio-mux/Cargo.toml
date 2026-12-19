@@ -20,10 +20,10 @@ akio-core = { workspace = true }
 fuzzing = ["akio-core/fuzzing"]
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
-akio = { workspace = true }
-akio-http = { workspace = true }
-akio-x509 = { workspace = true }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
+akio = { path = "../akio", package = "akio-rs" }
+akio-http = { path = "../akio-http" }
+akio-x509 = { path = "../akio-x509" }
 
 [lints]
 workspace = true

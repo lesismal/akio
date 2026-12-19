@@ -55,7 +55,7 @@ members = [
 exclude = ["fuzz", "tools/codec-bench", "tools/regex-tables"]
 
 [workspace.package]
-version = "1.0.0-rc.1"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/lesismal/akio"
@@ -68,41 +68,41 @@ homepage = "https://lesismal.github.io/akio/"
 # (a path-only dependency is a wildcard to cargo-deny and cannot be published). The versions are
 # exact (`=`): all crates are released in lockstep, and the internal crates (akio-sys, -buf,
 # -timer, -pool, -epoll, -uring) may change their APIs in any release (docs/api-stability.md).
-akio-sys = { path = "crates/akio-sys", version = "=1.0.0-rc.1" }
-akio-regex = { path = "crates/akio-regex", version = "=1.0.0-rc.1" }
-akio-log = { path = "crates/akio-log", version = "=1.0.0-rc.1" }
-akio-crypto = { path = "crates/akio-crypto", version = "=1.0.0-rc.1" }
-akio-x509 = { path = "crates/akio-x509", version = "=1.0.0-rc.1" }
-akio-dtls = { path = "crates/akio-dtls", version = "=1.0.0-rc.1" }
-akio-srtp = { path = "crates/akio-srtp", version = "=1.0.0-rc.1" }
-akio-rtp = { path = "crates/akio-rtp", version = "=1.0.0-rc.1" }
-akio-sctp = { path = "crates/akio-sctp", version = "=1.0.0-rc.1" }
-akio-ice = { path = "crates/akio-ice", version = "=1.0.0-rc.1" }
-akio-buf = { path = "crates/akio-buf", version = "=1.0.0-rc.1" }
-akio-deflate = { path = "crates/akio-deflate", version = "=1.0.0-rc.1" }
-akio-brotli = { path = "crates/akio-brotli", version = "=1.0.0-rc.1" }
-akio-zstd = { path = "crates/akio-zstd", version = "=1.0.0-rc.1" }
-akio-timer = { path = "crates/akio-timer", version = "=1.0.0-rc.1" }
-akio-pool = { path = "crates/akio-pool", version = "=1.0.0-rc.1" }
-akio-core = { path = "crates/akio-core", version = "=1.0.0-rc.1" }
-akio-epoll = { path = "crates/akio-epoll", version = "=1.0.0-rc.1" }
-akio-uring = { path = "crates/akio-uring", version = "=1.0.0-rc.1" }
-akio-tls = { path = "crates/akio-tls", version = "=1.0.0-rc.1" }
-akio-http = { path = "crates/akio-http", version = "=1.0.0-rc.1" }
-akio-mux = { path = "crates/akio-mux", version = "=1.0.0-rc.1" }
-akio-ws = { path = "crates/akio-ws", version = "=1.0.0-rc.1" }
-akio-quic = { path = "crates/akio-quic", version = "=1.0.0-rc.1" }
-akio-kcp = { path = "crates/akio-kcp", version = "=1.0.0-rc.1" }
-akio-grpc = { path = "crates/akio-grpc", version = "=1.0.0-rc.1" }
-akio-protobuf = { path = "crates/akio-protobuf", version = "=1.0.0-rc.1" }
-akio-protobuf-build = { path = "crates/akio-protobuf-build", version = "=1.0.0-rc.1" }
-akio-ebpf = { path = "crates/akio-ebpf", version = "=1.0.0-rc.1" }
-akio-dpdk = { path = "crates/akio-dpdk", version = "=1.0.0-rc.1" }
-akio-tun = { path = "crates/akio-tun", version = "=1.0.0-rc.1" }
-akio-turn = { path = "crates/akio-turn", version = "=1.0.0-rc.1" }
-akio-webrtc = { path = "crates/akio-webrtc", version = "=1.0.0-rc.1" }
-akio-wasm = { path = "crates/akio-wasm", version = "=1.0.0-rc.1" }
-akio = { path = "crates/akio", version = "=1.0.0-rc.1" }
+akio-sys = { path = "crates/akio-sys", version = "=1.0.0" }
+akio-regex = { path = "crates/akio-regex", version = "=1.0.0" }
+akio-log = { path = "crates/akio-log", version = "=1.0.0" }
+akio-crypto = { path = "crates/akio-crypto", version = "=1.0.0" }
+akio-x509 = { path = "crates/akio-x509", version = "=1.0.0" }
+akio-dtls = { path = "crates/akio-dtls", version = "=1.0.0" }
+akio-srtp = { path = "crates/akio-srtp", version = "=1.0.0" }
+akio-rtp = { path = "crates/akio-rtp", version = "=1.0.0" }
+akio-sctp = { path = "crates/akio-sctp", version = "=1.0.0" }
+akio-ice = { path = "crates/akio-ice", version = "=1.0.0" }
+akio-buf = { path = "crates/akio-buf", version = "=1.0.0" }
+akio-deflate = { path = "crates/akio-deflate", version = "=1.0.0" }
+akio-brotli = { path = "crates/akio-brotli", version = "=1.0.0" }
+akio-zstd = { path = "crates/akio-zstd", version = "=1.0.0" }
+akio-timer = { path = "crates/akio-timer", version = "=1.0.0" }
+akio-pool = { path = "crates/akio-pool", version = "=1.0.0" }
+akio-core = { path = "crates/akio-core", version = "=1.0.0" }
+akio-epoll = { path = "crates/akio-epoll", version = "=1.0.0" }
+akio-uring = { path = "crates/akio-uring", version = "=1.0.0" }
+akio-tls = { path = "crates/akio-tls", version = "=1.0.0" }
+akio-http = { path = "crates/akio-http", version = "=1.0.0" }
+akio-mux = { path = "crates/akio-mux", version = "=1.0.0" }
+akio-ws = { path = "crates/akio-ws", version = "=1.0.0" }
+akio-quic = { path = "crates/akio-quic", version = "=1.0.0" }
+akio-kcp = { path = "crates/akio-kcp", version = "=1.0.0" }
+akio-grpc = { path = "crates/akio-grpc", version = "=1.0.0" }
+akio-protobuf = { path = "crates/akio-protobuf", version = "=1.0.0" }
+akio-protobuf-build = { path = "crates/akio-protobuf-build", version = "=1.0.0" }
+akio-ebpf = { path = "crates/akio-ebpf", version = "=1.0.0" }
+akio-dpdk = { path = "crates/akio-dpdk", version = "=1.0.0" }
+akio-tun = { path = "crates/akio-tun", version = "=1.0.0" }
+akio-turn = { path = "crates/akio-turn", version = "=1.0.0" }
+akio-webrtc = { path = "crates/akio-webrtc", version = "=1.0.0" }
+akio-wasm = { path = "crates/akio-wasm", version = "=1.0.0" }
+akio = { path = "crates/akio", version = "=1.0.0", package = "akio-rs" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

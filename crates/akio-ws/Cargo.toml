@@ -24,11 +24,11 @@ akio = { workspace = true }
 fuzzing = ["akio-core/fuzzing"]
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
 # The HTTP/1 head parser is differential-tested against the crate it replaced (tests only).
 httparse = "1.10"
-akio-http = { workspace = true }
-akio-x509 = { workspace = true }
+akio-http = { path = "../akio-http" }
+akio-x509 = { path = "../akio-x509" }
 
 [lints]
 workspace = true

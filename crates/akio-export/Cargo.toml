@@ -29,9 +29,9 @@ fuzzing = []
 
 [dev-dependencies]
 # Round trips: OTLP bodies decoded with descriptors compiled from tests/otlp.proto.
-akio-protobuf-build = { workspace = true }
-akio-x509 = { workspace = true }
-akio-crypto = { workspace = true }
+akio-protobuf-build = { path = "../akio-protobuf-build" }
+akio-x509 = { path = "../akio-x509" }
+akio-crypto = { path = "../akio-crypto" }
 
 [lints]
 workspace = true

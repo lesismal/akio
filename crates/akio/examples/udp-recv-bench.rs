@@ -1,7 +1,7 @@
 //! Receive cost of a bound UDP socket (`Engine::bind_udp`), with or without the arrival
 //! interface (`UdpBinding::set_recv_interface`, ADR-093):
 //!
-//! `cargo run --release -p akio --example udp-recv-bench [off|on] [secs=5] [senders=4] [peers=16] [size=64]`
+//! `cargo run --release -p akio-rs --example udp-recv-bench [off|on] [secs=5] [senders=4] [peers=16] [size=64]`
 //!
 //! `senders` threads flood the socket on loopback with `size`-byte datagrams from `peers` source
 //! sockets each (open loop: the receiver is saturated, the kernel drops what it cannot take).

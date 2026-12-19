@@ -159,7 +159,7 @@ does not send. The same run passes coturn's `turnutils_uclient -Z` / `-x` agains
   `DATA`); `relay_icmp(false)` turns it off.
 - `UdpBinding::send_to` on a `bind_udp_icmp` socket may make two `sendmsg` calls after an ICMP
   error; other sockets never do.
-- Public API: additions only (`api/akio.txt`, `api/akio-core.txt`, `api/akio-sys.txt`,
+- Public API: additions only (`api/akio-rs.txt`, `api/akio-core.txt`, `api/akio-sys.txt`,
   `api/akio-turn.txt`).
 - Performance: UDP relay A/B against main `5cc005c0` on gpu51 (`turn-relay-bench 8 6 4`, 8
   alternating rounds under `quiet.sh`): branch / main per-round median 1.061 (rounds vary by

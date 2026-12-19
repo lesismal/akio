@@ -38,8 +38,10 @@ API 参考：`cargo doc --workspace --no-deps --open`
 
 ```toml
 [dependencies]
-akio = { git = "https://github.com/lesismal/akio" }
+akio-rs = "1"
 ```
+
+发布的包名是 `akio-rs`，库名仍为 `akio`。
 
 ```rust
 use akio::{Conn, Engine, Handler, Listener, fn_acceptor};
@@ -61,7 +63,7 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-更多示例：`cargo run -p akio --example guide-basics`、`cargo run -p akio-http --example hello`，
+更多示例：`cargo run -p akio-rs --example guide-basics`、`cargo run -p akio-http --example hello`，
 以及指南[快速上手](https://lesismal.github.io/akio/zh-CN/getting-started.html)中列出的其他
 `guide-*` 示例。
 
@@ -72,7 +74,7 @@ BitTorrent）尚未完成。Linux 是第一等平台；macOS 用于开发；不�
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)、[docs/DEV-PLAN.zh-CN.md](docs/DEV-PLAN.zh-CN.md)，
 设计决策见 [docs/adr](docs/adr/README.zh-CN.md)。
 
-当前版本为 `1.0.0-rc.1`：API 已冻结以供评审。从 1.0.0 起 akio 遵循 semver，具体见
+当前版本为 `1.0.0`。akio 遵循 semver，具体见
 [docs/api-stability.zh-CN.md](docs/api-stability.zh-CN.md)（受保护的 crate、MSRV 1.86、平台级别）
 与 [docs/deprecation.zh-CN.md](docs/deprecation.zh-CN.md)；变更记录见
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)。

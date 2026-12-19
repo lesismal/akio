@@ -9,7 +9,7 @@ T=${CARGO_TARGET_DIR:-/tmp/t}
 export CARGO_TARGET_DIR=$T
 cd "$ROOT"
 cargo build -q --release -p echo-bench --features tls
-cargo build -q --release -p akio --example bench-server
+cargo build -q --release -p akio-rs --example bench-server
 cargo build -q --release -p akio-http --example http-bench
 cargo build -q --release -p akio-http --example client-bench
 # Reference servers and clients: separate workspaces, built into $T/ref so no target/ lands

@@ -19,7 +19,7 @@ akio-sys = { workspace = true }
 akio-pool = { workspace = true }
 
 [dev-dependencies]
-akio = { workspace = true }
+akio = { path = "../akio", package = "akio-rs" }
 
 [lints]
 workspace = true

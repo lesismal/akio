@@ -1,5 +1,5 @@
 [package]
-name = "akio"
+name = "akio-rs"
 description = "akio: an event-driven, thread-per-core network library (epoll, kqueue, io_uring) with TLS, UDP and eBPF steering"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,12 @@ repository.workspace = true
 rust-version.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/akio"
+documentation = "https://docs.rs/akio-rs"
 keywords = ["network", "event-loop", "io-uring", "epoll", "server"]
 categories = ["network-programming"]
+
+[lib]
+name = "akio"
 
 [dependencies]
 akio-core = { workspace = true }
@@ -59,11 +62,11 @@ rustls = { version = "0.23", default-features = false, features = ["std", "ring"
 # tests/tls_pq.rs: rustls's side of X25519MLKEM768, with an ML-KEM independent of akio-crypto's.
 ml-kem = { version = "0.2", features = ["deterministic"] }
 libc = "0.2"
-akio-core = { workspace = true }
-akio-buf = { workspace = true }
-akio-x509 = { workspace = true }
+akio-core = { path = "../akio-core" }
+akio-buf = { path = "../akio-buf" }
+akio-x509 = { path = "../akio-x509" }
 # tests/tls.rs: a certificate's SHA-256 pin (A235).
-akio-crypto = { workspace = true }
+akio-crypto = { path = "../akio-crypto" }
 # tests/logging_bridge.rs: the `log` bridge, with a `log` crate logger.
-akio-log = { workspace = true, features = ["log"] }
+akio-log = { path = "../akio-log", features = ["log"] }
 log = { version = "0.4.21", features = ["kv"] }

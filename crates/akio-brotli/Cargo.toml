@@ -20,7 +20,7 @@ fuzzing = []
 
 [dev-dependencies]
 # Benchmark and tests only: the zlib level 9 baseline for certificate chains.
-akio-deflate = { workspace = true }
+akio-deflate = { path = "../akio-deflate" }
 
 [lints]
 workspace = true

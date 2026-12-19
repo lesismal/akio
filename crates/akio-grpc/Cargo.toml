@@ -30,10 +30,10 @@ fuzzing = ["dep:akio-core", "akio-core/fuzzing", "akio-http/fuzzing"]
 
 [dev-dependencies]
 # Regenerates src/reflection/*.rs in a test (tests/reflection.rs).
-akio-protobuf-build = { workspace = true }
-akio-core = { workspace = true, features = ["fuzzing"] }
-akio-http = { workspace = true, features = ["fuzzing"] }
-akio-x509 = { workspace = true }
+akio-protobuf-build = { path = "../akio-protobuf-build" }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
+akio-http = { path = "../akio-http", features = ["fuzzing"] }
+akio-x509 = { path = "../akio-x509" }
 
 [lints]
 workspace = true

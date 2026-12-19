@@ -10,7 +10,7 @@
 # logical pool (AKIO_BENCH_H2_POOL=1), TCP echo 64 B x 256 (echo-bench), and skew-bench (64
 # connections at 20 us of CPU per request, 4 of them at 500 us): requests/s and the light
 # connections' p99. Needs http-bench, bench-server, skew-bench and echo-bench built into
-# $CARGO_TARGET_DIR (`cargo build --release -p akio-http --example http-bench -p akio --example
+# $CARGO_TARGET_DIR (`cargo build --release -p akio-http --example http-bench -p akio-rs --example
 # bench-server --example skew-bench`, `cargo build --release` in tools/echo-bench).
 set -u
 . "$(dirname "$0")/lib.sh"

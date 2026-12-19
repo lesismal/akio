@@ -23,9 +23,9 @@ akio-quic = { workspace = true }
 fuzzing = []
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
-akio-quic = { workspace = true, features = ["testing"] }
-akio-x509 = { workspace = true }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
+akio-quic = { path = "../akio-quic", features = ["testing"] }
+akio-x509 = { path = "../akio-x509" }
 
 [lints]
 workspace = true

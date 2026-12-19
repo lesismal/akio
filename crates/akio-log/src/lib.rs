@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! The logging facade of [`akio`](https://docs.rs/akio), without third-party dependencies.
+//! The logging facade of [`akio`](https://docs.rs/akio-rs), without third-party dependencies.
 //!
 //! Libraries log through the macros ([`error!`], [`warn!`], [`info!`], [`debug!`], [`trace!`],
 //! [`log!`]); the application installs one [`Logger`] for the whole process with

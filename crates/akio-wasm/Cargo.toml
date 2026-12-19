@@ -21,7 +21,7 @@ akio-crypto = { workspace = true }
 
 [dev-dependencies]
 # Inflates the guests tests/guests.rs runs, committed gzipped.
-akio-deflate = { workspace = true }
+akio-deflate = { path = "../akio-deflate" }
 
 [features]
 # Entry points for `fuzz/` (`akio_wasm::fuzzing`); not a public API.

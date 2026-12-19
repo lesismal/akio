@@ -4326,7 +4326,7 @@ impl<H> Conn<H> {
 /// state (a few hundred bytes) and its socket allocated until it is dropped, not the
 /// connection open.
 ///
-/// [`Listener::on_accept`]: https://docs.rs/akio/latest/akio/struct.Listener.html#method.on_accept
+/// [`Listener::on_accept`]: https://docs.rs/akio-rs/latest/akio/struct.Listener.html#method.on_accept
 #[derive(Clone)]
 pub struct ConnHandle {
     inner: Arc<ConnInner>,

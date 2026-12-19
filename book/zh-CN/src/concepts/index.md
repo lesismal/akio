@@ -14,4 +14,4 @@ akio 的核心很小，所有协议 crate 都遵守几条规则。学一次就�
 
 这些章节的代码片段来自
 [`crates/akio/examples/guide-basics.rs`](https://github.com/lesismal/akio/blob/main/crates/akio/examples/guide-basics.rs)
-（运行：`cargo run -p akio --example guide-basics`）。
+（运行：`cargo run -p akio-rs --example guide-basics`）。

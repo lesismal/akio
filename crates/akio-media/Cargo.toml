@@ -29,9 +29,9 @@ fuzzing = ["akio-core/fuzzing"]
 webrtc = ["dep:akio-webrtc"]
 
 [dev-dependencies]
-akio-core = { workspace = true, features = ["fuzzing"] }
+akio-core = { path = "../akio-core", features = ["fuzzing"] }
 # Self-signed certificates for the RTMPS client test.
-akio-x509 = { workspace = true }
+akio-x509 = { path = "../akio-x509" }
 
 [[example]]
 name = "whip-server"

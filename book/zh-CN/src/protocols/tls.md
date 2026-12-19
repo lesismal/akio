@@ -20,7 +20,7 @@
 `Tls::client(config, server_name, acceptor)` 以 `server_name` 校验服务端证书并把它作为 SNI
 发送。名字不是合法的 DNS 名或 IP 地址时返回错误。
 
-两者都可以用 `cargo run -p akio --example guide-tls` 运行。
+两者都可以用 `cargo run -p akio-rs --example guide-tls` 运行。
 
 在自身交换之中启动 TLS 的协议（PostgreSQL 的 `SSLRequest`、MySQL 的握手、SQL Server 的 pre-login），在自己的线程上
 使用 `BlockingTls::client(config, server_name, transport)`，基于任意阻塞的 `Read + Write`：握手在第一次读或写时（或
