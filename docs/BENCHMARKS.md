@@ -3863,7 +3863,47 @@ plain bulk run is wide (12.4–21.2 Gbit/s), all far above `main`. A second chan
 fast retransmission repeated only a smoothed RTT after the previous one. It made no consistent
 difference (FEC bulk 1,213–1,240 against 1,135–1,198 Mbit/s; the others equal) and was not kept.
 Test: `tests::a_batch_is_acknowledged_together`. 64 data segments fed as one batch are
-acknowledged in 2 datagrams; fed with a flush after each, 64.
+acknowledged in 2 datagrams; fed with a flush after each, 64. The next section closes the
+remaining FEC gap (M15-T56).
+
+### KCP: FEC bulk drops gone, ahead of kcp-go (2026-12-19, M15-T56)
+
+The remaining 0.65× gap above is closed. Same-run on gpu51 under `quiet.sh`, 3 rotating rounds
+(2026-12-19T04:49:46Z–04:54:38Z): base `main` `dd1bf4fcfc`, candidate `394378cfd`, and kcp-go
+v5.7.4. Bulk is 512 MB in 16 KiB messages; echo is 64 B × 64 in flight for 5 s; all five
+crypt/FEC cells run, with base and candidate built from the same `kcp-bench` source. Drops are
+the host's `/proc/net/snmp` `Udp.RcvbufErrors` delta around each process; retransmissions are
+akio's timeout + fast counts or kcp-go's reported `RetransSegs`.
+
+| Bulk | `main` | fixed | kcp-go v5 | CPU ms/MB main → fixed | RcvbufErrors main → fixed | retrans main → fixed |
+|---|---:|---:|---:|---:|---:|---:|
+| plain, 0/0 | 19,547 | 19,486 | 3,298 | 0.96 → 0.96 | 107 → 78 | 1,468 → 1,036 |
+| `none`, 0/0 | 8,497 | 10,910 | 3,000 | 1.62 → 1.33 | 1,348 → 184 | 21,455 → 3,193 |
+| `aes`, 0/0 | 3,043 | 3,171 | 2,158 | 4.06 → 3.83 | 10,351 → 9,728 | 150,866 → 143,341 |
+| `none`, FEC 10/3 | 2,137 | **4,119** | 2,224 | 5.04 → **3.63** | 11,212 → **0** | 152,485 → **0** |
+| `aes`, FEC 10/3 | 1,164 | **2,372** | 1,630 | 9.06 → **5.86** | 16,008 → **0** | 212,130 → **0** |
+
+Echo (msg/s, main → fixed → kcp-go): plain 423,831 → 419,032 → 208,393; `none` 331,567 →
+350,078 → 208,055; `aes` 306,434 → 322,680 → 206,632; `none` FEC 10/3 245,855 → 277,281 →
+159,231; `aes` FEC 10/3 226,414 → 245,380 → 155,261. Echo CPU/msg falls 6–11% on the crypt/FEC
+cells and is level on plain (4.78 → 4.85 µs). Plain bulk is level (0.997×) and plain echo is
+level within noise (0.989×); every other bulk and echo cell improves, and the candidate beats kcp-go v5 in all ten measured cells
+(1.455–5.908×).
+
+The gap was CPU on the per-datagram path, not the kernel's socket-buffer size: main dropped
+11,212–16,008 FEC datagrams a run and made 152,485–212,130 retransmissions; the fixed tree drops
+and retransmits none, without changing a socket-buffer setting or adding an API. `akio-kcp` now
+uses a 64 KiB GF(2^8) multiply table for RS encode/reconstruct, four reusable decoder sets whose
+shard buffers survive between groups (present bitmask, no per-group Vec allocations), in-place
+crypt-header trimming and borrowed CRC-checked `none` datagrams, a thread-local 1 KiB batch of
+OS nonces (pid-checked across fork), and FEC-scoped corked batches of large `Session::send`
+flushes (outside handlers and with the receive-batch cork intact). With that last item removed,
+the same-run no-batch ablation (`793a8378e`) measured aes FEC 10/3 1,477 vs 1,138 Mbit/s
+(1.298×) with 15,937 drops and 217,681 retransmits, and none FEC 10/3 2,830 vs 2,015 (1.404×)
+with 7,201 drops; this is what the scoped send batching fixes. No public API, dependency or wire
+format changed. The full tables and reproduction are
+[report.md](../bench/results/kcp-fec-2026-12-19/report.md) and `raw/` there; kcp-go interop
+passes all six crypt/FEC combinations in both directions and the drop-every-7th relay.
 
 ### HttpArena: work stealing vs event loops against six frameworks (2026-11-30)
 

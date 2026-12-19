@@ -1,0 +1,23 @@
+== plain 0 0
+akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 0, lost: 0, recovered: 0 }
+kcp-go client -> akio server: ok: 2 MiB echoed
+== none 0 0
+akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 0, lost: 0, recovered: 0 }
+kcp-go client -> akio server: ok: 2 MiB echoed
+== xor 0 0
+akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 0, lost: 0, recovered: 0 }
+kcp-go client -> akio server: ok: 2 MiB echoed
+== aes 10 3
+akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 0, lost: 0, recovered: 0 }
+kcp-go client -> akio server: ok: 2 MiB echoed
+  lossy, akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 43, lost: 0, recovered: 310 }
+  lossy, kcp-go client -> akio server: ok: 2 MiB echoed
+== aes-128 0 0
+akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 0, lost: 0, recovered: 0 }
+kcp-go client -> akio server: ok: 2 MiB echoed
+== aes-128-gcm 4 2
+akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 0, lost: 0, recovered: 0 }
+kcp-go client -> akio server: ok: 2 MiB echoed
+  lossy, akio client -> kcp-go server: ok: 2 MiB echoed, stats Stats { sent: 1889, retransmitted: 0, fast_retransmitted: 2, lost: 0, recovered: 360 }
+  lossy, kcp-go client -> akio server: ok: 2 MiB echoed
+kcp interop: all passed

@@ -1,0 +1,2 @@
+kcp bulk: 512 MB in 16384-byte messages in 2.11s = 2040 Mbit/s (2543 Full, 425984 sent, 0 retransmitted on timeout, 151016 fast, 0 recovered) [none fec 10/3] cpu 2.69s = 5.25 ms/MB
+# rcvbuf_errors 11135

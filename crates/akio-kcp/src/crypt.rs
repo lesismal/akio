@@ -114,9 +114,11 @@ impl Crypt {
                 }
                 let mut nonce = [0u8; 12];
                 nonce.copy_from_slice(&b[..12]);
-                let mut body = b.split_off(12);
-                g.decrypt_in_place(&nonce, b"", &mut body).ok()?;
-                Some(body)
+                let len = b.len();
+                b.copy_within(12.., 0);
+                b.truncate(len - 12);
+                g.decrypt_in_place(&nonce, b"", &mut b).ok()?;
+                Some(b)
             }
             kind => {
                 if b.len() < HEADER {
@@ -131,17 +133,77 @@ impl Crypt {
                 if crc32(&b[HEADER..]) != crc {
                     return None;
                 }
-                Some(b.split_off(HEADER))
+                let len = b.len();
+                b.copy_within(HEADER.., 0);
+                b.truncate(len - HEADER);
+                Some(b)
             }
         }
     }
+
+    /// [`open`](Self::open) without copying a cleartext (`none`) datagram whose check passes.
+    pub(crate) fn open_borrowed<'a>(&self, b: &'a [u8]) -> Option<std::borrow::Cow<'a, [u8]>> {
+        if let Kind::None = self.0 {
+            if b.len() < HEADER {
+                return None;
+            }
+            let crc = u32::from_le_bytes([b[NONCE], b[NONCE + 1], b[NONCE + 2], b[NONCE + 3]]);
+            if crc32(&b[HEADER..]) != crc {
+                return None;
+            }
+            return Some(std::borrow::Cow::Borrowed(&b[HEADER..]));
+        }
+        self.open(b.to_vec()).map(std::borrow::Cow::Owned)
+    }
+}
+
+/// A thread's batch of nonce bytes from the OS, refilled 1 KiB at a time (one `getrandom` for
+/// about 64 datagrams instead of one per datagram). Checking the pid discards the cache in a
+/// forked child: both processes must not hand out the same nonces.
+struct NonceCache {
+    pid: u32,
+    buf: [u8; 1024],
+    used: usize,
+}
+
+impl NonceCache {
+    fn fill(&mut self, out: &mut [u8]) -> bool {
+        let pid = std::process::id();
+        if pid != self.pid {
+            self.pid = pid;
+            self.used = self.buf.len();
+        }
+        if out.len() > self.buf.len() {
+            return akio_crypto::rand::fill_random(out).is_ok();
+        }
+        if self.used + out.len() > self.buf.len() {
+            if akio_crypto::rand::fill_random(&mut self.buf).is_err() {
+                return false;
+            }
+            self.used = 0;
+        }
+        out.copy_from_slice(&self.buf[self.used..self.used + out.len()]);
+        self.used += out.len();
+        true
+    }
+}
+
+thread_local! {
+    static NONCE_CACHE: std::cell::RefCell<NonceCache> = const {
+        std::cell::RefCell::new(NonceCache {
+            pid: 0,
+            buf: [0; 1024],
+            used: 1024,
+        })
+    };
 }
 
 /// The nonce: OS randomness (a nonce only has to be unpredictable and, for GCM, unique). On the
 /// never-expected failure of the OS generator a counter at least keeps nonces from repeating
 /// within this process (the code on the RustCrypto crates sent zeros then).
 fn random(b: &mut [u8]) {
-    if akio_crypto::rand::fill_random(b).is_err() {
+    let ok = NONCE_CACHE.with(|c| c.borrow_mut().fill(b));
+    if !ok {
         use std::sync::atomic::{AtomicU64, Ordering};
         static N: AtomicU64 = AtomicU64::new(1);
         let n = N.fetch_add(1, Ordering::Relaxed).to_le_bytes();
@@ -227,6 +289,17 @@ mod tests {
         }
         assert!(Crypt::new("salsa20", b"k").is_err());
         assert!(Crypt::new("aes", &[1; 8]).is_err());
+    }
+
+    #[test]
+    fn nonces_are_fresh_across_buffer_refills() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..100 {
+            let mut b = [0u8; 16];
+            random(&mut b);
+            assert_ne!(b, [0u8; 16]);
+            assert!(seen.insert(b), "duplicate nonce");
+        }
     }
 
     fn unhex(s: &str) -> Vec<u8> {

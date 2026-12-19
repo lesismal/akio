@@ -1,0 +1,13 @@
+# window 2026-12-19T04:39:37Z: ubuntu-System-Product-Name, Linux 7.0.0-44-generic, 16 CPUs, AMD Ryzen 7 7800X3D 8-Core Processor, load 0.87 1.82 1.23, commit 793a8378e
+# kcp-bench bulk 512 MB / 16384 B; echo 5 s / 64 B / 64 in flight; 5 rounds; main and cur built with the same example source
+# round 1 order main opt go load 0.87 1.82 1.23
+# round 1 done 2026-12-19T04:41:16Z load 2.25 2.01 1.36
+# round 2 order opt go main load 2.25 2.01 1.36
+# round 2 done 2026-12-19T04:42:56Z load 2.56 2.12 1.47
+# round 3 order go main opt load 2.56 2.12 1.47
+# round 3 done 2026-12-19T04:44:35Z load 2.27 2.13 1.54
+# round 4 order main opt go load 2.27 2.13 1.54
+# round 4 done 2026-12-19T04:46:14Z load 2.36 2.17 1.62
+# round 5 order opt go main load 2.36 2.17 1.62
+# round 5 done 2026-12-19T04:47:54Z load 2.50 2.24 1.70
+# window done 2026-12-19T04:47:54Z: load 2.50 2.24 1.70

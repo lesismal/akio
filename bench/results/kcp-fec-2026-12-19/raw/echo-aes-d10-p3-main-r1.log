@@ -1,0 +1,2 @@
+kcp echo: 1129917 in 5.0s = 225983 msg/s (64 in flight) [aes fec 10/3] cpu 10.18s = 9.01 us/msg
+# rcvbuf_errors 0

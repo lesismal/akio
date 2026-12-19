@@ -156,11 +156,12 @@ fn bulk(mb: u64, size: usize, o: &Opts) {
     let cpu = cpu_secs() - cpu0;
     let st = s.stats();
     println!(
-        "kcp bulk: {mb} MB in {size}-byte messages in {el:.2}s = {:.0} Mbit/s ({full} Full, {} sent, {} retransmitted on timeout, {} fast) [{}] cpu {cpu:.2}s = {:.2} ms/MB",
+        "kcp bulk: {mb} MB in {size}-byte messages in {el:.2}s = {:.0} Mbit/s ({full} Full, {} sent, {} retransmitted on timeout, {} fast, {} recovered) [{}] cpu {cpu:.2}s = {:.2} ms/MB",
         (sent * 8) as f64 / el / 1e6,
         st.sent,
         st.retransmitted,
         st.fast_retransmitted,
+        st.recovered,
         o.label(),
         cpu * 1e3 * 1_048_576.0 / sent as f64
     );

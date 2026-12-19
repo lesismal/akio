@@ -1,0 +1,2 @@
+kcp-go bulk: 512 MB in 16384-byte messages in 2.04s = 2104 Mbit/s (blocking Write, 434524 segments out (data + ACK, both sides), 382 retransmitted) [none fec 10/3] cpu 4.72s = 9.22 ms/MB
+# rcvbuf_errors 499
