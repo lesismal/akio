@@ -85,17 +85,46 @@ impl Encoder {
 }
 
 struct Set {
-    shards: Vec<Option<Vec<u8>>>,
+    id: Option<u32>,
+    shards: Vec<Vec<u8>>,
+    present: [u64; 4],
     have: usize,
     done: bool,
+}
+
+impl Set {
+    fn new(total: usize) -> Set {
+        Set {
+            id: None,
+            shards: vec![Vec::new(); total],
+            present: [0; 4],
+            have: 0,
+            done: false,
+        }
+    }
+
+    fn has(&self, idx: usize) -> bool {
+        self.present[idx / 64] & (1 << (idx % 64)) != 0
+    }
+
+    fn put(&mut self, idx: usize) -> bool {
+        let bit = 1 << (idx % 64);
+        if self.present[idx / 64] & bit != 0 {
+            return false;
+        }
+        self.present[idx / 64] |= bit;
+        self.have += 1;
+        true
+    }
 }
 
 pub(crate) struct Decoder {
     rs: Rs,
     total: u32,
     paws: u32,
-    sets: std::collections::HashMap<u32, Set>,
-    newest: u32,
+    /// At most `MAX_SETS + 1` groups live at once; the slots keep their shard buffers.
+    sets: Vec<Set>,
+    newest: Option<u32>,
 }
 
 impl Decoder {
@@ -106,69 +135,114 @@ impl Decoder {
             rs,
             total,
             paws: u32::MAX / total * total,
-            sets: Default::default(),
-            newest: 0,
+            sets: (0..=MAX_SETS as usize)
+                .map(|_| Set::new(total as usize))
+                .collect(),
+            newest: None,
         })
     }
 
-    /// Takes a datagram (FEC header first); returns the data packets it lets us recover (each
-    /// with its 2-byte size prefix).
-    pub(crate) fn decode(&mut self, b: &[u8]) -> Vec<Vec<u8>> {
+    fn slot(&mut self, id: u32) -> Option<usize> {
+        if let Some(i) = self.sets.iter().position(|s| s.id == Some(id)) {
+            return Some(i);
+        }
+        let t = self.total;
+        let at = id.wrapping_mul(t);
+        let newest = match self.newest {
+            Some(n) if diff(at, n.wrapping_mul(t)) <= 0 => n,
+            _ => id,
+        };
+        self.newest = Some(newest);
+        let newest_at = newest.wrapping_mul(t);
+        for s in &mut self.sets {
+            if s.id.is_some_and(|k| {
+                i64::from(diff(newest_at, k.wrapping_mul(t))) > MAX_SETS * i64::from(t)
+            }) {
+                s.id = None;
+                s.present = [0; 4];
+                s.have = 0;
+                s.done = false;
+            }
+        }
+        if i64::from(diff(newest_at, at)) > MAX_SETS * i64::from(t) {
+            return None;
+        }
+        let i = self.sets.iter().position(|s| s.id.is_none()).or_else(|| {
+            // Only reachable if all slots hold ids in the window: reuse the oldest.
+            self.sets
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.id != Some(newest))
+                .max_by_key(|(_, s)| diff(newest_at, s.id.unwrap_or(0).wrapping_mul(t)))
+                .map(|(i, _)| i)
+        })?;
+        let s = &mut self.sets[i];
+        for shard in &mut s.shards {
+            shard.clear();
+        }
+        s.id = Some(id);
+        s.present = [0; 4];
+        s.have = 0;
+        s.done = false;
+        Some(i)
+    }
+
+    /// Takes a datagram (FEC header first), feeds its `input` callback each data packet FEC
+    /// recovers, and returns how many it recovered. Each recovered packet has its 2-byte size
+    /// prefix removed.
+    pub(crate) fn decode(&mut self, b: &[u8], input: &mut dyn FnMut(&[u8])) -> usize {
         let seqid = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let is_data = u16::from_le_bytes([b[4], b[5]]) == TYPE_DATA;
         if seqid >= self.paws {
-            return Vec::new();
+            return 0;
         }
         let idx = (seqid % self.total) as usize;
         if (idx < self.rs.data) != is_data {
-            return Vec::new();
+            return 0;
         }
         let id = seqid / self.total;
-        let t = self.total;
-        if let std::collections::hash_map::Entry::Vacant(e) = self.sets.entry(id) {
-            e.insert(Set {
-                shards: vec![None; t as usize],
-                have: 0,
-                done: false,
-            });
-            if self.sets.len() == 1 || diff(id.wrapping_mul(t), self.newest.wrapping_mul(t)) > 0 {
-                self.newest = id;
-            }
-            let newest = self.newest;
-            self.sets.retain(|&k, _| {
-                i64::from(diff(newest.wrapping_mul(t), k.wrapping_mul(t)))
-                    <= MAX_SETS * i64::from(t)
-            });
-            if !self.sets.contains_key(&id) {
-                return Vec::new();
-            }
+        let Some(slot) = self.slot(id) else {
+            return 0;
+        };
+        let Decoder {
+            rs, total, sets, ..
+        } = self;
+        let set = &mut sets[slot];
+        if set.done || !set.put(idx) {
+            return 0;
         }
-        let set = self.sets.get_mut(&id).expect("present");
-        if set.done || set.shards[idx].is_some() {
-            return Vec::new();
-        }
-        set.shards[idx] = Some(b[HEADER..].to_vec());
-        set.have += 1;
-        if set.have < self.rs.data {
-            return Vec::new();
+        set.shards[idx].extend_from_slice(&b[HEADER..]);
+        if set.have < rs.data {
+            return 0;
         }
         set.done = true;
-        let mut shards = std::mem::take(&mut set.shards);
-        let size = shards.iter().flatten().map(Vec::len).max().unwrap_or(0);
-        let lost: Vec<bool> = (0..self.rs.data).map(|i| shards[i].is_none()).collect();
-        if !lost.iter().any(|l| *l) {
-            return Vec::new();
+        if (0..rs.data).all(|i| set.has(i)) {
+            return 0;
         }
-        for s in shards.iter_mut().flatten() {
-            s.resize(size, 0);
+        let size = (0..*total as usize)
+            .filter(|&i| set.has(i))
+            .map(|i| set.shards[i].len())
+            .max()
+            .unwrap_or(0);
+        for i in 0..*total as usize {
+            if set.has(i) {
+                set.shards[i].resize(size, 0);
+            }
         }
-        if !self.rs.reconstruct(&mut shards, size) {
-            return Vec::new();
+        if !rs.reconstruct(&mut set.shards, &set.present, size) {
+            return 0;
         }
-        lost.iter()
-            .enumerate()
-            .filter(|(_, l)| **l)
-            .filter_map(|(i, _)| shards[i].take())
-            .collect()
+        let mut recovered = 0;
+        for (i, s) in set.shards[..rs.data].iter().enumerate() {
+            if set.has(i) {
+                continue;
+            }
+            let sz = u16::from_le_bytes([s[0], s[1]]) as usize;
+            if sz >= 2 && sz <= s.len() {
+                recovered += 1;
+                input(&s[2..sz]);
+            }
+        }
+        recovered
     }
 }

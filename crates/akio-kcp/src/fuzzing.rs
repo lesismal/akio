@@ -99,9 +99,7 @@ pub fn kcp_fec(data: &[u8]) {
         if pkt.len() < fec::HEADER_PLUS2 {
             continue; // the framer never passes shorter shards
         }
-        for r in dec.decode(pkt) {
-            assert!(r.len() >= 2);
-        }
+        dec.decode(pkt, &mut |_| {});
     }
 }
 

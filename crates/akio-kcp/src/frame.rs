@@ -86,13 +86,7 @@ impl Framer {
                 let Some(dec) = self.dec.as_mut() else {
                     return;
                 };
-                for r in dec.decode(b) {
-                    let sz = u16::from_le_bytes([r[0], r[1]]) as usize;
-                    if sz >= 2 && sz <= r.len() {
-                        self.recovered += 1;
-                        input(&r[2..sz]);
-                    }
-                }
+                self.recovered += dec.decode(b, input) as u64;
             }
             fec::TYPE_OOB => {}
             _ => input(b),
@@ -101,10 +95,10 @@ impl Framer {
 }
 
 /// Decrypts a datagram, `None` if it fails its check or is too short to be anything.
-pub(crate) fn open(crypt: Option<&Crypt>, b: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn open<'a>(crypt: Option<&Crypt>, b: &'a [u8]) -> Option<std::borrow::Cow<'a, [u8]>> {
     let o = match crypt {
-        Some(c) => c.open(b.to_vec())?,
-        None => b.to_vec(),
+        Some(c) => c.open_borrowed(b)?,
+        None => std::borrow::Cow::Borrowed(b),
     };
     (o.len() >= fec::HEADER).then_some(o)
 }

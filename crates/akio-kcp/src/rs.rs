@@ -4,6 +4,7 @@
 struct Gf {
     exp: [u8; 510],
     log: [u8; 256],
+    mul: Box<[[u8; 256]; 256]>,
 }
 
 fn gf() -> &'static Gf {
@@ -12,6 +13,7 @@ fn gf() -> &'static Gf {
         let mut g = Gf {
             exp: [0; 510],
             log: [0; 256],
+            mul: Box::new([[0; 256]; 256]),
         };
         let mut x: u32 = 1;
         for i in 0..255 {
@@ -23,16 +25,18 @@ fn gf() -> &'static Gf {
                 x ^= 0x11d;
             }
         }
+        for a in 1..=255u8 {
+            let la = g.log[a as usize] as usize;
+            for b in 1..=255u8 {
+                g.mul[a as usize][b as usize] = g.exp[la + g.log[b as usize] as usize];
+            }
+        }
         g
     })
 }
 
 fn mul(a: u8, b: u8) -> u8 {
-    if a == 0 || b == 0 {
-        return 0;
-    }
-    let g = gf();
-    g.exp[g.log[a as usize] as usize + g.log[b as usize] as usize]
+    gf().mul[a as usize][b as usize]
 }
 
 fn inv(a: u8) -> u8 {
@@ -111,10 +115,12 @@ fn mul_add(c: u8, input: &[u8], out: &mut [u8]) {
     match c {
         0 => {}
         1 => out.iter_mut().zip(input).for_each(|(o, i)| *o ^= i),
-        _ => out
-            .iter_mut()
-            .zip(input)
-            .for_each(|(o, i)| *o ^= mul(c, *i)),
+        _ => {
+            let row = &gf().mul[c as usize];
+            out.iter_mut()
+                .zip(input)
+                .for_each(|(o, i)| *o ^= row[*i as usize]);
+        }
     }
 }
 
@@ -156,10 +162,12 @@ impl Rs {
         }
     }
 
-    /// Rebuilds the missing data shards (`None`) from any `data` present ones of `size` bytes.
-    pub(crate) fn reconstruct(&self, shards: &mut [Option<Vec<u8>>], size: usize) -> bool {
+    /// Rebuilds the data shards whose bits are clear in `present` from any `data` present ones
+    /// of `size` bytes.
+    pub(crate) fn reconstruct(&self, shards: &mut [Vec<u8>], present: &[u64], size: usize) -> bool {
+        let has = |i: usize| present[i / 64] & (1 << (i % 64)) != 0;
         let rows: Vec<usize> = (0..shards.len())
-            .filter(|&i| shards[i].is_some())
+            .filter(|&i| has(i))
             .take(self.data)
             .collect();
         if rows.len() < self.data {
@@ -169,15 +177,28 @@ impl Rs {
         let Some(dec) = invert(&sub) else {
             return false;
         };
+        for (d, shard) in shards[..self.data].iter_mut().enumerate() {
+            if !has(d) {
+                shard.clear();
+                shard.resize(size, 0);
+            }
+        }
         for d in 0..self.data {
-            if shards[d].is_some() {
+            if has(d) {
                 continue;
             }
-            let mut out = vec![0u8; size];
+            let (before, rest) = shards.split_at_mut(d);
+            let (out, after) = rest.split_at_mut(1);
+            let out = &mut out[0];
             for (i, &r) in rows.iter().enumerate() {
-                mul_add(dec[d][i], shards[r].as_ref().expect("present"), &mut out);
+                let source = if r < d {
+                    &before[r]
+                } else {
+                    debug_assert_ne!(r, d);
+                    &after[r - d - 1]
+                };
+                mul_add(dec[d][i], source, out);
             }
-            shards[d] = Some(out);
         }
         true
     }
@@ -196,13 +217,16 @@ mod tests {
         rs.encode(&mut shards);
         let original = shards.clone();
         for lost in [[0, 1, 2], [3, 9, 12], [0, 5, 10]] {
-            let mut s: Vec<Option<Vec<u8>>> = original.iter().cloned().map(Some).collect();
-            for &l in &lost {
-                s[l] = None;
+            let mut s = original.clone();
+            let mut present = [0u64; 4];
+            for idx in 0..13 {
+                if !lost.contains(&idx) {
+                    present[idx / 64] |= 1 << (idx % 64);
+                }
             }
-            assert!(rs.reconstruct(&mut s, 64));
+            assert!(rs.reconstruct(&mut s, &present, 64));
             for d in 0..10 {
-                assert_eq!(s[d].as_ref().unwrap(), &original[d], "lost {lost:?}");
+                assert_eq!(s[d], original[d], "lost {lost:?}");
             }
         }
         // klauspost's matrix: the top square is the identity (systematic code).

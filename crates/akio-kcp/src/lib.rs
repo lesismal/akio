@@ -345,9 +345,7 @@ impl Session {
         };
         drop(st);
         if let Some(c) = conn {
-            for d in out {
-                let _ = c.send_owned(d);
-            }
+            send_datagrams(&c, out);
         }
         if dead {
             self.close_with(CloseReason::DeadLink);
@@ -390,13 +388,14 @@ impl Session {
     /// due (acknowledgments, data the peer's window let in) goes out now, else it waits for [`flush_due`](Self::flush_due) at the end of the
     /// receive batch, so that one datagram carries the acknowledgments of a whole batch, as
     /// kcp-go's interval flush gathers them, instead of one datagram each.
-    fn input_with(&self, dgrams: &[Vec<u8>], flush: bool) {
+    fn input_with(&self, dgrams: &[impl AsRef<[u8]>], flush: bool) {
         let mut st = lock(&self.0.state);
         if st.closed.is_some() {
             return;
         }
         let now = self.now_ms();
         for d in dgrams {
+            let d = d.as_ref();
             let State { kcp, fr, .. } = &mut *st;
             fr.decode(d, &mut |p| {
                 let _ = kcp.input(p, now);
@@ -464,9 +463,7 @@ impl Session {
         let out = std::mem::take(&mut st.out);
         drop(st);
         if let Some(c) = conn {
-            for d in out {
-                let _ = c.send_owned(d);
-            }
+            send_datagrams(&c, out);
             if self.0.client {
                 c.close_after_send();
             }
@@ -491,6 +488,22 @@ impl Session {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sends one flush's datagrams together: a corked burst reaches `akio-core`'s UDP queue at once
+/// (one `sendmmsg` / GSO batch on Linux instead of one send per datagram).
+fn send_datagrams(c: &Conn<Udp>, out: Vec<Vec<u8>>) {
+    if out.len() < 2 {
+        if let Some(d) = out.into_iter().next() {
+            let _ = c.send_owned(d);
+        }
+        return;
+    }
+    c.cork();
+    for d in out {
+        let _ = c.send_owned(d);
+    }
+    let _ = c.flush();
 }
 
 // ---- the timer thread shared by every session ----
