@@ -49,7 +49,8 @@ rsync -az --delete -e "$RSH" "${EXCLUDES[@]}" "$ROOT/" "$HOST:$DIR/src-cur/"
 "${SSH[@]}" "DIR=$DIR COMMIT=$COMMIT ROUNDS=$ROUNDS ECHO_SECS=$ECHO_SECS MB=$MB \
   /root/akio-bench/quiet.sh run bash $ON_HOST/on-host.sh" 2>&1 | tee "$RES/raw/window.log"
 
-rsync -az --delete -e "$RSH" "$HOST:$DIR/raw/" "$RES/raw/"
+rsync -az --delete --exclude before.txt --exclude after.txt --exclude window.log \
+  -e "$RSH" "$HOST:$DIR/raw/" "$RES/raw/"
 "${SSH[@]}" "df -h /; uptime; cat /proc/loadavg; systemctl is-active fit-llm.service qwen4.service 2>/dev/null || true" >"$RES/raw/after.txt"
 python3 "$HERE/medians.py" "$RES/raw" | tee "$RES/raw/summary.md"
 echo "# host build kept at $DIR for a rerun; remove it with $HERE/run.sh clean"

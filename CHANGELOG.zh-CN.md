@@ -10,6 +10,21 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 性能：KCP 带 FEC 的大块传输不再丢包，领先 kcp-go（M15-T56）
+
+- **akio-kcp**：在 `gpu51` 的 `quiet.sh` 下同轮测量（3 轮轮换，`main` `dd1bf4fcfc` 对
+  `394378cfd` 对 kcp-go v5.7.4；大块 512 MB、16 KiB 消息，回显 5 秒、64 B × 64 在途）：
+  **aes+FEC 10/3 1,164 → 2,372 Mbit/s**（main 的 2.038×、kcp-go 的 1.455×），CPU **9.06 →
+  5.86 ms/MB**，`RcvbufErrors` **16,008 → 0**，重传 **212,130 → 0**；**none+FEC 10/3 2,137 →
+  4,119 Mbit/s**（main 的 1.927×、kcp-go 的 1.852×），CPU **5.04 → 3.63 ms/MB**，
+  `RcvbufErrors` **11,212 → 0**，重传 **152,485 → 0**。plain 大块 0.997×、plain 回显 0.989×
+  （均持平）；其余大块与所有回显格都提高（FEC 回显 +8–13%；候选在全部十格超过 kcp-go）。
+  改动：RS 编码/重建使用 64 KiB GF(2^8) 乘法表；四个可复用 FEC 解码器槽保留分片缓冲并用存在
+  位图；原地裁掉 crypt 头、带 CRC 校验的 `none` 数据报直接借用；每线程 1 KiB OS nonce 批
+  （按 pid 防 fork 复用）；只对 FEC、处理器回调以外、至少 8 个数据报的 flush 做 cork 批量并
+  保留接收批次 cork。公共 API、依赖和线格式均未改；kcp-go v5 互通的六种加密/FEC 组合双向和
+  每 7 个丢 1 个的中继全部通过。报告：`bench/results/kcp-fec-2026-12-19/report.md`。
+
 ### 性能：事件循环内存优化后续（M15-T55，ADR-233）
 
 - **akio-epoll、akio-uring、akio-http**：将 `LoopConn` / `Slot` 在 `akio-epoll` 上从 136 缩至

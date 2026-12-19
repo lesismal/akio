@@ -10,6 +10,23 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Performance: KCP bulk with FEC drops gone and ahead of kcp-go (M15-T56)
+
+- **akio-kcp**: same-run on `gpu51` under `quiet.sh` (3 rotating rounds, `main` `dd1bf4fcfc` vs
+  `394378cfd` vs kcp-go v5.7.4; bulk 512 MB in 16 KiB messages, echo 5 s × 64 B × 64 in flight):
+  **aes+FEC 10/3 1,164 → 2,372 Mbit/s** (2.038× main, 1.455× kcp-go), CPU **9.06 → 5.86 ms/MB**,
+  `RcvbufErrors` **16,008 → 0**, retransmits **212,130 → 0**; **none+FEC 10/3 2,137 → 4,119
+  Mbit/s** (1.927× main, 1.852× kcp-go), CPU **5.04 → 3.63 ms/MB**, `RcvbufErrors` **11,212 → 0**,
+  retransmits **152,485 → 0**. Plain bulk 0.997× and plain echo 0.989× (both level); every other
+  bulk and echo cell improves (FEC echo +8–13%; candidate beats kcp-go in all ten cells). The
+  fixes: a 64 KiB GF(2^8) multiply table for RS encode/reconstruct, four reusable FEC decoder sets
+  with retained shard buffers and a present bitmask, in-place crypt-header trimming and borrowed
+  CRC-checked `none` datagrams, 1 KiB thread-local OS nonce batches (pid-checked across fork), and
+  FEC-only corked send batches for large flushes outside handlers with the receive-batch cork
+  guard. No public API, dependency or wire-format changes; kcp-go v5 interop passes all six
+  crypt/FEC combinations (both directions, drop-every-7th relay). Report:
+  `bench/results/kcp-fec-2026-12-19/report.md`.
+
 ### Performance: Event-loop memory optimization follow-up (M15-T55, ADR-233)
 
 - **akio-epoll, akio-uring, akio-http**: shrunk `LoopConn` / `Slot` from 136 → **64 B** (exact

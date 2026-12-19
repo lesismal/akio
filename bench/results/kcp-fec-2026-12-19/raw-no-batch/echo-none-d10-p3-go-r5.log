@@ -1,0 +1,2 @@
+kcp-go echo: 790596 in 5.0s = 158119 msg/s (64 in flight) [none fec 10/3] cpu 20.89s = 26.42 us/msg
+# rcvbuf_errors 0
