@@ -99,6 +99,7 @@ pub fn cbpf_steer(data: &[u8]) {
     // The eBPF tier computes the same hash; it leaves packets it cannot parse to the kernel.
     if let Steering::Hash(key) = steering {
         let mut vm = Vm::new();
+        vm.sk_reuseport = true;
         vm.add_map(3, SimMap::hash(4, 8, n));
         vm.add_map(4, SimMap::hash(4, 4, SLOTS));
         for (s, &i) in slot_table(n).iter().enumerate() {

@@ -55,6 +55,9 @@ pub(crate) struct Vm {
     pub(crate) now: u64,
     /// `bpf_get_smp_processor_id`.
     pub(crate) cpu: u32,
+    /// The context is a `struct sk_reuseport_md` (its `data`/`data_end` are 64-bit pointers to
+    /// the transport header) instead of an `xdp_md` (32-bit offsets to the Ethernet frame).
+    pub(crate) sk_reuseport: bool,
     /// Region 0 is the context (no bytes; its loads are special), 1 the stack, 2 the packet,
     /// then map values.
     regions: Vec<Vec<u8>>,
@@ -225,10 +228,26 @@ impl Vm {
                     let size = [4, 2, 1, 8][usize::from((i.code >> 3) & 3)];
                     let addr = r[s].wrapping_add(i64::from(i.off) as u64);
                     r[d] = if addr >> 32 == CTX_BASE >> 32 {
-                        match (addr & 0xffff_ffff, size) {
-                            (0, 4) => pkt_start,
-                            (4, 4) => pkt_start + pkt.len() as u64,
-                            _ => return Err("unsupported context load".into()),
+                        let off = addr & 0xffff_ffff;
+                        if self.sk_reuseport {
+                            match (off, size) {
+                                (0, 8) => {
+                                    let l4 = match pkt.first().map_or(0, |b| b >> 4) {
+                                        4 => usize::from(pkt[0] & 0xf) * 4,
+                                        6 => 40,
+                                        _ => pkt.len(),
+                                    };
+                                    pkt_start + l4 as u64
+                                }
+                                (8, 8) => pkt_start + pkt.len() as u64,
+                                _ => return Err("unsupported reuseport context load".into()),
+                            }
+                        } else {
+                            match (off, size) {
+                                (0, 4) => pkt_start,
+                                (4, 4) => pkt_start + pkt.len() as u64,
+                                _ => return Err("unsupported context load".into()),
+                            }
                         }
                     } else {
                         self.read(addr, size)?
@@ -246,6 +265,14 @@ impl Vm {
                     pc += 1;
                     r[d] = if i.src() == PSEUDO_MAP_FD {
                         MAP_PTR | u64::from(i.imm as u32)
+                    } else if i.src() == PSEUDO_MAP_VALUE {
+                        let m = self.maps.get(&i.imm).ok_or("no such map")?;
+                        let key = vec![0u8; m.key_size];
+                        let region = *m
+                            .entries
+                            .get(&key)
+                            .ok_or("map value at key 0 was not set")?;
+                        base(region) + u64::from(hi)
                     } else {
                         u64::from(i.imm as u32) | (u64::from(hi) << 32)
                     };
@@ -381,6 +408,7 @@ mod tests {
 
     fn hash_vm(n: usize) -> Vm {
         let mut vm = Vm::new();
+        vm.sk_reuseport = true;
         vm.add_map(SOCKS, SimMap::hash(4, 8, n));
         vm.add_map(SLOT_MAP, SimMap::hash(4, 4, SLOTS));
         for (s, &i) in slot_table(n).iter().enumerate() {
@@ -391,6 +419,21 @@ mod tests {
             )
             .unwrap();
         }
+        vm
+    }
+
+    const SLOT_VALUES: i32 = 7;
+
+    fn hash_value_vm(n: usize) -> Vm {
+        let mut vm = Vm::new();
+        vm.sk_reuseport = true;
+        vm.add_map(SOCKS, SimMap::hash(4, 8, n));
+        vm.add_map(SLOT_VALUES, SimMap::hash(4, SLOTS * 4, 1));
+        let mut table = vec![0u8; SLOTS * 4];
+        for (s, &i) in slot_table(n).iter().enumerate() {
+            table[s * 4..s * 4 + 4].copy_from_slice(&u32::from(i).to_ne_bytes());
+        }
+        vm.update(SLOT_VALUES, &0u32.to_ne_bytes(), &table).unwrap();
         vm
     }
 
@@ -441,6 +484,45 @@ mod tests {
         for pkt in [&[][..], &[0x45, 0, 0], &[0x60; 30], &[0x10; 64]] {
             let (ret, fx) = vm.run(&prog, pkt).unwrap();
             assert_eq!((ret, fx.selected), (SK_PASS as u64, None), "{pkt:?}");
+        }
+    }
+
+    #[test]
+    fn ebpf_hash_value_slot_table_matches_the_userspace_hash() {
+        let local4: SocketAddr = "10.0.0.1:443".parse().unwrap();
+        let local6: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        for key in [HashKey::SrcIp, HashKey::SrcIpPort] {
+            let prog = reuseport_hash_value(SOCKS, SLOT_VALUES, key);
+            for n in [1usize, 2, 3, 7, 16, SLOTS] {
+                let mut vm = hash_value_vm(n);
+                let classic = crate::cbpf::program(Steering::Hash(key), n);
+                for i in 0..64u32 {
+                    let port = 1024 + (i * 7919 % 60000) as u16;
+                    let src4 = SocketAddr::new(
+                        IpAddr::V4(Ipv4Addr::from(i.wrapping_mul(2654435761))),
+                        port,
+                    );
+                    let src6 = SocketAddr::new(
+                        IpAddr::V6(Ipv6Addr::from(
+                            u128::from(i).wrapping_mul(0x9e3779b97f4a7c15_f39cc0605cedc835),
+                        )),
+                        port,
+                    );
+                    for (src, local) in [(src4, local4), (src6, local6)] {
+                        let pkt = net_packet(src, local, 0x02);
+                        let (ret, fx) = vm.run(&prog, &pkt).unwrap();
+                        assert_eq!(ret, SK_PASS as u64);
+                        let want = expected_index(Steering::Hash(key), n, src, local).unwrap();
+                        assert_eq!(fx.selected, Some(want as u32), "{key:?} n={n} {src}");
+                        assert_eq!(crate::cbpf::run(&classic, &pkt, 0) as usize, want);
+                    }
+                }
+                let mut pkt = net_packet("10.9.8.7:5555".parse().unwrap(), local4, 0x02);
+                pkt[0] = 0x46;
+                pkt.splice(20..20, [1, 1, 1, 1]);
+                let (_, fx) = vm.run(&prog, &pkt).unwrap();
+                assert_eq!(fx.selected, Some(crate::cbpf::run(&classic, &pkt, 0)));
+            }
         }
     }
 

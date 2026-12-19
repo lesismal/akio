@@ -47,6 +47,7 @@ pub(crate) const ALU64_ADD_K: u8 = 0x07;
 pub(crate) const ALU64_ADD_X: u8 = 0x0f;
 pub(crate) const ALU64_SUB_X: u8 = 0x1f;
 pub(crate) const ALU64_AND_K: u8 = 0x57;
+pub(crate) const ALU_AND_K: u8 = 0x54;
 pub(crate) const ALU64_LSH_K: u8 = 0x67;
 pub(crate) const ALU64_RSH_K: u8 = 0x77;
 pub(crate) const ALU64_MOV_K: u8 = 0xb7;
@@ -80,6 +81,9 @@ pub(crate) const CALL: u8 = 0x85;
 pub(crate) const EXIT: u8 = 0x95;
 /// `src_reg` of a `LD_IMM64` whose immediate is a map fd.
 pub(crate) const PSEUDO_MAP_FD: u8 = 1;
+/// `src_reg` of a `LD_IMM64` that is a pointer to a map value (`imm` = fd, second `imm` =
+/// offset into the value).
+pub(crate) const PSEUDO_MAP_VALUE: u8 = 2;
 
 // Helper function ids.
 pub(crate) const FN_MAP_LOOKUP_ELEM: i32 = 1;
@@ -181,6 +185,12 @@ impl Asm {
         self
     }
 
+    pub(crate) fn ld_map_value(&mut self, dst: u8, fd: i32, off: i32) -> &mut Self {
+        self.i(ins(LD_IMM64, dst, PSEUDO_MAP_VALUE, 0, fd));
+        self.i(ins(0, 0, 0, 0, off));
+        self
+    }
+
     pub(crate) fn call(&mut self, f: i32) -> &mut Self {
         self.i(call(f))
     }
@@ -199,15 +209,27 @@ impl Asm {
     }
 }
 
+/// Loads `v` into `dst` with one instruction when it fits a positive `i32`
+/// (`MOV64_IMM` sign-extends), else with an `LD_IMM64` pair.
+fn mov_u64(a: &mut Asm, dst: u8, v: u64) {
+    if let Ok(imm) = i32::try_from(v) {
+        a.i(mov_k(dst, imm));
+    } else {
+        a.ld_imm64(dst, v);
+    }
+}
+
 /// `BPF_PROG_TYPE_SK_REUSEPORT`: select `sockarray[cpu % n]`. If the slot is empty the
 /// selection fails and returning `SK_PASS` lets the kernel fall back to its own hash.
 pub(crate) fn reuseport_cpu(sockarray: i32, n: u32) -> Vec<Insn> {
-    let mut p = vec![
-        mov_x(R6, R1),
-        call(FN_GET_SMP_PROCESSOR_ID),
-        ins(ALU_MOD_K, R0, 0, 0, n.max(1) as i32),
-        ins(STX_MEM_W, R10, R0, -4, 0),
-    ];
+    let n = n.max(1);
+    let mut p = vec![mov_x(R6, R1), call(FN_GET_SMP_PROCESSOR_ID)];
+    if n.is_power_of_two() {
+        p.push(ins(ALU_AND_K, R0, 0, 0, (n - 1) as i32));
+    } else {
+        p.push(ins(ALU_MOD_K, R0, 0, 0, n as i32));
+    }
+    p.push(ins(STX_MEM_W, R10, R0, -4, 0));
     p.extend(ld_map_fd(R2, sockarray));
     p.extend([
         mov_x(R1, R6),
@@ -222,13 +244,10 @@ pub(crate) fn reuseport_cpu(sockarray: i32, n: u32) -> Vec<Insn> {
 }
 
 /// Loads `len` bytes at `off` (from the network header) to the stack at `fp + to`; jumps to
-/// `fail` when the packet is too short. `off_reg`: take the offset from that register instead.
-fn load_net(a: &mut Asm, off: i32, off_reg: Option<u8>, to: i16, len: i32, fail: Label) {
+/// `fail` when the packet is too short.
+fn load_net(a: &mut Asm, off: i32, to: i16, len: i32, fail: Label) {
     a.i(mov_x(R1, R6));
-    match off_reg {
-        Some(r) => a.i(mov_x(R2, r)),
-        None => a.i(mov_k(R2, off)),
-    };
+    a.i(mov_k(R2, off));
     a.i(mov_x(R3, R10))
         .op(ALU64_ADD_K, R3, 0, 0, i32::from(to))
         .i(mov_k(R4, len))
@@ -250,42 +269,68 @@ fn mix(a: &mut Asm, at: i16, first: bool) {
     a.op(ALU_MUL_K, R7, 0, 0, mix_prime() as i32);
 }
 
+/// Mixes the 4-byte source/destination port word at `md.data` (the transport header the
+/// `sk_reuseport_md` points at) into the hash in `R7`, without a helper call.
+fn mix_ports_direct(a: &mut Asm, fail: Label) {
+    a.op(LDX_MEM_DW, R8, R6, 0, 0)
+        .op(LDX_MEM_DW, R9, R6, 8, 0)
+        .i(mov_x(R1, R8))
+        .op(ALU64_ADD_K, R1, 0, 0, 4)
+        .jmp(JMP_JGT_X, R1, R9, 0, fail)
+        .op(LDX_MEM_W, R1, R8, 0, 0)
+        .op(ALU_TO_BE, R1, 0, 0, 32)
+        .op(ALU_XOR_X, R7, R1, 0, 0)
+        .op(ALU_MUL_K, R7, 0, 0, mix_prime() as i32);
+}
+
 /// `BPF_PROG_TYPE_SK_REUSEPORT`: the eBPF tier of [`Steering::Hash`](crate::Steering::Hash).
 /// Computes exactly the classic BPF program's hash (and so [`crate::expected_index`]), looks
 /// the slot up in `slots` (`ARRAY`, slot -> thread index) and selects that thread's socket from
 /// `sockarray`. A packet it cannot parse, or an empty socket slot, leaves the choice to the
 /// kernel's own hash.
 pub(crate) fn reuseport_hash(sockarray: i32, slots: i32, key: HashKey) -> Vec<Insn> {
+    reuseport_hash_with(sockarray, SlotLookup::Map(slots), key)
+}
+
+/// [`reuseport_hash`] whose slot table is the single value of `slots` (an `ARRAY` of one
+/// [`SLOTS`]-entry `u32` table): the value is read through a direct map-value pointer, without
+/// the `bpf_map_lookup_elem` call the shared program needs for its pinned per-slot map.
+pub(crate) fn reuseport_hash_value(sockarray: i32, slots: i32, key: HashKey) -> Vec<Insn> {
+    reuseport_hash_with(sockarray, SlotLookup::Value(slots), key)
+}
+
+#[derive(Clone, Copy)]
+enum SlotLookup {
+    Map(i32),
+    Value(i32),
+}
+
+fn reuseport_hash_with(sockarray: i32, slot_lookup: SlotLookup, key: HashKey) -> Vec<Insn> {
     let ports = key == HashKey::SrcIpPort;
     let mut a = Asm::default();
     let (pass, v4, fin) = (a.label(), a.label(), a.label());
     // fp-48..-28: header bytes; fp-24: ports; fp-8: thread index; fp-4: slot.
     a.i(mov_x(R6, R1));
-    load_net(&mut a, 0, None, -48, 1, pass);
+    load_net(&mut a, 0, -48, 1, pass);
     a.op(LDX_MEM_B, R1, R10, -48, 0)
         .op(ALU64_RSH_K, R1, 0, 0, 4)
         .jmp(JMP_JEQ_K, R1, 0, 4, v4)
         .jmp(JMP_JNE_K, R1, 0, 6, pass);
     // IPv6: the source address, then the ports right after the fixed header.
-    load_net(&mut a, 8, None, -48, 16, pass);
+    load_net(&mut a, 8, -48, 16, pass);
     for k in 0..4 {
         mix(&mut a, -48 + 4 * k, k == 0);
     }
     if ports {
-        load_net(&mut a, 40, None, -24, 4, pass);
-        mix(&mut a, -24, false);
+        mix_ports_direct(&mut a, pass);
     }
     a.goto(fin);
-    // IPv4: the source address, then the ports after the header's IHL words.
+    // IPv4: the source address, then the ports from the transport header.
     a.bind(v4);
-    load_net(&mut a, 0, None, -48, 20, pass);
-    mix(&mut a, -36, true);
+    load_net(&mut a, 12, -48, 4, pass);
+    mix(&mut a, -48, true);
     if ports {
-        a.op(LDX_MEM_B, R8, R10, -48, 0)
-            .op(ALU64_AND_K, R8, 0, 0, 0xf)
-            .op(ALU64_LSH_K, R8, 0, 0, 2);
-        load_net(&mut a, 0, Some(R8), -24, 4, pass);
-        mix(&mut a, -24, false);
+        mix_ports_direct(&mut a, pass);
     }
     // lowbias32, then the slot.
     a.bind(fin);
@@ -298,21 +343,38 @@ pub(crate) fn reuseport_hash(sockarray: i32, slots: i32, key: HashKey) -> Vec<In
             a.op(ALU_MUL_K, R7, 0, 0, m as i32);
         }
     }
-    a.op(ALU_MOD_K, R7, 0, 0, SLOTS as i32)
-        .op(STX_MEM_W, R10, R7, -4, 0)
-        .ld_map(R1, slots)
-        .i(mov_x(R2, R10))
-        .op(ALU64_ADD_K, R2, 0, 0, -4)
-        .call(FN_MAP_LOOKUP_ELEM)
-        .jmp(JMP_JEQ_K, R0, 0, 0, pass)
-        .op(LDX_MEM_W, R1, R0, 0, 0)
-        .op(STX_MEM_W, R10, R1, -8, 0)
-        .i(mov_x(R1, R6))
-        .ld_map(R2, sockarray)
-        .i(mov_x(R3, R10))
-        .op(ALU64_ADD_K, R3, 0, 0, -8)
-        .i(mov_k(R4, 0))
-        .call(FN_SK_SELECT_REUSEPORT);
+    a.op(ALU_MOD_K, R7, 0, 0, SLOTS as i32);
+    match slot_lookup {
+        SlotLookup::Map(slots) => {
+            a.op(STX_MEM_W, R10, R7, -4, 0)
+                .ld_map(R1, slots)
+                .i(mov_x(R2, R10))
+                .op(ALU64_ADD_K, R2, 0, 0, -4)
+                .call(FN_MAP_LOOKUP_ELEM)
+                .jmp(JMP_JEQ_K, R0, 0, 0, pass)
+                .op(LDX_MEM_W, R1, R0, 0, 0)
+                .op(STX_MEM_W, R10, R1, -8, 0)
+                .i(mov_x(R1, R6))
+                .ld_map(R2, sockarray)
+                .i(mov_x(R3, R10))
+                .op(ALU64_ADD_K, R3, 0, 0, -8)
+                .i(mov_k(R4, 0))
+                .call(FN_SK_SELECT_REUSEPORT);
+        }
+        SlotLookup::Value(slots) => {
+            a.op(ALU64_LSH_K, R7, 0, 0, 2)
+                .ld_map_value(R1, slots, 0)
+                .op(ALU64_ADD_X, R1, R7, 0, 0)
+                .op(LDX_MEM_W, R1, R1, 0, 0)
+                .op(STX_MEM_W, R10, R1, -8, 0)
+                .i(mov_x(R1, R6))
+                .ld_map(R2, sockarray)
+                .i(mov_x(R3, R10))
+                .op(ALU64_ADD_K, R3, 0, 0, -8)
+                .i(mov_k(R4, 0))
+                .call(FN_SK_SELECT_REUSEPORT);
+        }
+    }
     a.bind(pass);
     a.exit_with(SK_PASS);
     a.finish()
@@ -502,16 +564,16 @@ pub(crate) fn xdp_rate_limit(p: LimitProg) -> Vec<Insn> {
         .op(STX_MEM_DW, R9, R0, 8, 0)
         .op(ALU64_SUB_X, R0, R1, 0, 0)
         // r2 = min(cap, credit + elapsed), without overflowing.
-        .op(LDX_MEM_DW, R2, R9, 0, 0)
-        .ld_imm64(R3, p.cap)
-        .jmp(JMP_JGE_X, R0, R3, 0, full)
+        .op(LDX_MEM_DW, R2, R9, 0, 0);
+    mov_u64(&mut a, R3, p.cap);
+    a.jmp(JMP_JGE_X, R0, R3, 0, full)
         .op(ALU64_ADD_X, R2, R0, 0, 0)
         .jmp(JMP_JLE_X, R2, R3, 0, have);
     a.bind(full);
     a.i(mov_x(R2, R3));
     a.bind(have);
-    a.ld_imm64(R4, p.cost)
-        .jmp(JMP_JLT_X, R2, R4, 0, drop)
+    mov_u64(&mut a, R4, p.cost);
+    a.jmp(JMP_JLT_X, R2, R4, 0, drop)
         .op(ALU64_SUB_X, R2, R4, 0, 0)
         .op(STX_MEM_DW, R9, R2, 0, 0)
         .i(mov_k(R8, CTR_PASSED))
@@ -524,10 +586,9 @@ pub(crate) fn xdp_rate_limit(p: LimitProg) -> Vec<Insn> {
         .goto(count);
     // First packet of a source (on this CPU): a full bucket minus this packet.
     a.bind(newsrc);
-    a.call(FN_KTIME_GET_NS)
-        .op(STX_MEM_DW, R10, R0, -24, 0)
-        .ld_imm64(R1, p.cap.saturating_sub(p.cost))
-        .op(STX_MEM_DW, R10, R1, -32, 0)
+    a.call(FN_KTIME_GET_NS).op(STX_MEM_DW, R10, R0, -24, 0);
+    mov_u64(&mut a, R1, p.cap.saturating_sub(p.cost));
+    a.op(STX_MEM_DW, R10, R1, -32, 0)
         .ld_map(R1, p.sources)
         .i(mov_x(R2, R10))
         .op(ALU64_ADD_K, R2, 0, 0, -16)
@@ -571,7 +632,8 @@ pub(crate) fn relay_verdict(sockhash: i32) -> Vec<Insn> {
         ins(ALU64_ADD_K, R3, 0, 0, -8),
         mov_k(R4, 0), // flags 0: egress of the peer
         call(FN_SK_REDIRECT_HASH),
-        ins(JMP_JNE_K, R0, 0, 1, 0), // SK_DROP (0) means "no peer"
+        // The helper returns SK_PASS after a redirect and SK_DROP (0) when there is no peer:
+        // either way the packet is passed to its own socket.
         mov_k(R0, SK_PASS),
         ins(EXIT, 0, 0, 0, 0),
     ]);
@@ -608,14 +670,16 @@ pub(crate) fn attach_hash_reuseport(fds: &[i32], key: HashKey) -> std::io::Resul
     use crate::sys;
     use std::os::fd::AsRawFd;
     let socks = sockarray(fds)?;
-    let slots = sys::Map::<u32, u32>::create(sys::MAP_ARRAY, SLOTS as u32)?;
+    let slots = sys::Map::<u32, [u32; SLOTS]>::create(sys::MAP_ARRAY, 1)?;
+    let mut table = [0u32; SLOTS];
     for (s, &i) in crate::steer::slot_table(fds.len()).iter().enumerate() {
-        slots.update(&(s as u32), &u32::from(i))?;
+        table[s] = u32::from(i);
     }
+    slots.update(&0, &table)?;
     let prog = sys::prog_load(
         sys::PROG_SK_REUSEPORT,
         sys::ATTACH_SK_REUSEPORT_SELECT,
-        &reuseport_hash(socks.fd(), slots.fd(), key),
+        &reuseport_hash_value(socks.fd(), slots.fd(), key),
         "akio_steer_hash",
     )?;
     sys::attach_reuseport_ebpf(fds[0], prog.as_raw_fd())
@@ -629,12 +693,16 @@ mod tests {
     fn programs_have_the_expected_shape() {
         let p = reuseport_cpu(7, 4);
         assert_eq!(p.len(), 13);
-        assert_eq!(p[2].imm, 4);
+        assert_eq!(p[2].code, ALU_AND_K);
+        assert_eq!(p[2].imm, 3);
+        let p = reuseport_cpu(7, 3);
+        assert_eq!(p[2].code, ALU_MOD_K);
+        assert_eq!(p[2].imm, 3);
         assert_eq!(p[4].code, LD_IMM64);
         assert_eq!(p[4].imm, 7);
         assert_eq!(p.last().unwrap().code, EXIT);
         let v = relay_verdict(9);
-        assert_eq!(v.len(), 13);
+        assert_eq!(v.len(), 12);
         assert_eq!(v[4].imm, 9);
         assert_eq!(size_of::<Insn>(), 8);
     }
@@ -644,6 +712,8 @@ mod tests {
         let progs = [
             reuseport_hash(3, 4, HashKey::SrcIp),
             reuseport_hash(3, 4, HashKey::SrcIpPort),
+            reuseport_hash_value(3, 4, HashKey::SrcIp),
+            reuseport_hash_value(3, 4, HashKey::SrcIpPort),
             xdp_rate_limit(LimitProg {
                 sources: 3,
                 counters: 4,
