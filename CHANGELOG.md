@@ -50,6 +50,27 @@ All notable changes to `akio` are documented here. The format follows
   require explicit opt-in, and non-global BitTorrent trackers/peers need an explicit filter.
   Regression tests were added throughout; `cargo test --workspace` passes.
 
+### Security: variant-expansion high-severity remediation & follow-ups (M14-T07)
+
+- **akio-tls, akio-webrtc, akio-dtls, akio-media, akio-webdav, akio-quic, akio-wasm,
+  akio-protobuf-build, akio-rs, akio-lz4, akio-snappy, akio-sys**: fixed all 7 new
+  high-severity findings from the 2026-12-20 variant-backlog expansion plus `X-5e87ec0411`
+  and the 4 resolved candidates (`C-1-v124`, `C-2-v124`, `C-1-v138`, `C-5-v007`):
+  TURN-over-DTLS now enforces configured CRLs and fails closed on unsupported OCSP
+  policies; connected DTLS 1.2 sessions silently discard oversized/malformed unauthenticated
+  epoch-0 records; AMF0/AMF3 decoding bounds total decoded values (`65,536`); MP4
+  `SampleIndex` uses a compact 64-sample block prefix-sum table (O(1) range offsets);
+  WebDAV version-selected GET and large-range responses consistently apply
+  `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment`, and
+  `Content-Security-Policy: sandbox`; QUIC bounds non-in-flight sent packets (`64`) and
+  auto-promotes sparse packet-number gaps to `BTreeMap` with bounded frame recycling; Wasm
+  `table.grow` checks `checked_add` and charges fuel before `try_reserve` under the
+  store-wide element cap; `akio-protobuf-build` rejects control characters in import/input
+  paths and sanitizes generated `//` headers and doc comments; DNS lookup caps cached
+  addresses per host (`64`) with O(n) dedup; `akio-lz4` and `akio-snappy` cap initial
+  untrusted-header preallocation to 64 KiB; `akio-sys` documents `IcmpReport::dest` trust
+  boundaries. Regression tests added throughout.
+
 ## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`

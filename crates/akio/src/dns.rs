@@ -36,7 +36,7 @@
 //! ```
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io,
     net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
     os::fd::AsRawFd,
@@ -54,6 +54,8 @@ const MAX_PENDING_LOOKUPS: usize = 1024;
 const MAX_WAITERS_PER_LOOKUP: usize = 256;
 /// Longest host name considered (RFC 1035's 255-byte name limit).
 const MAX_HOST_LEN: usize = 255;
+/// Most distinct addresses kept per name lookup.
+const MAX_ADDRS_PER_HOST: usize = 64;
 /// How long an idle resolver thread (or the connection racer) waits for work before it exits.
 pub const IDLE: Duration = Duration::from_secs(10);
 /// Default [`CacheConfig::ttl`].
@@ -269,13 +271,22 @@ pub fn resolve(
     // Otherwise every thread is busy; the first to finish takes the job.
 }
 
-fn lookup(host: &str) -> io::Result<Vec<IpAddr>> {
-    let mut ips: Vec<IpAddr> = Vec::new();
-    for a in (host, 0).to_socket_addrs()? {
-        if !ips.contains(&a.ip()) {
-            ips.push(a.ip());
+fn collect_addrs(addrs: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
+    let mut seen = HashSet::new();
+    let mut ips = Vec::new();
+    for ip in addrs {
+        if seen.insert(ip) {
+            ips.push(ip);
+            if ips.len() == MAX_ADDRS_PER_HOST {
+                break;
+            }
         }
     }
+    ips
+}
+
+fn lookup(host: &str) -> io::Result<Vec<IpAddr>> {
+    let ips = collect_addrs((host, 0).to_socket_addrs()?.map(|a| a.ip()));
     if ips.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -920,5 +931,51 @@ mod tests {
         assert_eq!(interleave(&w), [w[0], w[1], w[2], w[3]]);
         assert!(interleave(&[]).is_empty());
         assert_eq!(interleave(&v[..1]), [v[0]]);
+    }
+
+    #[test]
+    fn collect_addrs_deduplicates_preserves_order_and_caps() {
+        assert!(collect_addrs(std::iter::empty()).is_empty());
+
+        // Duplicates are removed in O(n) while preserving first-seen order.
+        let a = IpAddr::from([10, 0, 0, 1]);
+        let b = IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let c = IpAddr::from([10, 0, 0, 2]);
+        assert_eq!(collect_addrs([a, b, a, c, b, a]), vec![a, b, c]);
+
+        // Many duplicates of a few addresses do not hit the cap prematurely.
+        let repeated = (0..2_000).map(|i| if i % 2 == 0 { a } else { b });
+        assert_eq!(collect_addrs(repeated), vec![a, b]);
+
+        // 1,000+ distinct/duplicate addresses are deduplicated in first-seen order and
+        // truncated at MAX_ADDRS_PER_HOST.
+        let mut input = Vec::with_capacity(2_500);
+        for i in 0..1_200u32 {
+            let ip = if i % 2 == 0 {
+                IpAddr::from([(10 + (i >> 16)) as u8, ((i >> 8) & 0xFF) as u8, (i & 0xFF) as u8, 1])
+            } else {
+                IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, (i >> 16) as u16, i as u16])
+            };
+            input.push(ip);
+            // Interleave duplicates of already-seen addresses.
+            if i > 0 {
+                input.push(input[0]);
+            }
+        }
+        let collected = collect_addrs(input.iter().copied());
+        assert_eq!(collected.len(), MAX_ADDRS_PER_HOST);
+        for (idx, ip) in collected.iter().enumerate() {
+            let expected = if idx % 2 == 0 {
+                IpAddr::from([
+                    (10 + (idx >> 16)) as u8,
+                    ((idx >> 8) & 0xFF) as u8,
+                    (idx & 0xFF) as u8,
+                    1,
+                ])
+            } else {
+                IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, (idx >> 16) as u16, idx as u16])
+            };
+            assert_eq!(*ip, expected, "mismatch at index {idx}");
+        }
     }
 }

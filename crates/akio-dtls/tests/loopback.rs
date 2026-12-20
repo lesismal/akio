@@ -534,3 +534,58 @@ fn api_misuse() {
     }
     assert!(c.is_connected());
 }
+
+#[test]
+fn spoofed_oversized_or_malformed_epoch0_handshake_does_not_kill_connected_session() {
+    let mut sim = Sim::new(99, PERFECT);
+    let cc = Config::new(Identity::generate_self_signed().unwrap())
+        .with_versions(vec![akio_dtls::Version::Dtls12]);
+    let sc = Config::new(Identity::generate_self_signed().unwrap())
+        .with_versions(vec![akio_dtls::Version::Dtls12]);
+    let (mut c, mut s) = pair(cc, sc, &sim);
+    sim.run(&mut c, &mut s, Duration::from_secs(5), connected);
+    assert!(c.is_connected() && s.is_connected());
+    let _ = events(&mut c);
+    let _ = events(&mut s);
+
+    let epoch0_handshake = |seq: u64, payload: &[u8]| {
+        let mut d = Vec::with_capacity(13 + payload.len());
+        d.push(22); // CT_HANDSHAKE
+        d.extend_from_slice(&0xfefdu16.to_be_bytes());
+        d.extend_from_slice(&0u16.to_be_bytes()); // epoch 0
+        d.extend_from_slice(&seq.to_be_bytes()[2..]);
+        d.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        d.extend_from_slice(payload);
+        d
+    };
+
+    // Oversized epoch-0 handshake records (> MAX_PLAINTEXT = 16384, up to MAX_CIPHERTEXT = 18432).
+    for (i, len) in [16385usize, 17000, 18432].into_iter().enumerate() {
+        let pkt = epoch0_handshake(100 + i as u64, &vec![0x55; len]);
+        c.handle_datagram(sim.now, &pkt).unwrap();
+        s.handle_datagram(sim.now, &pkt).unwrap();
+        assert!(c.is_connected() && s.is_connected());
+        assert!(c.poll_transmit().is_none());
+        assert!(s.poll_transmit().is_none());
+    }
+
+    // Malformed epoch-0 handshake records.
+    for (i, payload) in [
+        vec![1, 0, 0, 10],                         // truncated handshake header
+        vec![20, 0, 0, 1, 0, 0, 0, 0, 5, 0, 0, 1, 0], // offset > length
+        vec![255, 0, 0, 2, 0, 99, 0, 0, 0, 0, 0, 2, 0, 0], // bad msg type & future seq
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pkt = epoch0_handshake(200 + i as u64, &payload);
+        c.handle_datagram(sim.now, &pkt).unwrap();
+        s.handle_datagram(sim.now, &pkt).unwrap();
+        assert!(c.is_connected() && s.is_connected());
+        assert!(c.poll_transmit().is_none());
+        assert!(s.poll_transmit().is_none());
+    }
+
+    // Valid epoch-1 application data continues to work in both directions.
+    check_connected(&mut c, &mut s, &mut sim);
+}

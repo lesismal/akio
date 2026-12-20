@@ -169,42 +169,102 @@ pub struct Sample {
     pub keyframe: bool,
 }
 
+/// Samples per cumulative-size prefix block: 8 bytes per 64 samples (1 bit/sample), making
+/// [`Sizes::sum`] O(1) with at most 63 additions on each side.
+const PREFIX_BLOCK: usize = 64;
+
 /// Sample sizes at the narrowest width that holds them.
 #[derive(Debug, Clone)]
-enum Sizes {
+enum RawSizes {
     Constant(u32),
     U8(Vec<u8>),
     U16(Vec<u16>),
     U32(Vec<u32>),
 }
 
-impl Sizes {
+impl RawSizes {
     fn get(&self, i: usize) -> u32 {
         match self {
-            Sizes::Constant(c) => *c,
-            Sizes::U8(v) => u32::from(v[i]),
-            Sizes::U16(v) => u32::from(v[i]),
-            Sizes::U32(v) => v[i],
+            RawSizes::Constant(c) => *c,
+            RawSizes::U8(v) => u32::from(v[i]),
+            RawSizes::U16(v) => u32::from(v[i]),
+            RawSizes::U32(v) => v[i],
         }
     }
 
-    /// Bytes of samples `from..to`.
-    fn sum(&self, from: usize, to: usize) -> u64 {
+    fn sum_linear(&self, from: usize, to: usize) -> u64 {
         match self {
-            Sizes::Constant(c) => u64::from(*c) * (to - from) as u64,
-            Sizes::U8(v) => v[from..to].iter().map(|&x| u64::from(x)).sum(),
-            Sizes::U16(v) => v[from..to].iter().map(|&x| u64::from(x)).sum(),
-            Sizes::U32(v) => v[from..to].iter().map(|&x| u64::from(x)).sum(),
+            RawSizes::Constant(c) => u64::from(*c) * (to - from) as u64,
+            RawSizes::U8(v) => v[from..to].iter().map(|&x| u64::from(x)).sum(),
+            RawSizes::U16(v) => v[from..to].iter().map(|&x| u64::from(x)).sum(),
+            RawSizes::U32(v) => v[from..to].iter().map(|&x| u64::from(x)).sum(),
         }
+    }
+}
+
+/// Sample sizes paired with a block prefix-sum table so range sums are O(1).
+#[derive(Debug, Clone)]
+struct Sizes {
+    raw: RawSizes,
+    /// `prefix[b]` is the sum of sample sizes `0..(b * PREFIX_BLOCK)` when sizes vary and
+    /// `len > 0`; empty for constant sizes or an empty track.
+    prefix: Vec<u64>,
+}
+
+impl Sizes {
+    fn new(raw: RawSizes) -> Sizes {
+        let len = match &raw {
+            RawSizes::Constant(_) => 0,
+            RawSizes::U8(v) => v.len(),
+            RawSizes::U16(v) => v.len(),
+            RawSizes::U32(v) => v.len(),
+        };
+        let mut prefix = Vec::new();
+        if len > 0 {
+            let blocks = len / PREFIX_BLOCK + 1;
+            prefix.reserve_exact(blocks);
+            prefix.push(0);
+            let mut total = 0u64;
+            for b in 0..(blocks - 1) {
+                let start = b * PREFIX_BLOCK;
+                total += raw.sum_linear(start, start + PREFIX_BLOCK);
+                prefix.push(total);
+            }
+        }
+        Sizes { raw, prefix }
+    }
+
+    fn get(&self, i: usize) -> u32 {
+        self.raw.get(i)
+    }
+
+    /// Bytes of samples `from..to`, in O(1) time.
+    fn sum(&self, from: usize, to: usize) -> u64 {
+        if from >= to {
+            return 0;
+        }
+        if let RawSizes::Constant(c) = self.raw {
+            return u64::from(c) * (to - from) as u64;
+        }
+        if to - from <= PREFIX_BLOCK || self.prefix.is_empty() {
+            return self.raw.sum_linear(from, to);
+        }
+        self.prefix_sum(to) - self.prefix_sum(from)
+    }
+
+    fn prefix_sum(&self, i: usize) -> u64 {
+        let b = i / PREFIX_BLOCK;
+        self.prefix[b] + self.raw.sum_linear(b * PREFIX_BLOCK, i)
     }
 
     fn heap_bytes(&self) -> usize {
-        match self {
-            Sizes::Constant(_) => 0,
-            Sizes::U8(v) => v.capacity(),
-            Sizes::U16(v) => v.capacity() * 2,
-            Sizes::U32(v) => v.capacity() * 4,
-        }
+        let raw = match &self.raw {
+            RawSizes::Constant(_) => 0,
+            RawSizes::U8(v) => v.capacity(),
+            RawSizes::U16(v) => v.capacity() * 2,
+            RawSizes::U32(v) => v.capacity() * 4,
+        };
+        raw + self.prefix.capacity() * 8
     }
 }
 
@@ -235,8 +295,6 @@ enum Cts {
 pub struct SampleIndex {
     len: u32,
     sizes: Sizes,
-    /// Cumulative sizes (`len + 1` entries) when sizes vary; empty for a constant size.
-    prefix: Vec<u64>,
     times: Vec<TimeRun>,
     end_dts: u64,
     cts: Cts,
@@ -275,20 +333,9 @@ impl SampleIndex {
         let sync = t.stss.map(|b| stss(b, len)).transpose()?;
         let (chunk_first, chunk_offset, data_bytes) =
             chunks(t.stsc, t.chunks, t.co64, len, &sizes, file_size)?;
-        let mut prefix = Vec::new();
-        if !matches!(sizes, Sizes::Constant(_)) {
-            prefix.reserve_exact(len as usize + 1);
-            prefix.push(0);
-            let mut total = 0u64;
-            for i in 0..len {
-                total += u64::from(sizes.get(i as usize));
-                prefix.push(total);
-            }
-        }
         Ok(SampleIndex {
             len,
             sizes,
-            prefix,
             times,
             end_dts,
             cts,
@@ -305,9 +352,9 @@ impl SampleIndex {
     /// counts cannot tell, chiefly the width of an `stsz`'s sizes (taken as 4 bytes a
     /// sample, where the index keeps 1, 2 or 4 by the largest). It counts 4 bytes a sample
     /// for an `stsz` (by the field size for `stz2`, none when constant), 16 bytes an `stts`
-    /// entry, the lesser of 8 bytes a `ctts` entry and 4 a sample, 4 bytes a sync sample and
-    /// 12 a chunk, and an 8-byte cumulative-size prefix when sizes vary; entry counts over
-    /// the sample count are taken as the sample count.
+    /// entry, the lesser of 8 bytes a `ctts` entry and 4 a sample, 4 bytes a sync sample,
+    /// 12 a chunk, and 8 bytes per 64-sample cumulative-size block when sizes vary; entry
+    /// counts over the sample count are taken as the sample count.
     pub fn estimate_bytes(c: &TableCounts) -> usize {
         let n = c.samples as usize;
         let sizes = match c.size_bits {
@@ -316,10 +363,10 @@ impl SampleIndex {
             16 => n.saturating_mul(2),
             _ => n.saturating_mul(4),
         };
-        let prefix = if c.size_bits == 0 {
+        let prefix = if c.size_bits == 0 || n == 0 {
             0
         } else {
-            n.saturating_add(1).saturating_mul(8)
+            (n / PREFIX_BLOCK + 1).saturating_mul(8)
         };
         let times = (c.stts as usize).min(n) * size_of::<TimeRun>();
         let runs = (c.ctts as usize).min(n);
@@ -397,11 +444,7 @@ impl SampleIndex {
     }
 
     fn offset_within(&self, first: u32, to: usize) -> u64 {
-        if self.prefix.is_empty() {
-            self.sizes.sum(first as usize, to)
-        } else {
-            self.prefix[to] - self.prefix[first as usize]
-        }
+        self.sizes.sum(first as usize, to)
     }
 
     /// Samples `from..to` in decode order.
@@ -496,7 +539,6 @@ impl SampleIndex {
             Cts::Dense(v) => v.capacity() * 4,
         };
         self.sizes.heap_bytes()
-            + self.prefix.capacity() * 8
             + self.times.capacity() * size_of::<TimeRun>()
             + cts
             + self.sync.as_ref().map_or(0, |v| v.capacity() * 4)
@@ -615,25 +657,25 @@ fn stsz(b: &[u8], limits: &Limits) -> Result<(u32, Sizes), Mp4Error> {
         return Err(Mp4Error::Limit("samples"));
     }
     if constant != 0 {
-        return Ok((n, Sizes::Constant(constant)));
+        return Ok((n, Sizes::new(RawSizes::Constant(constant))));
     }
     let (n, e) = entries(b, 8, 4)?;
     let max = (0..n)
         .map(|i| be32(e, i * 4).unwrap_or(0))
         .max()
         .unwrap_or(0);
-    let sizes = if u8::try_from(max).is_ok() {
-        Sizes::U8((0..n).map(|i| e[i * 4 + 3]).collect())
+    let raw = if u8::try_from(max).is_ok() {
+        RawSizes::U8((0..n).map(|i| e[i * 4 + 3]).collect())
     } else if u16::try_from(max).is_ok() {
-        Sizes::U16(
+        RawSizes::U16(
             (0..n)
                 .map(|i| u16::from_be_bytes([e[i * 4 + 2], e[i * 4 + 3]]))
                 .collect(),
         )
     } else {
-        Sizes::U32((0..n).map(|i| be32(e, i * 4).unwrap_or(0)).collect())
+        RawSizes::U32((0..n).map(|i| be32(e, i * 4).unwrap_or(0)).collect())
     };
-    Ok((n as u32, sizes))
+    Ok((n as u32, Sizes::new(raw)))
 }
 
 fn stz2(b: &[u8], limits: &Limits) -> Result<(u32, Sizes), Mp4Error> {
@@ -653,8 +695,8 @@ fn stz2(b: &[u8], limits: &Limits) -> Result<(u32, Sizes), Mp4Error> {
     if bytes > e.len() {
         return Err(Mp4Error::Truncated);
     }
-    let sizes = match field {
-        4 => Sizes::U8(
+    let raw = match field {
+        4 => RawSizes::U8(
             (0..n)
                 .map(|i| {
                     let x = e[i / 2];
@@ -662,14 +704,14 @@ fn stz2(b: &[u8], limits: &Limits) -> Result<(u32, Sizes), Mp4Error> {
                 })
                 .collect(),
         ),
-        8 => Sizes::U8(e[..n].to_vec()),
-        _ => Sizes::U16(
+        8 => RawSizes::U8(e[..n].to_vec()),
+        _ => RawSizes::U16(
             (0..n)
                 .map(|i| u16::from_be_bytes([e[2 * i], e[2 * i + 1]]))
                 .collect(),
         ),
     };
-    Ok((n as u32, sizes))
+    Ok((n as u32, Sizes::new(raw)))
 }
 
 /// The `stts` runs covering `len` samples, and the decode time after the last.

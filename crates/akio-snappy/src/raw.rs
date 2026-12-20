@@ -6,6 +6,8 @@ use crate::Error;
 
 /// Fragments compressed apart (matches stay inside one), as the reference compressor does.
 const FRAGMENT: usize = 64 << 10;
+/// Maximum initial preallocation from an untrusted length header before bytes are decoded.
+const INITIAL_RESERVE_CAP: usize = 64 << 10;
 const HASH_LOG: u32 = 14;
 const TABLE_SIZE: usize = 1 << HASH_LOG;
 /// Shorter inputs are not worth searching (the reference's `kInputMarginBytes` + 2).
@@ -375,8 +377,9 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     if n > limit {
         return Err(Error::TooLarge);
     }
-    let mut out = Out::exact(n, limit);
-    decompress_body(&data[hdr_len..], &mut out, 0, n)?;
+    let body = &data[hdr_len..];
+    let mut out = Out::exact(n, body.len(), limit);
+    decompress_body(body, &mut out, 0, n)?;
     Ok(out.finish())
 }
 
@@ -388,17 +391,21 @@ pub(crate) struct Out {
 }
 
 impl Out {
-    pub(crate) fn exact(n: usize, limit: usize) -> Self {
+    pub(crate) fn exact(n: usize, input_len: usize, limit: usize) -> Self {
+        let initial = n
+            .min(input_len.saturating_mul(4).max(4096))
+            .min(limit)
+            .min(INITIAL_RESERVE_CAP);
         let mut buf = Vec::new();
-        if n > 0 {
-            buf.reserve_exact(n);
-            buf.resize(n.min(64 << 10), 0);
+        if initial > 0 {
+            buf.reserve_exact(initial);
+            buf.resize(initial, 0);
         }
         Self { buf, pos: 0, limit }
     }
 
     pub(crate) fn with_guess(guess: usize, limit: usize) -> Self {
-        let g = guess.min(limit);
+        let g = guess.min(limit).min(INITIAL_RESERVE_CAP);
         let mut buf = Vec::new();
         if g > 0 {
             buf.reserve_exact(g);
@@ -407,30 +414,39 @@ impl Out {
     }
 
     #[inline(always)]
-    fn ensure_chunk(&mut self, n: usize) {
-        let target = self.pos + n;
+    fn ensure_chunk(&mut self, n: usize, input_len: usize) {
+        let initial = n
+            .min(input_len.saturating_mul(4).max(4096))
+            .min(INITIAL_RESERVE_CAP);
+        let target = self.pos + initial;
         if target <= self.buf.len() {
             return;
         }
+        let end = self.pos + n;
         if self.buf.capacity() < target {
             let cap = if self.buf.is_empty() && self.buf.capacity() == 0 {
                 target
             } else {
-                target.max(self.buf.capacity().saturating_mul(2)).min(self.limit)
+                target
+                    .max(self.buf.capacity().saturating_mul(2))
+                    .min(end)
+                    .min(self.limit)
             };
             self.buf.reserve_exact(cap - self.buf.len());
         }
-        let zero_to = if n <= (64 << 10) {
-            target
-        } else {
-            self.pos + (64 << 10)
-        };
-        self.buf.resize(zero_to.min(target), 0);
+        self.buf.resize(target, 0);
     }
 
     #[inline(always)]
-    fn ensure_room(&mut self, target: usize) {
+    fn ensure_room(&mut self, target: usize, end: usize) {
         if target > self.buf.len() {
+            if target > self.buf.capacity() {
+                let cap = target
+                    .max(self.buf.capacity().saturating_mul(2))
+                    .min(end)
+                    .min(self.limit);
+                self.buf.reserve_exact(cap - self.buf.len());
+            }
             self.buf.resize(target, 0);
         }
     }
@@ -449,8 +465,9 @@ pub(crate) fn decompress_into(data: &[u8], out: &mut Out) -> Result<(), Error> {
     }
     let start = out.pos;
     let end = start + n;
-    out.ensure_chunk(n);
-    decompress_body(&data[hdr_len..], out, start, end)
+    let body = &data[hdr_len..];
+    out.ensure_chunk(n, body.len());
+    decompress_body(body, out, start, end)
 }
 
 fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Result<(), Error> {
@@ -538,7 +555,7 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
                     return Err(Error::SizeMismatch);
                 }
                 if pos + len > out.buf.len() {
-                    out.ensure_room((pos + len).saturating_add(64 << 10).min(end));
+                    out.ensure_room((pos + len).saturating_add(64 << 10).min(end), end);
                 }
                 out.buf[pos..pos + len].copy_from_slice(&data[i..i + len]);
                 i += len;
@@ -577,7 +594,7 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
             return Err(Error::SizeMismatch);
         }
         if pos + len > out.buf.len() {
-            out.ensure_room((pos + len).saturating_add(64 << 10).min(end));
+            out.ensure_room((pos + len).saturating_add(64 << 10).min(end), end);
         }
         let mstart = pos - off;
         copy_match_slice(&mut out.buf, mstart, pos, off, len);
@@ -714,5 +731,40 @@ mod tests {
         literal(&mut encoded2, &payload);
         copy(&mut encoded2, 32, 32);
         assert_eq!(decompress(&encoded2, combined.len()).unwrap(), combined);
+    }
+
+    #[test]
+    fn truncated_payload_with_huge_header_does_not_preallocate() {
+        let declared = 1u32 << 30; // 1 GiB
+        let limit = declared as usize;
+        let out = Out::exact(limit, 2, limit);
+        assert!(out.buf.capacity() <= INITIAL_RESERVE_CAP);
+        let out_guess = Out::with_guess(limit, limit);
+        assert!(out_guess.buf.capacity() <= INITIAL_RESERVE_CAP);
+
+        // Raw Snappy: varint declaring 1 GiB + truncated 2-byte literal tag (`0x04`, 1 byte present).
+        let mut raw_truncated = [0u8; 7];
+        let hlen = write_varint(&mut raw_truncated, declared);
+        raw_truncated[hlen] = 0x04;
+        raw_truncated[hlen + 1] = b'a';
+        assert_eq!(
+            decompress(&raw_truncated[..hlen + 2], limit),
+            Err(Error::Truncated)
+        );
+        // Header alone with no elements fails with SizeMismatch without preallocating 1 GiB.
+        assert_eq!(decompress(&raw_truncated[..hlen], limit), Err(Error::SizeMismatch));
+
+        // Xerial-framed block declaring 1 GiB with truncated literal also avoids preallocation.
+        let mut framed = Vec::new();
+        framed.extend_from_slice(&crate::xerial::MAGIC);
+        framed.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
+        let block = &raw_truncated[..hlen + 2];
+        #[allow(clippy::cast_possible_truncation)]
+        framed.extend_from_slice(&(block.len() as u32).to_be_bytes());
+        framed.extend_from_slice(block);
+        assert_eq!(
+            crate::decompress_any(&framed, limit),
+            Err(Error::Truncated)
+        );
     }
 }

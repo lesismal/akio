@@ -1053,10 +1053,15 @@ impl Connection {
 
     /// Keeps an emptied frame list for a later packet: as many as there are 1-RTT packets in
     /// flight (one receive batch can acknowledge most of them before anything is sent), at
-    /// least [`SPARE_FRAMES_MIN`].
-    fn recycle_frames(&mut self, frames: Vec<SentFrame>) {
-        let cap = SPARE_FRAMES_MIN.max(self.spaces[SpaceId::Data as usize].sent.len());
-        if self.spare_frames.len() < cap && frames.capacity() > 0 {
+    /// least [`SPARE_FRAMES_MIN`] and at most [`SPARE_FRAMES_MAX`].
+    pub(super) fn recycle_frames(&mut self, frames: Vec<SentFrame>) {
+        let cap = SPARE_FRAMES_MIN
+            .max(self.spaces[SpaceId::Data as usize].sent.len())
+            .min(SPARE_FRAMES_MAX);
+        if self.spare_frames.len() < cap
+            && frames.capacity() > 0
+            && frames.capacity() <= SPARE_FRAME_VEC_CAP
+        {
             self.spare_frames.push(frames);
         }
     }
@@ -1491,13 +1496,10 @@ mod tests {
         );
         let mut datagrams = 0;
         while let Some(e) = c.poll_event() {
-            match e {
-                Event::Datagram(d, early) => {
-                    assert_eq!(&d[..], &[7u8; 5]);
-                    assert!(!early);
-                    datagrams += 1;
-                }
-                _ => {}
+            if let Event::Datagram(d, early) = e {
+                assert_eq!(&d[..], &[7u8; 5]);
+                assert!(!early);
+                datagrams += 1;
             }
         }
         assert_eq!(datagrams, 1);

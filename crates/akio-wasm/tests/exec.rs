@@ -461,6 +461,88 @@ fn tables_share_one_total_limit() {
 }
 
 #[test]
+fn table_grow_enforces_store_wide_total_limit() {
+    // Three tables declared min=0 (no declared max), each individually allowed up to
+    // max_table_elements=100, but capped store-wide at max_total_table_elements=12.
+    let mut b = Builder::default();
+    b.table(0, None);
+    b.table(0, None);
+    b.table(0, None);
+    let t_grow = b.ty(&[I32], &[I32]);
+    let t_size = b.ty(&[], &[I32]);
+    for idx in 0u8..3 {
+        let g = b.func(
+            t_grow,
+            &[],
+            Code::default()
+                .op(&[0xd0, 0x70]) // ref.null func
+                .get(0)
+                .op(&[0xfc, 15, idx]) // table.grow idx
+                .end(),
+        );
+        b.export(&format!("grow{idx}"), g);
+        let sz = b.func(
+            t_size,
+            &[],
+            Code::default()
+                .op(&[0xfc, 16, idx]) // table.size idx
+                .end(),
+        );
+        b.export(&format!("size{idx}"), sz);
+    }
+    let m = b.load();
+    let mut limits = InstanceLimits::default();
+    limits.max_table_elements = 100;
+    limits.max_total_table_elements = 12;
+    let mut s = store(&m, limits);
+    let u = Budget::unlimited();
+
+    // Grow table 0 by 5 (total=5), table 1 by 5 (total=10).
+    assert_eq!(
+        s.call("grow0", &[Value::I32(5)], &u),
+        Ok(vec![Value::I32(0)])
+    );
+    assert_eq!(
+        s.call("grow1", &[Value::I32(5)], &u),
+        Ok(vec![Value::I32(0)])
+    );
+    // Growing table 2 by 3 would push total to 13 > 12 -> must fail cleanly with -1.
+    assert_eq!(
+        s.call("grow2", &[Value::I32(3)], &u),
+        Ok(vec![Value::I32(-1)])
+    );
+    assert_eq!(s.call("size2", &[], &u), Ok(vec![Value::I32(0)]));
+    // Growing table 2 by the remaining 2 succeeds (total=12).
+    assert_eq!(
+        s.call("grow2", &[Value::I32(2)], &u),
+        Ok(vec![Value::I32(0)])
+    );
+    assert_eq!(s.call("size2", &[], &u), Ok(vec![Value::I32(2)]));
+    // Any further positive growth on any table fails cleanly with -1, while grow(0) still returns size.
+    for (name, expected_size) in [("grow0", 5), ("grow1", 5), ("grow2", 2)] {
+        assert_eq!(
+            s.call(name, &[Value::I32(1)], &u),
+            Ok(vec![Value::I32(-1)]),
+            "{name} +1 should fail at cap"
+        );
+        assert_eq!(
+            s.call(name, &[Value::I32(0)], &u),
+            Ok(vec![Value::I32(expected_size)]),
+            "{name} +0 should succeed at cap"
+        );
+    }
+    // Host-side Store::table_new shares the same store-wide budget.
+    let tt = akio_wasm::TableType {
+        elem: akio_wasm::RefType::FuncRef,
+        limits: akio_wasm::Limits { min: 1, max: None },
+    };
+    assert!(matches!(
+        s.s.table_new(tt, Value::FuncRef(None)),
+        Err(Trap::BadCall(_))
+    ));
+}
+
+#[test]
 fn out_of_bounds_accesses_trap() {
     let mut b = Builder::default();
     b.memory(1, None);

@@ -333,7 +333,8 @@ impl Connection {
     /// its port); on a client, its own socket's once that is open, an unspecified address
     /// (port 0) before.
     pub fn local_addr(&self) -> SocketAddr {
-        if let Some(a) = *lock(&self.0.local) {
+        let local = *lock(&self.0.local);
+        if let Some(a) = local {
             return a;
         }
         lock(&self.0.ep.socks)
@@ -767,7 +768,7 @@ impl Connection {
                             let local = {
                                 let socks = lock(&ep.socks);
                                 let mut found = None;
-                                for ((l, p), _) in socks.iter() {
+                                for (l, p) in socks.keys() {
                                     if *p == remote {
                                         if found.is_some() {
                                             found = None;
@@ -957,12 +958,15 @@ impl timer::Due for Shared {
 
 type Factory = dyn Fn(&Connection) -> Box<dyn QuicHandler> + Send + Sync;
 
+type SockKey = (Option<SocketAddr>, SocketAddr);
+type SockMap = proto::KeyedMap<SockKey, Conn<Udp>>;
+
 struct Ep {
     endpoint: Mutex<proto::Endpoint>,
     conns: Mutex<proto::KeyedMap<proto::ConnHandle, Connection>>,
     /// Client/server sockets by (local address, peer address), looked up for every datagram
     /// sent. A server's local address is the listener it accepted on; a client's is `None`.
-    socks: Mutex<proto::KeyedMap<(Option<SocketAddr>, SocketAddr), Conn<Udp>>>,
+    socks: Mutex<SockMap>,
     /// Server: the connections whose current peer is each address. The peer's UDP socket
     /// (`socks`) closes once none is left, so a server that many short-lived clients reach
     /// from ever new ports does not keep a socket for each of them.
@@ -1246,7 +1250,7 @@ impl Ep {
             None => {}
             Some(proto::DatagramEvent::Respond(t)) => {
                 let local = self.factory.as_ref().map(|_| local);
-                self.transmit(local, t.dest, None, t.data, t.ecn)
+                self.transmit(local, t.dest, None, t.data, t.ecn);
             }
             Some(proto::DatagramEvent::Conn(h)) => {
                 let c = lock(&self.conns).get(&h).cloned();

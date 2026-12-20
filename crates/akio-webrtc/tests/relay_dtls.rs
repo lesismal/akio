@@ -277,3 +277,113 @@ fn dtls_allocation_errors() {
     e.shutdown();
     srv.engine.shutdown();
 }
+
+#[test]
+fn dtls_revocation_crl_and_ocsp_policies() {
+    let ca_key =
+        akio_crypto::pkey::PrivateKey::P256(akio_crypto::p256::SecretKey::generate().unwrap());
+    let ca = akio_x509::CertificateParams::ca("TURN DTLS Revocation CA")
+        .self_signed(&ca_key)
+        .unwrap();
+    let leaf_key =
+        akio_crypto::pkey::PrivateKey::P256(akio_crypto::p256::SecretKey::generate().unwrap());
+    let leaf = akio_x509::CertificateParams::new(["localhost"])
+        .signed_by(&leaf_key.public_key(), &ca, &ca_key)
+        .unwrap();
+    let clean_crl = akio_x509::CrlParams::new().sign(&ca, &ca_key).unwrap();
+    let revoking_crl = akio_x509::CrlParams::new()
+        .revoke(&leaf, Some(akio_x509::RevocationReason::KeyCompromise))
+        .sign(&ca, &ca_key)
+        .unwrap();
+
+    let auth = static_auth("akio", [("alice", "wonderland")]);
+    let cfg = TurnConfig::new("akio", auth, "127.0.0.1".parse().unwrap()).allow_private_peers(true);
+    let turn = TurnServer::new(cfg);
+    let scfg = tls::ServerConfig::builder(
+        vec![
+            tls::Certificate::from_der(leaf.as_der().to_vec()),
+            tls::Certificate::from_der(ca.as_der().to_vec()),
+        ],
+        tls::PrivateKey::from_pkcs8_der(leaf_key.to_pkcs8_der()),
+    )
+    .build()
+    .unwrap();
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let srv_engine = Arc::new(
+        Engine::builder()
+            .listen(
+                Listener::udp(any)
+                    .threads(1)
+                    .serve(turn.dtls(&scfg).unwrap()),
+            )
+            .build()
+            .unwrap(),
+    );
+    turn.set_engine(&srv_engine);
+    srv_engine.start().unwrap();
+    let dtls_addr = srv_engine.local_addrs()[0];
+
+    let e = engine();
+    let a = Endpoint::bind(&e, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let make_roots = || {
+        let mut r = tls::RootCerts::empty();
+        r.add(&tls::Certificate::from_der(ca.as_der().to_vec()))
+            .unwrap();
+        r
+    };
+    let make_crls = |c: &akio_x509::Crl| {
+        let mut s = tls::Crls::new();
+        s.add_der(c.as_der()).unwrap();
+        s
+    };
+
+    // (a) A TURN-over-DTLS server certificate listed in a configured CRL is rejected.
+    for policy in [
+        tls::RevocationPolicy::SoftFail,
+        tls::RevocationPolicy::HardFail,
+    ] {
+        let ccfg = tls::ClientConfig::builder()
+            .roots(make_roots())
+            .crls(make_crls(&revoking_crl), policy)
+            .build()
+            .unwrap();
+        let server = RelayServer::dtls(dtls_addr, "localhost", ccfg, "alice", "wonderland");
+        match a.gather_relay_via(&e, &server, T) {
+            Err(Error::Turn(s)) => assert!(s.contains("dtls"), "{policy:?}: {s}"),
+            r => panic!("revoked cert should fail under {policy:?}: {r:?}"),
+        }
+    }
+
+    // (b) An unenforceable stapled OCSP policy fails closed instead of silently succeeding.
+    for policy in [
+        tls::RevocationPolicy::HardFail,
+        tls::RevocationPolicy::SoftFail,
+    ] {
+        let ccfg = tls::ClientConfig::builder()
+            .roots(make_roots())
+            .ocsp_policy(policy)
+            .build()
+            .unwrap();
+        let server = RelayServer::dtls(dtls_addr, "localhost", ccfg, "alice", "wonderland");
+        match a.gather_relay_via(&e, &server, T) {
+            Err(Error::Turn(s)) => assert!(s.contains("OCSP"), "{policy:?}: {s}"),
+            r => panic!("OCSP {policy:?} should fail closed: {r:?}"),
+        }
+    }
+
+    // A non-revoking CRL under HardFail succeeds.
+    let ok_cfg = tls::ClientConfig::builder()
+        .roots(make_roots())
+        .crls(make_crls(&clean_crl), tls::RevocationPolicy::HardFail)
+        .build()
+        .unwrap();
+    let server = RelayServer::dtls(dtls_addr, "localhost", ok_cfg, "alice", "wonderland");
+    let relayed = a
+        .gather_relay_via(&e, &server, T)
+        .expect("allocation with clean CRL");
+    assert_eq!(turn.dtls_relay_of(a.local_addr().unwrap()), Some(relayed));
+
+    a.close();
+    e.shutdown();
+    srv_engine.shutdown();
+}

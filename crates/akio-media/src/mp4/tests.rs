@@ -1832,3 +1832,106 @@ fn index_an_hour() {
         planned
     );
 }
+
+#[test]
+fn block_prefix_offsets_match_linear_across_widths_and_chunks() {
+    // Cover U8, U16, U32 and constant stsz tables across single-chunk and multi-chunk
+    // layouts, crossing 64-sample prefix block boundaries (0, 63, 64, 65, 128, 129, 200).
+    type Case = (&'static str, usize, fn(usize) -> u32, u8);
+    let cases: [Case; 5] = [
+        ("u8", 200, |i| 1 + (i % 199) as u32, 32),
+        (
+            "u16",
+            200,
+            |i| if i == 64 { 300 } else { 10 + (i % 97) as u32 },
+            32,
+        ),
+        (
+            "u32",
+            200,
+            |i| if i == 129 { 70_000 } else { 10 + (i % 97) as u32 },
+            32,
+        ),
+        ("const", 200, |_| 37, 0),
+        ("exact_block", 128, |i| 5 + (i % 61) as u32, 32),
+    ];
+    for (name, n, size_fn, table) in cases {
+        for per_chunk in [vec![n as u32], vec![1, 63, 64, 65, 7]] {
+            let mut v = video(n, size_fn);
+            v.sizes = table;
+            v.per_chunk = per_chunk.clone();
+            let (file, expected_offsets) = build(&[v], true, false);
+            let m = Movie::from_bytes(&file, &Limits::default()).unwrap();
+            let ix = &m.tracks[0].index;
+            assert_eq!(ix.len() as usize, n, "{name} {per_chunk:?}");
+
+            // Every sample via sample(i) and iter(from) matches linear offsets.
+            for (i, &want_off) in expected_offsets[0].iter().enumerate() {
+                let s = ix.sample(i as u32).unwrap();
+                assert_eq!(s.offset, want_off, "{name} sample({i}) {per_chunk:?}");
+            }
+            for from in [0usize, 1, 63, 64, 65, 127, 128, 129, n - 1, n]
+                .into_iter()
+                .filter(|&f| f <= n)
+            {
+                let got: Vec<u64> = ix.iter(from as u32).take(5).map(|s| s.offset).collect();
+                let want = &expected_offsets[0][from..(from + 5).min(n)];
+                assert_eq!(got, want, "{name} iter({from}) {per_chunk:?}");
+
+                let to = (from + 70).min(n);
+                let ranged: Vec<u64> = ix.range(from as u32, to as u32).map(|s| s.offset).collect();
+                assert_eq!(
+                    ranged,
+                    &expected_offsets[0][from..to],
+                    "{name} range({from}..{to}) {per_chunk:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn single_chunk_segments_are_linear_not_quadratic() {
+    // A single chunk holding 20,000 samples with non-constant stsz and 2,000 segments.
+    // Block prefix sums keep SampleIndex::iter / Segment::byte_ranges O(1) per segment
+    // and compact in memory.
+    let n = 20_000usize;
+    let mut v = video(n, |i| 12 + (i % 29) as u32);
+    v.timescale = 1000;
+    for (i, s) in v.samples.iter_mut().enumerate() {
+        s.duration = 100; // 10 samples = 1 second
+        s.sync = i % 10 == 0;
+        s.cts = 0;
+    }
+    v.per_chunk = vec![n as u32];
+    let (file, expected_offsets) = build(&[v], true, false);
+    let m = Movie::from_bytes(&file, &Limits::default()).unwrap();
+    let ix = &m.tracks[0].index;
+
+    // 1 bit/sample block prefix stays compact (well below 8 B/sample).
+    assert!(
+        ix.heap_bytes() < 8 * n + 64 * 1024,
+        "heap_bytes {} too large for {n} samples",
+        ix.heap_bytes()
+    );
+
+    let plan = Plan::new(&m, SECOND).unwrap();
+    assert_eq!(plan.len(), n / 10);
+
+    let t0 = std::time::Instant::now();
+    for seg_i in 0..plan.len() {
+        let seg = plan.segment(&m, seg_i);
+        let r = &seg.samples[0];
+        let ranges = seg.byte_ranges(&m, 0);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0].start, expected_offsets[0][r.start as usize]);
+        let last = (r.end - 1) as usize;
+        let last_end = expected_offsets[0][last] + u64::from(ix.sample(last as u32).unwrap().size);
+        assert_eq!(ranges[0].end, last_end);
+    }
+    assert!(
+        t0.elapsed() < std::time::Duration::from_secs(5),
+        "single-chunk segment iteration took {:?}",
+        t0.elapsed()
+    );
+}

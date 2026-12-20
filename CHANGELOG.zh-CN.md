@@ -43,6 +43,21 @@ akio 的所有重要变更都记录在这里。格式遵循
   更严格：RTSP Basic 认证与 WebDAV PROXY 协议信任需要显式开启，非全局 BitTorrent
   tracker/peer 需要显式过滤器。补充了回归测试，`cargo test --workspace` 通过。
 
+### 安全：变体扩展高危漏洞与遗留项修复（M14-T07）
+
+- **akio-tls、akio-webrtc、akio-dtls、akio-media、akio-webdav、akio-quic、akio-wasm、
+  akio-protobuf-build、akio-rs、akio-lz4、akio-snappy、akio-sys**：修复 2026-12-20 变体
+  扩展新增的全部 7 条高危漏洞，以及 `X-5e87ec0411` 和 4 条已收口候选（`C-1-v124`、
+  `C-2-v124`、`C-1-v138`、`C-5-v007`）：TURN-over-DTLS 现强制执行 CRL 并在不支持的 OCSP
+  策略下 fail-closed；已连接 DTLS 1.2 会话静默丢弃未认证的超大/畸形 epoch-0 记录；
+  AMF0/AMF3 解码限制总解码值数量（`65,536`）；MP4 `SampleIndex` 改用 64-sample 块前缀和
+  实现 O(1) 区间偏移；WebDAV 版本 GET 与大范围响应统一附加 `nosniff`、`attachment` 和
+  `sandbox` 响应头；QUIC 限制非在途发送表上限（`64`）并在稀疏包号间隙自动切至 `BTreeMap`
+  同时限制回收池；Wasm `table.grow` 改为 `checked_add` 且先扣 fuel 再 `try_reserve`；
+  `akio-protobuf-build` 拒绝 import/输入路径控制字符并对生成注释行做转义；DNS 查询按主机
+  上限 `64` 条地址并以 O(n) 去重；`akio-lz4` 与 `akio-snappy` 将非受信头初始预分配限制在
+  64 KiB；`akio-sys` 补充 `IcmpReport::dest` 信任边界文档。均补充回归测试。
+
 ## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布

@@ -76,8 +76,9 @@ impl Wire {
 }
 
 /// The DTLS client configuration of TURN over DTLS from a TLS client configuration: its roots
-/// verify the server's chain for `server_name` (nothing is verified when it skips
-/// verification), its client certificate, if any, is sent; DTLS 1.3 with fallback to 1.2 (1.3
+/// and CRLs verify the server's chain for `server_name` (nothing is verified when it skips
+/// verification; stapled OCSP policies fail closed because DTLS does not carry stapled OCSP
+/// responses), its client certificate, if any, is sent; DTLS 1.3 with fallback to 1.2 (1.3
 /// only when it is TLS 1.3 only).
 pub(crate) fn dtls_config(
     cfg: &tls::ClientConfig,
@@ -103,12 +104,21 @@ pub(crate) fn dtls_config(
     // association that outlives a change of our address (NAT rebinding) keeps the allocation.
     c = c.with_connection_id(Some(0));
     if !p.insecure {
+        // DTLS does not negotiate status_request / stapled OCSP responses, so any non-Off OCSP
+        // revocation policy must fail closed rather than silently bypassing the caller's policy.
+        match p.ocsp_policy {
+            tls::RevocationPolicy::Off => {}
+            tls::RevocationPolicy::SoftFail | tls::RevocationPolicy::HardFail | _ => {
+                return Err("dtls: stapled OCSP revocation checking is not supported".into());
+            }
+        }
         let mut roots = akio_x509::RootStore::new();
         for r in &p.roots {
             if let Ok(c) = akio_x509::Certificate::from_der(r.clone()) {
                 roots.add(c);
             }
         }
+        let crls = p.crls.clone();
         let name = server_name.to_owned();
         c = c.with_verifier(akio_dtls::PeerVerifier::Custom(Arc::new(
             move |chain: &[Vec<u8>]| {
@@ -117,8 +127,11 @@ pub(crate) fn dtls_config(
                 });
                 let leaf = certs.next().ok_or("no certificate")??;
                 let rest = certs.collect::<Result<Vec<_>, _>>()?;
-                akio_x509::Verifier::new(&roots)
-                    .verify_server(&leaf, &rest, &name)
+                let mut v = akio_x509::Verifier::new(&roots);
+                if let Some((set, mode)) = &crls {
+                    v = v.crls(set).revocation_mode(*mode);
+                }
+                v.verify_server(&leaf, &rest, &name)
                     .map(drop)
                     .map_err(|e| e.to_string())
             },
@@ -1090,4 +1103,139 @@ pub(crate) fn parse_url(url: &str) -> Result<TurnUrl<'_>, &'static str> {
         host,
         port,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p256() -> akio_crypto::pkey::PrivateKey {
+        akio_crypto::pkey::PrivateKey::P256(akio_crypto::p256::SecretKey::generate().unwrap())
+    }
+
+    fn ca_and_leaf() -> (
+        akio_x509::Certificate,
+        akio_crypto::pkey::PrivateKey,
+        akio_x509::Certificate,
+        akio_crypto::pkey::PrivateKey,
+    ) {
+        let ca_key = p256();
+        let ca = akio_x509::CertificateParams::ca("TURN DTLS Test CA")
+            .self_signed(&ca_key)
+            .unwrap();
+        let leaf_key = p256();
+        let leaf = akio_x509::CertificateParams::new(["localhost"])
+            .signed_by(&leaf_key.public_key(), &ca, &ca_key)
+            .unwrap();
+        (ca, ca_key, leaf, leaf_key)
+    }
+
+    fn roots(ca: &akio_x509::Certificate) -> tls::RootCerts {
+        let mut r = tls::RootCerts::empty();
+        r.add(&tls::Certificate::from_der(ca.as_der().to_vec()))
+            .unwrap();
+        r
+    }
+
+    #[test]
+    fn dtls_config_enforces_crls_and_fails_closed_on_ocsp() {
+        let (ca, ca_key, leaf, leaf_key) = ca_and_leaf();
+        let clean_crl = akio_x509::CrlParams::new().sign(&ca, &ca_key).unwrap();
+        let revoking_crl = akio_x509::CrlParams::new()
+            .revoke(&leaf, Some(akio_x509::RevocationReason::KeyCompromise))
+            .sign(&ca, &ca_key)
+            .unwrap();
+        let make_crls = |c: &akio_x509::Crl| {
+            let mut s = tls::Crls::new();
+            s.add_der(c.as_der()).unwrap();
+            s
+        };
+
+        // Any non-Off OCSP policy fails closed when verification is enabled.
+        for policy in [
+            tls::RevocationPolicy::SoftFail,
+            tls::RevocationPolicy::HardFail,
+        ] {
+            let cfg = tls::ClientConfig::builder()
+                .roots(roots(&ca))
+                .ocsp_policy(policy)
+                .build()
+                .unwrap();
+            let err = dtls_config(&cfg, "localhost").unwrap_err();
+            assert!(err.contains("OCSP"), "{policy:?}: {err}");
+        }
+        // Insecure mode skips verification (including OCSP), matching akio-tls.
+        let insecure = tls::ClientConfig::builder()
+            .insecure_skip_verify()
+            .ocsp_policy(tls::RevocationPolicy::HardFail)
+            .build()
+            .unwrap();
+        assert!(dtls_config(&insecure, "localhost").is_ok());
+
+        // Helper: run an in-memory DTLS handshake using dtls_config on the client.
+        let handshake = |ccfg: &tls::ClientConfig| -> bool {
+            let client_dtls = dtls_config(ccfg, "localhost").unwrap();
+            let server_id = akio_dtls::Identity::new(
+                vec![leaf.as_der().to_vec(), ca.as_der().to_vec()],
+                leaf_key.clone(),
+            )
+            .unwrap();
+            let server_dtls = Arc::new(
+                akio_dtls::Config::new(server_id)
+                    .with_hello_verify(false)
+                    .with_require_client_certificate(false),
+            );
+            let now = Instant::now();
+            let mut client = akio_dtls::Connection::client(client_dtls, now).unwrap();
+            let mut server = akio_dtls::Connection::server(server_dtls, now, b"peer").unwrap();
+            for _ in 0..16 {
+                while let Some(d) = client.poll_transmit() {
+                    if server.handle_datagram(now, &d).is_err() {
+                        return false;
+                    }
+                }
+                while let Some(d) = server.poll_transmit() {
+                    if client.handle_datagram(now, &d).is_err() {
+                        return false;
+                    }
+                }
+                if client.is_connected() && server.is_connected() {
+                    return true;
+                }
+            }
+            false
+        };
+
+        // Revoked server cert is rejected under both SoftFail and HardFail.
+        for policy in [
+            tls::RevocationPolicy::SoftFail,
+            tls::RevocationPolicy::HardFail,
+        ] {
+            let revoked = tls::ClientConfig::builder()
+                .roots(roots(&ca))
+                .crls(make_crls(&revoking_crl), policy)
+                .build()
+                .unwrap();
+            assert!(!handshake(&revoked), "revoked cert accepted under {policy:?}");
+        }
+        // Clean CRL passes under HardFail; empty CRL set fails under HardFail and passes SoftFail.
+        let clean = tls::ClientConfig::builder()
+            .roots(roots(&ca))
+            .crls(make_crls(&clean_crl), tls::RevocationPolicy::HardFail)
+            .build()
+            .unwrap();
+        assert!(handshake(&clean));
+        let empty_hard = tls::ClientConfig::builder()
+            .roots(roots(&ca))
+            .crls(tls::Crls::new(), tls::RevocationPolicy::HardFail)
+            .build()
+            .unwrap();
+        assert!(!handshake(&empty_hard));
+        let empty_soft = tls::ClientConfig::builder()
+            .roots(roots(&ca))
+            .crls(tls::Crls::new(), tls::RevocationPolicy::SoftFail)
+            .build()
+            .unwrap();
+        assert!(handshake(&empty_soft));
+    }
 }

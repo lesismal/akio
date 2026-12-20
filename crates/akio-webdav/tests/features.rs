@@ -1099,3 +1099,82 @@ fn copy_does_not_disclose_members_the_requester_cannot_read() {
     assert_eq!(r.status, 201, "{}", r.text());
     assert_eq!(s.req("GET", "/moved/secret", &a, b"").text(), "s");
 }
+
+#[test]
+fn version_selected_get_serves_active_content_with_safe_headers() {
+    let s = Server::start(WebDav::new(MemFs::new()));
+    let html_v1 = b"<html><body><script>alert(1)</script></body></html>";
+    let html_v2 = b"<html><body>v2</body></html>";
+    let svg_v1 = b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>";
+
+    assert_eq!(s.req("PUT", "/x.html", &[], html_v1).status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/x.html", &[], b"").status, 200);
+    assert_eq!(s.req("PUT", "/x.html", &[], html_v2).status, 204);
+
+    assert_eq!(s.req("PUT", "/pic.svg", &[], svg_v1).status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/pic.svg", &[], b"").status, 200);
+
+    // Label version 1 of /x.html so we also exercise Label-selected version GET.
+    let label_body = r#"<D:label xmlns:D="DAV:"><D:add><D:label-name>v1</D:label-name></D:add></D:label>"#;
+    assert_eq!(
+        s.req("LABEL", "/x.html?version=1", &[], label_body.as_bytes())
+            .status,
+        200
+    );
+
+    let assert_safe = |r: &Resp, expected_status: u16, ctx: &str| {
+        assert_eq!(r.status, expected_status, "{ctx}");
+        assert_eq!(
+            r.header("x-content-type-options"),
+            Some("nosniff"),
+            "{ctx}: missing nosniff"
+        );
+        assert_eq!(
+            r.header("content-disposition"),
+            Some("attachment"),
+            "{ctx}: active content must not be served inline"
+        );
+        assert_eq!(
+            r.header("content-security-policy"),
+            Some("sandbox"),
+            "{ctx}: missing sandbox CSP"
+        );
+    };
+
+    // Plain GET, ?version=1, ?version=2, Label-selected GET, direct version URL, and Range GET.
+    let r = s.req("GET", "/x.html", &[], b"");
+    assert_safe(&r, 200, "plain GET /x.html");
+    assert_eq!(r.body, html_v2);
+
+    let r = s.req("GET", "/x.html?version=1", &[], b"");
+    assert_safe(&r, 200, "version GET /x.html?version=1");
+    assert_eq!(r.body, html_v1);
+
+    let r = s.req("GET", "/x.html?version=2", &[], b"");
+    assert_safe(&r, 200, "version GET /x.html?version=2");
+    assert_eq!(r.body, html_v2);
+
+    let r = s.req("GET", "/x.html", &[("Label", "v1")], b"");
+    assert_safe(&r, 200, "label GET /x.html");
+    assert_eq!(r.body, html_v1);
+
+    let r = s.req("GET", "/.webdav/history/1/1", &[], b"");
+    assert_safe(&r, 200, "history GET /.webdav/history/1/1");
+    assert_eq!(r.body, html_v1);
+
+    let r = s.req("GET", "/x.html?version=1", &[("Range", "bytes=0-11")], b"");
+    assert_safe(&r, 206, "single-range GET /x.html?version=1");
+    assert_eq!(r.body, &html_v1[..12]);
+
+    let r = s.req(
+        "GET",
+        "/x.html?version=1",
+        &[("Range", "bytes=0-5, 10-15")],
+        b"",
+    );
+    assert_safe(&r, 206, "multi-range GET /x.html?version=1");
+
+    let r = s.req("GET", "/pic.svg?version=1", &[], b"");
+    assert_safe(&r, 200, "version GET /pic.svg?version=1");
+    assert_eq!(r.body, svg_v1);
+}

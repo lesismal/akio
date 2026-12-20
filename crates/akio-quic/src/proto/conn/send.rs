@@ -455,7 +455,7 @@ impl Connection {
                 sp.probes -= 1;
             }
         }
-        sp.sent.insert(
+        let evicted = sp.sent.insert(
             pn,
             Sent {
                 time: now,
@@ -471,6 +471,10 @@ impl Connection {
                 frames,
             },
         );
+        if let Some(mut old) = evicted {
+            old.frames.clear();
+            self.recycle_frames(old.frames);
+        }
         if in_flight {
             self.bytes_in_flight += u64::from(size);
             self.pacer.on_sent(u64::from(size));
@@ -839,9 +843,7 @@ impl Connection {
                 .is_some_and(|p| p.remote == to && p.validated);
             if !validated {
                 let size = MIN_INITIAL_SIZE as u64;
-                let Some(credit) = self.path_resp_credit.get_mut(&to) else {
-                    return None;
-                };
+                let credit = self.path_resp_credit.get_mut(&to)?;
                 if *credit < size {
                     return None;
                 }
@@ -863,7 +865,7 @@ impl Connection {
         let size = buf.len() as u16;
         let sp = &mut self.spaces[2];
         sp.next_pn += 1;
-        sp.sent.insert(
+        let evicted = sp.sent.insert(
             pn,
             Sent {
                 time: now,
@@ -879,6 +881,10 @@ impl Connection {
                 frames: Vec::new(),
             },
         );
+        if let Some(mut old) = evicted {
+            old.frames.clear();
+            self.recycle_frames(old.frames);
+        }
         self.stats.sent_packets += 1;
         self.stats.udp_tx.datagrams += 1;
         self.stats.udp_tx.bytes += buf.len() as u64;
@@ -1154,5 +1160,110 @@ mod tests {
         assert_eq!(t.dest, to);
         assert_eq!(t.data.len(), MIN_INITIAL_SIZE);
         assert_eq!(c.path_resp_credit.get(&to), Some(&0));
+    }
+
+    #[test]
+    fn ack_only_flood_without_peer_acks_bounds_sent_table() {
+        let (mut sim, tls) = Sim::default_pair(14);
+        let ch = sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let caddr = sim.sconn().path.remote;
+        let saddr = sim.cconn(ch).path.remote;
+        let mut now = sim.now;
+
+        // Phase 1: client sends 2,000 1-RTT PINGs and drops all server ACKs (never ACKing).
+        for _ in 0..2_000 {
+            let pkt = sim
+                .cconn(ch)
+                .forge_1rtt(&[ty::PING as u8])
+                .expect("1-RTT keys ready");
+            sim.sconn().handle_datagram(now, caddr, pkt);
+            while sim.sconn().poll_transmit(now, 1).is_some() {}
+            now += Duration::from_micros(100);
+        }
+        {
+            let s = sim.sconn();
+            let data = &s.spaces[SpaceId::Data as usize];
+            let in_flight = data.sent.values().filter(|p| p.in_flight).count();
+            let non_in_flight = data.sent.values().filter(|p| !p.in_flight).count();
+            assert!(
+                non_in_flight <= sent::MAX_NON_IN_FLIGHT,
+                "non_in_flight = {non_in_flight} exceeded MAX_NON_IN_FLIGHT"
+            );
+            assert!(
+                data.sent.len() <= in_flight + sent::MAX_NON_IN_FLIGHT,
+                "sent.len() = {} exceeded in_flight({in_flight}) + MAX_NON_IN_FLIGHT",
+                data.sent.len()
+            );
+            assert!(
+                data.sent.slot_count() <= in_flight + sent::MAX_NON_IN_FLIGHT,
+                "slot_count() = {} exceeded in_flight({in_flight}) + MAX_NON_IN_FLIGHT",
+                data.sent.slot_count()
+            );
+            assert!(s.spare_frames.len() <= SPARE_FRAMES_MAX);
+        }
+
+        // Phase 2: pin one unacked in-flight packet on the server, then send 2,000 more PINGs
+        // without any client ACK — neither live entries nor underlying ring/map slots may grow.
+        sim.sconn().pending.ping = true;
+        let pinned = sim
+            .sconn()
+            .poll_transmit(now, 1)
+            .expect("server sends pinned PING");
+        let _ = pinned; // dropped so client never ACKs it
+        let mut last_ack_from_server = None;
+        for _ in 0..2_000 {
+            let pkt = sim
+                .cconn(ch)
+                .forge_1rtt(&[ty::PING as u8])
+                .expect("1-RTT keys ready");
+            sim.sconn().handle_datagram(now, caddr, pkt);
+            while let Some(t) = sim.sconn().poll_transmit(now, 1) {
+                last_ack_from_server = Some(t);
+            }
+            now += Duration::from_micros(100);
+        }
+        {
+            let s = sim.sconn();
+            let data = &s.spaces[SpaceId::Data as usize];
+            assert!(
+                data.sent.len() <= sent::MAX_NON_IN_FLIGHT + 4,
+                "sent.len() = {} grew with pinned in-flight packet",
+                data.sent.len()
+            );
+            assert!(
+                data.sent.slot_count() <= sent::MAX_NON_IN_FLIGHT + 4,
+                "slot_count() = {} grew with pinned in-flight packet",
+                data.sent.slot_count()
+            );
+            assert!(s.spare_frames.len() <= SPARE_FRAMES_MAX);
+        }
+
+        // Phase 3: once the client receives the server's latest ACK-only packet (and an
+        // ack-eliciting PING so the client sends an ACK covering it), ACK-of-ACK pruning still
+        // advances server.spaces[Data].rx.
+        let srv_ack = last_ack_from_server.expect("server sent ACK-only packets");
+        sim.sconn().pending.ping = true;
+        let srv_ping = sim
+            .sconn()
+            .poll_transmit(now, 1)
+            .expect("server sends follow-up PING");
+        let rx_min_before = sim.sconn().spaces[SpaceId::Data as usize]
+            .rx
+            .first()
+            .map(|r| r.start);
+        sim.cconn(ch).handle_datagram(now, saddr, srv_ack.data);
+        sim.cconn(ch).handle_datagram(now, saddr, srv_ping.data);
+        now += Duration::from_millis(50);
+        while let Some(t) = sim.cconn(ch).poll_transmit(now, 1) {
+            sim.sconn().handle_datagram(now, caddr, t.data);
+        }
+        let rx_min_after = sim.sconn().spaces[SpaceId::Data as usize]
+            .rx
+            .first()
+            .map(|r| r.start);
+        assert!(
+            rx_min_after.is_none() || rx_min_after > rx_min_before,
+            "ACK-of-ACK pruning should advance server rx floor: before={rx_min_before:?}, after={rx_min_after:?}"
+        );
     }
 }

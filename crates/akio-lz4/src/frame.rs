@@ -149,7 +149,14 @@ fn frame<'a>(src: &'a [u8], out: &mut Out, limit: usize) -> Result<&'a [u8], Err
     let linked = flg & FLG_INDEPENDENT == 0;
     let block_checksum = flg & FLG_BLOCK_CHECKSUM != 0;
     let mut src = &src[4 + desc_len + 1..];
-    out.reserve_hint(content_size.unwrap_or_else(|| src.len().min(room)));
+    let hint = content_size
+        .map_or_else(
+            || src.len().min(room),
+            |n| n.min(src.len().saturating_mul(4).max(4096)),
+        )
+        .min(room)
+        .min(block::INITIAL_RESERVE_CAP);
+    out.reserve_hint(hint);
     loop {
         if src.len() < 4 {
             return Err(Error::Truncated);
@@ -309,5 +316,21 @@ mod tests {
             decompress_frame(&frame, content_size as usize),
             Err(Error::BadBlockSize)
         );
+    }
+
+    #[test]
+    fn truncated_frame_with_huge_content_size_does_not_preallocate() {
+        for declared in [64usize << 20, (usize::MAX / 2).min(1 << 40)] {
+            let mut frame = Vec::new();
+            frame.extend_from_slice(&MAGIC.to_le_bytes());
+            let mut descriptor = [0u8; 10];
+            descriptor[0] = FLG_VERSION | FLG_INDEPENDENT | FLG_CONTENT_SIZE;
+            descriptor[1] = 0x40; // block_max = 64 KiB
+            descriptor[2..10].copy_from_slice(&(declared as u64).to_le_bytes());
+            frame.extend_from_slice(&descriptor);
+            frame.push(header_checksum(&descriptor));
+            // Truncated right after the header (no block size word or end mark).
+            assert_eq!(decompress_frame(&frame, declared), Err(Error::Truncated));
+        }
     }
 }

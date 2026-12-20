@@ -966,9 +966,12 @@ impl Parser<'_> {
                     };
                     let s = self.string()?;
                     self.expect_sym(';')?;
-                    f.imports.push(
-                        String::from_utf8(s).or_else(|_| self.err("import path is not UTF-8"))?,
-                    );
+                    let path =
+                        String::from_utf8(s).or_else(|_| self.err("import path is not UTF-8"))?;
+                    if has_control_char(&path) {
+                        return self.err("import path contains control characters");
+                    }
+                    f.imports.push(path);
                     f.import_kinds.push(kind);
                 }
                 "option" => f.options.push(self.option_statement()?),
@@ -1520,8 +1523,17 @@ pub(crate) fn parse_int(s: &str) -> Option<u64> {
     }
 }
 
+/// Returns `true` if `s` contains any control character or Unicode line separator.
+pub(crate) fn has_control_char(s: &str) -> bool {
+    s.chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
 /// Parses one `.proto` file; `name` is its import name (for errors and imports).
 pub(crate) fn parse(src: &str, name: &str) -> Result<File, String> {
+    if has_control_char(name) {
+        return Err(format!("{name:?}: file name contains control characters"));
+    }
     let toks = lex(src, name)?;
     let mut p = Parser {
         toks,
@@ -1822,10 +1834,32 @@ mod tests {
                 "syntax = \"proto3\"; message M { string s = 1; } $",
                 "unexpected character",
             ),
+            (
+                "syntax = \"proto3\"; import \"a\\nb.proto\";",
+                "control characters",
+            ),
+            (
+                "syntax = \"proto3\"; import \"a\\rb.proto\";",
+                "control characters",
+            ),
+            (
+                "syntax = \"proto3\"; import \"a\\0b.proto\";",
+                "control characters",
+            ),
+            (
+                "syntax = \"proto3\"; import \"a\\x0ab.proto\";",
+                "control characters",
+            ),
+            (
+                "syntax = \"proto3\"; import \"a\\u2028b.proto\";",
+                "control characters",
+            ),
         ] {
             let e = parse(src, "x.proto").unwrap_err();
             assert!(e.contains(want), "{src}: {e}");
         }
+        let e = parse("syntax = \"proto3\";", "bad\nname.proto").unwrap_err();
+        assert!(e.contains("control characters"), "{e}");
     }
 }
 

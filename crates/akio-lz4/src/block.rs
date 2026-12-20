@@ -17,6 +17,8 @@ pub(crate) const TABLE_SIZE: usize = 1 << HASH_LOG;
 const SKIP_TRIGGER: u32 = 6;
 /// Maximum input size for a single 64 KiB frame chunk (`u16` table + thread-local scratch).
 pub(crate) const FRAME_BLOCK_MAX: usize = 64 << 10;
+/// Maximum initial preallocation from untrusted size hints before bytes are decoded.
+pub(crate) const INITIAL_RESERVE_CAP: usize = 64 << 10;
 const SCRATCH_BOUND: usize = compress_block_bound(FRAME_BLOCK_MAX);
 /// Extra pre-zeroed room in the decoder window so 16-byte fast copies stay in bounds.
 const WILD: usize = 32;
@@ -495,11 +497,11 @@ impl Out {
     }
 
     pub(crate) fn with_guess(guess: usize, limit: usize) -> Self {
-        let g = guess.min(limit);
+        let g = guess.min(limit).min(INITIAL_RESERVE_CAP);
         let mut buf = Vec::new();
         if g > 0 {
             buf.reserve_exact(g);
-            buf.resize(g.min(64 << 10), 0);
+            buf.resize(g, 0);
         }
         Self {
             buf,
@@ -510,7 +512,8 @@ impl Out {
     }
 
     pub(crate) fn reserve_hint(&mut self, hint: usize) {
-        let target = self.pos.saturating_add(hint).min(self.limit);
+        let capped = hint.min(INITIAL_RESERVE_CAP);
+        let target = self.pos.saturating_add(capped).min(self.limit);
         if self.buf.capacity() < target {
             self.buf.reserve_exact(target - self.buf.len());
         }
@@ -818,5 +821,16 @@ mod tests {
             let packed = compress_block(&large);
             assert_eq!(decompress_block(&packed, large.len()).unwrap(), large);
         }
+    }
+
+    #[test]
+    fn initial_preallocation_is_capped() {
+        let huge = (usize::MAX / 2).min(1 << 40);
+        let out = Out::with_guess(huge, huge);
+        assert!(out.buf.capacity() <= INITIAL_RESERVE_CAP);
+
+        let mut out2 = Out::new(huge);
+        out2.reserve_hint(huge);
+        assert!(out2.buf.capacity() <= INITIAL_RESERVE_CAP);
     }
 }

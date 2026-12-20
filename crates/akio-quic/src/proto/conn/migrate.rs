@@ -155,7 +155,7 @@ impl Connection {
         let dlv = self.dlv;
         let sp = &mut self.spaces[2];
         sp.next_pn += 1;
-        sp.sent.insert(
+        let evicted = sp.sent.insert(
             pn,
             Sent {
                 time: now,
@@ -171,6 +171,10 @@ impl Connection {
                 frames: Vec::new(),
             },
         );
+        if let Some(mut old) = evicted {
+            old.frames.clear();
+            self.recycle_frames(old.frames);
+        }
         if let Some(p) = self.probe.as_mut() {
             p.send = false;
         }

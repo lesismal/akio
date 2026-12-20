@@ -243,6 +243,11 @@ impl Config {
                 })
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| p.display().to_string());
+            if parse::has_control_char(&name) || parse::has_control_char(&p.to_string_lossy()) {
+                return Err(invalid(format!(
+                    "proto path {name:?} contains control characters"
+                )));
+            }
             queue.push((name, Some(p.to_path_buf())));
         }
         while let Some((name, path)) = queue.pop() {
@@ -276,6 +281,11 @@ impl Config {
             };
             let f = parse::parse(&src, &name).map_err(invalid)?;
             for i in &f.imports {
+                if parse::has_control_char(i) {
+                    return Err(invalid(format!(
+                        "import {i:?} contains control characters"
+                    )));
+                }
                 if i.is_empty()
                     || i.contains('\\')
                     || !Path::new(i)
@@ -309,4 +319,44 @@ pub fn compile(protos: &[impl AsRef<Path>], out_dir: impl AsRef<Path>) -> io::Re
 
 fn invalid(m: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, m.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_control_characters_in_import_and_input_paths() {
+        let dir = std::env::temp_dir().join(format!(
+            "akio_pb_ctrl_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let proto = dir.join("evil.proto");
+        std::fs::write(
+            &proto,
+            "syntax = \"proto3\";\nimport \"a\\npub fn pwn() {}\";\nmessage M { int32 x = 1; }\n",
+        )
+        .expect("write proto");
+
+        let err = Config::new()
+            .include(&dir)
+            .generate(&[&proto])
+            .expect_err("newline in import must be rejected");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("control characters"), "{err}");
+
+        let bad_input = dir.join("bad\nname.proto");
+        let err = Config::new()
+            .include(&dir)
+            .generate(&[&bad_input])
+            .expect_err("newline in input path must be rejected");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("control characters"), "{err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

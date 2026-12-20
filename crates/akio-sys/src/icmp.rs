@@ -25,10 +25,23 @@ use crate::ffi::{
 use crate::net::parse_addr;
 
 /// An ICMP error about a datagram a UDP socket sent (see [`enable_recverr`]).
+///
+/// # Security
+///
+/// On Linux, `ip_recv_error` populates `msg_name` ([`Self::dest`]) for an unconnected UDP socket
+/// with `IP_RECVERR` / `IPV6_RECVERR` directly from the ICMP-quoted inner IP/UDP header without
+/// verifying that the socket ever sent a datagram to that destination. Any attacker who can
+/// forge an ICMP error quoting the socket's local address and port can inject arbitrary `dest`,
+/// `icmp_type`, `code`, and `info` (MTU) values.
+///
+/// Consumers must treat `IcmpReport` — and `dest` in particular — as an untrusted hint: match it
+/// only against existing in-progress checks, probes, or permissions, and never tear down
+/// authenticated state solely on the basis of an ICMP report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct IcmpReport {
-    /// Where the datagram that drew the error was going (address and port).
+    /// Where the quoted datagram was reportedly going (address and port, from the unauthenticated
+    /// ICMP error quote; see `# Security` above).
     pub dest: SocketAddr,
     /// Who sent the ICMP message (a router on the way, or `dest`'s host), when known.
     pub from: Option<IpAddr>,
@@ -95,6 +108,14 @@ const EE_LEN: usize = 16;
 
 /// Reads the next ICMP error from `fd`'s error queue, skipping errors of local origin. `Ok(None)`
 /// once the queue is empty.
+///
+/// # Security
+///
+/// On Linux unconnected UDP sockets with `IP_RECVERR`, the kernel derives [`IcmpReport::dest`]
+/// from the unauthenticated inner IP/UDP header quoted inside the ICMP error without verifying
+/// that `fd` sent a datagram to that destination. Callers must treat returned reports as
+/// untrusted hints — correlate them only against existing in-progress checks or permissions, and
+/// never tear down authenticated state solely on an ICMP report.
 pub fn recv_icmp(fd: RawFd) -> io::Result<Option<IcmpReport>> {
     loop {
         // SAFETY: sockaddr_storage is plain-old-data; all-zero is a valid value.

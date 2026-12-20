@@ -524,6 +524,10 @@ pub struct ClientParts {
     pub resumption: bool,
     /// TLS 1.3 only.
     pub tls13_only: bool,
+    /// Server-certificate CRLs and revocation mode (`None` when off).
+    pub crls: Option<(Arc<akio_x509::CrlSet>, akio_x509::RevocationMode)>,
+    /// Server-certificate OCSP policy, as configured on the builder.
+    pub ocsp_policy: RevocationPolicy,
 }
 
 /// Keeps the configs `Send + Sync` but neither `UnwindSafe` nor `RefUnwindSafe`, as they were
@@ -1701,6 +1705,7 @@ impl ClientConfigBuilder {
         if groups.is_empty() {
             return Err(Error::new("no groups"));
         }
+        let crls = crl_check(self.crls);
         let parts = ClientParts {
             roots: self.roots.ders(),
             alpn: self.alpn.clone(),
@@ -1712,6 +1717,8 @@ impl ClientConfigBuilder {
             sni: self.sni,
             resumption: self.resumption,
             tls13_only: self.tls13_only,
+            crls: crls.clone(),
+            ocsp_policy: self.ocsp_policy,
         };
         let settings = ClientSettings {
             roots: Arc::new(self.roots.0),
@@ -1730,7 +1737,7 @@ impl ClientConfigBuilder {
             cert_compression: self.cert_compression,
             ocsp: self.ocsp || self.ocsp_policy != RevocationPolicy::Off,
             ocsp_policy: self.ocsp_policy,
-            crls: crl_check(self.crls),
+            crls,
         };
         Ok(ClientConfig {
             inner: Arc::new(settings),

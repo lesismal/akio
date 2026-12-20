@@ -333,3 +333,38 @@ fn roots_verify_a_chain_outside_a_handshake() {
             .is_err()
     );
 }
+
+#[test]
+fn client_parts_expose_revocation_settings() {
+    let default = ClientConfig::builder().build().unwrap();
+    assert!(default.__parts().crls.is_none());
+    assert_eq!(default.__parts().ocsp_policy, RevocationPolicy::Off);
+
+    let off = ClientConfig::builder()
+        .crls(Crls::new(), RevocationPolicy::Off)
+        .ocsp_policy(RevocationPolicy::SoftFail)
+        .build()
+        .unwrap();
+    assert!(off.__parts().crls.is_none());
+    assert_eq!(off.__parts().ocsp_policy, RevocationPolicy::SoftFail);
+
+    let soft = ClientConfig::builder()
+        .crls(Crls::new(), RevocationPolicy::SoftFail)
+        .ocsp_policy(RevocationPolicy::HardFail)
+        .build()
+        .unwrap();
+    assert_eq!(
+        soft.__parts().crls.as_ref().map(|(_, mode)| *mode),
+        Some(akio_x509::RevocationMode::SoftFail)
+    );
+    assert_eq!(soft.__parts().ocsp_policy, RevocationPolicy::HardFail);
+
+    let hard = ClientConfig::builder()
+        .crls(Crls::new(), RevocationPolicy::HardFail)
+        .build()
+        .unwrap();
+    assert_eq!(
+        hard.__parts().crls.as_ref().map(|(_, mode)| *mode),
+        Some(akio_x509::RevocationMode::HardFail)
+    );
+}

@@ -92,7 +92,7 @@ pub enum AmfError {
     Short,
     /// An unknown or unsupported type marker.
     Marker(u8),
-    /// Nesting deeper than the limit, a bad reference or invalid UTF-8.
+    /// Nesting deeper than the limit, too many values, a bad reference or invalid UTF-8.
     Invalid,
 }
 
@@ -109,18 +109,35 @@ impl fmt::Display for AmfError {
 impl std::error::Error for AmfError {}
 
 const MAX_DEPTH: usize = 64;
+/// Maximum total AMF values decoded by one [`Reader`] (including nested elements, object
+/// properties, and AMF3 values). Prevents 1-byte markers (such as `0x06` Undefined) from
+/// amplifying memory ~32×.
+const MAX_VALUES: usize = 65_536;
 
 /// Reads AMF0 values one after the other.
 #[derive(Debug)]
 pub struct Reader<'a> {
     b: &'a [u8],
     p: usize,
+    values: usize,
 }
 
 impl<'a> Reader<'a> {
     /// A reader over `b`.
     pub fn new(b: &'a [u8]) -> Reader<'a> {
-        Reader { b, p: 0 }
+        Reader {
+            b,
+            p: 0,
+            values: 0,
+        }
+    }
+
+    fn count_value(&mut self) -> Result<(), AmfError> {
+        if self.values >= MAX_VALUES {
+            return Err(AmfError::Invalid);
+        }
+        self.values += 1;
+        Ok(())
     }
 
     /// Whether every byte was read.
@@ -212,6 +229,15 @@ impl<'a> Reader<'a> {
             return Err(AmfError::Invalid);
         }
         let m = self.u8()?;
+        if m == 0x11 {
+            let mut r3 = Amf3::default();
+            let mut rd = Amf3Reader {
+                r: self,
+                t: &mut r3,
+            };
+            return rd.value(depth + 1);
+        }
+        self.count_value()?;
         Ok(match m {
             0x00 => Value::Number(self.f64()?),
             0x01 => Value::Bool(self.u8()? != 0),
@@ -248,14 +274,6 @@ impl<'a> Reader<'a> {
             0x10 => {
                 self.short_str()?; // class name
                 Value::Object(self.props(depth)?)
-            }
-            0x11 => {
-                let mut r3 = Amf3::default();
-                let mut rd = Amf3Reader {
-                    r: self,
-                    t: &mut r3,
-                };
-                rd.value(depth + 1)?
             }
             m => return Err(AmfError::Marker(m)),
         })
@@ -368,6 +386,7 @@ impl Amf3Reader<'_, '_> {
             return Err(AmfError::Invalid);
         }
         let m = self.r.u8()?;
+        self.r.count_value()?;
         Ok(match m {
             0x00 => Value::Undefined,
             0x01 => Value::Null,
@@ -453,8 +472,12 @@ impl Amf3Reader<'_, '_> {
                     let dynamic = h & 8 != 0;
                     let n = (h >> 4) as usize;
                     self.string()?; // class name
+                    let rem = MAX_VALUES - self.r.values;
                     let mut names = Vec::with_capacity(n.min(256));
                     for _ in 0..n {
+                        if names.len() >= rem {
+                            return Err(AmfError::Invalid);
+                        }
                         names.push(self.string()?);
                     }
                     self.t.traits.push((names.clone(), dynamic));
@@ -635,5 +658,64 @@ mod tests {
             b.extend_from_slice(&[0x09, 0x05, 0x01, 0x09, i * 2, 0x09, i * 2]);
         }
         assert_eq!(decode_amf3_all(&b), Err(AmfError::Invalid));
+    }
+
+    #[test]
+    fn value_count_is_bounded() {
+        // Top-level 1-byte AMF0 Undefined markers: exactly MAX_VALUES succeeds, one more fails.
+        let at_limit = vec![0x06u8; MAX_VALUES];
+        assert_eq!(decode_all(&at_limit).unwrap().len(), MAX_VALUES);
+        let over_limit = vec![0x06u8; MAX_VALUES + 1];
+        assert_eq!(decode_all(&over_limit), Err(AmfError::Invalid));
+
+        // Nested inside an AMF0 strict array (1 outer array + MAX_VALUES elements = MAX_VALUES + 1).
+        let mut strict = Vec::with_capacity(5 + MAX_VALUES);
+        strict.push(0x0a);
+        strict.extend_from_slice(&(MAX_VALUES as u32).to_be_bytes());
+        strict.resize(strict.len() + MAX_VALUES, 0x06);
+        assert_eq!(decode_all(&strict), Err(AmfError::Invalid));
+
+        // Nested inside an AMF0 object (1 outer object + MAX_VALUES properties = MAX_VALUES + 1).
+        let mut obj = Vec::with_capacity(1 + MAX_VALUES * 4 + 3);
+        obj.push(0x03);
+        for _ in 0..MAX_VALUES {
+            obj.extend_from_slice(&[0x00, 0x01, b'a', 0x06]);
+        }
+        obj.extend_from_slice(&[0x00, 0x00, 0x09]);
+        assert_eq!(decode_all(&obj), Err(AmfError::Invalid));
+
+        // Top-level AMF3 1-byte Undefined markers (0x00).
+        let amf3_at_limit = vec![0x00u8; MAX_VALUES];
+        assert_eq!(decode_amf3_all(&amf3_at_limit).unwrap().len(), MAX_VALUES);
+        let amf3_over_limit = vec![0x00u8; MAX_VALUES + 1];
+        assert_eq!(decode_amf3_all(&amf3_over_limit), Err(AmfError::Invalid));
+
+        // Nested inside an AMF3 dense array.
+        let mut amf3_arr = vec![0x09];
+        // u29 encoding of (MAX_VALUES << 1) | 1 = 131073 -> 0x88, 0x80, 0x01.
+        let h = ((MAX_VALUES as u32) << 1) | 1;
+        amf3_arr.push(((h >> 14) as u8 & 0x7f) | 0x80);
+        amf3_arr.push(((h >> 7) as u8 & 0x7f) | 0x80);
+        amf3_arr.push((h & 0x7f) as u8);
+        amf3_arr.push(0x01); // empty associative key
+        amf3_arr.resize(amf3_arr.len() + MAX_VALUES, 0x00);
+        assert_eq!(decode_amf3_all(&amf3_arr), Err(AmfError::Invalid));
+
+        // AMF0 switching into AMF3 via 0x11 shares the same Reader budget.
+        let mut mixed = Vec::with_capacity((MAX_VALUES + 1) * 2);
+        for _ in 0..=MAX_VALUES {
+            mixed.extend_from_slice(&[0x11, 0x00]);
+        }
+        assert_eq!(decode_all(&mixed), Err(AmfError::Invalid));
+
+        // AMF3 object declaring too many sealed trait names fails before allocating them all.
+        let mut traits = vec![0x0a];
+        let th = ((MAX_VALUES as u32) << 4) | 0x03; // inline object + inline traits, n = MAX_VALUES
+        traits.push(((th >> 14) as u8 & 0x7f) | 0x80);
+        traits.push(((th >> 7) as u8 & 0x7f) | 0x80);
+        traits.push((th & 0x7f) as u8);
+        traits.push(0x01); // empty class name
+        traits.resize(traits.len() + MAX_VALUES, 0x01); // MAX_VALUES empty trait names
+        assert_eq!(decode_amf3_all(&traits), Err(AmfError::Invalid));
     }
 }

@@ -700,9 +700,19 @@ impl Conn12 {
         let mut content_type = h.content_type;
         let payload: &[u8] = match h.epoch {
             0 => {
+                // Epoch-0 records are unauthenticated (RFC 6347 §4.1.2.1 / §4.1.2.7):
+                // oversized plaintext records are silently discarded instead of failing
+                // the association with RecordOverflow.
+                if fragment.len() > MAX_PLAINTEXT {
+                    return Ok(());
+                }
                 // After the handshake only retransmitted handshake records are meaningful in
-                // epoch 0; unauthenticated alerts are ignored.
-                if self.state == State::Connected && h.content_type != CT_HANDSHAKE {
+                // epoch 0; unauthenticated alerts and any errors from epoch-0 records are
+                // ignored so a spoofed or malformed packet cannot tear down a connected session.
+                if self.state == State::Connected {
+                    if h.content_type == CT_HANDSHAKE {
+                        let _ = self.handle_handshake(now, 0, fragment);
+                    }
                     return Ok(());
                 }
                 if matches!(h.content_type, CT_APPLICATION_DATA | CT_TLS12_CID) {
@@ -2159,5 +2169,91 @@ mod tests {
             assert!(c.handle_datagram(now, &d).is_ok());
         }
         assert_eq!(c.transmits.len(), 1);
+    }
+
+    /// RFC 6347 §4.1.2.1 / §4.1.2.7: once connected, oversized or malformed unauthenticated
+    /// epoch-0 handshake records are silently discarded instead of failing the session.
+    #[test]
+    fn connected_discards_oversized_and_malformed_epoch0_handshake() {
+        let now = Instant::now();
+        let ci = Identity::generate_self_signed().unwrap();
+        let si = Identity::generate_self_signed().unwrap();
+        let mut c = Conn12::client(
+            Arc::new(Config::new(ci).with_versions(vec![Version::Dtls12])),
+            now,
+            None,
+        )
+        .unwrap();
+        let mut s = Conn12::new(
+            Arc::new(
+                Config::new(si)
+                    .with_versions(vec![Version::Dtls12])
+                    .with_hello_verify(false),
+            ),
+            Role::Server,
+            now,
+            b"10.0.0.1:1",
+        )
+        .unwrap();
+        for _ in 0..16 {
+            while let Some(d) = c.poll_transmit() {
+                s.handle_datagram(now, &d).unwrap();
+            }
+            while let Some(d) = s.poll_transmit() {
+                c.handle_datagram(now, &d).unwrap();
+            }
+            if c.is_connected() && s.is_connected() {
+                break;
+            }
+        }
+        assert!(c.is_connected() && s.is_connected());
+        while c.poll_event().is_some() {}
+        while s.poll_event().is_some() {}
+
+        // Oversized epoch-0 CT_HANDSHAKE records (between MAX_PLAINTEXT + 1 and MAX_CIPHERTEXT).
+        for (i, len) in [MAX_PLAINTEXT + 1, MAX_PLAINTEXT + 512, record::MAX_CIPHERTEXT]
+            .into_iter()
+            .enumerate()
+        {
+            let oversized = record(CT_HANDSHAKE, 100 + i as u64, &vec![0xaa; len]);
+            assert!(c.handle_datagram(now, &oversized).is_ok());
+            assert!(s.handle_datagram(now, &oversized).is_ok());
+            assert!(c.is_connected() && s.is_connected());
+            assert!(c.poll_transmit().is_none());
+            assert!(s.poll_transmit().is_none());
+        }
+
+        // Malformed epoch-0 CT_HANDSHAKE records (truncated header, bad offset/len, garbage,
+        // unexpected handshake type, future seq).
+        let bad_payloads = [
+            vec![0xffu8; 5],
+            vec![hs::CLIENT_HELLO, 0, 0, 10, 0, 0, 0, 0, 20, 0, 0, 2, 1, 2],
+            hs::encode_fragment(hs::FINISHED, 99, 12, 0, &[0u8; 12]),
+            hs::encode_fragment(hs::CLIENT_HELLO, 50, 4, 0, &[1, 2, 3, 4]),
+        ];
+        for (i, body) in bad_payloads.iter().enumerate() {
+            let malformed = record(CT_HANDSHAKE, 200 + i as u64, body);
+            assert!(c.handle_datagram(now, &malformed).is_ok());
+            assert!(s.handle_datagram(now, &malformed).is_ok());
+            assert!(c.is_connected() && s.is_connected());
+            assert!(c.poll_transmit().is_none());
+            assert!(s.poll_transmit().is_none());
+        }
+
+        // Subsequent valid epoch-1 application data still works in both directions.
+        c.send_application_data(b"hello server").unwrap();
+        let d = c.poll_transmit().unwrap();
+        s.handle_datagram(now, &d).unwrap();
+        assert!(matches!(
+            s.poll_event(),
+            Some(Event::ApplicationData(ref m)) if m == b"hello server"
+        ));
+        s.send_application_data(b"hello client").unwrap();
+        let d = s.poll_transmit().unwrap();
+        c.handle_datagram(now, &d).unwrap();
+        assert!(matches!(
+            c.poll_event(),
+            Some(Event::ApplicationData(ref m)) if m == b"hello client"
+        ));
     }
 }

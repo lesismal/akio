@@ -571,17 +571,21 @@ impl Runtime {
                         let (init, n) = (r[s], r[s + 1] as u32);
                         let old = t.elems.len();
                         let new = old as u64 + u64::from(n);
-                        let total_new = total_table_elements.saturating_add(u64::from(n));
-                        r[s] = if new > u64::from(t.max)
-                            || total_new > limits.max_total_table_elements
-                            || t.elems.try_reserve(n as usize).is_err()
-                        {
-                            u64::from(u32::MAX)
-                        } else {
-                            meter.take(u64::from(n) >> 3, interrupt)?;
-                            *total_table_elements = total_new;
-                            t.elems.resize(new as usize, init);
-                            old as u64
+                        let total_new = total_table_elements
+                            .checked_add(u64::from(n))
+                            .filter(|&tot| tot <= limits.max_total_table_elements);
+                        r[s] = match total_new {
+                            Some(total_new) if new <= u64::from(t.max) => {
+                                meter.take(u64::from(n) >> 3, interrupt)?;
+                                if t.elems.try_reserve(n as usize).is_err() {
+                                    u64::from(u32::MAX)
+                                } else {
+                                    *total_table_elements = total_new;
+                                    t.elems.resize(new as usize, init);
+                                    old as u64
+                                }
+                            }
+                            _ => u64::from(u32::MAX),
                         };
                     }
                     Instr::TableFill { s, t } => {

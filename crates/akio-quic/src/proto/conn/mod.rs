@@ -141,6 +141,10 @@ pub(crate) enum SentFrame {
 
 /// Spare frame lists kept however few packets are in flight (see `recycle_frames`).
 const SPARE_FRAMES_MIN: usize = 64;
+/// Upper bound on spare frame lists kept per connection (see `recycle_frames`).
+const SPARE_FRAMES_MAX: usize = 1024;
+/// Upper bound on one recycled frame list's capacity so an outlier does not stay pinned.
+const SPARE_FRAME_VEC_CAP: usize = 64;
 /// The largest acknowledgment list kept for the next acknowledgment, in packets.
 const ACKED_SCRATCH_MAX: usize = 1024;
 

@@ -691,7 +691,11 @@ impl Inner {
                     "application/octet-stream",
                     &format!("\"w{w:x}\""),
                 ),
-                Err(_) => Response::with_body(200, "application/octet-stream", Vec::new()),
+                Err(_) => {
+                    let mut resp = Response::with_body(200, "application/octet-stream", Vec::new());
+                    crate::dav::safe_download_headers(&mut resp);
+                    resp
+                }
             },
             Res::Tree(v, n, rel) => match self.tree_entry(*v, *n, rel) {
                 Some((h, x)) if !self.versions.history(h).is_some_and(|y| y.collection) => {

@@ -690,6 +690,14 @@ pub(crate) fn refuse(code: u16) -> Refusal {
     Box::new(status(code))
 }
 
+/// Safe-serving headers for uploaded file and version content so active document types
+/// (HTML, SVG, XML, JS, ...) cannot render or execute inline under the WebDAV origin.
+pub(crate) fn safe_download_headers(resp: &mut Response) {
+    resp.headers.set("x-content-type-options", "nosniff");
+    resp.headers.set("content-disposition", "attachment");
+    resp.headers.set("content-security-policy", "sandbox");
+}
+
 pub(crate) fn status(code: u16) -> Response {
     Response::new(code)
 }
@@ -1639,46 +1647,44 @@ impl Inner {
                 let total: u64 = many.iter().map(|(_, n)| n).sum();
                 if total > 64 << 20 {
                     // Too much to gather: the whole body instead, from the file.
-                    let mut r = match content {
+                    match content {
                         Content::Bytes(b) => Response::with_body(200, ctype, b.to_vec()),
                         Content::File { file, len } => {
                             Response::from_file(200, ctype, FileBody::new(Arc::new(file), 0, len))
                         }
-                    };
-                    r.headers.set("etag", etag);
-                    return r;
+                    }
+                } else {
+                    let boundary = random_hex(12);
+                    let mut body = Vec::with_capacity(total as usize + many.len() * 96);
+                    for &(off, n) in many {
+                        let part = match read_span(&mut content, off, n) {
+                            Ok(p) => p,
+                            Err(e) => return status(io_status(&e)),
+                        };
+                        body.extend_from_slice(
+                            format!(
+                                "--{boundary}\r\nContent-Type: {ctype}\r\nContent-Range: bytes {off}-{}/{len}\r\n\r\n",
+                                off + n - 1
+                            )
+                            .as_bytes(),
+                        );
+                        body.extend_from_slice(&part);
+                        body.extend_from_slice(b"\r\n");
+                    }
+                    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+                    Response::with_body(
+                        206,
+                        &format!("multipart/byteranges; boundary={boundary}"),
+                        body,
+                    )
                 }
-                let boundary = random_hex(12);
-                let mut body = Vec::with_capacity(total as usize + many.len() * 96);
-                for &(off, n) in many {
-                    let part = match read_span(&mut content, off, n) {
-                        Ok(p) => p,
-                        Err(e) => return status(io_status(&e)),
-                    };
-                    body.extend_from_slice(
-                        format!(
-                            "--{boundary}\r\nContent-Type: {ctype}\r\nContent-Range: bytes {off}-{}/{len}\r\n\r\n",
-                            off + n - 1
-                        )
-                        .as_bytes(),
-                    );
-                    body.extend_from_slice(&part);
-                    body.extend_from_slice(b"\r\n");
-                }
-                body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-                Response::with_body(
-                    206,
-                    &format!("multipart/byteranges; boundary={boundary}"),
-                    body,
-                )
             }
         };
         resp.headers.set("etag", etag);
         resp.headers.set("accept-ranges", "bytes");
         // The Content-Type comes from the uploaded file's name. Never let an uploaded HTML
         // or SVG document render inline under the WebDAV origin with the user's cookies.
-        resp.headers.set("x-content-type-options", "nosniff");
-        resp.headers.set("content-disposition", "attachment");
+        safe_download_headers(&mut resp);
         resp
     }
 
