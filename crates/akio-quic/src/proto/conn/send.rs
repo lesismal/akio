@@ -829,6 +829,25 @@ impl Connection {
         to: SocketAddr,
         data: [u8; 8],
     ) -> Option<Transmit> {
+        // Only answer a path that was validated, or whose received bytes pay for the
+        // 1200-byte reply under the 3x anti-amplification limit (RFC 9000 section 8.1):
+        // an unvalidated spoofed source must not get a padded reflection.
+        if to != self.path.remote {
+            let validated = self
+                .prev_path
+                .as_ref()
+                .is_some_and(|p| p.remote == to && p.validated);
+            if !validated {
+                let size = MIN_INITIAL_SIZE as u64;
+                let Some(credit) = self.path_resp_credit.get_mut(&to) else {
+                    return None;
+                };
+                if *credit < size {
+                    return None;
+                }
+                *credit -= size;
+            }
+        }
         // Not the connection ID of the current path: one per destination (RFC 9000 9.5).
         let dcid = self.path_cid(to);
         let k = self.one_rtt.as_ref()?;
@@ -1110,5 +1129,30 @@ impl Connection {
         self.dgram_queued_bytes += data.len();
         self.dgram_queue.push_back(data);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::sim::Sim;
+    use super::*;
+    use crate::types::TransportConfig;
+
+    #[test]
+    fn path_response_needs_validation_or_anti_amplification_credit() {
+        let (mut sim, tls) = Sim::default_pair(14);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let c = sim.sconn();
+        let now = Instant::now();
+        let to: SocketAddr = "10.0.0.9:9".parse().unwrap();
+        assert!(c.write_path_response(now, to, [1; 8]).is_none());
+        let small = MIN_INITIAL_SIZE as u64 - 1;
+        c.path_resp_credit.insert(to, small);
+        assert!(c.write_path_response(now, to, [1; 8]).is_none());
+        c.path_resp_credit.insert(to, MIN_INITIAL_SIZE as u64);
+        let t = c.write_path_response(now, to, [1; 8]).unwrap();
+        assert_eq!(t.dest, to);
+        assert_eq!(t.data.len(), MIN_INITIAL_SIZE);
+        assert_eq!(c.path_resp_credit.get(&to), Some(&0));
     }
 }

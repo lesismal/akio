@@ -79,7 +79,7 @@ pub struct KcpConfig {
     /// Datagram encryption, as kcp-go's crypt of the same name and key.
     pub crypt: Option<Arc<Crypt>>,
     /// kcp-go's forward error correction (kcptun default 10 data / 3 parity); either at zero
-    /// turns it off.
+    /// turns it off. At most 32 data shards (and 256 in all) are accepted.
     pub data_shards: usize,
     /// See `data_shards`.
     pub parity_shards: usize,

@@ -246,3 +246,50 @@ fn closed_udp(at: impl std::net::ToSocketAddrs) -> (SocketAddr, std::net::UdpSoc
     s.connect(a).unwrap();
     (a, s)
 }
+
+/// Calling `abort()` from `on_data` must not deadlock on the handler lock; `on_close` is
+/// delivered after the callback returns.
+#[test]
+fn utp_abort_from_a_callback_does_not_deadlock() {
+    struct Aborter {
+        done: mpsc::Sender<Option<std::io::ErrorKind>>,
+        aborted: bool,
+    }
+    impl StreamHandler for Aborter {
+        fn on_data(&mut self, s: &UtpStream, _data: &[u8]) {
+            if !self.aborted {
+                self.aborted = true;
+                s.abort();
+            }
+        }
+        fn on_close(&mut self, _s: &UtpStream, err: Option<std::io::ErrorKind>) {
+            let _ = self.done.send(err);
+        }
+    }
+    let (a, _ea, _) = port();
+    let (b, _eb, baddr) = port();
+    let (tx, rx) = mpsc::channel();
+    b.on_accept(move |_s| {
+        Some(Box::new(Aborter {
+            done: tx.clone(),
+            aborted: false,
+        }))
+    });
+    let (atx, arx) = mpsc::channel();
+    let s = a.connect(
+        baddr,
+        Sink {
+            got: Arc::default(),
+            done: atx,
+            want: usize::MAX,
+            echo: false,
+        },
+    );
+    assert_eq!(arx.recv_timeout(Duration::from_secs(5)).unwrap(), "connect");
+    s.write(b"x").unwrap();
+    let err = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("on_close called after abort from a callback");
+    assert_eq!(err, Some(std::io::ErrorKind::ConnectionAborted));
+    assert_eq!(b.utp_connections(), 0);
+}

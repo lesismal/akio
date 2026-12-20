@@ -29,6 +29,8 @@ use crate::timer;
 /// Bytes the control connection holds while it is being dialed (the Allocate and a few
 /// requests); more is dropped (and retried by the client's own timeouts).
 const MAX_CONNECTING: usize = 64 * 1024;
+/// Bytes a data connection holds while its ConnectionBind is unanswered.
+const MAX_BIND_HELD: usize = MAX_CONNECTING;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -708,6 +710,11 @@ impl Transport for BindTransport {
         if self.bound {
             self.seal_below(plain, out)
         } else {
+            if self.held.len().saturating_add(plain.len()) > MAX_BIND_HELD {
+                let what = "too much data queued before the ConnectionBind was answered";
+                self.failed(ClientError::Io(io::ErrorKind::InvalidData, what.into()));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, what));
+            }
             self.held.extend_from_slice(plain);
             Ok(())
         }
@@ -743,5 +750,30 @@ impl Transport for BindTransport {
         if let Some(t) = &mut self.tls {
             t.set_waker(waker);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Data written before the ConnectionBind answer is bounded; past the limit `seal` fails
+    /// instead of growing `held`.
+    #[test]
+    fn pre_bind_held_buffer_is_capped() {
+        let on_error: OnError = Arc::new(Mutex::new(Some(Box::new(|_| {}))));
+        let mut t = BindTransport {
+            tls: None,
+            bind: DataConnection::for_fuzzing(Instant::now()),
+            bound: false,
+            held: Vec::new(),
+            on_error: Some(on_error),
+            timeout: Duration::from_secs(10),
+        };
+        let mut out = Vec::new();
+        t.seal(&vec![1u8; MAX_BIND_HELD], &mut out).unwrap();
+        assert_eq!(t.held.len(), MAX_BIND_HELD);
+        assert!(t.seal(b"one more", &mut out).is_err());
+        assert_eq!(t.held.len(), MAX_BIND_HELD);
     }
 }

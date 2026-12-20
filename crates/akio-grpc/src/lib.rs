@@ -1240,6 +1240,9 @@ impl GrpcClient {
         }
         if let Some(t) = opts.timeout {
             req.headers.set("grpc-timeout", format_timeout(t));
+            // The HTTP/2 stream (or a request waiting for a stream) is cancelled at the
+            // deadline too; the response callback and this crate's timer also end the call.
+            req = req.timeout(t);
         }
         for (k, v) in &opts.metadata {
             req.headers.append(k.as_str(), v.as_str());
@@ -1305,10 +1308,14 @@ impl GrpcClient {
                     .unwrap_or_else(|| Status::new(Code::Internal, "no grpc-status")),
                 std::mem::take(&mut trailers),
             ),
-            H2Event::Error(e) => guard.0.end(
-                Status::new(Code::Unavailable, e.to_string()),
-                Headers::new(),
-            ),
+            H2Event::Error(e) => {
+                let (code, message) = if matches!(&e, akio_http::client::ClientError::Timeout) {
+                    (Code::DeadlineExceeded, "deadline exceeded".to_owned())
+                } else {
+                    (Code::Unavailable, e.to_string())
+                };
+                guard.0.end(Status::new(code, message), Headers::new());
+            }
         });
         ClientSink {
             up,
@@ -1514,6 +1521,13 @@ mod tests {
             .unwrap_err();
         assert_eq!(st.code, Code::DeadlineExceeded);
         assert!(t0.elapsed() >= Duration::from_millis(100));
+        // The HTTP/2 stream is cancelled at the deadline too (not left open until the server
+        // or connection ends it).
+        let until = Instant::now() + Duration::from_secs(3);
+        while c.h2.open_streams() != 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(c.h2.open_streams(), 0, "the deadline cancelled the stream");
         let c2 = c.clone().default_timeout(Some(Duration::from_millis(50)));
         assert_eq!(
             c2.unary("/t.S/X", b"", CallOptions::default())

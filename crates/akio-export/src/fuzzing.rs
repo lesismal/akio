@@ -16,7 +16,7 @@ use crate::logs::LogData;
 /// Parses `data` as an OTLP/HTTP response (status line, headers, a body framed by
 /// `Content-Length`, chunked or the close). Must never panic or read past its limits.
 pub fn http_response(data: &[u8]) {
-    let _ = crate::http::read_response(&mut &data[..]);
+    let _ = crate::http::read_response(&mut &data[..], None);
 }
 
 /// Reads `data` as an `Export*ServiceResponse` (its `partial_success`), as the exporter does

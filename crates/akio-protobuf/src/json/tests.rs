@@ -127,3 +127,24 @@ fn dynamic_messages() {
     assert!(parse_dynamic(desc.clone(), r#"{"nope":1}"#, &lax).is_ok());
     assert!(parse_dynamic(desc, r#"{"name":"a","name":"b"}"#, &ParseOptions::default()).is_err());
 }
+
+#[test]
+fn any_nesting_is_limited_when_printing() {
+    use crate::encoding::{self, WireType};
+    let desc = well_known::descriptor_pool()
+        .get_message_by_name("google.protobuf.Any")
+        .unwrap();
+    // 102 nested Any values: decoding each level is fine (Any.value is opaque bytes), but
+    // printing must not recurse without a depth bound.
+    let mut value = Vec::new();
+    for _ in 0..102 {
+        let mut next = Vec::new();
+        encoding::put_tag(&mut next, 1, WireType::Len);
+        encoding::put_bytes(&mut next, b"type.googleapis.com/google.protobuf.Any");
+        encoding::put_tag(&mut next, 2, WireType::Len);
+        encoding::put_bytes(&mut next, &value);
+        value = next;
+    }
+    let m = DynamicMessage::decode(desc, &value).unwrap();
+    assert!(m.to_json(&PrintOptions::default()).is_err());
+}

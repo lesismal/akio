@@ -17,6 +17,9 @@ use crate::name::{GeneralName, Name};
 use crate::revocation::{ReasonFlags, RevocationReason, RevocationStatus, is_current, uint_cmp};
 use crate::time::{read_generalized_time, read_time, write_generalized_time, write_time};
 
+/// Largest DER CRL [`Crl::from_der`] parses.
+pub const MAX_CRL_LEN: usize = 1 << 20;
+
 /// One revokedCertificates entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevokedCertificate {
@@ -164,6 +167,9 @@ impl Crl {
     /// Parses a DER CRL.
     pub fn from_der(der: impl Into<Vec<u8>>) -> Result<Crl, Error> {
         let der = der.into();
+        if der.len() > MAX_CRL_LEN {
+            return Err(Error::Encoding);
+        }
         let mut r = Reader::new(&der);
         let mut cl = r.sequence()?;
         r.finish()?;
@@ -907,4 +913,22 @@ fn write_idp(w: &mut Writer, idp: &IssuingDistributionPoint) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crl_size_is_bounded() {
+        assert!(matches!(
+            Crl::from_der(vec![0; MAX_CRL_LEN + 1]),
+            Err(Error::Encoding)
+        ));
+        let mut set = CrlSet::new();
+        assert!(matches!(
+            set.add_der(vec![0; MAX_CRL_LEN + 1]),
+            Err(Error::Encoding)
+        ));
+    }
 }

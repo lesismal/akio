@@ -1043,21 +1043,10 @@ impl Decoder {
         };
         br.reload();
         let cells = &*t.cells;
-        // Room for the whole block (the zeroed part of `buf` beyond it allows wild copies).
         let block_end = block_start + block_max;
-        out.grow(block_max.min(out.limit - block_start));
-        let mut x = Exec {
-            buf: &mut out.buf[..],
-            pos: block_start,
-            lits,
-            lp: 0,
-            nlits,
-            frame_start,
-            block_end,
-            limit: out.limit,
-        };
-        // Sequences are decoded in batches and then executed: two loops with fewer live
-        // values each than one doing both (which spilled to the stack).
+        // Grow the output only for the bytes each batch actually produces: a tiny block with
+        // a large window must not zero the whole block before its sequences are validated.
+        let (mut pos, mut lp) = (block_start, 0usize);
         let mut seqs = [Seq::default(); BATCH];
         let mut left = count;
         while left > 0 {
@@ -1071,11 +1060,30 @@ impl Decoder {
             if let Some(q) = last.first_mut() {
                 *q = st.decode::<false>(cells, &mut br);
             }
+            let produced = seqs[..n].iter().fold(0usize, |n, q| {
+                n.saturating_add(q.ll as usize)
+                    .saturating_add(q.ml as usize)
+            });
+            let room = block_end
+                .saturating_sub(pos)
+                .min(out.limit.saturating_sub(pos));
+            out.pos = pos;
+            out.grow(produced.min(room));
+            let mut x = Exec {
+                buf: &mut out.buf[..],
+                pos,
+                lits,
+                lp,
+                nlits,
+                frame_start,
+                block_end,
+                limit: out.limit,
+            };
             x.run(&seqs[..n])?;
+            pos = x.pos;
+            lp = x.lp;
         }
         let reps = st.reps;
-        let pos = x.pos;
-        let lp = x.lp;
         out.pos = pos;
         if !br.finished() {
             return Err(Error::BadSequences);

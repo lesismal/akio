@@ -48,6 +48,12 @@ use crate::{Acceptor, Conn, DialOptions, Engine};
 
 /// Most resolver threads running at once.
 pub const MAX_THREADS: usize = 4;
+/// Most names waiting or being resolved at once (further callers get an error at once).
+const MAX_PENDING_LOOKUPS: usize = 1024;
+/// Most callers waiting on one name.
+const MAX_WAITERS_PER_LOOKUP: usize = 256;
+/// Longest host name considered (RFC 1035's 255-byte name limit).
+const MAX_HOST_LEN: usize = 255;
 /// How long an idle resolver thread (or the connection racer) waits for work before it exits.
 pub const IDLE: Duration = Duration::from_secs(10);
 /// Default [`CacheConfig::ttl`].
@@ -199,6 +205,12 @@ pub fn resolve(
     if let Some(ip) = literal(host) {
         return done(Ok(vec![SocketAddr::new(ip, port)]));
     }
+    if host.len() > MAX_HOST_LEN {
+        return done(Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "host name too long",
+        )));
+    }
     let key = host.to_ascii_lowercase();
     let p = pool();
     let mut st = lock();
@@ -211,8 +223,22 @@ pub fn resolve(
         st.cache.remove(&key);
     }
     if let Some(waiting) = st.inflight.get_mut(&key) {
+        if waiting.len() >= MAX_WAITERS_PER_LOOKUP {
+            drop(st);
+            return done(Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "too many callers waiting for this name",
+            )));
+        }
         waiting.push((port, Box::new(done)));
         return;
+    }
+    if st.inflight.len().saturating_add(st.queue.len()) >= MAX_PENDING_LOOKUPS {
+        drop(st);
+        return done(Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "too many pending name lookups",
+        )));
     }
     st.inflight
         .insert(key.clone(), vec![(port, Box::new(done) as Done)]);
@@ -781,6 +807,20 @@ fn racer(mut poller: akio_sys::Poller, waker: Arc<akio_sys::Waker>) {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn overlong_host_names_are_refused() {
+        let (tx, rx) = mpsc::channel();
+        let long = "a".repeat(MAX_HOST_LEN + 1);
+        resolve(&long, 80, move |r| {
+            let _ = tx.send(r);
+        });
+        let e = rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("answered inline")
+            .expect_err("too long");
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn literals_resolve_inline() {

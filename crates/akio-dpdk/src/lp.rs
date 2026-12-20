@@ -128,6 +128,11 @@ pub(crate) struct Loop {
     last_scan: Instant,
 }
 
+/// Whether a transport handshake that started at `opened` has outlived `limit` at `now`.
+fn handshake_expired(now: Instant, opened: Instant, limit: Duration) -> bool {
+    now.saturating_duration_since(opened) >= limit
+}
+
 fn panic_error() -> Error {
     Error::Io(io::Error::other("handler panicked"))
 }
@@ -989,6 +994,26 @@ impl Loop {
             let e = io::Error::new(io::ErrorKind::TimedOut, "idle timeout");
             self.finalize(id, Some(Error::Io(e)));
         }
+        // Transport handshakes must not stay in progress past their configured deadline, even
+        // while an idle timeout is absent or trickled bytes keep the connection active.
+        let mut handshake_timed_out = Vec::new();
+        for (&id, c) in &self.conns {
+            if !matches!(c.kind, Kind::Tcp { .. }) {
+                continue;
+            }
+            if let Some(limit) = c.inner.handshake_timeout() {
+                if handshake_expired(now, c.opened, limit) {
+                    handshake_timed_out.push(id);
+                }
+            }
+        }
+        for id in handshake_timed_out {
+            if let Some(c) = self.conns.get(&id) {
+                c.inner.note_transport_error();
+            }
+            let e = io::Error::new(io::ErrorKind::TimedOut, "handshake timeout");
+            self.finalize(id, Some(Error::Io(e)));
+        }
         // Output that stops making progress on a TCP connection is pinned memory until it
         // either drains or the write timeout closes it.
         let mut write_timed_out = Vec::new();
@@ -1083,5 +1108,22 @@ mod tests {
             dial_error(Box::new(|_| panic!("boom")), io::Error::other("failed"));
         }));
         assert!(r.is_ok());
+    }
+
+    #[test]
+    fn a_handshake_deadline_expires_once_its_limit_passes() {
+        let t = Instant::now();
+        let limit = Duration::from_secs(10);
+        assert!(!handshake_expired(
+            t + limit - Duration::from_millis(1),
+            t,
+            limit
+        ));
+        assert!(handshake_expired(t + limit, t, limit));
+        assert!(handshake_expired(
+            t + limit + Duration::from_secs(1),
+            t,
+            limit
+        ));
     }
 }

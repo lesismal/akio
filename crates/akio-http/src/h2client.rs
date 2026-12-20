@@ -415,6 +415,8 @@ impl WsLink for ClientLink {
 
 /// Pushed responses outstanding per request; further promises are refused.
 const MAX_PUSHES_PER_STREAM: u32 = 32;
+/// Pushed streams accepted over the whole connection; further promises are refused.
+const MAX_PUSHED_STREAMS: u32 = 128;
 
 type Callback = Box<dyn FnOnce(Outcome) + Send>;
 type EventCb = Box<dyn FnMut(H2Event<'_>) + Send>;
@@ -1520,6 +1522,8 @@ pub struct H2Conn {
     closing: bool,
     /// The highest pushed stream taken, the last stream of a GOAWAY this side sends.
     last_push: u32,
+    /// Pushed streams accepted over this connection.
+    pushed_total: u32,
     /// The server's first SETTINGS arrived, and whether it allows extended CONNECT.
     got_settings: bool,
     connect_protocol: bool,
@@ -1572,6 +1576,7 @@ impl H2Conn {
             dead: false,
             closing: false,
             last_push: 0,
+            pushed_total: 0,
             got_settings: false,
             connect_protocol: false,
             ws_wait: Vec::new(),
@@ -2442,10 +2447,22 @@ impl H2Conn {
             if pid % 2 == 1 || pid == 0 || self.streams.contains_key(&pid) {
                 return self.conn_error(c, err::PROTOCOL, "bad promised stream");
             }
+            // A PUSH_PROMISE belongs on a live client-initiated request stream, never on a
+            // pushed (even) stream or on one already closed: that is how a chain of pushes
+            // could otherwise escape the per-parent limit.
+            if sid % 2 == 0
+                || self
+                    .streams
+                    .get(&sid)
+                    .is_none_or(|p| p.parent.is_some() || p.pushed_path.is_some() || p.ended)
+            {
+                return self.conn_error(c, err::PROTOCOL, "PUSH_PROMISE on a bad stream");
+            }
             // Past this side's GOAWAY (the engine shutting down) no push is taken.
             let refuse = !self.opts.enable_push
                 || self.closing
                 || size > limit
+                || self.pushed_total >= MAX_PUSHED_STREAMS
                 || self
                     .streams
                     .get(&sid)
@@ -2472,6 +2489,7 @@ impl H2Conn {
                 return;
             };
             parent.pending_pushes += 1;
+            self.pushed_total = self.pushed_total.saturating_add(1);
             let mut st = CStream::new(path.clone(), 0, i64::from(self.opts.initial_window));
             st.upload_done = true;
             st.pushed_path = Some(path);

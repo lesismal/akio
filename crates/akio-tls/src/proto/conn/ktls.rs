@@ -322,24 +322,26 @@ impl Connection {
                 }
                 self.warnings = 0;
                 self.hs.extend_from_slice(content);
-                while self.hs.len() >= 4 {
-                    let len = (usize::from(self.hs[1]) << 16)
-                        | (usize::from(self.hs[2]) << 8)
-                        | usize::from(self.hs[3]);
+                let mut off = 0usize;
+                while self.hs.len() - off >= 4 {
+                    let len = (usize::from(self.hs[off + 1]) << 16)
+                        | (usize::from(self.hs[off + 2]) << 8)
+                        | usize::from(self.hs[off + 3]);
                     if len > MAX_HANDSHAKE {
                         return fatal(Alert::DecodeError, "handshake message too long");
                     }
-                    if self.hs.len() < 4 + len {
+                    if self.hs.len() - off < 4 + len {
                         break;
                     }
-                    let msg: Vec<u8> = self.hs.drain(..4 + len).collect();
+                    let msg: Vec<u8> = self.hs[off..off + 4 + len].to_vec();
+                    off += 4 + len;
                     let mut acts = Vec::new();
                     self.m.handle(&msg, &mut acts)?;
                     for a in acts {
                         match a {
                             Action::Msg(_, m) => ev.push(OffloadEvent::Send(CT_HANDSHAKE, m)),
                             Action::ReadKeys(_, k) => {
-                                if !self.hs.is_empty() {
+                                if off < self.hs.len() {
                                     return fatal(
                                         Alert::UnexpectedMessage,
                                         "handshake data across a key change",
@@ -363,6 +365,9 @@ impl Connection {
                             }
                         }
                     }
+                }
+                if off > 0 {
+                    self.hs.drain(..off);
                 }
                 Ok(true)
             }

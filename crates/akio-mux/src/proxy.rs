@@ -14,7 +14,9 @@
 //!         println!("client {}", proxy::client_addr(c));
 //!     }
 //! }
-//! let pp = ProxyProtocol::new(fn_acceptor(|_c: &Conn<App>| App));
+//! // Headers are read only from peers `trusted` accepts; without it they pass through raw.
+//! let pp = ProxyProtocol::new(fn_acceptor(|_c: &Conn<App>| App))
+//!     .trusted(|peer| peer.ip().is_loopback());
 //! let engine = Engine::builder()
 //!     .listen(Listener::tcp("0.0.0.0:8080".parse().unwrap()).serve_any(pp))
 //!     .build()
@@ -778,7 +780,9 @@ impl ProxyProtocol {
 
     /// Only peers for which `f` returns true may send a header (the load balancers); others go
     /// straight to the next acceptor as if this layer were absent, so a header they send is not
-    /// believed. All peers by default.
+    /// believed. No peers are trusted by default: without this call the header is never read
+    /// and every connection goes straight to the next acceptor. Call
+    /// `trusted(|_| true)` to accept headers from every peer.
     #[must_use]
     pub fn trusted(
         mut self,
@@ -806,10 +810,13 @@ impl From<ProxyProtocol> for AnyAcceptor {
 
 impl DynAcceptor for ProxyProtocol {
     fn on_open(&self, inner: &Arc<ConnInner>) -> Box<dyn DynHandler> {
-        if let Some(t) = &self.0.trusted {
-            if !t(inner.peer_addr()) {
-                return self.0.next.on_open(inner);
-            }
+        let trusted = self
+            .0
+            .trusted
+            .as_ref()
+            .is_some_and(|t| t(inner.peer_addr()));
+        if !trusted {
+            return self.0.next.on_open(inner);
         }
         self.reading().insert(inner.id());
         Box::new(ProxyConn {

@@ -14,6 +14,8 @@ use akio_bittorrent::mse::Policy;
 
 fn cfg() -> ClientConfig {
     let mut c = ClientConfig::default();
+    // The tests run over loopback: opt in to local-network peers explicitly.
+    c.filter = Some(Arc::new(|_: &SocketAddr| true));
     c.listen = "127.0.0.1:0".parse().unwrap();
     c.utp = false;
     c.encryption = Policy::Disabled;

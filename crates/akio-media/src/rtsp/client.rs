@@ -139,6 +139,10 @@ pub struct RtspClientConfig {
     /// Connect here rather than to the URL's host (which then only names the server in the
     /// requests); skips the name lookup. Not used for a redirect to another host or port.
     pub addr: Option<SocketAddr>,
+    /// Follow a server's redirect (`Location` in a 3xx response or in a `REDIRECT` request)
+    /// to another host or port. Default `false`: only redirects naming the same host and port
+    /// are followed, so a server cannot make the client dial arbitrary addresses.
+    pub allow_cross_server_redirects: bool,
     /// Time allowed for the TCP connect. Default 10 s; `Duration::ZERO` leaves it to the
     /// engine's `Config::connect_timeout`.
     pub connect_timeout: Duration,
@@ -190,6 +194,7 @@ impl Default for RtspClientConfig {
         RtspClientConfig {
             transport: RtspTransport::Tcp,
             addr: None,
+            allow_cross_server_redirects: false,
             connect_timeout: Duration::from_secs(10),
             response_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(10),
@@ -547,6 +552,8 @@ pub(crate) struct Machine {
     partial_since: Option<Instant>,
     /// When PLAY or RECORD was answered (where a `REDIRECT`'s `npt` range counts from).
     live_at: Option<Instant>,
+    /// Whether a `REDIRECT` to another host or port is followed.
+    allow_cross_server_redirects: bool,
 }
 
 impl fmt::Debug for Machine {
@@ -581,6 +588,7 @@ impl Machine {
             announce: Vec::new(),
             partial_since: None,
             live_at: None,
+            allow_cross_server_redirects: cfg.allow_cross_server_redirects,
         }
     }
 
@@ -852,7 +860,8 @@ impl Machine {
             .header("location")
             .map(str::trim)
             .filter(|l| clean(l))
-            .and_then(|l| self.url.follow(l).ok());
+            .and_then(|l| self.url.follow(l).ok())
+            .filter(|u| self.allow_cross_server_redirects || self.url.same_server(u));
         let Some(url) = url else {
             return (400, None);
         };
@@ -1150,10 +1159,10 @@ impl Shared {
         path: &str,
         timers: bool,
         client: Weak<Client>,
-    ) -> Arc<Shared> {
+    ) -> Option<Arc<Shared>> {
         let mut b = [0u8; 4];
-        let _ = akio_crypto::rand::fill_random(&mut b);
-        Arc::new(Shared {
+        akio_crypto::rand::fill_random(&mut b).ok()?;
+        Some(Arc::new(Shared {
             client,
             record: m.record,
             cfg,
@@ -1180,7 +1189,7 @@ impl Shared {
                 next_addr: false,
             }),
             cond: Condvar::new(),
-        })
+        }))
     }
 
     fn ms(&self) -> u64 {
@@ -1214,12 +1223,17 @@ impl Shared {
                         continue;
                     };
                     match Recorder::new(p, &medias) {
-                        Some(r) => {
-                            let r = r
-                                .sync(self.cfg.rtcp_sync)
-                                .reports(self.cfg.receiver_report_interval, g.rr_ssrc);
-                            g.recorder = Some(Arc::new(Mutex::new(r)));
-                        }
+                        Some(r) => match r
+                            .sync(self.cfg.rtcp_sync)
+                            .reports(self.cfg.receiver_report_interval, g.rr_ssrc)
+                        {
+                            Some(r) => g.recorder = Some(Arc::new(Mutex::new(r))),
+                            None => {
+                                fail.get_or_insert(ClientError::Io(
+                                    "random source unavailable".into(),
+                                ));
+                            }
+                        },
                         None => {
                             fail.get_or_insert(ClientError::NoTracks);
                         }
@@ -2109,7 +2123,13 @@ impl Client {
                     return Err(Failed::Before(e));
                 }
                 hops += 1;
-                url = url.follow(&loc).map_err(Failed::Before)?;
+                let target = url.follow(&loc).map_err(Failed::Before)?;
+                if !self.cfg.allow_cross_server_redirects && !url.same_server(&target) {
+                    return Err(Failed::Before(ClientError::Url(
+                        "redirect to another server".into(),
+                    )));
+                }
+                url = target;
                 if matches!(e, ClientError::Status { status: 301, .. }) {
                     lock(&self.st).moved = Some(url.clone());
                 }
@@ -2151,14 +2171,18 @@ impl Client {
         loop {
             let to = addrs[i];
             let m = self.machine(url, tracks).map_err(Failed::Before)?;
-            let s = Shared::new(
+            let Some(s) = Shared::new(
                 self.cfg.clone(),
                 m,
                 self.publisher.clone(),
                 &self.path,
                 true,
                 Arc::downgrade(self),
-            );
+            ) else {
+                return Err(Failed::Before(ClientError::Io(
+                    "random source unavailable".into(),
+                )));
+            };
             let more = i + 1 < addrs.len();
             lock(&s.inner).next_addr = more;
             {
@@ -2497,13 +2521,19 @@ pub(crate) fn fuzz(record: bool, udp: bool, pieces: &[&[u8]]) {
         let Ok(m) = Machine::record(url, &tracks, &cfg) else {
             return;
         };
-        Shared::new(cfg, m, None, "src", false, Weak::new())
+        let Some(s) = Shared::new(cfg, m, None, "src", false, Weak::new()) else {
+            return;
+        };
+        s
     } else {
         let Ok(p) = hub.reserve("dst", PeerInfo::default()) else {
             return;
         };
         let m = Machine::play(url, &cfg);
-        Shared::new(cfg, m, Some(Arc::new(p)), "dst", false, Weak::new())
+        let Some(s) = Shared::new(cfg, m, Some(Arc::new(p)), "dst", false, Weak::new()) else {
+            return;
+        };
+        s
     };
     let c = akio_core::fuzzing::conn::<ClientConn>();
     let mut h = ClientAcceptor(s.clone()).on_open(&c);
@@ -2686,8 +2716,19 @@ mod tests {
         assert!(r[0].starts_with("DESCRIBE rtsp://127.0.0.1/cam RTSP/1.0\r\nCSeq: 3\r\n"));
         let auth = header(&r[0], "Authorization").unwrap();
         let lookup = |u: &str| (u == "admin").then(|| "secret".to_owned());
+        let mut nc = None;
         assert_eq!(
-            super::super::auth::verify(auth, "DESCRIBE", "akio-media", "n1", &lookup).as_deref(),
+            super::super::auth::verify(
+                auth,
+                "DESCRIBE",
+                "akio-media",
+                "n1",
+                "rtsp://127.0.0.1/cam",
+                false,
+                &mut nc,
+                &lookup,
+            )
+            .as_deref(),
             Some("admin")
         );
         // The DESCRIBE, split anywhere, with an interleaved frame of nobody after it.
@@ -3125,11 +3166,14 @@ mod tests {
     /// before the session is live, without a usable location, or naming another session.
     #[test]
     fn server_redirects_in_the_machine() {
-        let cfg = RtspClientConfig::default();
+        let cfg = RtspClientConfig {
+            allow_cross_server_redirects: true,
+            ..RtspClientConfig::default()
+        };
         let tracks: Tracks = Arc::from(vec![Track::aac(vec![0x12, 0x10])]);
-        let live = |now: Instant| {
+        let live = |cfg: &RtspClientConfig, now: Instant| {
             let url = Url::parse("rtsp://u:p@127.0.0.1:8554/live/out").unwrap();
-            let mut m = Machine::record(url, &tracks, &cfg).unwrap();
+            let mut m = Machine::record(url, &tracks, cfg).unwrap();
             let mut ev = Vec::new();
             m.start(now, &mut ev);
             // Before it is live: 455.
@@ -3165,7 +3209,7 @@ mod tests {
             ev
         };
         // At once, to an absolute path on the same server: the credentials go along.
-        let mut m = live(now);
+        let mut m = live(&cfg, now);
         let mut ev = redirect(&mut m, "Session: s1\r\nLocation: /live/other\r\n", now);
         match ev.as_slice() {
             [Event::Send(b), Event::Moved { url, at }] => {
@@ -3235,6 +3279,18 @@ mod tests {
             );
             assert!(!r[0].contains("Session:"));
         }
+        // Without the opt-in a REDIRECT to another host or port is refused and not followed.
+        let strict = RtspClientConfig::default();
+        let mut m = live(&strict, now);
+        let mut ev = redirect(
+            &mut m,
+            "Session: s1\r\nLocation: rtsp://10.0.0.2/x\r\n",
+            now,
+        );
+        let r = sent(&mut ev);
+        assert_eq!(r.len(), 1);
+        assert!(r[0].starts_with("RTSP/1.0 400 "), "{}", r[0]);
+        assert!(!ev.iter().any(|e| matches!(e, Event::Moved { .. })));
     }
 
     /// One looped sample published at `path` in real time until the flag is set.
@@ -3384,28 +3440,36 @@ mod tests {
     #[test]
     fn clients_follow_redirects() {
         let (hub, e, media, stop) = media_server();
-        let (hop2, _, s2) = redirector(302, move |_| format!("rtsp://{media}/src"));
+        let (hop2, hop2_conns, s2) = redirector(302, move |_| format!("rtsp://{media}/src"));
         let (hop1, _, s1) = redirector(302, move |_| format!("rtsp://{hop2}/src"));
-        let pulled = pull(
+        let (strict, strict_conns, stop_strict) =
+            redirector(302, move |_| format!("rtsp://{hop2}/src"));
+        let before = hop2_conns.load(Ordering::SeqCst);
+        let r = pull(
             &e,
-            &format!("rtsp://{hop1}/x"),
+            &format!("rtsp://{strict}/x"),
             &hub,
-            "pulled",
+            "strict",
             RtspClientConfig::default(),
-        )
-        .unwrap();
+        );
+        assert!(matches!(r.unwrap_err(), ClientError::Url(_)));
+        assert_eq!(strict_conns.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            hop2_conns.load(Ordering::SeqCst),
+            before,
+            "dialed the other host"
+        );
+        stop_strict.store(true, Ordering::Relaxed);
+        let cross = || RtspClientConfig {
+            allow_cross_server_redirects: true,
+            ..RtspClientConfig::default()
+        };
+        let pulled = pull(&e, &format!("rtsp://{hop1}/x"), &hub, "pulled", cross()).unwrap();
         wait_until("pulled live", 10, || packets_after(&hub, "pulled") > 20);
         drop(pulled);
         // Push: ANNOUNCE redirected.
         let (hop, _, s3) = redirector(307, move |_| format!("rtsp://{media}/pushed"));
-        let pushed = push(
-            &e,
-            &format!("rtsp://{hop}/x"),
-            &hub,
-            "src",
-            RtspClientConfig::default(),
-        )
-        .unwrap();
+        let pushed = push(&e, &format!("rtsp://{hop}/x"), &hub, "src", cross()).unwrap();
         wait_until("pushed live", 10, || packets_after(&hub, "pushed") > 20);
         drop(pushed);
         // A loop: the bound, with the last refusal.
@@ -3433,6 +3497,7 @@ mod tests {
         // 301: reconnects go straight to the new place.
         let (moved, conns, s5) = redirector(301, move |_| format!("rtsp://{media}/src"));
         let cfg = RtspClientConfig {
+            allow_cross_server_redirects: true,
             reconnect: Some(Reconnect::new(&e).initial_delay(Duration::from_millis(50))),
             ..RtspClientConfig::default()
         };
@@ -3603,6 +3668,7 @@ mod tests {
         let (hub_b, srv_b, e_b, b, stop_b) = served();
         let reconnecting = |t| RtspClientConfig {
             transport: t,
+            allow_cross_server_redirects: true,
             reconnect: Some(Reconnect::new(&e).initial_delay(Duration::from_secs(30))),
             ..RtspClientConfig::default()
         };
@@ -3672,7 +3738,10 @@ mod tests {
             &format!("rtsp://{a}/src"),
             &hub_a,
             "once",
-            RtspClientConfig::default(),
+            RtspClientConfig {
+                allow_cross_server_redirects: true,
+                ..RtspClientConfig::default()
+            },
         )
         .unwrap();
         wait_until("once live", 10, || packets_after(&hub_a, "once") > 5);

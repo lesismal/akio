@@ -202,6 +202,12 @@ impl Translator {
             }
             self.count = self.count.saturating_add(1);
             self.op(m, op)?;
+            if self.count >= crate::budget::Budget::SLICE as u32 {
+                // Checked at least once per slice even in a huge straight-line block: close
+                // this block's Fuel and start another one after the instruction just emitted.
+                self.close_fuel();
+                self.fuel_at = self.emit(Instr::Fuel { n: 0 });
+            }
         }
         self.close_fuel();
         debug_assert!(self.local_refs[..locals as usize].iter().all(|&n| n == 0));
@@ -1224,6 +1230,30 @@ mod tests {
     use super::common::{Builder, Code, I32, I64};
     use super::*;
     use crate::ModuleLimits;
+
+    #[test]
+    fn large_straight_line_block_is_split_into_slices() {
+        let mut b = Builder::default();
+        let t = b.ty(&[], &[]);
+        let nops = vec![0x01u8; 25_000];
+        let _ = b.func(t, &[], Code::default().op(&nops).end());
+        let m = Module::new(&b.build(), &ModuleLimits::default()).unwrap();
+        let fuels: Vec<u32> = m.compiled[0]
+            .code
+            .iter()
+            .filter_map(|i| match i {
+                Instr::Fuel { n } => Some(*n),
+                _ => None,
+            })
+            .collect();
+        assert!(fuels.len() >= 3, "{fuels:?}");
+        assert!(
+            fuels
+                .iter()
+                .all(|&n| u64::from(n) <= crate::budget::Budget::SLICE),
+            "{fuels:?}"
+        );
+    }
 
     /// The sequences Go's `wasm` code is made of translate to the fused instructions: what
     /// keeps a call of Go's `headers` guest at about two thousand dispatches (W5).

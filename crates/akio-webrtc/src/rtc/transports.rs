@@ -581,6 +581,8 @@ impl Rtc {
         cfg.aggressive_nomination = self.cfg.ice_aggressive;
         cfg.renomination = self.cfg.ice_renomination;
         cfg.components = components;
+        cfg.allow_loopback_remote = self.ice.allow_loopback_remote();
+        cfg.allow_link_local_remote = self.ice.allow_link_local_remote();
         let mut ice = IceAgent::new(cfg, now);
         let own: Vec<IceCandidate> = self
             .xt

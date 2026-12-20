@@ -70,9 +70,9 @@ pub mod fuzzing;
 
 pub use cert::{
     BasicConstraints, Certificate, DistributionPoint, Extension, GeneralSubtree, KeyUsage,
-    NameConstraints, PolicyConstraints, ext,
+    MAX_CERTIFICATE_EXTENSIONS, MAX_CERTIFICATE_LEN, NameConstraints, PolicyConstraints, ext,
 };
-pub use crl::{Crl, CrlParams, CrlSet, IssuingDistributionPoint, RevokedCertificate};
+pub use crl::{Crl, CrlParams, CrlSet, IssuingDistributionPoint, MAX_CRL_LEN, RevokedCertificate};
 pub use csr::{CertificateRequest, CsrParams, MAX_ATTRIBUTES, MAX_REQUEST_LEN};
 pub use generate::{CertificateParams, IsCa, generate_simple_self_signed};
 pub use name::{Attribute, GeneralName, Name, attr};

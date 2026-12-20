@@ -426,6 +426,26 @@ fn external_psk_dtls13() {
     assert_eq!(info.psk_identity.as_deref(), Some(&b"device-7"[..]));
     assert!(info.peer_certificates.is_empty());
     check_connected(&mut c, &mut s, &mut sim);
+    // An external-PSK handshake does not get a resumable ticket: removing the PSK must
+    // revoke access rather than leave a ticket that resumes for its whole lifetime.
+    let psk = Psk::new("device-7", vec![0x42; 32]).unwrap();
+    let rc = Config::without_identity()
+        .with_versions(V13.to_vec())
+        .with_psks(vec![psk.clone()])
+        .with_session_resumption(true);
+    let rs = Config::without_identity()
+        .with_versions(V13.to_vec())
+        .with_psks(vec![psk])
+        .with_session_resumption(true)
+        .with_ticket_key(TicketKey::from_secret(&[9; 32]).unwrap());
+    let (mut rc, mut rs, mut sim) = handshake(rc, rs, 7, PERFECT);
+    sim.run(&mut rc, &mut rs, Duration::from_secs(2), |c, s| {
+        c.poll_timeout().is_none() && s.poll_timeout().is_none()
+    });
+    assert!(
+        sessions(&events(&mut rc)).is_empty(),
+        "no ticket for an external PSK"
+    );
     // The wrong key: the binder does not verify.
     let bad = Config::without_identity()
         .with_versions(V13.to_vec())

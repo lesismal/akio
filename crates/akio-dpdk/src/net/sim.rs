@@ -988,6 +988,58 @@ fn udp_fragmentation_and_port_unreachable() {
 }
 
 #[test]
+fn spoofed_udp_unreachable_from_another_source_is_ignored() {
+    let mut s = Sim::new(LinkCfg::default(), params(), params());
+    s.a.udp_bind(5000);
+    s.b.udp_bind(6000);
+    let mut cap = Cap::default();
+    s.a.udp_send(s.now, &mut cap, 5000, sa(B, 6000), b"x")
+        .unwrap();
+    s.out_a(cap);
+    let mut buf = vec![0u8; 64];
+    s.run_until(Duration::from_secs(1), |s| s.b.udp_recv(&mut buf).is_some());
+
+    // A datagram to a closed port is in flight and recorded as recently sent.
+    let mut cap = Cap::default();
+    s.a.udp_send(s.now, &mut cap, 5000, sa(B, 6001), b"x")
+        .unwrap();
+    s.a.poll(s.now, &mut cap);
+    let frame = cap
+        .0
+        .iter()
+        .rev()
+        .find(|f| f.len() > ETH_HDR + wire::IPV4_HDR)
+        .expect("UDP frame")
+        .clone();
+    let quoted = &frame[ETH_HDR..];
+    let router = Ipv4Addr::new(10, 0, 0, 99);
+    let mut m = vec![0u8; wire::ICMP_HDR + quoted.len()];
+    wire::write_icmp(&mut m, wire::ICMP_UNREACHABLE, 3, [0; 4], quoted);
+    let mut f = vec![0u8; ETH_HDR + wire::IPV4_HDR + m.len()];
+    wire::write_eth(&mut f, MAC_B, MAC_A, wire::ETHERTYPE_IPV4);
+    wire::write_ipv4(
+        &mut f[ETH_HDR..],
+        router,
+        A,
+        wire::PROTO_ICMP,
+        1,
+        0,
+        64,
+        0,
+        m.len(),
+    );
+    f[ETH_HDR + wire::IPV4_HDR..].copy_from_slice(&m);
+    let mut out = Cap::default();
+    s.a.receive(s.now, &f, &mut out);
+    let mut ev = Vec::new();
+    s.a.take_events(&mut ev);
+    assert!(
+        !ev.iter().any(|e| matches!(e, Event::UdpUnreachable { .. })),
+        "{ev:?}"
+    );
+}
+
+#[test]
 fn ping() {
     let mut s = Sim::new(LinkCfg::default(), params(), params());
     // Resolve ARP first via a UDP datagram.

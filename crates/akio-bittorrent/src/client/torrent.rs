@@ -53,6 +53,10 @@ const HASH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HASH_ASKED: usize = 4;
 /// Block-layer hash requests of one peer being served (each reads a piece).
 const MAX_HASH_SERVING: usize = 8;
+/// Most hashes one HashRequest is answered with (and the chunk the client itself asks for).
+const MAX_SERVED_HASHES: u32 = 512;
+/// Unique tracker URLs kept for a torrent (a hybrid doubles this, one slot per hash).
+const MAX_TRACKERS: usize = 16;
 /// Merkle trees kept to answer hash requests.
 const MAX_TREES: usize = 64;
 const WEB_SEED_BACKOFF_MAX: Duration = Duration::from_secs(600);
@@ -103,6 +107,13 @@ impl Link {
     fn is_utp(&self) -> bool {
         matches!(self, Link::Utp(_))
     }
+
+    /// Sets the TCP connection's idle timeout (uTP has its own idle handling).
+    pub(crate) fn set_idle_timeout(&self, timeout: Option<Duration>) {
+        if let Link::Tcp(c) = self {
+            let _ = c.set_idle_timeout(timeout);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -143,6 +154,8 @@ pub(crate) struct Peer {
     reqq: usize,
     requests: Vec<(Req, Instant)>,
     serving: HashSet<Req>,
+    /// Metadata pieces queued or being served (counts against [`MAX_SERVING`]).
+    meta_serving: HashSet<u32>,
     allowed_fast: HashSet<u32>,
     dl_round: u64,
     ul_round: u64,
@@ -193,6 +206,15 @@ struct MetaDl {
     size: u32,
     pieces: Vec<Option<Vec<u8>>>,
     asked: HashMap<u32, (u64, Instant)>,
+    /// The address each accepted piece came from, for blaming its sender on a hash failure.
+    sources: Vec<Option<IpAddr>>,
+}
+
+/// A request waiting for the upload budget: a piece block or a metadata piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UploadTask {
+    Block(Req),
+    Metadata(u32),
 }
 
 /// A piece layer being fetched with hash requests, 512 hashes at a time.
@@ -335,7 +357,7 @@ pub(crate) struct TorrentState {
     up: Bucket,
     down: Bucket,
     rates: Arc<GlobalRates>,
-    upload_wait: VecDeque<(u64, Req)>,
+    upload_wait: VecDeque<(u64, UploadTask)>,
     pub(crate) seed_limits: SeedLimits,
     seeding_since: Option<Instant>,
     seeding_before: Duration,
@@ -456,14 +478,23 @@ impl TorrentShared {
                 hashes.push(v2.truncated());
             }
         }
+        // Tracker URLs are untrusted torrent/magnet input: keep a small, deduplicated set.
+        let mut tracker_urls: Vec<String> = Vec::new();
+        for u in n.trackers.iter().flatten() {
+            if tracker_urls.len() >= MAX_TRACKERS {
+                break;
+            }
+            if !tracker_urls.contains(u) {
+                tracker_urls.push(u.clone());
+            }
+        }
         let slots = |hashes: &[InfoHash]| -> Vec<TrackerSlot> {
             hashes
                 .iter()
                 .flat_map(|h| {
-                    n.trackers
+                    tracker_urls
                         .iter()
-                        .flatten()
-                        .map(|u| TrackerSlot::new(u.clone(), *h, now))
+                        .map(move |u| TrackerSlot::new(u.clone(), *h, now))
                 })
                 .collect()
         };
@@ -651,15 +682,26 @@ fn block_count(len: u32) -> usize {
     len.div_ceil(BLOCK_SIZE) as usize
 }
 
+/// Bytes of `info` not in `have`, in O(1): every piece has `piece_length` bytes except the
+/// last, so no per-piece scan is needed (piece counts may be large).
+fn bytes_left(info: &Info, have: &Bitfield) -> u64 {
+    let n = info.num_pieces();
+    if n == 0 {
+        return 0;
+    }
+    let pl = u64::from(info.piece_length);
+    let mut owned = have.count() as u64 * pl;
+    let last = u64::from(info.piece_size(n - 1));
+    if have.get(n - 1) {
+        owned = owned.saturating_sub(pl - last);
+    }
+    info.total_length.saturating_sub(owned)
+}
+
 impl TorrentState {
     pub(crate) fn stats(&self) -> TorrentStats {
         let (have, total) = (self.have.count(), self.have.len());
-        let left = self.info.as_ref().map_or(0, |i| {
-            (0..i.num_pieces())
-                .filter(|&p| !self.have.get(p))
-                .map(|p| u64::from(i.piece_size(p)))
-                .sum()
-        });
+        let left = self.info.as_ref().map_or(0, |i| bytes_left(i, &self.have));
         TorrentStats {
             status: self.status,
             pieces_have: have,
@@ -873,7 +915,7 @@ impl TorrentState {
         if addr.port() == self.listen_port && (addr.ip().is_loopback()) {
             return; // ourselves
         }
-        if self.known.len() >= 2000 || !self.gate.allows(&addr) {
+        if self.known.len() >= 2000 || !self.gate.allows_dial(&addr) {
             return;
         }
         self.known.entry(addr).or_insert(Known {
@@ -1133,6 +1175,7 @@ impl TorrentState {
         addr: SocketAddr,
         outgoing: bool,
         encrypted: bool,
+        conn_slot: Option<ConnSlot>,
         cx: &mut Cx,
     ) -> Option<u64> {
         let now = Instant::now();
@@ -1163,7 +1206,6 @@ impl TorrentState {
         if !self.running()
             || self.is_banned(addr.ip())
             || self.peers.len() >= self.max_peers() + 5
-            || !self.gate.conn_room()
             || !self.gate.allows(&addr)
         {
             if let Some(k) = self.known.get_mut(&addr) {
@@ -1171,6 +1213,19 @@ impl TorrentState {
             }
             return None;
         }
+        // An incoming connection reserved its slot at accept; a dialed one takes it now.
+        let _slot = match conn_slot {
+            Some(slot) => slot,
+            None => match self.gate.try_take_conn() {
+                Some(slot) => slot,
+                None => {
+                    if let Some(k) = self.known.get_mut(&addr) {
+                        k.connecting = None;
+                    }
+                    return None;
+                }
+            },
+        };
         let key = self.next_key;
         self.next_key += 1;
         let n = self.have.len();
@@ -1204,6 +1259,7 @@ impl TorrentState {
             reqq: 250,
             requests: Vec::new(),
             serving: HashSet::new(),
+            meta_serving: HashSet::new(),
             allowed_fast: HashSet::new(),
             dl_round: 0,
             ul_round: 0,
@@ -1216,7 +1272,7 @@ impl TorrentState {
             // The first PEX message goes out at the next tick, then one a minute.
             last_pex: now.checked_sub(PEX_INTERVAL).unwrap_or(now),
             unchoked_at: now,
-            _slot: self.gate.take_conn(),
+            _slot,
         };
         if p.ext {
             let mut h = ExtendedHandshake::default();
@@ -1375,7 +1431,7 @@ impl TorrentState {
             {
                 continue;
             }
-            if !self.gate.allows(addr) {
+            if !self.gate.allows_dial(addr) {
                 continue;
             }
             // The client's bounds of dials and connections.
@@ -1983,6 +2039,7 @@ impl TorrentState {
                     } else {
                         p.serving.clear();
                     }
+                    p.meta_serving.clear();
                 } else {
                     p.unchoked_at = now;
                     p.send(&Message::Unchoke);
@@ -2149,7 +2206,8 @@ impl TorrentState {
                     p.serving.remove(&r);
                 }
                 if !self.upload_wait.is_empty() {
-                    self.upload_wait.retain(|x| *x != (key, r));
+                    self.upload_wait
+                        .retain(|(k, task)| !(*k == key && *task == UploadTask::Block(r)));
                 }
             }
             Message::Reject {
@@ -2216,7 +2274,7 @@ impl TorrentState {
             && self.have.get(r.index as usize);
         let allowed = !p.am_choking
             || (p.fast && allowed_fast_for(&self.info_hash, p.addr, info.num_pieces(), r.index));
-        if !valid || !allowed || p.serving.len() >= MAX_SERVING {
+        if !valid || !allowed || p.serving.len() + p.meta_serving.len() >= MAX_SERVING {
             if p.fast {
                 p.send(&Message::Reject {
                     index: r.index,
@@ -2232,22 +2290,73 @@ impl TorrentState {
         if self.upload_wait.is_empty() && !self.upload_limited() {
             self.start_read(key, r); // no limit: no queue
         } else {
-            self.upload_wait.push_back((key, r));
+            self.upload_wait.push_back((key, UploadTask::Block(r)));
             self.pump_uploads();
         }
     }
 
-    /// Starts the reads of queued requests while the upload limits allow.
+    /// Starts the reads of queued requests (blocks and metadata) while the upload limits allow.
     fn pump_uploads(&mut self) {
-        while let Some(&(key, r)) = self.upload_wait.front() {
+        while let Some(&(key, task)) = self.upload_wait.front() {
             if !self.may_upload() {
                 return; // the next tick refills
             }
             self.upload_wait.pop_front();
-            if !self.peers.get(&key).is_some_and(|p| p.serving.contains(&r)) {
-                continue; // cancelled or choked meanwhile
+            match task {
+                UploadTask::Block(r) => {
+                    if !self.peers.get(&key).is_some_and(|p| p.serving.contains(&r)) {
+                        continue; // cancelled or choked meanwhile
+                    }
+                    self.start_read(key, r);
+                }
+                UploadTask::Metadata(piece) => {
+                    if !self
+                        .peers
+                        .get(&key)
+                        .is_some_and(|p| p.meta_serving.contains(&piece))
+                    {
+                        continue;
+                    }
+                    self.start_metadata(key, piece);
+                }
             }
-            self.start_read(key, r);
+        }
+    }
+
+    /// Sends a metadata piece from the info dictionary through the upload budget.
+    fn start_metadata(&mut self, key: u64, piece: u32) {
+        let payload = match self.info.as_ref() {
+            Some(info) => {
+                let raw = info.raw();
+                let start = piece as usize * METADATA_PIECE;
+                if start >= raw.len() {
+                    None
+                } else {
+                    let end = (start + METADATA_PIECE).min(raw.len());
+                    let reply = MetadataMsg::Data {
+                        piece,
+                        total_size: raw.len() as u32,
+                        data: raw[start..end].to_vec(),
+                    };
+                    Some((reply.encode(), (end - start) as u64))
+                }
+            }
+            None => None,
+        };
+        let Some((payload, bytes)) = payload else {
+            if let Some(p) = self.peers.get_mut(&key) {
+                p.meta_serving.remove(&piece);
+            }
+            return;
+        };
+        self.up.take(bytes);
+        self.rates.up_take(bytes);
+        if let Some(p) = self.peers.get_mut(&key) {
+            p.meta_serving.remove(&piece);
+            if p.ut_metadata != 0 {
+                let id = p.ut_metadata;
+                p.send(&Message::Extended { id, payload });
+            }
         }
     }
 
@@ -2583,84 +2692,136 @@ impl TorrentState {
     fn on_metadata(&mut self, key: u64, m: MetadataMsg, cx: &mut Cx) {
         match m {
             MetadataMsg::Request(piece) => {
-                let raw = self.info.as_ref().map(|i| i.raw().to_vec());
-                let Some(p) = self.peers.get_mut(&key) else {
+                let Some(p) = self.peers.get(&key) else {
                     return;
                 };
                 if p.ut_metadata == 0 {
                     return;
                 }
                 let id = p.ut_metadata;
-                let reply = match raw {
-                    Some(raw) if (piece as usize) * METADATA_PIECE < raw.len() => {
-                        let start = piece as usize * METADATA_PIECE;
-                        let end = (start + METADATA_PIECE).min(raw.len());
-                        MetadataMsg::Data {
-                            piece,
-                            total_size: raw.len() as u32,
-                            data: raw[start..end].to_vec(),
-                        }
+                let valid = self
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| (piece as usize) * METADATA_PIECE < info.raw().len());
+                if !valid {
+                    if let Some(p) = self.peers.get_mut(&key) {
+                        let reply = MetadataMsg::Reject(piece);
+                        p.send(&Message::Extended {
+                            id,
+                            payload: reply.encode(),
+                        });
                     }
-                    _ => MetadataMsg::Reject(piece),
-                };
-                p.send(&Message::Extended {
-                    id,
-                    payload: reply.encode(),
+                    return;
+                }
+                let room = self.peers.get_mut(&key).is_some_and(|p| {
+                    if p.meta_serving.contains(&piece)
+                        || p.serving.len() + p.meta_serving.len() >= MAX_SERVING
+                    {
+                        return false;
+                    }
+                    p.meta_serving.insert(piece);
+                    true
                 });
+                if !room {
+                    if let Some(p) = self.peers.get_mut(&key) {
+                        let reply = MetadataMsg::Reject(piece);
+                        p.send(&Message::Extended {
+                            id,
+                            payload: reply.encode(),
+                        });
+                    }
+                    return;
+                }
+                if self.upload_wait.is_empty() && !self.upload_limited() {
+                    self.start_metadata(key, piece);
+                } else {
+                    self.upload_wait
+                        .push_back((key, UploadTask::Metadata(piece)));
+                    self.pump_uploads();
+                }
             }
             MetadataMsg::Data {
                 piece,
                 total_size,
                 data,
             } => {
-                let Some(meta) = &mut self.meta else { return };
-                if total_size != meta.size || (piece as usize) >= meta.pieces.len() {
+                let Some(sender) = self.peers.get(&key).map(|p| p.addr.ip()) else {
                     return;
-                }
-                let want = if (piece as usize) + 1 == meta.pieces.len() {
-                    meta.size as usize - piece as usize * METADATA_PIECE
-                } else {
-                    METADATA_PIECE
                 };
-                if data.len() != want {
-                    return;
-                }
-                meta.pieces[piece as usize] = Some(data);
-                meta.asked.remove(&piece);
-                if meta.pieces.iter().all(Option::is_some) {
-                    let raw: Vec<u8> = meta.pieces.iter().flatten().flatten().copied().collect();
-                    let ok = match self.info_hash_v2 {
-                        // A v2-only link: the dictionary's SHA-256 is the hash.
-                        Some(v2) if v2.truncated() == self.info_hash => {
-                            merkle::sha256(&raw) == v2.0
-                        }
-                        _ => sha1(&raw) == self.info_hash.0,
-                    };
-                    if ok {
-                        match Info::parse(&raw) {
-                            Ok(info) => {
-                                self.set_info(info, cx);
-                                let keys: Vec<u64> = self.peers.keys().copied().collect();
-                                for k in keys {
-                                    self.update_interest(k);
-                                }
-                            }
-                            Err(e) => {
-                                cx.events
-                                    .push(TorrentEvent::Error(format!("metadata: {e}")));
-                                self.meta = None;
-                            }
-                        }
+                let (raw, sources) = {
+                    let Some(meta) = &mut self.meta else { return };
+                    if total_size != meta.size || (piece as usize) >= meta.pieces.len() {
+                        return;
+                    }
+                    // Only the peer this piece was requested from may answer it, and an
+                    // accepted piece is never overwritten.
+                    if meta
+                        .asked
+                        .get(&piece)
+                        .is_none_or(|(asked, _)| *asked != key)
+                        || meta.pieces[piece as usize].is_some()
+                    {
+                        return;
+                    }
+                    let want = if (piece as usize) + 1 == meta.pieces.len() {
+                        meta.size as usize - piece as usize * METADATA_PIECE
                     } else {
-                        self.meta = None; // start over
+                        METADATA_PIECE
+                    };
+                    if data.len() != want {
+                        return;
+                    }
+                    meta.pieces[piece as usize] = Some(data);
+                    meta.sources[piece as usize] = Some(sender);
+                    meta.asked.remove(&piece);
+                    if meta.pieces.iter().all(Option::is_some) {
+                        let raw: Vec<u8> =
+                            meta.pieces.iter().flatten().flatten().copied().collect();
+                        let sources: HashSet<IpAddr> =
+                            meta.sources.iter().flatten().copied().collect();
+                        (Some(raw), sources)
+                    } else {
+                        (None, HashSet::new())
+                    }
+                };
+                let Some(raw) = raw else {
+                    self.request_metadata(cx);
+                    return;
+                };
+                let ok = match self.info_hash_v2 {
+                    // A v2-only link: the dictionary's SHA-256 is the hash.
+                    Some(v2) if v2.truncated() == self.info_hash => merkle::sha256(&raw) == v2.0,
+                    _ => sha1(&raw) == self.info_hash.0,
+                };
+                if ok {
+                    match Info::parse(&raw) {
+                        Ok(info) => {
+                            self.set_info(info, cx);
+                            let keys: Vec<u64> = self.peers.keys().copied().collect();
+                            for k in keys {
+                                self.update_interest(k);
+                            }
+                        }
+                        Err(e) => {
+                            cx.events
+                                .push(TorrentEvent::Error(format!("metadata: {e}")));
+                            self.meta = None;
+                        }
                     }
                 } else {
-                    self.request_metadata(cx);
+                    self.meta = None; // start over
+                    self.blame(&sources, cx);
                 }
             }
             MetadataMsg::Reject(piece) => {
                 if let Some(meta) = &mut self.meta {
-                    meta.asked.remove(&piece);
+                    if meta
+                        .asked
+                        .get(&piece)
+                        .is_some_and(|(asked, _)| *asked == key)
+                    {
+                        meta.asked.remove(&piece);
+                    }
                 }
             }
         }
@@ -2679,9 +2840,11 @@ impl TorrentState {
                 .find_map(|p| p.metadata_size)
                 .filter(|&s| s > 0 && s <= MAX_METADATA);
             let Some(size) = size else { return };
+            let pieces = (size as usize).div_ceil(METADATA_PIECE);
             self.meta = Some(MetaDl {
                 size,
-                pieces: vec![None; (size as usize).div_ceil(METADATA_PIECE)],
+                pieces: vec![None; pieces],
+                sources: vec![None; pieces],
                 asked: HashMap::new(),
             });
         }
@@ -2852,10 +3015,22 @@ impl TorrentState {
             return self.reject_hashes(key, r);
         };
         if r.base_layer == ph {
+            let busy = self
+                .peers
+                .get(&key)
+                .is_none_or(|p| p.hash_serving >= MAX_HASH_SERVING);
+            if r.length > MAX_SERVED_HASHES || busy || !self.may_upload() {
+                return self.reject_hashes(key, r);
+            }
             match tree.hashes(index, r.length, r.proof_layers) {
                 Some(hashes) => {
+                    let bytes = (hashes.len() as u64).saturating_mul(32);
+                    self.up.take(bytes);
+                    self.rates.up_take(bytes);
                     if let Some(p) = self.peers.get_mut(&key) {
+                        p.hash_serving += 1;
                         p.send(&Message::Hashes { req: r, hashes });
+                        p.hash_serving = p.hash_serving.saturating_sub(1);
                     }
                 }
                 None => self.reject_hashes(key, r),
@@ -2869,6 +3044,7 @@ impl TorrentState {
             .is_none_or(|p| p.hash_serving >= MAX_HASH_SERVING);
         if r.base_layer != 0
             || r.length != bpp
+            || r.length > MAX_SERVED_HASHES
             || busy
             || !self.have.get(piece as usize)
             || self.storage.is_none()
@@ -3439,6 +3615,28 @@ fn add_allowed_fast(set: &mut HashSet<u32>, index: u32, n: usize, has_info: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_left_matches_piece_sizes() {
+        let payload = vec![7u8; 10];
+        let mi = crate::metainfo::Builder::new("left.bin")
+            .piece_length(4)
+            .build_bytes(&payload)
+            .unwrap();
+        let info = mi.info;
+        assert_eq!(info.num_pieces(), 3);
+        for bits in 0..8usize {
+            let mut have = Bitfield::new(3);
+            for i in 0..3 {
+                have.set(i, bits & (1 << i) != 0);
+            }
+            let slow: u64 = (0..info.num_pieces())
+                .filter(|&p| !have.get(p))
+                .map(|p| u64::from(info.piece_size(p)))
+                .sum();
+            assert_eq!(bytes_left(&info, &have), slow, "bits {bits:03b}");
+        }
+    }
 
     #[test]
     fn allowed_fast_requires_info_and_is_bounded() {

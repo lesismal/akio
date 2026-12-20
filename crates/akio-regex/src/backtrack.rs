@@ -74,9 +74,10 @@ fn run(prog: &Prog, text: &str, start: usize, out: &mut [usize], sc: &mut Scratc
     let mut hi = start;
     let mut found = false;
     let mut at = start;
+    let mut steps = 0u64;
     loop {
         out.fill(NONE);
-        if walk(prog, insts, text, start, at, out, sc, &mut hi) {
+        if walk(prog, insts, text, start, at, out, sc, &mut hi, &mut steps) {
             found = true;
             break;
         }
@@ -89,6 +90,7 @@ fn run(prog: &Prog, text: &str, start: usize, out: &mut [usize], sc: &mut Scratc
     if let Some(v) = sc.visited.get_mut(..used) {
         v.fill(0);
     }
+    crate::add_work(steps);
     found
 }
 
@@ -103,6 +105,7 @@ fn walk(
     out: &mut [usize],
     sc: &mut Scratch,
     hi: &mut usize,
+    steps: &mut u64,
 ) -> bool {
     if prog.anchored() && from != 0 {
         return false;
@@ -131,6 +134,7 @@ fn walk(
                 break;
             }
             *w |= mask;
+            *steps = steps.saturating_add(1);
             if at > *hi {
                 *hi = at;
             }

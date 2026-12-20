@@ -229,6 +229,10 @@ pub(crate) struct ChunkDecoder {
     /// Bytes of the current chunk extension.
     ext: u16,
     trailer: Vec<u8>,
+    /// The trailer section's last byte was CR, awaiting LF.
+    trailer_cr: bool,
+    /// Bytes in the trailer line being read (0 at the start of a line).
+    trailer_line: usize,
 }
 
 const MAX_TRAILER_BYTES: usize = 8 << 10;
@@ -261,6 +265,8 @@ impl ChunkDecoder {
             digits: 0,
             ext: 0,
             trailer: Vec::new(),
+            trailer_cr: false,
+            trailer_line: 0,
         }
     }
 
@@ -376,17 +382,35 @@ impl ChunkDecoder {
                     i += 1;
                 }
                 St::Trailer => {
-                    self.trailer.push(b);
+                    // Field-line framing as strict as St::Ext: CRLF only, no bare CR or LF,
+                    // no control bytes except HTAB inside a line.
+                    if self.trailer_cr {
+                        if b != b'\n' {
+                            return Err(ChunkError::Bad);
+                        }
+                        self.trailer_cr = false;
+                        self.trailer.push(b);
+                        let empty = self.trailer_line == 0;
+                        self.trailer_line = 0;
+                        if empty {
+                            if self.trailer == b"\r\n" {
+                                self.trailer.clear();
+                            }
+                            self.st = St::Done;
+                        }
+                    } else if b == b'\r' {
+                        self.trailer_cr = true;
+                        self.trailer.push(b);
+                    } else {
+                        if b == b'\n' || (b < 0x20 && b != b'\t') || b == 0x7f {
+                            return Err(ChunkError::Bad);
+                        }
+                        self.trailer_line += 1;
+                        self.trailer.push(b);
+                    }
                     i += 1;
                     if self.trailer.len() > MAX_TRAILER_BYTES {
                         return Err(ChunkError::Bad);
-                    }
-                    // An empty line (just CRLF at the start, or CRLFCRLF after fields) ends it.
-                    if self.trailer == b"\r\n" {
-                        self.trailer.clear();
-                        self.st = St::Done;
-                    } else if self.trailer.ends_with(b"\r\n\r\n") {
-                        self.st = St::Done;
                     }
                 }
                 St::Done => unreachable!(),
@@ -460,6 +484,29 @@ mod tests {
             Err(ChunkError::Bad),
             "absurd size is refused before it can overflow"
         );
+    }
+
+    #[test]
+    fn trailer_lines_require_crlf_and_no_controls() {
+        for bad in [
+            b"0\r\nX: 1\n\nGET /x HTTP/1.1\r\n\r\n".as_slice(),
+            b"0\r\nX: 1\rX: 2\r\n\r\n",
+            b"0\r\nX: a\x01b\r\n\r\n",
+            b"0\r\nX: a\x7fb\r\n\r\n",
+            b"0\r\nX: 1\r\n\nGET /x HTTP/1.1\r\n\r\n",
+        ] {
+            let mut out = Vec::new();
+            assert_eq!(
+                ChunkDecoder::new().feed(bad, &mut out, 100),
+                Err(ChunkError::Bad),
+                "{bad:?}"
+            );
+        }
+        let mut d = ChunkDecoder::new();
+        let mut out = Vec::new();
+        assert_eq!(d.feed(b"0\r\nX: a\tb\r\n\r\nrest", &mut out, 100), Ok(13));
+        assert!(d.is_done());
+        assert_eq!(d.trailers().get("x"), Some("a\tb"));
     }
 
     #[test]

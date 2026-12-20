@@ -176,6 +176,8 @@ fn raw_v6() -> Option<(UdpSocket, Vec<u32>)> {
             ok |= s.join_multicast_v6(&GROUP_V6, i).is_ok();
         }
         if ok {
+            // RFC 6762 §11: mDNS sources must send with hop limit 255.
+            akio_sys::set_multicast_hops_v6(&s, 255)?;
             s.set_nonblocking(false).map(|()| s)
         } else {
             Err(std::io::Error::other("no interface takes ff02::fb"))
@@ -741,6 +743,8 @@ fn ipv4_ifaces() -> Vec<(u32, Ipv4Addr)> {
 /// A raw socket on the shared IPv4 mDNS port, member of `224.0.0.251` on each of `ifs`.
 fn raw_v4(ifs: &[(u32, Ipv4Addr)]) -> Option<UdpSocket> {
     let s = akio_sys::listen_udp((Ipv4Addr::UNSPECIFIED, PORT).into(), true).ok()?;
+    // RFC 6762 §11: mDNS sources must send with TTL 255.
+    s.set_multicast_ttl_v4(255).ok()?;
     let mut ok = false;
     for (_, a) in ifs {
         ok |= s.join_multicast_v4(&GROUP_V4, a).is_ok();

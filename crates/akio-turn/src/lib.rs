@@ -1112,10 +1112,23 @@ impl Acceptor for TurnDtls {
             c.enable_rx_ttl();
         }
         let shard = self.0.shard_of(c.peer_addr(), Wire::Dtls);
-        let session = self.1.session(c.peer_addr());
-        lock(&self.0.shards[shard])
-            .clients
-            .insert(c.peer_addr(), ClientConn::Dtls(c.clone(), session.clone()));
+        // If this address still names a migrated association (its allocation is keyed by this
+        // address, but its live DTLS connection and session moved by CID), feed the datagram
+        // into that session and do not replace the client entry: a fresh unauthenticated
+        // handshake here must not inherit the victim's allocation.
+        let existing = match lock(&self.0.shards[shard]).clients.get(&c.peer_addr()) {
+            Some(ClientConn::Dtls(_, s)) => Some(s.clone()),
+            _ => None,
+        };
+        let session = if let Some(session) = existing {
+            session
+        } else {
+            let session = self.1.session(c.peer_addr());
+            lock(&self.0.shards[shard])
+                .clients
+                .insert(c.peer_addr(), ClientConn::Dtls(c.clone(), session.clone()));
+            session
+        };
         TurnDtlsClient {
             inner: self.0.clone(),
             dtls: self.1.clone(),

@@ -473,3 +473,31 @@ fn async_anti_replay_store_suspends_the_handshake() {
     assert_eq!(async_store_request(57, true), (EarlyData::Accepted, true));
     assert_eq!(async_store_request(58, false), (EarlyData::Rejected, false));
 }
+
+#[test]
+fn early_stream_flag_is_kept_for_delivered_stream_events() {
+    let (mut sim, tls) = zsim(59, true, false);
+    prime(&mut sim, &tls, zcfg());
+    let h = sim.connect(&tls, zcfg(), None);
+    let id = sim.cconn(h).open(Dir::Uni).expect("0-RTT stream");
+    sim.cconn(h)
+        .write(id, Bytes::copy_from_slice(b"x"))
+        .expect("write");
+    sim.cconn(h).finish(id).expect("finish");
+    let mut saw = false;
+    let ok = sim.run_until(Duration::from_secs(5), |s| {
+        if let Some(sh) = s.server_handle() {
+            for e in s.events(true, sh) {
+                if matches!(e, Event::StreamData(sid, _, true) if sid == id) {
+                    saw = true;
+                }
+            }
+        }
+        saw
+    });
+    assert!(ok, "no early stream event");
+    assert!(
+        sim.sconn().is_early(id),
+        "early marker lost after FIN freed the stream"
+    );
+}

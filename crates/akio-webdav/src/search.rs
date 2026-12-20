@@ -2,6 +2,7 @@
 //! scopes to look in, a condition, an order and a limit.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use crate::xml::{DAV, Element, Name};
 
@@ -111,11 +112,17 @@ fn expr(el: &Element) -> Option<Expr> {
         "gt" => cmp(Op::Gt),
         "lte" => cmp(Op::Lte),
         "gte" => cmp(Op::Gte),
-        "like" => Some(Expr::Like {
-            prop: prop_name(el)?,
-            pattern: literal(el)?,
-            caseless: caseless(el),
-        }),
+        "like" => {
+            let pattern = literal(el)?;
+            if pattern.chars().count() > MAX_LIKE_PATTERN {
+                return None;
+            }
+            Some(Expr::Like {
+                prop: prop_name(el)?,
+                pattern,
+                caseless: caseless(el),
+            })
+        }
         "is-collection" => Some(Expr::IsCollection),
         "is-defined" => Some(Expr::IsDefined(prop_name(el)?)),
         "contains" => Some(Expr::Contains(el.text_deep())),
@@ -249,6 +256,8 @@ fn date_secs(s: &str) -> Option<u64> {
 }
 
 /// SQL-style `like`: `%` any run, `_` any one character, `\` escapes the next.
+pub(crate) const MAX_LIKE_PATTERN: usize = 255;
+
 pub(crate) fn like(value: &str, pattern: &str, caseless: bool) -> bool {
     let (v, p): (Vec<char>, Vec<char>) = if caseless {
         (
@@ -258,6 +267,9 @@ pub(crate) fn like(value: &str, pattern: &str, caseless: bool) -> bool {
     } else {
         (value.chars().collect(), pattern.chars().collect())
     };
+    if p.len() > MAX_LIKE_PATTERN {
+        return false;
+    }
     // Tokens: Some(c) a literal, None for `_`, and `%` kept apart.
     #[derive(Clone, Copy, PartialEq)]
     enum T {
@@ -273,40 +285,66 @@ pub(crate) fn like(value: &str, pattern: &str, caseless: bool) -> bool {
                 toks.push(T::Lit(p[i + 1]));
                 i += 1;
             }
-            '%' => toks.push(T::Any),
+            '%' => {
+                if toks.last() != Some(&T::Any) {
+                    toks.push(T::Any);
+                }
+            }
             '_' => toks.push(T::One),
             c => toks.push(T::Lit(c)),
         }
         i += 1;
     }
-    // Iterative matching with backtracking to the last `%`.
-    let (mut vi, mut ti) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while vi < v.len() {
-        match toks.get(ti) {
-            Some(T::Lit(c)) if *c == v[vi] => {
-                vi += 1;
-                ti += 1;
+    // A bit-parallel NFA: one bit per token position (at most 256 bits after collapsing `%`),
+    // so each value character costs only a few word operations.
+    let m = toks.len();
+    let words = m.div_ceil(64).max(1);
+    let mut any = vec![0u64; words];
+    let mut one = vec![0u64; words];
+    let mut lits: HashMap<char, Vec<u64>> = HashMap::new();
+    for (i, t) in toks.iter().enumerate() {
+        match *t {
+            T::Any => any[i / 64] |= 1u64 << (i % 64),
+            T::One => one[i / 64] |= 1u64 << (i % 64),
+            T::Lit(c) => {
+                lits.entry(c).or_insert_with(|| vec![0u64; words])[i / 64] |= 1u64 << (i % 64);
             }
-            Some(T::One) => {
-                vi += 1;
-                ti += 1;
-            }
-            Some(T::Any) => {
-                star = Some((ti, vi));
-                ti += 1;
-            }
-            _ => match star {
-                Some((st, sv)) => {
-                    ti = st + 1;
-                    vi = sv + 1;
-                    star = Some((st, sv + 1));
-                }
-                None => return false,
-            },
         }
     }
-    toks[ti..].iter().all(|t| *t == T::Any)
+    let shift_or = |src: &[u64], dst: &mut [u64]| {
+        let mut carry = 0u64;
+        for (d, s) in dst.iter_mut().zip(src) {
+            let v = *s;
+            *d |= (v << 1) | carry;
+            carry = v >> 63;
+        }
+    };
+    let mut state = vec![0u64; words];
+    state[0] = 1;
+    let closure = |state: &mut Vec<u64>| {
+        let start: Vec<u64> = state.iter().zip(&any).map(|(s, a)| s & a).collect();
+        shift_or(&start, state);
+    };
+    closure(&mut state);
+    let mut next = vec![0u64; words];
+    let mut go = vec![0u64; words];
+    let zero = vec![0u64; words];
+    for c in v {
+        let lit = lits.get(&c).unwrap_or(&zero);
+        for i in 0..words {
+            next[i] = state[i] & any[i];
+            go[i] = state[i] & (one[i] | lit[i]);
+        }
+        shift_or(&go, &mut next);
+        closure(&mut next);
+        std::mem::swap(&mut state, &mut next);
+        if state.iter().all(|&x| x == 0) {
+            return false;
+        }
+    }
+    let tail: Vec<u64> = state.iter().zip(&any).map(|(s, a)| s & a).collect();
+    shift_or(&tail, &mut state);
+    state[m / 64] & (1u64 << (m % 64)) != 0
 }
 
 impl Expr {
@@ -469,6 +507,14 @@ mod tests {
         assert!(like("ABC", "a%", true));
         assert!(like("aXbXc", "%b%c", false));
         assert!(like("中文名", "中%", false));
+        assert!(like("", "%", false));
+        assert!(like("", "", false));
+        assert!(!like("a", "", false));
+        assert!(like("abc", "%%%c", false));
+        // The pattern bound makes a long adversarial pattern cheap to reject.
+        let value = "a".repeat(100_000);
+        let pattern = format!("%{}b", "a".repeat(254));
+        assert!(!like(&value, &pattern, false));
     }
 
     #[test]

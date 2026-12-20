@@ -220,9 +220,9 @@ impl<F: FileSystem + ?Sized> FileSystem for Arc<F> {
 // LocalFs
 // ---------------------------------------------------------------------------------------------
 
-/// A directory on the local disk. Every path is resolved under the root, and a path whose
-/// existing part leads outside it through a symbolic link is refused (`PermissionDenied`), so
-/// links inside the tree that point out of it serve nothing.
+/// A directory on the local disk. Every path is resolved under the root, and a path with a
+/// symbolic link below the root is refused (`PermissionDenied`), so links cannot bypass the
+/// path-keyed ACL, lock and property stores.
 #[derive(Debug)]
 pub struct LocalFs {
     root: PathBuf,
@@ -246,8 +246,8 @@ impl LocalFs {
         &self.root
     }
 
-    /// The local path of `path`, checked to stay inside the root: its deepest existing
-    /// ancestor (itself, when it exists) must canonicalize to a path under the root.
+    /// The local path of `path`, checked to stay inside the root and not to contain a symbolic
+    /// link below it.
     ///
     /// The root is canonical, so while no component below it is a symbolic link the path
     /// stays inside: one `lstat` per component of `path` shows that, where canonicalizing
@@ -294,46 +294,14 @@ impl LocalFs {
         Ok(p)
     }
 
-    /// [`resolve`](Self::resolve) for a path with a symbolic link in it: the deepest
-    /// existing ancestor is canonicalized and must be under the root.
-    fn resolve_links(&self, path: &DavPath) -> io::Result<PathBuf> {
-        let mut p = self.root.clone();
-        for seg in path.segments() {
-            p.push(seg);
-        }
-        let mut probe = p.as_path();
-        loop {
-            match std::fs::canonicalize(probe) {
-                Ok(c) => {
-                    if c.starts_with(&self.root) {
-                        return Ok(p);
-                    }
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "path leaves the webdav root",
-                    ));
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    // A dangling link is refused rather than written through.
-                    if std::fs::symlink_metadata(probe).is_ok() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            "dangling link",
-                        ));
-                    }
-                    match probe.parent() {
-                        Some(up) if up.starts_with(&self.root) => probe = up,
-                        _ => {
-                            return Err(io::Error::new(
-                                io::ErrorKind::PermissionDenied,
-                                "path leaves the webdav root",
-                            ));
-                        }
-                    }
-                }
-                Err(e) => return Err(e),
-            }
-        }
+    /// A symbolic link anywhere below the root is refused: the path-keyed ACL, lock and
+    /// property stores would otherwise authorize the link while the filesystem resolves the
+    /// target.
+    fn resolve_links(&self, _path: &DavPath) -> io::Result<PathBuf> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "symbolic links are not served",
+        ))
     }
 }
 
@@ -969,9 +937,9 @@ mod tests {
         );
         std::fs::write(root.join("in/file"), b"x").unwrap();
         assert!(fs.metadata(&p("/in/file/below")).is_err());
-        // A link that stays inside works.
-        fs.write(&p("/inlink/f"), b"ok").unwrap();
-        assert_eq!(std::fs::read(root.join("in/f")).unwrap(), b"ok");
+        // A link that stays inside is refused too: its path would carry no ACL of the target.
+        assert_eq!(fs.write(&p("/inlink/f"), b"ok").unwrap_err().kind(), denied);
+        assert!(!root.join("in/f").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

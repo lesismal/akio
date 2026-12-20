@@ -134,10 +134,15 @@ impl RequestInfo<'_> {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RtspConfig {
-    /// When set, every request must authenticate (Digest or Basic) as a user whose password
-    /// this returns. Checked before [`on_request`](Self::on_request): a request that fails
-    /// is answered 401 without the hook (OPTIONS is never refused).
+    /// When set, every request must authenticate (Digest, or Basic with
+    /// [`allow_basic`](Self::allow_basic)) as a user whose password this returns. Checked
+    /// before [`on_request`](Self::on_request): a request that fails is answered 401 without
+    /// the hook (OPTIONS is never refused).
     pub credentials: Option<Credentials>,
+    /// Offer and accept HTTP Basic authentication (default `false`). Basic sends the password
+    /// in clear and is not bound to the per-connection Digest nonce, so only Digest is offered
+    /// unless this is set.
+    pub allow_basic: bool,
     /// When set, sees every request (after [`credentials`](Self::credentials) accepted it)
     /// before the server handles it, on the connection's I/O thread, so it must not block: a
     /// [`Response`] returned answers the request instead (the server adds `CSeq` and does
@@ -196,6 +201,7 @@ impl Default for RtspConfig {
     fn default() -> Self {
         RtspConfig {
             credentials: None,
+            allow_basic: false,
             on_request: None,
             realm: "akio-media".to_owned(),
             write_queue_limit: 2 << 20,
@@ -220,6 +226,7 @@ impl fmt::Debug for RtspConfig {
             .field("session_timeout", &self.session_timeout)
             .field("idle_timeout", &self.idle_timeout)
             .field("credentials", &self.credentials.is_some())
+            .field("allow_basic", &self.allow_basic)
             .field("on_request", &self.on_request.is_some())
             .field("request_timeout", &self.request_timeout)
             .field("rtcp_sync", &self.rtcp_sync)
@@ -613,16 +620,24 @@ impl Acceptor for RtspServer {
         } else {
             cfg.session_timeout.as_secs().max(1)
         };
-        let id = random_hex(8);
+        let (session_hdr, id, nonce) = match random_hex(8).zip(random_hex(16)) {
+            Some((id, nonce)) => (format!("{id};timeout={secs}"), id, nonce),
+            None => {
+                // No OS randomness: no digest nonce or session id can be made safely.
+                c.close();
+                (String::new(), String::new(), String::new())
+            }
+        };
         RtspSession {
-            session_hdr: format!("{id};timeout={secs}"),
+            session_hdr,
             id,
             registered: false,
             close_after: false,
             watch,
             srv: self.0.clone(),
             parser: Parser::default(),
-            nonce: random_hex(16),
+            nonce,
+            digest_nc: None,
             path: None,
             query: String::new(),
             announced: Vec::new(),
@@ -649,16 +664,16 @@ impl Acceptor for RtspServer {
     }
 }
 
-fn random_u32() -> u32 {
+fn random_u32() -> Option<u32> {
     let mut b = [0u8; 4];
-    let _ = akio_crypto::rand::fill_random(&mut b);
-    u32::from_be_bytes(b)
+    akio_crypto::rand::fill_random(&mut b).ok()?;
+    Some(u32::from_be_bytes(b))
 }
 
-fn random_hex(n: usize) -> String {
+fn random_hex(n: usize) -> Option<String> {
     let mut b = vec![0u8; n];
-    let _ = akio_crypto::rand::fill_random(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    akio_crypto::rand::fill_random(&mut b).ok()?;
+    Some(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
 /// How a track's RTP travels.
@@ -804,13 +819,13 @@ impl Recorder {
 
     /// Sends RTCP receiver reports from `ssrc` every `every` per media (none with
     /// `Duration::ZERO`); they are collected with [`take_reports`](Self::take_reports).
-    pub(crate) fn reports(mut self, every: Duration, ssrc: u32) -> Recorder {
+    pub(crate) fn reports(mut self, every: Duration, ssrc: u32) -> Option<Recorder> {
         if every.is_zero() {
             self.rr = None;
-            return self;
+            return Some(self);
         }
         let mut b = [0u8; 8];
-        let _ = akio_crypto::rand::fill_random(&mut b);
+        akio_crypto::rand::fill_random(&mut b).ok()?;
         let cname: String = b.iter().map(|x| format!("{x:02x}")).collect();
         let epoch = Instant::now();
         let recv = self
@@ -829,7 +844,7 @@ impl Recorder {
             next: vec![None; self.media.len()],
             out: Vec::new(),
         }));
-        self
+        Some(self)
     }
 
     /// Whether receiver reports are sent (and packets need their arrival time).
@@ -1005,6 +1020,8 @@ pub struct RtspSession {
     close_after: bool,
     watch: Arc<crate::watch::Watch>,
     nonce: String,
+    /// Last accepted Digest `nc` for this connection's nonce.
+    digest_nc: Option<u32>,
     path: Option<String>,
     query: String,
     /// ANNOUNCEd media: description and track.
@@ -1235,7 +1252,10 @@ impl RtspSession {
     /// [`RtspConfig::credentials`] refuses it, then [`RtspConfig::on_request`]'s answer.
     /// `Ok`: the server handles it; the flag says the request was authenticated (or there
     /// are no credentials configured) and may grant a new media-touch window.
-    fn gate(&self, c: &Conn<Self>, req: &Request) -> Result<bool, Response> {
+    fn gate(&mut self, c: &Conn<Self>, req: &Request) -> Result<bool, Response> {
+        if self.nonce.is_empty() {
+            return Err(Response::new(503));
+        }
         let cfg = &self.srv.cfg;
         let mut user = None;
         let authenticated = if let Some(lookup) = &cfg.credentials {
@@ -1247,16 +1267,27 @@ impl RtspSession {
                 }
             }
             let authorization = req.header("authorization");
-            user = authorization
-                .and_then(|h| auth::verify(h, &req.method, &cfg.realm, &self.nonce, &**lookup));
+            user = authorization.and_then(|h| {
+                auth::verify(
+                    h,
+                    &req.method,
+                    &cfg.realm,
+                    &self.nonce,
+                    &req.uri,
+                    cfg.allow_basic,
+                    &mut self.digest_nc,
+                    &**lookup,
+                )
+            });
             if user.is_none() && req.method != "OPTIONS" {
                 if authorization.is_some() {
                     self.srv.auth_failed(ip, now);
                 }
-                let [d, b] = auth::challenges(&cfg.realm, &self.nonce);
-                return Err(Response::new(401)
-                    .header("WWW-Authenticate", d)
-                    .header("WWW-Authenticate", b));
+                let mut resp = Response::new(401);
+                for c in auth::challenges(&cfg.realm, &self.nonce, cfg.allow_basic) {
+                    resp = resp.header("WWW-Authenticate", c);
+                }
+                return Err(resp);
             }
             if user.is_some() {
                 self.srv.auth_succeeded(ip);
@@ -1382,6 +1413,9 @@ impl RtspSession {
             return Response::new(415);
         }
         self.query = query;
+        let Some(ssrc) = random_u32() else {
+            return Response::new(503);
+        };
         let publisher = match self.srv.hub.reserve(&path, self.peer(c)) {
             Ok(p) => p,
             Err(e) => return Response::new(hub_status(&e)),
@@ -1389,9 +1423,12 @@ impl RtspSession {
         let Some(rec) = Recorder::new(Arc::new(publisher), &s.media) else {
             return Response::new(415);
         };
-        let rec = rec
+        let Some(rec) = rec
             .sync(self.srv.cfg.rtcp_sync)
-            .reports(self.srv.cfg.receiver_report_interval, random_u32());
+            .reports(self.srv.cfg.receiver_report_interval, ssrc)
+        else {
+            return Response::new(503);
+        };
         self.announced = s.media;
         self.path = Some(path);
         self.recorder = Some(Arc::new(Mutex::new(rec)));
@@ -1427,7 +1464,8 @@ impl RtspSession {
                         || after_query == Some(ctl)
                 })
             });
-            let Some(i) = found.or_else(|| track_id(last)) else {
+            let Some(i) = found.or_else(|| track_id(last).filter(|&i| i < self.announced.len()))
+            else {
                 return Response::new(404);
             };
             i
@@ -1488,11 +1526,20 @@ impl RtspSession {
                 Some(Path::Udp { rtp, rtcp }) => Some([*rtp, *rtcp]),
                 _ => None,
             };
+            let w = Arc::downgrade(&self.watch);
             let mut routes = lock(&self.srv.routes);
+            for addr in [rtp_addr, rtcp_addr] {
+                if routes
+                    .get(&addr)
+                    .is_some_and(|r| r.watch.upgrade().is_some() && !r.watch.ptr_eq(&w))
+                {
+                    // Another live session owns this source address.
+                    return Response::new(455);
+                }
+            }
             if let Some(old) = old {
                 // A re-SETUP replaces this media's transport: retire the old client ports
                 // when they are still this session's routes.
-                let w = Arc::downgrade(&self.watch);
                 for addr in old {
                     if routes.get(&addr).is_some_and(|r| r.watch.ptr_eq(&w)) {
                         routes.remove(&addr);
@@ -1506,7 +1553,7 @@ impl RtspSession {
                         rec: rec.clone(),
                         media: index,
                         rtcp: rtcp_addr,
-                        watch: Arc::downgrade(&self.watch),
+                        watch: w.clone(),
                     },
                 );
             }

@@ -140,10 +140,11 @@ pub(crate) fn extensions<'a>(r: &mut Reader<'a>) -> DResult<Vec<(u16, &'a [u8])>
         return Ok(out); // the extensions block may be absent (TLS 1.2 hellos)
     }
     let mut x = r.sub16()?;
+    let mut seen: std::collections::HashSet<u16> = std::collections::HashSet::new();
     while !x.is_empty() {
         let t = x.u16()?;
         let d = x.vec16()?;
-        if out.iter().any(|(o, _)| *o == t) {
+        if !seen.insert(t) {
             return fatal(Alert::IllegalParameter, "duplicate extension");
         }
         out.push((t, d));
@@ -289,13 +290,14 @@ impl<'a> ClientHello<'a> {
                 EXT_KEY_SHARE => {
                     let mut l = x.sub16()?;
                     let mut v: Vec<(u16, &[u8])> = Vec::new();
+                    let mut seen: std::collections::HashSet<u16> = std::collections::HashSet::new();
                     while !l.is_empty() {
                         let g = l.u16()?;
                         let k = l.vec16()?;
                         if k.is_empty() {
                             return fatal(Alert::IllegalParameter, "empty key share");
                         }
-                        if v.iter().any(|(o, _)| *o == g) {
+                        if !seen.insert(g) {
                             return fatal(Alert::IllegalParameter, "duplicate key share");
                         }
                         v.push((g, k));
@@ -579,14 +581,13 @@ pub(crate) fn parse_certificate13(body: &[u8], ocsp_asked: bool) -> DResult<Cert
             return fatal(Alert::DecodeError, "empty certificate");
         }
         let mut e = l.sub16()?;
-        let mut seen: Vec<u16> = Vec::new();
+        let mut seen: std::collections::HashSet<u16> = std::collections::HashSet::new();
         while !e.is_empty() {
             let t = e.u16()?;
             let d = e.vec16()?;
-            if seen.contains(&t) {
+            if !seen.insert(t) {
                 return fatal(Alert::IllegalParameter, "duplicate extension");
             }
-            seen.push(t);
             if t != EXT_STATUS_REQUEST || !ocsp_asked {
                 return fatal(
                     Alert::UnsupportedExtension,
@@ -755,6 +756,50 @@ mod tests {
             ext(o, 1, |_| {});
         });
         assert!(extensions(&mut Reader::new(&b)).is_err());
+    }
+
+    #[test]
+    fn many_distinct_extensions_parse_without_quadratic_work() {
+        let mut b = Vec::new();
+        put_vec(&mut b, 2, |o| {
+            for t in 0..16_000u16 {
+                ext(o, t, |_| {});
+            }
+        });
+        let parsed = extensions(&mut Reader::new(&b)).unwrap();
+        assert_eq!(parsed.len(), 16_000);
+        // A duplicate after many distinct ones is still rejected.
+        let mut b = Vec::new();
+        put_vec(&mut b, 2, |o| {
+            for t in 0..16_000u16 {
+                ext(o, t, |_| {});
+            }
+            ext(o, 15_999, |_| {});
+        });
+        let e = extensions(&mut Reader::new(&b)).unwrap_err();
+        assert_eq!(e.alert, Alert::IllegalParameter);
+    }
+
+    #[test]
+    fn duplicate_key_share_groups_rejected() {
+        let mut body = Vec::new();
+        put_u16(&mut body, TLS12);
+        body.extend_from_slice(&[0u8; 32]);
+        put_vec8(&mut body, &[]);
+        put_vec(&mut body, 2, |o| put_u16(o, 0x1301));
+        put_vec8(&mut body, &[0]);
+        put_vec(&mut body, 2, |o| {
+            ext(o, EXT_KEY_SHARE, |o| {
+                put_vec(o, 2, |o| {
+                    for g in [23u16, 23] {
+                        put_u16(o, g);
+                        put_vec16(o, &[1, 2, 3]);
+                    }
+                });
+            });
+        });
+        let e = ClientHello::parse(&body).unwrap_err();
+        assert_eq!(e.alert, Alert::IllegalParameter);
     }
 
     #[test]

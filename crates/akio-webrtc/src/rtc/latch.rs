@@ -165,6 +165,23 @@ impl Rtc {
             && self.latch.comps[i].latched
             && self.ice.send_pair_of(comp).is_some();
         if !keep {
+            // A pending handshake towards a tentative source belongs to the old pair:
+            // cancel it (and its route) before the description's address takes over.
+            if let Some(t) = self.latch.tentative[i].take() {
+                if comp == 2 {
+                    self.rtcp.dtls = None;
+                    self.rtcp.first = None;
+                    self.rtcp.dtls_up = false;
+                } else {
+                    self.dtls = None;
+                    self.remote_addr = None;
+                    self.remote_local = None;
+                }
+                if !self.xt.gone_remotes.contains(&t.source) && self.xt.gone_remotes.len() < 16 {
+                    self.xt.gone_remotes.push(t.source);
+                }
+                self.xt.new_remotes.retain(|a| *a != t.source);
+            }
             if let Some(old) = self.latch.sdp[i] {
                 if old != sdp {
                     // The description moved the remote: the old address must no longer route
@@ -457,12 +474,24 @@ impl Rtc {
     }
 
     /// Component `comp`'s tentative handshake completed (its certificate matched): the latch
-    /// holds.
-    pub(super) fn latch_dtls_done(&mut self, now: Instant, comp: u16) {
+    /// holds. `false` when the tentative entry no longer matches the current pair or
+    /// description (a description was renegotiated meanwhile): the association must be
+    /// dropped and the entry was cleared.
+    pub(super) fn latch_dtls_done(&mut self, now: Instant, comp: u16) -> bool {
         let i = usize::from(comp.clamp(1, 2)) - 1;
         let Some(t) = self.latch.tentative[i].take() else {
-            return;
+            return true;
         };
+        if !self.ice.send_pair_of(comp).is_some_and(|p| p.1 == t.source)
+            || self.latch.sdp[i] != Some(t.sdp)
+        {
+            akio_log::debug!(target: "akio_webrtc", "stale DTLS handshake with {}: not latched", t.source);
+            if !self.xt.gone_remotes.contains(&t.source) && self.xt.gone_remotes.len() < 16 {
+                self.xt.gone_remotes.push(t.source);
+            }
+            self.xt.new_remotes.retain(|a| *a != t.source);
+            return false;
+        }
         akio_log::debug!(target: "akio_webrtc", "latched component {comp}'s DTLS handshake onto {}", t.source);
         let c = &mut self.latch.comps[i];
         c.latched = true;
@@ -471,6 +500,7 @@ impl Rtc {
         if !self.xt.sdp_remotes.contains(&t.sdp) && self.xt.gone_remotes.len() < 16 {
             self.xt.gone_remotes.push(t.sdp);
         }
+        true
     }
 
     /// Component `comp`'s tentative handshake failed or was closed: back to the description's

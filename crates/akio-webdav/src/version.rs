@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
@@ -204,6 +205,23 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The most versions one history may keep.
+const MAX_VERSIONS_PER_HISTORY: usize = 1024;
+/// The most bytes all retained version and working contents may take.
+const MAX_RETAINED_BYTES: u64 = 64 << 20;
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn storage_full() -> io::Error {
+    io::Error::new(io::ErrorKind::StorageFull, "version store is full")
+}
+
+fn content_len(content: &Content) -> u64 {
+    match content {
+        Content::Bytes(b) => b.len() as u64,
+        Content::File { len, .. } => *len,
+    }
+}
+
 fn nf() -> io::Error {
     io::Error::from(io::ErrorKind::NotFound)
 }
@@ -317,8 +335,15 @@ impl VersionStore {
                 if let Some(parent) = f.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                let tmp = f.with_extension("tmp");
-                let mut out = std::fs::File::create(&tmp)?;
+                let tmp = f.with_extension(format!(
+                    "tmp-{}-{}",
+                    std::process::id(),
+                    TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+                ));
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&tmp)?;
                 let len = match content {
                     Content::Bytes(b) => {
                         io::Write::write_all(&mut out, &b)?;
@@ -359,6 +384,71 @@ impl VersionStore {
         }
     }
 
+    fn stored_len(&self, key: Key) -> u64 {
+        match &self.contents {
+            Contents::Mem(m) => lock(m).get(&key).map_or(0, |v| v.len() as u64),
+            Contents::Dir(d) => std::fs::metadata(Self::file(d, key)).map_or(0, |m| m.len()),
+        }
+    }
+
+    /// The bytes retained by all version and working contents.
+    fn retained_bytes(&self, m: &Model) -> u64 {
+        let mut total = 0u64;
+        for hist in m.histories.values() {
+            for v in &hist.versions {
+                total = total.saturating_add(v.len);
+            }
+        }
+        for id in m.working.keys() {
+            total = total.saturating_add(self.stored_len(Key::Working(*id)));
+        }
+        total
+    }
+
+    fn has_room(&self, m: &Model, extra: u64) -> bool {
+        self.retained_bytes(m).saturating_add(extra) <= MAX_RETAINED_BYTES
+    }
+
+    /// Whether any VCR, working resource, baseline or collection version still names `h`.
+    fn history_referenced(m: &Model, h: u64) -> bool {
+        m.vcrs.values().any(|v| v.history == h)
+            || m.working.values().any(|w| w.history == h)
+            || m.vccs.values().any(|v| {
+                v.baselines
+                    .iter()
+                    .any(|b| b.entries.iter().any(|(_, bh, _)| *bh == h))
+            })
+            || m.histories.iter().any(|(id, hist)| {
+                *id != h
+                    && hist.versions.iter().any(|v| {
+                        v.members
+                            .as_ref()
+                            .is_some_and(|ms| ms.iter().any(|(_, mh)| *mh == h))
+                    })
+            })
+    }
+
+    fn take_unreferenced_histories(m: &mut Model) -> Vec<(u64, History)> {
+        let mut gone = Vec::new();
+        loop {
+            let ids: Vec<u64> = m
+                .histories
+                .keys()
+                .copied()
+                .filter(|h| !Self::history_referenced(m, *h))
+                .collect();
+            if ids.is_empty() {
+                break;
+            }
+            for h in ids {
+                if let Some(hist) = m.histories.remove(&h) {
+                    gone.push((h, hist));
+                }
+            }
+        }
+        gone
+    }
+
     /// Puts `path` under version control: a new history whose version 1 holds `content`
     /// (a file) or `members` (a collection).
     pub(crate) fn start(
@@ -368,12 +458,20 @@ impl VersionStore {
         members: Option<Vec<(String, u64)>>,
         creator: Option<&str>,
     ) -> io::Result<u64> {
-        let id = lock(&self.model).id();
+        let mut m = lock(&self.model);
+        let id = m.id();
+        let new_bytes = match (&content, &members) {
+            (Some(c), _) => content_len(c),
+            (None, Some(ms)) => ms.len() as u64,
+            (None, None) => 0,
+        };
+        if !self.has_room(&m, new_bytes) {
+            return Err(storage_full());
+        }
         let len = match content {
             Some(c) => self.put(Key::Version(id, 1), c)?,
             None => members.as_ref().map_or(0, |m| m.len() as u64),
         };
-        let mut m = lock(&self.model);
         m.histories.insert(
             id,
             History {
@@ -407,26 +505,48 @@ impl VersionStore {
 
     /// Adds a version to history `h`.
     pub(crate) fn add(&self, h: u64, v: NewVersion) -> io::Result<u32> {
-        let n = {
-            let m = lock(&self.model);
-            m.histories.get(&h).ok_or_else(nf)?.latest() + 1
-        };
-        let len = match v.content {
-            Some(c) => self.put(Key::Version(h, n), c)?,
-            None => v.members.as_ref().map_or(0, |m| m.len() as u64),
-        };
+        let NewVersion {
+            content,
+            members,
+            preds,
+            creator,
+            comment,
+            activity,
+        } = v;
         let mut m = lock(&self.model);
+        let n = {
+            let hist = m.histories.get(&h).ok_or_else(nf)?;
+            if hist.versions.len() >= MAX_VERSIONS_PER_HISTORY {
+                return Err(storage_full());
+            }
+            hist.latest().checked_add(1).ok_or_else(storage_full)?
+        };
+        let new_bytes = match (&content, &members) {
+            (Some(c), _) => content_len(c),
+            (None, Some(ms)) => ms.len() as u64,
+            (None, None) => 0,
+        };
+        if !self.has_room(&m, new_bytes) {
+            return Err(storage_full());
+        }
+        let len = match content {
+            Some(c) => self.put(Key::Version(h, n), c)?,
+            None => members.as_ref().map_or(0, |m| m.len() as u64),
+        };
         let hist = m.histories.get_mut(&h).ok_or_else(nf)?;
+        if hist.versions.iter().any(|v| v.n == n) {
+            return Err(storage_full());
+        }
         hist.versions.push(Version {
             n,
             created: SystemTime::now(),
             len,
-            creator: v.creator,
-            comment: v.comment,
-            preds: v.preds,
+            creator,
+            comment,
+            preds,
             labels: Vec::new(),
-            activity: v.activity,
-            members: v.members,
+            activity,
+            members,
         });
         Ok(n)
     }
@@ -442,8 +562,29 @@ impl VersionStore {
         }
     }
 
-    pub(crate) fn bind_vcr(&self, path: &DavPath, vcr: Vcr) {
-        lock(&self.model).vcrs.insert(path.clone(), vcr);
+    /// Binds `path` to version `n` of history `h` if that version still exists, in one lock
+    /// with the history check; returns whether a new VCR binding was created.
+    pub(crate) fn bind_materialized_vcr(&self, path: &DavPath, h: u64, n: u32) -> Option<bool> {
+        let mut m = lock(&self.model);
+        m.histories.get(&h)?.get(n)?;
+        let was_new = !m.vcrs.contains_key(path);
+        if m.vcrs.get(path).is_some_and(|v| v.history == h) {
+            if let Some(v) = m.vcrs.get_mut(path) {
+                v.checked_in = n;
+            }
+        } else {
+            m.vcrs.insert(
+                path.clone(),
+                Vcr {
+                    history: h,
+                    checked_in: n,
+                    checked_out: None,
+                    merge_set: Vec::new(),
+                    activity: None,
+                },
+            );
+        }
+        Some(was_new)
     }
 
     /// Adds, sets or removes `label` on version `n` of `h`. `Err` names the precondition that
@@ -495,11 +636,19 @@ impl VersionStore {
         content: Option<Content>,
         activity: Option<String>,
     ) -> io::Result<u64> {
-        let id = lock(&self.model).id();
+        let mut m = lock(&self.model);
+        if m.histories.get(&h).and_then(|hist| hist.get(n)).is_none() {
+            return Err(nf());
+        }
+        let new_bytes = content.as_ref().map_or(0, content_len);
+        if !self.has_room(&m, new_bytes) {
+            return Err(storage_full());
+        }
+        let id = m.id();
         if let Some(c) = content {
             self.put(Key::Working(id), c)?;
         }
-        lock(&self.model).working.insert(
+        m.working.insert(
             id,
             Working {
                 id,
@@ -512,28 +661,56 @@ impl VersionStore {
         Ok(id)
     }
 
+    /// Replaces a working resource's content under the same retained-byte bound as versions.
+    pub(crate) fn put_working(&self, id: u64, content: Content) -> io::Result<u64> {
+        let m = lock(&self.model);
+        if !m.working.contains_key(&id) {
+            return Err(nf());
+        }
+        let old = self.stored_len(Key::Working(id));
+        let new = content_len(&content);
+        if self
+            .retained_bytes(&m)
+            .saturating_sub(old)
+            .saturating_add(new)
+            > MAX_RETAINED_BYTES
+        {
+            return Err(storage_full());
+        }
+        self.put(Key::Working(id), content)
+    }
+
     pub(crate) fn working(&self, id: u64) -> Option<Working> {
         lock(&self.model).working.get(&id).cloned()
     }
 
     pub(crate) fn remove_working(&self, id: u64) {
+        let gone = {
+            let mut m = lock(&self.model);
+            m.working.remove(&id);
+            Self::take_unreferenced_histories(&mut m)
+        };
+        self.drop_content(Key::Working(id));
+        for (h, hist) in gone {
+            for v in hist.versions {
+                self.drop_content(Key::Version(h, v.n));
+            }
+        }
+    }
+
+    /// Removes a working resource but keeps its history, as a CHECKIN just added a version to
+    /// it and returns that version's URL.
+    pub(crate) fn remove_working_keep_history(&self, id: u64) {
         lock(&self.model).working.remove(&id);
         self.drop_content(Key::Working(id));
     }
 
-    /// Removes history `h` with its versions' contents; `false` when a VCR, working resource
-    /// or configuration baseline still uses it.
+    /// Removes history `h` with its versions' contents; `false` when a VCR, working resource,
+    /// configuration baseline or collection version still uses it.
     pub(crate) fn remove_history(&self, h: u64) -> bool {
         let gone = {
             let mut m = lock(&self.model);
-            if m.vcrs.values().any(|v| v.history == h)
-                || m.working.values().any(|w| w.history == h)
-                || m.vccs.values().any(|v| {
-                    v.baselines
-                        .iter()
-                        .any(|b| b.entries.iter().any(|(_, bh, _)| *bh == h))
-                })
-            {
+            if Self::history_referenced(&m, h) {
                 return false;
             }
             m.histories.remove(&h)
@@ -546,13 +723,21 @@ impl VersionStore {
         true
     }
 
-    /// VCRs, workspaces and configurations at or below `path` are gone (their histories
-    /// stay).
+    /// VCRs, workspaces and configurations at or below `path` are gone, together with any
+    /// version histories nothing refers to anymore.
     pub(crate) fn remove_tree(&self, path: &DavPath) {
-        let mut m = lock(&self.model);
-        m.vcrs.retain(|k, _| !path.contains(k));
-        m.workspaces.retain(|k| !path.contains(k));
-        m.vccs.retain(|_, v| !path.contains(&v.root));
+        let gone = {
+            let mut m = lock(&self.model);
+            m.vcrs.retain(|k, _| !path.contains(k));
+            m.workspaces.retain(|k| !path.contains(k));
+            m.vccs.retain(|_, v| !path.contains(&v.root));
+            Self::take_unreferenced_histories(&mut m)
+        };
+        for (h, hist) in gone {
+            for v in hist.versions {
+                self.drop_content(Key::Version(h, v.n));
+            }
+        }
     }
 
     pub(crate) fn move_tree(&self, from: &DavPath, to: &DavPath) {
@@ -721,12 +906,11 @@ mod tests {
         assert!(!s.remove_history(h));
         s.remove_working(w);
         assert!(s.read(Key::Working(w)).is_err());
-        // VCRs move; histories outlive them.
+        // VCRs move; remove_tree drops the last reference and the history's contents.
         s.move_tree(&p("/f"), &p("/g"));
         assert!(s.vcr(&p("/f")).is_none() && s.vcr(&p("/g")).is_some());
         s.remove_tree(&p("/"));
-        assert!(s.history(h).is_some());
-        assert!(s.remove_history(h));
+        assert!(s.history(h).is_none());
         assert!(s.read(Key::Version(h, 1)).is_err());
     }
 
@@ -772,5 +956,96 @@ mod tests {
         assert!(s.vcr(&p("/proj/a")).is_none());
         assert!(!s.remove_history(h1));
         assert!(s.history(h1).is_some());
+    }
+
+    #[test]
+    fn version_storage_is_bounded_and_dropped_with_its_last_reference() {
+        let s = VersionStore::default();
+        let h = s.start(&p("/v"), b(b"one"), None, None).unwrap();
+        for _ in 1..MAX_VERSIONS_PER_HISTORY {
+            s.add(
+                h,
+                NewVersion {
+                    content: b(b"x"),
+                    ..NewVersion::default()
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            s.add(
+                h,
+                NewVersion {
+                    content: b(b"x"),
+                    ..NewVersion::default()
+                }
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::StorageFull
+        );
+
+        // The retained-byte cap counts working contents as well as versions.
+        let tmp = std::env::temp_dir().join(format!("akio-webdav-full-{}", std::process::id()));
+        let file = std::fs::File::create(&tmp).unwrap();
+        file.set_len(MAX_RETAINED_BYTES + 1).unwrap();
+        let large = Content::File {
+            file,
+            len: MAX_RETAINED_BYTES + 1,
+        };
+        assert_eq!(
+            s.new_working(h, 1, Some(large), None).unwrap_err().kind(),
+            io::ErrorKind::StorageFull
+        );
+        let _ = std::fs::remove_file(&tmp);
+
+        // A collection version's member list keeps a history alive.
+        let parent = s
+            .start(&p("/c"), None, Some(vec![("child".into(), h)]), None)
+            .unwrap();
+        s.remove_tree(&p("/v"));
+        assert!(s.history(h).is_some());
+        assert!(!s.remove_history(h));
+        s.remove_tree(&p("/c"));
+        assert!(s.history(parent).is_none());
+        assert!(s.history(h).is_none());
+        assert_eq!(
+            s.new_working(h, 1, None, None).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(s.bind_materialized_vcr(&p("/x"), h, 1), None);
+    }
+
+    #[test]
+    fn concurrent_adds_get_unique_versions() {
+        use std::sync::{Arc, Barrier};
+        let s = Arc::new(VersionStore::default());
+        let h = s.start(&p("/t"), b(b"one"), None, None).unwrap();
+        let threads = 8;
+        let barrier = Arc::new(Barrier::new(threads));
+        let mut all = Vec::new();
+        for i in 0..threads {
+            let (s, b) = (s.clone(), barrier.clone());
+            all.push(std::thread::spawn(move || {
+                let content = Some(Content::Bytes(Arc::new(vec![i as u8])));
+                b.wait();
+                s.add(
+                    h,
+                    NewVersion {
+                        content,
+                        ..NewVersion::default()
+                    },
+                )
+                .unwrap()
+            }));
+        }
+        let mut numbers: Vec<u32> = all.into_iter().map(|t| t.join().unwrap()).collect();
+        numbers.sort();
+        assert_eq!(numbers, (2..=threads as u32 + 1).collect::<Vec<_>>());
+        let hist = s.history(h).unwrap();
+        assert_eq!(hist.versions.len(), threads + 1);
+        let mut ns: Vec<u32> = hist.versions.iter().map(|v| v.n).collect();
+        ns.sort();
+        assert_eq!(ns, (1..=threads as u32 + 1).collect::<Vec<_>>());
     }
 }

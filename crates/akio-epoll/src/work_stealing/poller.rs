@@ -904,8 +904,14 @@ impl RLoop {
     /// Dedicated-poller mode: polls until the poller is done.
     pub(crate) fn run(&mut self) {
         loop {
-            if self.poll_once(None) {
-                break;
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.poll_once(None)));
+            match r {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(_) => log_or_stderr(
+                    akio_log::Level::Error,
+                    format_args!("a callback panicked while a poller polled; polling goes on"),
+                ),
             }
         }
         self.shared.stats.set_running(false);

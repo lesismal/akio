@@ -84,6 +84,19 @@ fn reply_addr(t: &Target, proxy: SocketAddr) -> SocketAddr {
     }
 }
 
+/// The relay of a UDP ASSOCIATE reply: it must be on the proxy's host, so a malicious proxy
+/// cannot point the client's UDP socket at other hosts (loopback or internal services).
+fn udp_relay_addr(t: &Target, proxy: SocketAddr) -> io::Result<SocketAddr> {
+    let relay = reply_addr(t, proxy);
+    if canon(relay).ip() != canon(proxy).ip() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SOCKS5 proxy chose a UDP relay on another host",
+        ));
+    }
+    Ok(relay)
+}
+
 /// A SOCKS client: which proxy, which protocol, which credentials and timeouts. Cheap to clone.
 ///
 /// ```no_run
@@ -539,7 +552,7 @@ impl SocksClient {
                 dl.write(&s, &out)?;
                 let r = read_reply(&s, &mut hs, &dl)?;
                 dl.clear(&s)?;
-                let relay = reply_addr(&r.addr, addr);
+                let relay = udp_relay_addr(&r.addr, addr)?;
                 return Ok(BlockingUdp {
                     control: s,
                     sock,
@@ -1055,13 +1068,17 @@ impl Control {
             return;
         }
         let Some(r) = reply else { return };
+        let relay = match udp_relay_addr(&r.addr, self.proxy) {
+            Ok(relay) => relay,
+            Err(e) => return self.fail(c, e),
+        };
         if let Some(w) = &self.watch {
             w.disarm();
         }
         if let Some(g) = datagram_gss(&mut self.hs) {
             let _ = self.assoc.0.gss.set(g);
         }
-        let _ = self.assoc.0.relay.set(reply_addr(&r.addr, self.proxy));
+        let _ = self.assoc.0.relay.set(relay);
         self.finish(Ok(self.assoc.clone()));
     }
 }
@@ -1417,5 +1434,29 @@ mod tests {
             Some(Duration::from_secs(7))
         );
         assert_eq!(bind_handshake_timeout(None, None), None);
+    }
+
+    #[test]
+    fn udp_relay_must_be_on_the_proxy_host() {
+        use akio_ws::socks::Target;
+        use std::net::SocketAddr;
+        let proxy: SocketAddr = "127.0.0.1:1080".parse().unwrap();
+        let ok = |t: Target| super::udp_relay_addr(&t, proxy);
+        assert_eq!(
+            ok(Target::Addr("127.0.0.1:5000".parse().unwrap())).unwrap(),
+            "127.0.0.1:5000".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            ok(Target::Addr("0.0.0.0:0".parse().unwrap())).unwrap(),
+            "127.0.0.1:0".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            ok(Target::Name("relay.invalid".into(), 5000)).unwrap(),
+            "127.0.0.1:5000".parse::<SocketAddr>().unwrap()
+        );
+        assert!(ok(Target::Addr("127.0.0.2:5000".parse().unwrap())).is_err());
+        assert!(ok(Target::Addr("10.0.0.1:5000".parse().unwrap())).is_err());
+        // An IPv4-mapped spelling of the same proxy address is allowed.
+        assert!(ok(Target::Addr("[::ffff:127.0.0.1]:5000".parse().unwrap())).is_ok());
     }
 }

@@ -195,7 +195,9 @@ impl Decoder {
             }
             let total = HEAD_LEN + self.body_len(&self.buf)?;
             let take = (total - self.buf.len()).min(data.len());
-            self.buf.reserve_exact(total - self.buf.len());
+            // Grow only by the bytes that actually arrived: a peer must not be able to make a
+            // partial frame reserve its whole declared body before sending it.
+            self.buf.reserve(take);
             self.buf.extend_from_slice(&data[..take]);
             data = &data[take..];
             if self.buf.len() < total {
@@ -360,6 +362,24 @@ mod tests {
             d.feed(&big[10..16], &mut out),
             Err(FrameError("body too long"))
         );
+    }
+
+    #[test]
+    fn partial_body_does_not_reserve_the_declared_length() {
+        let mut header = [0u8; HEAD_LEN];
+        let body = 60 << 20;
+        header[..4].copy_from_slice(&(body as u32).to_le_bytes());
+        header[5] = Cmd::Notify as u8;
+        let mut d = Decoder::new(64 << 20);
+        let mut out = Vec::new();
+        d.feed(&header, &mut out).unwrap();
+        d.feed(&[1, 2], &mut out).unwrap();
+        assert!(
+            d.buf.capacity() < 1 << 20,
+            "reserved {} bytes for a 2-byte partial body",
+            d.buf.capacity()
+        );
+        assert_eq!(d.buf.len(), HEAD_LEN + 2);
     }
 
     #[test]

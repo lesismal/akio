@@ -34,6 +34,7 @@ fn announce_and_scrape_over_http_and_udp() {
     );
     engine.start().unwrap();
     let c = TrackerClient::new(engine, Duration::from_millis(300), 2);
+    c.set_filter(Some(Arc::new(|_: &std::net::SocketAddr| true)));
     let ih = InfoHash([5; 20]);
     for (i, url) in [
         format!("http://{addr}/announce"),
@@ -95,6 +96,7 @@ fn host_names_resolve_off_the_calling_thread() {
     );
     engine.start().unwrap();
     let c = TrackerClient::new(engine.clone(), Duration::from_millis(200), 0);
+    c.set_filter(Some(Arc::new(|_: &std::net::SocketAddr| true)));
     let req = AnnounceRequest::new(InfoHash([1; 20]), [1; 20], 1, 1);
     for url in [
         "udp://does-not-exist.invalid:6969/announce",

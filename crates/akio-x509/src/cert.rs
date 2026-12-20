@@ -1,11 +1,18 @@
 //! Certificate parsing (RFC 5280 §4).
 
+use std::collections::HashSet;
+
 use akio_crypto::der::{Reader, tag};
 use akio_crypto::pkey::{PublicKey, SignatureAlgorithm};
 
 use crate::Error;
 use crate::name::{GeneralName, Name};
 use crate::time::read_time;
+
+/// Largest DER certificate [`Certificate::from_der`] parses.
+pub const MAX_CERTIFICATE_LEN: usize = 1 << 20;
+/// Most extensions one certificate (or other extension list) may carry.
+pub const MAX_CERTIFICATE_EXTENSIONS: usize = 64;
 
 /// Extension and key-purpose OIDs.
 pub mod ext {
@@ -214,6 +221,9 @@ impl Certificate {
     /// Parses a DER certificate.
     pub fn from_der(der: impl Into<Vec<u8>>) -> Result<Certificate, Error> {
         let der = der.into();
+        if der.len() > MAX_CERTIFICATE_LEN {
+            return Err(Error::Encoding);
+        }
         let p = Parsed::parse(&der)?;
         let tbs = range(&der, p.tbs);
         let spki = range(&der, p.spki);
@@ -791,7 +801,11 @@ pub(crate) fn read_extension_list(seq: &mut Reader<'_>) -> Result<Vec<Extension>
         return Err(Error::Encoding);
     }
     let mut out: Vec<Extension> = Vec::new();
+    let mut seen: HashSet<&[u8]> = HashSet::new();
     while !seq.is_empty() {
+        if out.len() >= MAX_CERTIFICATE_EXTENSIONS {
+            return Err(Error::Encoding);
+        }
         let mut e = seq.sequence()?;
         let oid = e.read_oid()?;
         let critical = if e.peek_tag() == Some(tag::BOOLEAN) {
@@ -804,7 +818,7 @@ pub(crate) fn read_extension_list(seq: &mut Reader<'_>) -> Result<Vec<Extension>
         };
         let value = e.read_octet_string()?;
         e.finish()?;
-        if out.iter().any(|x| x.oid == oid) {
+        if !seen.insert(oid) {
             return Err(Error::DuplicateExtension);
         }
         out.push(Extension {
@@ -908,4 +922,50 @@ fn read_aia(v: &[u8]) -> Result<(Vec<String>, Vec<String>), Error> {
         }
     }
     Ok((ocsp, ca))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use akio_crypto::der::Writer;
+
+    fn extensions(count: usize, duplicate: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in 0..count {
+            let id = if duplicate { 0 } else { i as u8 };
+            let mut w = Writer::new();
+            w.sequence(|w| {
+                w.oid(&[0x2a, id]);
+                w.octet_string(&[]);
+            });
+            out.extend_from_slice(&w.into_vec());
+        }
+        out
+    }
+
+    #[test]
+    fn certificate_size_and_extension_count_are_bounded() {
+        assert!(matches!(
+            Certificate::from_der(vec![0; MAX_CERTIFICATE_LEN + 1]),
+            Err(Error::Encoding)
+        ));
+        assert!(
+            read_extension_list(&mut Reader::new(&extensions(
+                MAX_CERTIFICATE_EXTENSIONS,
+                false
+            )))
+            .is_ok()
+        );
+        assert!(matches!(
+            read_extension_list(&mut Reader::new(&extensions(
+                MAX_CERTIFICATE_EXTENSIONS + 1,
+                false
+            ))),
+            Err(Error::Encoding)
+        ));
+        assert!(matches!(
+            read_extension_list(&mut Reader::new(&extensions(2, true))),
+            Err(Error::DuplicateExtension)
+        ));
+    }
 }

@@ -67,7 +67,8 @@
 //! # Cost
 //!
 //! Compiling builds the NFA program (at most 20 000 instructions) and, for programs of at most
-//! 4096 instructions, up to 2048 DFA states. The DFA's alphabet is the set of character classes
+//! 4096 instructions, up to 2048 DFA states. A pattern longer than 32 KiB is refused; classes
+//! are interned by a hash map, so many distinct classes do not make parsing quadratic. The DFA's alphabet is the set of character classes
 //! no instruction or assertion tells apart (a table for ASCII, sorted intervals for the rest), so
 //! a search costs one class lookup and one table load per character, ASCII or not, and allocates
 //! nothing. A pattern that is plain literal text is searched with `str::contains`. A transition
@@ -87,7 +88,11 @@
 //! otherwise; both in time linear in the text times the program's size, with per-thread working
 //! memory kept between searches. A search
 //! from the start of a text that does not match costs a DFA pass ([`is_match`](Regex::is_match));
-//! a literal pattern is found with `str::find`.
+//! a literal pattern is found with `str::find`. [`find_iter`](Regex::find_iter) and
+//! [`replace_all`](Regex::replace_all) share one cumulative work budget across their matches
+//! (64 linear passes of the text times the program), so a pattern whose preferred branch
+//! rescans the rest of the text at every match cannot make the call take quadratic total time;
+//! they stop early if that budget is exhausted.
 //!
 //! ```
 //! use akio_regex::Regex;
@@ -111,6 +116,31 @@ mod parse;
 mod pike;
 #[rustfmt::skip]
 mod tables;
+
+thread_local! {
+    /// Steps taken by the capturing engines on this thread.
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Adds to the capturing engines' work counter.
+pub(crate) fn add_work(n: u64) {
+    WORK.with(|w| w.set(w.get().saturating_add(n)));
+}
+
+fn work() -> u64 {
+    WORK.with(std::cell::Cell::get)
+}
+
+/// Multiple of one linear pass (`text * program`) that `find_iter` and `replace_all` may
+/// spend; a pattern whose preferred branch rescans the rest of the text at every match stops
+/// when this is reached instead of taking quadratic total time.
+const WORK_FACTOR: u64 = 64;
+
+fn work_budget(prog: &exec::Prog, text_len: usize) -> u64 {
+    WORK_FACTOR
+        .saturating_mul(text_len.saturating_add(1) as u64)
+        .saturating_mul(prog.caps.len().max(1) as u64)
+}
 
 /// A pattern that does not compile: what is wrong and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,6 +327,8 @@ impl Regex {
             text,
             pos: 0,
             prev_end: None,
+            work_start: work(),
+            work_budget: work_budget(&self.prog, text.len()),
         }
     }
 
@@ -379,7 +411,12 @@ impl Regex {
         let mut last = 0;
         let mut pos = 0;
         let mut any = false;
+        let work_start = work();
+        let budget = work_budget(&self.prog, text.len());
         while pos <= text.len() {
+            if work().saturating_sub(work_start) > budget {
+                break;
+            }
             if !self.search_slots(text, pos, &mut caps.slots) {
                 break;
             }
@@ -490,6 +527,8 @@ pub struct FindIter<'r, 't> {
     text: &'t str,
     pos: usize,
     prev_end: Option<usize>,
+    work_start: u64,
+    work_budget: u64,
 }
 
 impl Iterator for FindIter<'_, '_> {
@@ -497,6 +536,9 @@ impl Iterator for FindIter<'_, '_> {
 
     fn next(&mut self) -> Option<Range<usize>> {
         while self.pos <= self.text.len() {
+            if work().saturating_sub(self.work_start) > self.work_budget {
+                return None;
+            }
             let m = self.re.find_at(self.text, self.pos)?;
             let mut accept = true;
             if m.end == self.pos {
@@ -886,6 +928,51 @@ mod tests {
         assert_eq!(
             Regex::new("(a{1000}){1000}").unwrap_err().message(),
             "pattern too large"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "long inputs: minutes under Miri")]
+    fn long_pattern_is_refused_before_parsing() {
+        let p = "a".repeat(32 * 1024 + 1);
+        let e = Regex::new(&p).unwrap_err();
+        assert_eq!(e.message(), "pattern too large");
+        assert_eq!(e.position(), 32 * 1024);
+        // Many distinct classes still parse and intern correctly within the bound.
+        let mut p = String::new();
+        for c in 0..2000u32 {
+            p.push_str(&format!("[\\x{{{:x}}}]", 0x1_0000 + c));
+        }
+        let re = Regex::new(&p).unwrap();
+        assert!(!re.is_match(&"a".repeat(8)));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "long inputs: minutes under Miri")]
+    fn iterators_share_a_cumulative_work_budget() {
+        let re = Regex::new("a+c|a").unwrap();
+        let text = "a".repeat(30_000);
+        let found: Vec<_> = re.find_iter(&text).collect();
+        assert!(!found.is_empty());
+        assert!(
+            found.len() < text.len(),
+            "the quadratic rescan was not bounded: {} matches",
+            found.len()
+        );
+        for m in found {
+            assert_eq!(&text[m], "a");
+        }
+        let out = re.replace_all(&text, "x");
+        let replaced = out.bytes().filter(|&b| b == b'x').count();
+        assert!(replaced > 0 && replaced < text.len(), "{replaced}");
+        // The budget is far above what ordinary patterns need: all matches are still found.
+        assert_eq!(
+            Regex::new("a").unwrap().find_iter(&text).count(),
+            text.len()
+        );
+        assert_eq!(
+            Regex::new("a+").unwrap().replace_all(&text, "<$0>"),
+            format!("<{}>", "a".repeat(30_000))
         );
     }
 

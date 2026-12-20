@@ -13,7 +13,8 @@ pub enum Error {
     /// The authentication tag did not verify (wrong key, tampered or truncated packet, or a
     /// mis-estimated rollover counter). The packet was not decrypted.
     Authentication,
-    /// The packet index was already received or is older than the replay window.
+    /// The packet index was already received (or already protected for sending) or is
+    /// older than the replay window.
     Replay,
     /// The packet index space is exhausted (2^31 SRTCP packets or 2^48 SRTP packets for one
     /// SSRC): the keys must be renegotiated.

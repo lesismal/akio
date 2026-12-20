@@ -26,6 +26,8 @@ const OVERUSE_TIME_MS: f64 = 10.0;
 const BETA: f64 = 0.85;
 /// Window for the acknowledged (received) bitrate.
 const ACK_WINDOW: Duration = Duration::from_millis(500);
+/// Most acknowledged samples kept, whatever timestamps feedback reports.
+const MAX_ACKED: usize = 8_192;
 /// Minimum interval between loss-based updates.
 const LOSS_INTERVAL: Duration = Duration::from_millis(200);
 /// Network state estimate: probes go up to this multiple of it, and a further probe follows
@@ -583,12 +585,19 @@ impl BandwidthEstimator {
                 }
             }
         }
+        // Keep the arrival-window prune: merged WebRTC feedback may be delivered up to
+        // `HOLD` (300 ms) after its arrival timestamps, so pruning by the callback's `now`
+        // and local send time drops still-live samples. The fixed count bound stops
+        // peer-chosen timestamps from growing the queue.
         while let (Some(&(f, _)), Some(&(l, _))) = (self.acked.front(), self.acked.back()) {
             if l.saturating_duration_since(f) > ACK_WINDOW {
                 self.acked.pop_front();
             } else {
                 break;
             }
+        }
+        while self.acked.len() > MAX_ACKED {
+            self.acked.pop_front();
         }
         self.update_rate(now);
         if self.ecn_response == EcnResponse::Scalable {
@@ -807,4 +816,88 @@ fn slope(points: &VecDeque<(f64, f64)>) -> Option<f64> {
         (n + (x - mx) * (y - my), d + (x - mx) * (x - mx))
     });
     (den != 0.0).then(|| num / den)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::twcc::PacketResult;
+
+    #[test]
+    fn acknowledged_samples_are_bounded() {
+        let now = Instant::now();
+        let mut b = BandwidthEstimator::new(1_000_000);
+        let results: Vec<PacketResult> = (0..(MAX_ACKED as u64 + 1000))
+            .map(|seq| PacketResult {
+                seq,
+                sent: now,
+                size: 1200,
+                received: Some(now),
+                probe: None,
+                ecn: None,
+            })
+            .collect();
+        b.on_packet_results(now, &results);
+        assert_eq!(b.acked.len(), MAX_ACKED);
+        // Constant peer timestamps cannot grow the queue past the hard count bound, however
+        // many packets/reports the peer sends.
+        let more: Vec<PacketResult> = (0..(MAX_ACKED as u64))
+            .map(|seq| PacketResult {
+                seq: seq + MAX_ACKED as u64,
+                sent: now,
+                size: 1200,
+                received: Some(now),
+                probe: None,
+                ecn: None,
+            })
+            .collect();
+        b.on_packet_results(now, &more);
+        assert_eq!(b.acked.len(), MAX_ACKED);
+        // A wider arrival span prunes as before.
+        let later = now + ACK_WINDOW + Duration::from_millis(100);
+        b.on_packet_results(
+            later,
+            &[PacketResult {
+                seq: 100_000,
+                sent: now,
+                size: 1200,
+                received: Some(later),
+                probe: None,
+                ecn: None,
+            }],
+        );
+        assert_eq!(b.acked.len(), 1);
+    }
+
+    #[test]
+    fn delayed_feedback_is_pruned_by_arrival_not_by_callback_time() {
+        let t0 = Instant::now();
+        let mut b = BandwidthEstimator::new(1_000_000);
+        // A result sent at t0, reported received 100 ms later, and delivered to the
+        // estimator in a merged batch 500 ms after that arrival.
+        b.on_packet_results(
+            t0 + Duration::from_millis(100),
+            &[PacketResult {
+                seq: 1,
+                sent: t0,
+                size: 1200,
+                received: Some(t0 + Duration::from_millis(100)),
+                probe: None,
+                ecn: None,
+            }],
+        );
+        b.on_packet_results(
+            t0 + Duration::from_millis(600),
+            &[PacketResult {
+                seq: 2,
+                sent: t0 + Duration::from_millis(600),
+                size: 1200,
+                received: Some(t0 + Duration::from_millis(600)),
+                probe: None,
+                ecn: None,
+            }],
+        );
+        assert_eq!(b.acked.len(), 2);
+        assert!(b.acknowledged_bitrate().is_some());
+    }
 }

@@ -228,6 +228,11 @@ impl Handler for MdnsUdp {
         if self.1 && matches!(src, SocketAddr::V6(a) if a.ip().to_ipv4_mapped().is_some()) {
             return;
         }
+        // RFC 6762 §11: link-local source authentication requires TTL/hop limit 255 on both
+        // IPv4 and IPv6 mDNS datagrams. Off-link packets are dropped.
+        if c.rx_ttl() != 255 {
+            return;
+        }
         if let Some(m) = self.0.upgrade() {
             m.on_datagram(src, c.rx_interface(), data);
         }
@@ -273,6 +278,10 @@ impl Mdns {
                     engine.bind_udp_multicast_on(group(v6, 0), &[0], acc())
                 });
             let ask = |b: &UdpBinding| {
+                // RFC 6762 §11: the receive TTL/hop limit must be available to check it is 255.
+                if !b.enable_rx_ttl() {
+                    akio_log::debug!(target: "akio_webrtc", "mdns: receive TTL refused over IPv{}", if v6 { 6 } else { 4 });
+                }
                 // The link a query came from is the interface it arrived on (ADR-093); without
                 // it (another platform) it is inferred from the source.
                 if let Err(e) = b.set_recv_interface(true) {

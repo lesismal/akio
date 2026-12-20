@@ -567,6 +567,44 @@ fn cbcs_encryption() {
     check_cbcs(include_bytes!("../../testdata/h265_aac.flv"), b"hvc1", 10);
 }
 
+/// A coded slice whose header cannot be parsed is still encrypted from after its NAL
+/// header, never left in the clear while `tenc` says the sample is protected.
+#[test]
+fn cbcs_encrypts_slice_with_unparseable_header() {
+    use akio_crypto::aes::Aes;
+    let track = Track::video(Codec::H264, Vec::new());
+    let mut m = Muxer::cbcs(std::slice::from_ref(&track));
+    m.set_sample_key(Aes::new128(&[3; 16]));
+    let mut nal = vec![0x41u8];
+    nal.extend(1u8..40);
+    let mut au = Vec::new();
+    h264::push_avcc(&mut au, &nal);
+    assert!(m.write_packet(&Packet::new(0, 0, 0, true, au)));
+    let mut frag = Vec::new();
+    assert!(m.flush(None, &mut frag));
+    let moof = boxes(&frag)
+        .into_iter()
+        .find(|(t, _)| t == b"moof")
+        .expect("moof")
+        .1;
+    let traf = boxes(moof)
+        .into_iter()
+        .find(|(t, _)| t == b"traf")
+        .expect("traf")
+        .1;
+    let senc = child(traf, b"senc").expect("senc");
+    assert!(u16::from_be_bytes([senc[8], senc[9]]) >= 1);
+    let clear = usize::from(u16::from_be_bytes([senc[10], senc[11]]));
+    let protected = u32::from_be_bytes([senc[12], senc[13], senc[14], senc[15]]) as usize;
+    assert_eq!(
+        clear,
+        4 + 1,
+        "only the AVCC length and NAL header stay clear"
+    );
+    assert_eq!(protected, nal.len() - 1);
+    assert_ne!(&frag[frag.len() - protected..], &nal[1..]);
+}
+
 fn check_cbcs(data: &[u8], original: &[u8; 4], min_header: usize) {
     use akio_crypto::aes::Aes;
     let (tracks, pkts) = flv_sample(data);

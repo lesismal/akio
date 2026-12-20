@@ -863,24 +863,28 @@ impl Connection {
         Ok(true)
     }
     fn process_handshake(&mut self, out: &mut Vec<u8>) -> Result<(), Fatal> {
-        loop {
-            if self.hs.len() < 4 {
-                return Ok(());
+        // Parse by cursor and drop the consumed prefix once, so many small messages in one
+        // record cost linear, not quadratic, shifting.
+        let mut off = 0usize;
+        let result = loop {
+            if self.hs.len() - off < 4 {
+                break Ok(());
             }
-            let len = (usize::from(self.hs[1]) << 16)
-                | (usize::from(self.hs[2]) << 8)
-                | usize::from(self.hs[3]);
+            let len = (usize::from(self.hs[off + 1]) << 16)
+                | (usize::from(self.hs[off + 2]) << 8)
+                | usize::from(self.hs[off + 3]);
             if len > MAX_HANDSHAKE {
-                return fatal(Alert::DecodeError, "handshake message too long");
+                break fatal(Alert::DecodeError, "handshake message too long");
             }
-            if self.hs.len() < 4 + len {
-                return Ok(());
+            if self.hs.len() - off < 4 + len {
+                break Ok(());
             }
-            let msg: Vec<u8> = self.hs.drain(..4 + len).collect();
+            let msg: Vec<u8> = self.hs[off..off + 4 + len].to_vec();
+            off += 4 + len;
             if msg[0] == KEY_UPDATE {
                 self.key_updates += 1;
                 if self.key_updates > MAX_KEY_UPDATES {
-                    return fatal(Alert::UnexpectedMessage, "too many KeyUpdate messages");
+                    break fatal(Alert::UnexpectedMessage, "too many KeyUpdate messages");
                 }
             }
             // The server answered: no more early data (client).
@@ -891,20 +895,33 @@ impl Connection {
                 .handle(&msg, &mut acts)
                 .and_then(|()| self.apply(&mut acts, out));
             self.actions = acts;
-            let read_changed = r?;
+            let read_changed = match r {
+                Ok(v) => v,
+                Err(e) => break Err(e),
+            };
             if self.m.suspended() {
+                // resume_now checks the remaining handshake buffer; drop the already consumed
+                // prefix first (as the old per-message drain did).
+                if off > 0 {
+                    self.hs.drain(..off);
+                    off = 0;
+                }
                 if !self.resume_now(out)? {
-                    return Ok(());
+                    break Ok(());
                 }
                 continue;
             }
-            if read_changed && !self.hs.is_empty() {
-                return fatal(
+            if read_changed && off < self.hs.len() {
+                break fatal(
                     Alert::UnexpectedMessage,
                     "handshake data across a key change",
                 );
             }
+        };
+        if off > 0 {
+            self.hs.drain(..off);
         }
+        result
     }
 
     /// Applies the actions of one step; returns whether the read keys changed.

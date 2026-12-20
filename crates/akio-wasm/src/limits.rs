@@ -39,6 +39,8 @@ pub struct ModuleLimits {
     pub max_br_table_targets: u32,
     /// Element segments (100 000).
     pub max_elem_segments: u32,
+    /// Items in one element segment (1 000 000).
+    pub max_elem_items: u32,
     /// Data segments (100 000).
     pub max_data_segments: u32,
 }
@@ -59,6 +61,7 @@ impl Default for ModuleLimits {
             max_nesting: 1_000,
             max_br_table_targets: 100_000,
             max_elem_segments: 100_000,
+            max_elem_items: 1_000_000,
             max_data_segments: 100_000,
         }
     }

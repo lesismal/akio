@@ -1,7 +1,7 @@
 //! The client's peer filter and its bounds of connections, dials and bytes waiting for the disk
 //! (ADR-196), shared by every torrent and changed at run time.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -9,7 +9,9 @@ use super::RateLimits;
 
 /// Decides whether a peer address may be talked to: `true` allows it. Called with the address
 /// as the client sees it (an IPv4-mapped IPv6 address as IPv4), on I/O threads and under a
-/// torrent's lock: keep it to a lookup, never block.
+/// torrent's lock: keep it to a lookup, never block. Without a filter, dials are only made to
+/// globally routable addresses (not loopback, private, link-local, multicast or unspecified);
+/// an explicit filter is also the opt-in for local-network peers.
 pub type PeerFilter = Arc<dyn Fn(&SocketAddr) -> bool + Send + Sync>;
 
 /// The client's limits, read by [`Client::limits`](super::Client::limits) and changed in place
@@ -60,6 +62,40 @@ pub struct TorrentLimits {
     pub upload_slots: Option<usize>,
     /// This torrent's rates (the client's apply as well).
     pub rate_limits: RateLimits,
+}
+
+/// Whether `ip` is a globally routable unicast address (no loopback, private, link-local,
+/// multicast, unspecified or other reserved range).
+pub(crate) fn globally_routable(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            let o = a.octets();
+            !(a.is_unspecified()
+                || a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || a.is_broadcast()
+                || a.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+                || o[0] >= 240)
+        }
+        IpAddr::V6(a) => {
+            let s = a.segments();
+            !(a.is_unspecified()
+                || a.is_loopback()
+                || a.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfec0
+                || (s[0] == 0x2001 && s[1] == 0x0db8))
+        }
+    }
 }
 
 /// The filter, the bounds and their counters.
@@ -128,6 +164,22 @@ impl Gate {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&a))).unwrap_or(false)
     }
 
+    /// Whether `addr` may be dialed: with a filter its decision, without one only globally
+    /// routable addresses. Loopback, private, link-local, multicast, unspecified and other
+    /// reserved ranges are refused by default (an explicit [`PeerFilter`] can allow them).
+    pub(crate) fn allows_dial(&self, addr: &SocketAddr) -> bool {
+        let f = self
+            .filter
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let Some(f) = f else {
+            return globally_routable(addr.ip().to_canonical());
+        };
+        let a = crate::port::canonical(*addr);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&a))).unwrap_or(false)
+    }
+
     pub(crate) fn max_conns(&self) -> usize {
         self.max_conns.load(Ordering::Relaxed)
     }
@@ -150,15 +202,24 @@ impl Gate {
         self.half_open.load(Ordering::Relaxed)
     }
 
-    /// Whether another connection may be taken.
-    pub(crate) fn conn_room(&self) -> bool {
-        self.conns() < self.max_conns()
-    }
-
-    /// A connection slot, held by the peer while it is connected.
-    pub(crate) fn take_conn(self: &Arc<Self>) -> ConnSlot {
-        self.conns.fetch_add(1, Ordering::Relaxed);
-        ConnSlot(self.clone())
+    /// A connection slot, held from accept until close (or from the handshake of a dialed
+    /// connection while it is connected); `None` when `max_conns` is reached.
+    pub(crate) fn try_take_conn(self: &Arc<Self>) -> Option<ConnSlot> {
+        let mut cur = self.conns.load(Ordering::Relaxed);
+        loop {
+            if cur >= self.max_conns() {
+                return None;
+            }
+            match self.conns.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(ConnSlot(self.clone())),
+                Err(c) => cur = c,
+            }
+        }
     }
 
     /// Reserves a dial, within both bounds; `None` when there is no room.

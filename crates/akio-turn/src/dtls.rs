@@ -102,6 +102,78 @@ fn chain_verifier(roots: &[Vec<u8>], server_name: Option<&str>) -> PeerVerifier 
     }))
 }
 
+const CT_HANDSHAKE: u8 = 22;
+const CT_TLS12_CID: u8 = 25;
+const MAX_PLAINTEXT: usize = 16_384;
+const MAX_CIPHERTEXT: usize = MAX_PLAINTEXT + 2048;
+
+/// Whether `datagram` contains a plain epoch-0 handshake record whose fragment is larger than
+/// the DTLS plaintext limit: the record layer accepts it (up to `MAX_CIPHERTEXT`) and then
+/// fails the connection with `RecordOverflow`. It is unauthenticated, so it is dropped here
+/// before it reaches the connection.
+fn has_oversize_epoch0_handshake(mut d: &[u8], cid_len: usize) -> bool {
+    while !d.is_empty() {
+        if d[0] & 0xe0 == 0x20 {
+            // DTLS 1.3 unified-header (protected) record: step over it as the record layer
+            // does, but a plain epoch-0 handshake record later in the datagram is still
+            // checked.
+            let has_cid = d[0] & 0x10 != 0;
+            let seq_len = if d[0] & 0x08 != 0 { 2 } else { 1 };
+            let has_len = d[0] & 0x04 != 0;
+            let mut at = 1;
+            if has_cid {
+                if cid_len == 0 || at + cid_len > d.len() {
+                    break;
+                }
+                at += cid_len;
+            }
+            if at + seq_len > d.len() {
+                break;
+            }
+            at += seq_len;
+            let (len, start) = if has_len {
+                if at + 2 > d.len() {
+                    break;
+                }
+                (usize::from(u16::from_be_bytes([d[at], d[at + 1]])), at + 2)
+            } else {
+                (d.len() - at, at)
+            };
+            if len > MAX_CIPHERTEXT || start + len > d.len() {
+                break;
+            }
+            d = &d[start + len..];
+            continue;
+        }
+        if d.len() < 11 {
+            break;
+        }
+        let content_type = d[0];
+        let epoch = u16::from_be_bytes([d[3], d[4]]);
+        let len_at = if content_type == CT_TLS12_CID {
+            if cid_len == 0 {
+                break;
+            }
+            11 + cid_len
+        } else {
+            11
+        };
+        if d.len() < len_at + 2 {
+            break;
+        }
+        let len = usize::from(u16::from_be_bytes([d[len_at], d[len_at + 1]]));
+        let start = len_at + 2;
+        if len > MAX_CIPHERTEXT || start + len > d.len() {
+            break;
+        }
+        if content_type == CT_HANDSHAKE && epoch == 0 && len > MAX_PLAINTEXT {
+            return true;
+        }
+        d = &d[start + len..];
+    }
+    false
+}
+
 /// What one input to a [`DtlsSession`] produced.
 #[derive(Debug, Default)]
 pub(crate) struct DtlsOutput {
@@ -130,6 +202,8 @@ pub(crate) struct DtlsSession {
     /// The listener connection (5-tuple) the client's path is on, once a record
     /// authenticated (0: not yet).
     path: u64,
+    /// The CID length asked for (0: none), for pre-validating record framing.
+    cid_len: usize,
 }
 
 impl std::fmt::Debug for DtlsSession {
@@ -156,6 +230,7 @@ impl DtlsSession {
         cfg: Arc<Config>,
         verifier: Arc<HelloVerifier>,
         peer: Vec<u8>,
+        cid_len: usize,
     ) -> DtlsSession {
         DtlsSession {
             cfg,
@@ -166,6 +241,7 @@ impl DtlsSession {
             closed: false,
             indexed: Vec::new(),
             path: 0,
+            cid_len,
         }
     }
 
@@ -254,6 +330,12 @@ impl DtlsSession {
             }
         }
         let Some(c) = self.conn.as_mut() else { return };
+        if has_oversize_epoch0_handshake(datagram, self.cid_len) {
+            // A malformed unauthenticated epoch-0 handshake record would make the DTLS
+            // connection fail with RecordOverflow; drop the datagram instead of letting a
+            // spoofed recording tear the association (and its allocation) down.
+            return;
+        }
         if c.handle_datagram(now, datagram).is_err() {
             self.closed = true;
             out.closed = true;
@@ -408,6 +490,47 @@ impl DtlsShared {
             self.cfg.clone(),
             self.verifier.clone(),
             peer.to_string().into_bytes(),
+            usize::from(self.cid_len.unwrap_or(0)),
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(content_type: u8, epoch: u16, len: usize) -> Vec<u8> {
+        let mut v = vec![content_type, 0xfe, 0xfd];
+        v.extend_from_slice(&epoch.to_be_bytes());
+        v.extend_from_slice(&[0u8; 6]);
+        v.extend_from_slice(&(len as u16).to_be_bytes());
+        v.resize(v.len() + len, 0);
+        v
+    }
+
+    /// An unauthenticated oversized epoch-0 handshake record is detected before the DTLS
+    /// connection can return its fatal RecordOverflow; legitimate and protected lengths pass.
+    #[test]
+    fn oversize_epoch0_handshake_is_dropped() {
+        assert!(has_oversize_epoch0_handshake(
+            &record(CT_HANDSHAKE, 0, MAX_PLAINTEXT + 1),
+            0
+        ));
+        assert!(!has_oversize_epoch0_handshake(
+            &record(CT_HANDSHAKE, 0, MAX_PLAINTEXT),
+            0
+        ));
+        assert!(!has_oversize_epoch0_handshake(
+            &record(CT_HANDSHAKE, 1, MAX_PLAINTEXT + 1),
+            0
+        ));
+        // A CID record before the bad record does not hide it from the check.
+        let mut prefixed = vec![CT_TLS12_CID, 0xfe, 0xfd, 0, 0];
+        prefixed.extend_from_slice(&[0u8; 6]);
+        prefixed.extend_from_slice(&[0u8; 8]); // CID
+        prefixed.extend_from_slice(&[0, 4]);
+        prefixed.extend_from_slice(&[0u8; 4]);
+        prefixed.extend_from_slice(&record(CT_HANDSHAKE, 0, MAX_PLAINTEXT + 1));
+        assert!(has_oversize_epoch0_handshake(&prefixed, 8));
     }
 }

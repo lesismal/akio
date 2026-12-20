@@ -470,8 +470,11 @@ struct Core {
     enc_fields: Fields,
     /// Connection-level receive window consumed and not yet given back.
     conn_recv_owed: u32,
-    /// Response bytes queued in memory over every stream (see `max_conn_pending_bytes`).
+    /// Response bytes queued in memory over every stream (see `max_conn_pending_bytes`),
+    /// including DATA payloads already framed into `out` but not yet handed to the connection.
     queued_mem: usize,
+    /// DATA payload bytes currently in `out`, part of `queued_mem`; released by `flush_now`.
+    out_data: usize,
     /// Start of the current budget window, and what was spent in it.
     budget_start: Option<Instant>,
     resets: u32,
@@ -618,6 +621,8 @@ impl Core {
     }
 
     fn flush_now(&mut self) {
+        self.queued_mem = self.queued_mem.saturating_sub(self.out_data);
+        self.out_data = 0;
         if !self.out.is_empty() {
             let out = std::mem::take(&mut self.out);
             let _ = self.conn.send_owned(out);
@@ -923,6 +928,8 @@ impl Core {
                         st.send_window -= n as i64;
                         st.sent_end = true;
                         self.conn_send -= n as i64;
+                        self.queued_mem += n;
+                        self.out_data += n;
                         frame(&mut self.out, ty::DATA, flag::END_STREAM, sid, &resp.body);
                         // Copied out: the buffer is the thread's spare body buffer.
                         crate::message::recycle_body(resp.body);
@@ -943,6 +950,7 @@ impl Core {
 
     /// Writes as much pending DATA as the windows allow, then finishes the stream if it is done.
     fn flush_stream(&mut self, sid: u32) {
+        let mut over = false;
         loop {
             let max = i64::from(self.remote.max_frame);
             let Some(st) = self.streams.get_mut(&sid) else {
@@ -982,7 +990,8 @@ impl Core {
                 st.out_bytes = st.out_bytes.saturating_sub(n);
                 st.send_window -= n as i64;
                 self.conn_send -= n as i64;
-                self.queued_mem = self.queued_mem.saturating_sub(n);
+                // Kept in `queued_mem` (and counted in `out_data`) until the batch flushes.
+                self.out_data += n;
                 if st.out.is_empty() && st.end_pending && st.trailers.is_none() {
                     st.sent_end = true;
                     st.end_pending = false;
@@ -997,6 +1006,10 @@ impl Core {
                 OutChunk::File { file, off, left } => {
                     use std::os::unix::fs::FileExt;
                     let n = (*left).min(allow as u64) as usize;
+                    if self.queued_mem + n > self.cfg.max_conn_pending_bytes {
+                        over = true;
+                        break;
+                    }
                     buf.resize(n, 0);
                     match file.read_at(&mut buf, *off) {
                         Ok(0) | Err(_) => {
@@ -1026,6 +1039,7 @@ impl Core {
                 st.sent_end = true;
                 st.end_pending = false;
             }
+            let got = buf.len();
             frame(
                 &mut self.out,
                 ty::DATA,
@@ -1033,6 +1047,12 @@ impl Core {
                 sid,
                 &buf,
             );
+            self.queued_mem += got;
+            self.out_data += got;
+        }
+        if over {
+            self.rst(sid, err::ENHANCE);
+            return;
         }
         if let Some(st) = self.streams.get_mut(&sid) {
             if st.out_bytes == 0 {
@@ -1814,7 +1834,11 @@ impl Core {
             path
         };
         if let Some(a) = authority {
-            if headers.get("host").is_none() {
+            if let Some(h) = headers.get("host") {
+                if !h.eq_ignore_ascii_case(a) {
+                    return Err(());
+                }
+            } else {
                 headers.append("host", a);
             }
         }
@@ -2169,7 +2193,7 @@ impl H2Responder {
                 || c.goaway_sent
                 || self.sid % 2 == 0
                 || !c.streams.contains_key(&self.sid)
-                || pushed_open >= c.remote.max_concurrent as usize
+                || pushed_open >= c.remote.max_concurrent.min(c.cfg.max_concurrent_streams) as usize
                 || c.next_push > 0x7fff_ffff
             {
                 return false;
@@ -2644,6 +2668,7 @@ impl<S: Service> H2Session<S> {
                 enc_fields: Fields::default(),
                 conn_recv_owed: 0,
                 queued_mem: 0,
+                out_data: 0,
                 budget_start: None,
                 resets: 0,
                 control: 0,

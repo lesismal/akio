@@ -314,11 +314,12 @@ impl Rtc {
             }
         }
         for (ssrc, h, c) in found {
-            let k = self
-                .media
-                .iter()
-                .position(|l| l.sends_ssrc(ssrc))
-                .map_or(self.xt.cur, |i| self.tp_of_line(i));
+            // Only feedback about a stream this side actually sends is meaningful; an
+            // arbitrary media SSRC would otherwise create permanent per-source state.
+            let Some(i) = self.media.iter().position(|l| l.sends_ssrc(ssrc)) else {
+                continue;
+            };
+            let k = self.tp_of_line(i);
             let counts = self.with_tp(k, |s| s.ecn.on_counters(ssrc, h, &c));
             if let (Some((ect, ce)), Some(b)) = (counts, self.bwe.as_mut()) {
                 b.on_ecn_counts(now, ect, ce);

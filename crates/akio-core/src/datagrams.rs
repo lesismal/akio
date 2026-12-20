@@ -35,6 +35,14 @@ const MSG_OVERHEAD: usize = 64;
 const MAX_DATAGRAM: usize = 65_535;
 /// An emptied reply queue whose buffer grew past this gives the memory back.
 const KEEP_CAPACITY: usize = 1 << 20;
+/// Most datagrams one receive batch expands a GRO-coalesced slot into. The kernel can coalesce
+/// many small datagrams into one 64 KiB receive; splitting all of them without a cap would let
+/// a burst grow `entries` to millions of `Entry`s.
+#[cfg(target_os = "linux")]
+const MAX_ENTRIES_PER_RECEIVE: usize = 4096;
+/// An emptied entry list whose capacity grew past this is replaced with a fresh batch-sized
+/// vector, so a burst's capacity is not kept for the lifetime of the port.
+const KEEP_ENTRY_CAPACITY: usize = 256;
 
 static NEXT_PORT_ID: AtomicU64 = AtomicU64::new(1 << 48);
 
@@ -698,6 +706,7 @@ impl DatagramPort {
             self.panicked("on_datagrams");
         }
         self.entries.clear();
+        trim_entries(&mut self.entries);
         self.out.flush();
     }
 
@@ -737,7 +746,7 @@ impl DatagramPort {
             }
         };
         let mut refused = 0;
-        for i in 0..n {
+        'slots: for i in 0..n {
             let (Some(peer), Some((d, seg))) = (rx.addr(i), rx.data(i)) else {
                 continue;
             };
@@ -745,6 +754,9 @@ impl DatagramPort {
                 // GRO coalesced several datagrams of this peer: restore the boundaries.
                 let mut off = 0;
                 while off < d.len() {
+                    if self.entries.len() >= MAX_ENTRIES_PER_RECEIVE {
+                        break 'slots;
+                    }
                     let len = seg.min(d.len() - off);
                     let allowed = self.filter.as_mut().is_none_or(|view| {
                         view.current().is_none_or(|f| FilterView::check(f, &peer))
@@ -767,6 +779,9 @@ impl DatagramPort {
                 .as_mut()
                 .is_none_or(|view| view.current().is_none_or(|f| FilterView::check(f, &peer)))
             {
+                if self.entries.len() >= MAX_ENTRIES_PER_RECEIVE {
+                    break 'slots;
+                }
                 self.entries.push(Entry {
                     peer,
                     slot: i as u32,
@@ -821,6 +836,13 @@ impl DatagramPort {
         } else {
             Some(received == BATCH || buf.len() - off < self.rb)
         }
+    }
+}
+
+/// Drops the capacity of an emptied entry list that grew past the keep threshold.
+fn trim_entries(entries: &mut Vec<Entry>) {
+    if entries.capacity() > KEEP_ENTRY_CAPACITY {
+        *entries = Vec::with_capacity(BATCH);
     }
 }
 
@@ -883,6 +905,27 @@ mod tests {
         assert_eq!(rx.recv(&mut b).unwrap(), left - MSG_OVERHEAD);
         let st = r.sender.stats.snapshot();
         assert_eq!(st.datagrams_out, fits as u64 + 1);
+    }
+
+    #[test]
+    fn a_grown_entry_list_gives_its_capacity_back() {
+        let entry = |len: u32| Entry {
+            peer: "127.0.0.1:1".parse().unwrap(),
+            slot: 0,
+            off: 0,
+            len,
+        };
+        let mut entries = Vec::with_capacity(KEEP_ENTRY_CAPACITY + 1);
+        entries.push(entry(0));
+        trim_entries(&mut entries);
+        assert_eq!(entries.capacity(), BATCH);
+        assert!(entries.is_empty());
+        let mut small = Vec::with_capacity(BATCH);
+        small.push(entry(1));
+        let capacity = small.capacity();
+        trim_entries(&mut small);
+        assert_eq!(small.capacity(), capacity);
+        assert_eq!(small[0].len, 1);
     }
 
     #[test]

@@ -1319,6 +1319,7 @@ fn header_list<'a>(
     fields: impl Iterator<Item = (&'a str, &'a str)>,
     out: &mut Headers,
 ) -> Option<()> {
+    let mut content_length: Option<&str> = None;
     for (n, v) in fields {
         // RFC 9114 §4.2 (and RFC 9113 §8.2.1, which it follows): a name with a byte in
         // 0x00-0x20, 0x41-0x5A (uppercase), 0x7F-0xFF or a colon, or a value with a control
@@ -1333,6 +1334,15 @@ fn header_list<'a>(
         }
         if n == "early-data" {
             continue;
+        }
+        if n == "content-length" {
+            if let Some(prev) = content_length {
+                if prev != v {
+                    return None;
+                }
+            } else {
+                content_length = Some(v);
+            }
         }
         if matches!(
             n,
@@ -1402,7 +1412,11 @@ fn request_head(fields: &FieldBuf, peer: SocketAddr) -> Option<(Request, bool)> 
         akio_http::transport::request_headers(fields.regular() + 1, fields.bytes() + 4);
     header_list(fs, &mut headers)?;
     if let Some(a) = authority {
-        if headers.get("host").is_none() {
+        if let Some(h) = headers.get("host") {
+            if !h.eq_ignore_ascii_case(a) {
+                return None;
+            }
+        } else {
             headers.append("host", a);
         }
     }
@@ -1459,6 +1473,9 @@ impl<S: Service> QuicHandler for ServerConn<S> {
                     c.close(e, b"");
                     return;
                 }
+                if fin || matches!(self.uni.get(&id), Some(Uni::Skip)) {
+                    self.uni.remove(&id);
+                }
                 self.unblock(c);
                 self.conn.dec.increment();
                 self.conn.after(c);
@@ -1489,6 +1506,10 @@ impl<S: Service> QuicHandler for ServerConn<S> {
     }
 
     fn on_stream_reset(&mut self, c: &Connection, id: StreamId, _code: u64) {
+        if id.dir() == Dir::Uni {
+            self.uni.remove(&id);
+            return;
+        }
         // The client gave up the request (`Context::on_gone`).
         self.out.gones.run(id);
         if let Some(mut r) = self.reqs.remove(&id) {
@@ -2784,10 +2805,21 @@ mod tests {
         assert_eq!((r.target.as_str(), r.version), ("/p?q", Version::Http3));
         assert_eq!(r.headers.get("host"), Some("a.example"));
         let mut more = base.to_vec();
-        more.push(("host", "b.example"));
+        more.push(("host", "a.example"));
         more.push(("te", "trailers"));
         let (r, _) = head(&more).unwrap();
-        assert_eq!(r.headers.get_all("host").collect::<Vec<_>>(), ["b.example"]);
+        assert_eq!(r.headers.get_all("host").collect::<Vec<_>>(), ["a.example"]);
+        let mut bad_host = base.to_vec();
+        bad_host.push(("host", "b.example"));
+        assert!(head(&bad_host).is_none(), "Host differs from :authority");
+        let with_cl = |extra: &[(&str, &str)]| {
+            let mut v = base.to_vec();
+            v.extend_from_slice(extra);
+            head(&v)
+        };
+        assert!(with_cl(&[("content-length", "0")]).is_some());
+        assert!(with_cl(&[("content-length", "0"), ("content-length", "0")]).is_some());
+        assert!(with_cl(&[("content-length", "0"), ("content-length", "1")]).is_none());
         for bad in [
             vec![(":method", "GET"), (":path", "/")],
             vec![(":method", "GET"), (":scheme", "https"), (":path", "")],

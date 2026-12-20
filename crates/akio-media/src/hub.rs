@@ -765,10 +765,21 @@ impl Hub {
     pub fn subscribe_boxed(
         &self,
         path: &str,
-        mut sink: Box<dyn Sink>,
+        sink: Box<dyn Sink>,
         opts: SubscribeOptions,
     ) -> Result<Subscription, HubError> {
         self.authorize_subscribe(path, &opts.info)?;
+        self.subscribe_boxed_authorized(path, sink, opts)
+    }
+
+    /// Subscribes after the caller already ran
+    /// [`authorize_subscribe`](Self::authorize_subscribe) for this request.
+    pub(crate) fn subscribe_boxed_authorized(
+        &self,
+        path: &str,
+        mut sink: Box<dyn Sink>,
+        opts: SubscribeOptions,
+    ) -> Result<Subscription, HubError> {
         let waits = opts.wait.is_some() || opts.start_wait.is_some();
         loop {
             let mut need_key = false;

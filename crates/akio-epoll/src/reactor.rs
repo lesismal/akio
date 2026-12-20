@@ -663,6 +663,16 @@ fn panic_error() -> Error {
     Error::Io(io::Error::other("handler panicked"))
 }
 
+/// Calls a dial's `on_error` without letting its panic unwind the I/O loop thread.
+fn call_on_error(f: Box<dyn FnOnce(io::Error) + Send>, e: io::Error) {
+    if catch_unwind(AssertUnwindSafe(move || f(e))).is_err() {
+        log_or_stderr(
+            akio_log::Level::Error,
+            format_args!("a dial on_error callback panicked; the loop goes on"),
+        );
+    }
+}
+
 impl Loop {
     pub(crate) fn new(
         poller: Poller,
@@ -725,10 +735,13 @@ impl Loop {
                 }
                 c @ Cmd::Dial { .. } => {
                     if let Err(Cmd::Dial { on_error, .. }) = self.roster.post_next(c) {
-                        on_error(io::Error::new(
-                            io::ErrorKind::ConnectionAborted,
-                            "engine shutting down",
-                        ));
+                        call_on_error(
+                            on_error,
+                            io::Error::new(
+                                io::ErrorKind::ConnectionAborted,
+                                "engine shutting down",
+                            ),
+                        );
                     }
                 }
                 _ => {}
@@ -977,7 +990,10 @@ impl Loop {
         };
         self.poller.delete(stream.as_raw_fd());
         if let Some(f) = on_error {
-            f(io::Error::new(io::ErrorKind::TimedOut, "connect timeout"));
+            call_on_error(
+                f,
+                io::Error::new(io::ErrorKind::TimedOut, "connect timeout"),
+            );
         }
     }
 
@@ -1120,10 +1136,10 @@ impl Loop {
             Cmd::Core(c) => self.on_core(c),
             // Only UDP loops are sent these.
             Cmd::DialUdp { .. } | Cmd::BindUdp { .. } | Cmd::Unbind(_) | Cmd::DrainBind { .. } => {}
-            Cmd::OpenPeer { on_error, .. } => on_error(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "not a UDP listener",
-            )),
+            Cmd::OpenPeer { on_error, .. } => call_on_error(
+                on_error,
+                io::Error::new(io::ErrorKind::Unsupported, "not a UDP listener"),
+            ),
             Cmd::Adopt {
                 stream,
                 peer,
@@ -1382,10 +1398,10 @@ impl Loop {
         {
             self.poller.delete(stream.as_raw_fd());
             if let Some(f) = on_error {
-                f(io::Error::new(
-                    io::ErrorKind::ConnectionAborted,
-                    why.to_owned(),
-                ));
+                call_on_error(
+                    f,
+                    io::Error::new(io::ErrorKind::ConnectionAborted, why.to_owned()),
+                );
             }
         }
     }
@@ -1402,7 +1418,12 @@ impl Loop {
                         Slot::Connecting { .. } => None,
                     })
                     .collect();
-                reply(infos);
+                if catch_unwind(AssertUnwindSafe(move || reply(infos))).is_err() {
+                    log_or_stderr(
+                        akio_log::Level::Error,
+                        format_args!("a telemetry reply callback panicked; the loop goes on"),
+                    );
+                }
             }
             LoopCmd::Reload => self.on_reload(),
         }
@@ -1715,14 +1736,14 @@ impl Loop {
         timeout: Option<Duration>,
     ) {
         if self.draining.is_some() {
-            return on_error(io::Error::new(
-                io::ErrorKind::ConnectionAborted,
-                "engine shutting down",
-            ));
+            return call_on_error(
+                on_error,
+                io::Error::new(io::ErrorKind::ConnectionAborted, "engine shutting down"),
+            );
         }
         let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
         if let Err(e) = self.poller.add(stream.as_raw_fd(), id, false, true) {
-            return on_error(e);
+            return call_on_error(on_error, e);
         }
         self.slots.insert(
             id,
@@ -1769,7 +1790,7 @@ impl Loop {
             }
             Err(e) => {
                 if let Some(f) = on_error {
-                    f(e);
+                    call_on_error(f, e);
                 }
             }
         }
@@ -2055,5 +2076,21 @@ impl Loop {
         self.check_slow("on_close", id, t0);
         self.shared.stats.closed.add_local(1);
         self.cfg.telemetry.conn_closed(lc.lid != LID_NONE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_dial_on_error_is_contained() {
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            call_on_error(
+                Box::new(|_| panic!("callback panic")),
+                io::Error::other("dial failed"),
+            );
+        }));
+        assert!(r.is_ok(), "the callback panic must not unwind the loop");
     }
 }

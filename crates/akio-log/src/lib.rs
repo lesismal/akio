@@ -741,7 +741,7 @@ pub fn log_or_stderr(level: Level, target: &str, args: fmt::Arguments<'_>) {
     if enabled(level, target) {
         __private::log(args, level, &(target, "", ""), 0, &[]);
     } else {
-        eprintln!("{target}: {args}");
+        eprintln!("{target}: {}", loggers::escape_control(&args.to_string()));
     }
 }
 

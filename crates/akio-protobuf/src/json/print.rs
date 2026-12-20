@@ -9,23 +9,38 @@ use super::{
 };
 use crate::reflect::{Cardinality, DynamicMessage, FieldDescriptor, Kind, MapKey, Value};
 
-/// Writes `m`, with the special forms of the well-known types.
-pub(crate) fn message(m: &DynamicMessage, o: &PrintOptions, out: &mut String) -> JResult<()> {
-    if let Some(w) = special(m, o)? {
+/// Writes `m`, with the special forms of the well-known types. `depth` counts message nesting
+/// (including the messages decoded from `google.protobuf.Any`) against [`super::RECURSION_LIMIT`].
+pub(crate) fn message(
+    m: &DynamicMessage,
+    o: &PrintOptions,
+    out: &mut String,
+    depth: usize,
+) -> JResult<()> {
+    if depth > super::RECURSION_LIMIT {
+        return err("message nesting is too deep");
+    }
+    if let Some(w) = special(m, o, depth)? {
         out.push_str(&w);
         return Ok(());
     }
     let name = m.descriptor().full_name().to_owned();
     if name == "google.protobuf.Any" {
-        return any(m, o, out);
+        return any(m, o, out, depth);
     }
     out.push('{');
-    fields(m, o, out, &mut true)?;
+    fields(m, o, out, &mut true, depth)?;
     out.push('}');
     Ok(())
 }
 
-fn fields(m: &DynamicMessage, o: &PrintOptions, out: &mut String, first: &mut bool) -> JResult<()> {
+fn fields(
+    m: &DynamicMessage,
+    o: &PrintOptions,
+    out: &mut String,
+    first: &mut bool,
+    depth: usize,
+) -> JResult<()> {
     let desc = m.descriptor().clone();
     for fd in desc.fields() {
         let present = m.has(&fd);
@@ -46,7 +61,7 @@ fn fields(m: &DynamicMessage, o: &PrintOptions, out: &mut String, first: &mut bo
         };
         write_str(out, name);
         out.push(':');
-        field_value(&fd, &m.get(&fd), o, out)?;
+        field_value(&fd, &m.get(&fd), o, out, depth)?;
     }
     for (fd, v) in m.fields() {
         if !fd.is_extension() {
@@ -58,12 +73,18 @@ fn fields(m: &DynamicMessage, o: &PrintOptions, out: &mut String, first: &mut bo
         *first = false;
         write_str(out, &format!("[{}]", fd.full_name()));
         out.push(':');
-        field_value(&fd, v, o, out)?;
+        field_value(&fd, v, o, out, depth)?;
     }
     Ok(())
 }
 
-fn field_value(fd: &FieldDescriptor, v: &Value, o: &PrintOptions, out: &mut String) -> JResult<()> {
+fn field_value(
+    fd: &FieldDescriptor,
+    v: &Value,
+    o: &PrintOptions,
+    out: &mut String,
+    depth: usize,
+) -> JResult<()> {
     if fd.is_map() {
         let Some((_, vf)) = fd.map_entry_fields() else {
             return err("map without entry fields");
@@ -84,7 +105,7 @@ fn field_value(fd: &FieldDescriptor, v: &Value, o: &PrintOptions, out: &mut Stri
                 };
                 write_str(out, &ks);
                 out.push(':');
-                single(&vf, x, o, out)?;
+                single(&vf, x, o, out, depth)?;
             }
         }
         out.push('}');
@@ -97,16 +118,22 @@ fn field_value(fd: &FieldDescriptor, v: &Value, o: &PrintOptions, out: &mut Stri
                 if i > 0 {
                     out.push(',');
                 }
-                single(fd, x, o, out)?;
+                single(fd, x, o, out, depth)?;
             }
         }
         out.push(']');
         return Ok(());
     }
-    single(fd, v, o, out)
+    single(fd, v, o, out, depth)
 }
 
-fn single(fd: &FieldDescriptor, v: &Value, o: &PrintOptions, out: &mut String) -> JResult<()> {
+fn single(
+    fd: &FieldDescriptor,
+    v: &Value,
+    o: &PrintOptions,
+    out: &mut String,
+    depth: usize,
+) -> JResult<()> {
     match v {
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::I32(x) => {
@@ -143,7 +170,7 @@ fn single(fd: &FieldDescriptor, v: &Value, o: &PrintOptions, out: &mut String) -
                 }
             }
         }
-        Value::Message(m) => message(m, o, out)?,
+        Value::Message(m) => message(m, o, out, depth + 1)?,
         Value::List(_) | Value::Map(_) => return err("nested list value"),
     }
     Ok(())
@@ -158,7 +185,7 @@ fn int_field(m: &DynamicMessage, name: &str) -> i64 {
 }
 
 /// The JSON of a well-known type with a special form, `None` for other messages.
-fn special(m: &DynamicMessage, o: &PrintOptions) -> JResult<Option<String>> {
+fn special(m: &DynamicMessage, o: &PrintOptions, depth: usize) -> JResult<Option<String>> {
     let name = m.descriptor().full_name();
     let Some(t) = name.strip_prefix("google.protobuf.") else {
         return Ok(None);
@@ -190,21 +217,21 @@ fn special(m: &DynamicMessage, o: &PrintOptions) -> JResult<Option<String>> {
                 .descriptor()
                 .get_field(1)
                 .ok_or_else(|| super::JsonError::new("wrapper without a value field"))?;
-            single(&fd, &m.get(&fd), o, &mut out)?;
+            single(&fd, &m.get(&fd), o, &mut out, depth)?;
         }
         "Struct" => {
             let fd = m
                 .descriptor()
                 .get_field(1)
                 .ok_or_else(|| super::JsonError::new("Struct without fields"))?;
-            field_value(&fd, &m.get(&fd), o, &mut out)?;
+            field_value(&fd, &m.get(&fd), o, &mut out, depth)?;
         }
         "ListValue" => {
             let fd = m
                 .descriptor()
                 .get_field(1)
                 .ok_or_else(|| super::JsonError::new("ListValue without values"))?;
-            field_value(&fd, &m.get(&fd), o, &mut out)?;
+            field_value(&fd, &m.get(&fd), o, &mut out, depth)?;
         }
         "Value" => {
             let Some((fd, v)) = m.fields().next() else {
@@ -218,7 +245,7 @@ fn special(m: &DynamicMessage, o: &PrintOptions) -> JResult<Option<String>> {
                     }
                     out.push_str(&f64_text(*x));
                 }
-                _ => single(&fd, v, o, &mut out)?,
+                _ => single(&fd, v, o, &mut out, depth)?,
             }
         }
         _ => return Ok(None),
@@ -226,7 +253,10 @@ fn special(m: &DynamicMessage, o: &PrintOptions) -> JResult<Option<String>> {
     Ok(Some(out))
 }
 
-fn any(m: &DynamicMessage, o: &PrintOptions, out: &mut String) -> JResult<()> {
+fn any(m: &DynamicMessage, o: &PrintOptions, out: &mut String, depth: usize) -> JResult<()> {
+    if depth > super::RECURSION_LIMIT {
+        return err("message nesting is too deep");
+    }
     let url = match m.get_by_name("type_url").as_deref() {
         Some(Value::String(s)) => s.clone(),
         _ => String::new(),
@@ -248,15 +278,15 @@ fn any(m: &DynamicMessage, o: &PrintOptions, out: &mut String) -> JResult<()> {
     out.push('{');
     out.push_str("\"@type\":");
     write_str(out, &url);
-    if let Some(w) = special(&inner, o)? {
+    if let Some(w) = special(&inner, o, depth + 1)? {
         out.push_str(",\"value\":");
         out.push_str(&w);
     } else if inner.descriptor().full_name() == "google.protobuf.Any" {
         out.push_str(",\"value\":");
-        any(&inner, o, out)?;
+        any(&inner, o, out, depth + 1)?;
     } else {
         let mut first = false;
-        fields(&inner, o, out, &mut first)?;
+        fields(&inner, o, out, &mut first, depth + 1)?;
     }
     out.push('}');
     Ok(())

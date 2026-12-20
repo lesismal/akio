@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use akio::Engine;
 use akio_core::{Acceptor, Conn, ConnInner, Handler};
 
+use crate::client::PeerFilter;
+
 use crate::bencode::{self, Value};
 use crate::metainfo::{InfoHash, sha1};
 use crate::wire::{PeerId, compact_peers, parse_compact_peers};
@@ -360,6 +362,13 @@ pub mod http {
                     }
                 }
                 "port" => port = Some(txt.parse().map_err(|_| "invalid port")?),
+                "key" if !txt.is_empty() => {
+                    // Our client writes the key in hex; other clients send decimal.
+                    req.key = txt
+                        .parse::<u32>()
+                        .or_else(|_| u32::from_str_radix(txt.trim_start_matches("0x"), 16))
+                        .map_err(|_| "invalid number")?;
+                }
                 "uploaded" if !txt.is_empty() => req.uploaded = num(&txt)?,
                 "downloaded" if !txt.is_empty() => req.downloaded = num(&txt)?,
                 "left" if !txt.is_empty() => req.left = num(&txt)?,
@@ -663,6 +672,9 @@ struct TrackerInner {
     next: std::sync::atomic::AtomicU64,
     timeout: Duration,
     retries: u32,
+    /// Address policy for HTTP tracker hosts (and UDP after resolution); `None` allows only
+    /// globally routable addresses.
+    filter: RwLock<Option<PeerFilter>>,
 }
 
 /// Announces and scrapes over HTTP(S) (through akio-http's client) and UDP (BEP 15, on
@@ -689,12 +701,63 @@ impl TrackerClient {
             next: std::sync::atomic::AtomicU64::new(1),
             timeout,
             retries,
+            filter: RwLock::new(None),
         });
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("akio-bt-tracker".into())
             .spawn(move || retransmit_loop(&weak));
         TrackerClient { inner }
+    }
+
+    /// Replaces the tracker destination policy (default: only globally routable addresses).
+    /// A filter returning `true` for an address allows it, so a local-network tracker needs
+    /// an explicit one; `None` returns to the default.
+    pub fn set_filter(&self, filter: Option<PeerFilter>) {
+        *self.inner.filter.write().unwrap_or_else(|p| p.into_inner()) = filter;
+    }
+
+    /// Resolves `url`'s host and checks every address with the tracker filter (default:
+    /// globally routable only) before the HTTP request is issued.
+    fn http_get(
+        &self,
+        url: String,
+        done: impl FnOnce(Result<akio_http::client::ClientResponse, TrackerError>) + Send + 'static,
+    ) {
+        let Some((host, port)) = http_host_port(&url) else {
+            return done(Err(TrackerError::BadUrl(url)));
+        };
+        let me = self.clone();
+        akio::dns::resolve(&host, port, move |r| {
+            let addrs = match r {
+                Ok(a) => a,
+                Err(e) => return done(Err(TrackerError::Io(e.to_string()))),
+            };
+            let filter = me
+                .inner
+                .filter
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            if addrs.is_empty()
+                || !addrs
+                    .iter()
+                    .all(|a| tracker_address_allowed(a, filter.as_ref()))
+            {
+                return done(Err(TrackerError::Io(
+                    "tracker host is not globally routable".into(),
+                )));
+            }
+            drop(filter);
+            me.inner
+                .http
+                .request(akio_http::client::ClientRequest::get(&url), move |r| {
+                    done(match r {
+                        Ok(resp) => Ok(resp),
+                        Err(e) => Err(TrackerError::Io(e.to_string())),
+                    })
+                });
+        });
     }
 
     /// Announces `req` to `url` (`http://`, `https://` or `udp://`); `done` runs once, on an
@@ -709,17 +772,14 @@ impl TrackerClient {
     ) {
         if url.starts_with("http://") || url.starts_with("https://") {
             let u = http::announce_url(url, req);
-            self.inner.http.request(
-                akio_http::client::ClientRequest::get(&u),
-                move |r| match r {
-                    Ok(resp) if resp.status == 200 => done(http::parse_announce(&resp.body)),
-                    Ok(resp) => done(Err(TrackerError::Io(format!(
-                        "http status {}",
-                        resp.status
-                    )))),
-                    Err(e) => done(Err(TrackerError::Io(e.to_string()))),
-                },
-            );
+            self.http_get(u, move |r| match r {
+                Ok(resp) if resp.status == 200 => done(http::parse_announce(&resp.body)),
+                Ok(resp) => done(Err(TrackerError::Io(format!(
+                    "http status {}",
+                    resp.status
+                )))),
+                Err(e) => done(Err(e)),
+            });
         } else if let Some(hp) = url.strip_prefix("udp://") {
             self.udp(
                 hp,
@@ -743,17 +803,14 @@ impl TrackerClient {
             let Some(u) = http::scrape_url(url, hashes) else {
                 return done(Err(TrackerError::BadUrl(url.to_owned())));
             };
-            self.inner.http.request(
-                akio_http::client::ClientRequest::get(&u),
-                move |r| match r {
-                    Ok(resp) if resp.status == 200 => done(http::parse_scrape(&resp.body)),
-                    Ok(resp) => done(Err(TrackerError::Io(format!(
-                        "http status {}",
-                        resp.status
-                    )))),
-                    Err(e) => done(Err(TrackerError::Io(e.to_string()))),
-                },
-            );
+            self.http_get(u, move |r| match r {
+                Ok(resp) if resp.status == 200 => done(http::parse_scrape(&resp.body)),
+                Ok(resp) => done(Err(TrackerError::Io(format!(
+                    "http status {}",
+                    resp.status
+                )))),
+                Err(e) => done(Err(e)),
+            });
         } else if let Some(hp) = url.strip_prefix("udp://") {
             self.udp(
                 hp,
@@ -776,11 +833,26 @@ impl TrackerClient {
             return fail(done, TrackerError::BadUrl(hostport.to_owned()));
         };
         let (me, bad) = (self.clone(), hostport.to_owned());
-        akio::dns::resolve(&host, port, move |r| {
-            match r.ok().and_then(|a| a.first().copied()) {
-                Some(addr) => me.udp_to(addr, what, done),
-                None => fail(done, TrackerError::BadUrl(bad)),
+        akio::dns::resolve(&host, port, move |r| match r {
+            Ok(addrs) => {
+                let filter = me
+                    .inner
+                    .filter
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
+                match addrs
+                    .into_iter()
+                    .find(|a| tracker_address_allowed(a, filter.as_ref()))
+                {
+                    Some(addr) => me.udp_to(addr, what, done),
+                    None => fail(
+                        done,
+                        TrackerError::Io("tracker host is not globally routable".into()),
+                    ),
+                }
             }
+            Err(_) => fail(done, TrackerError::BadUrl(bad)),
         });
     }
 
@@ -825,6 +897,44 @@ impl TrackerClient {
                 }
             });
     }
+}
+
+/// Whether a tracker address passes `filter`; without one only globally routable addresses
+/// are allowed.
+fn tracker_address_allowed(addr: &SocketAddr, filter: Option<&PeerFilter>) -> bool {
+    match filter {
+        Some(f) => {
+            let a = crate::port::canonical(*addr);
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&a))).unwrap_or(false)
+        }
+        None => crate::client::limits::globally_routable(addr.ip().to_canonical()),
+    }
+}
+
+/// The host and port of an `http://` or `https://` URL.
+fn http_host_port(url: &str) -> Option<(String, u16)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let default_port = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    if let Some(v6) = authority.strip_prefix('[') {
+        let (host, after) = v6.split_once(']')?;
+        let port = match after.strip_prefix(':') {
+            Some(p) => p.parse().ok()?,
+            None if after.is_empty() => default_port,
+            None => return None,
+        };
+        return (!host.is_empty()).then(|| (host.to_owned(), port));
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().ok()?),
+        None => (authority, default_port),
+    };
+    (!host.is_empty()).then(|| (host.to_owned(), port))
 }
 
 fn fail(done: Done, e: TrackerError) {
@@ -993,6 +1103,8 @@ struct PeerEntry {
     seeder: bool,
     seen: Instant,
     completed: bool,
+    /// The announce key that authenticated this peer_id (0: fall back to the source IP).
+    key: u32,
 }
 
 #[derive(Debug, Default)]
@@ -1416,9 +1528,15 @@ impl TrackerServer {
         };
         s.expire(now, ttl, count);
         let seeder = req.left == 0;
+        // An existing entry belongs to the peer that announced it. The announce key
+        // authenticates it across IP changes; with no key (0) only the same source address
+        // may update or remove it.
+        let owned = |old: &PeerEntry| old.key == req.key && (req.key != 0 || old.addr.ip() == from);
         if req.event == Event::Stopped {
-            s.remove(&req.peer_id, count);
-        } else {
+            if s.peers.get(&req.peer_id).is_some_and(owned) {
+                s.remove(&req.peer_id, count);
+            }
+        } else if s.peers.get(&req.peer_id).is_none_or(owned) {
             let was_completed = s.peers.get(&req.peer_id).is_some_and(|p| p.completed);
             let completed = was_completed || req.event == Event::Completed;
             let entry = PeerEntry {
@@ -1426,6 +1544,7 @@ impl TrackerServer {
                 seeder,
                 seen: now,
                 completed,
+                key: req.key,
             };
             let recorded = s.upsert(
                 req.peer_id,
@@ -2217,5 +2336,39 @@ mod tests {
             .unwrap();
         assert!(r.ends_with(b"denied"), "{:?}", String::from_utf8_lossy(&r));
         assert_eq!(seen.lock().unwrap().as_slice(), &[want, want]);
+    }
+
+    /// A peer_id cannot be overwritten or removed without its announce key (or, for a keyless
+    /// announce, the same source address).
+    #[test]
+    fn peer_id_updates_and_stops_need_the_announce_key() {
+        let s = TrackerServer::new(TrackerConfig::default());
+        let ih = InfoHash([3; 20]);
+        let victim_ip: IpAddr = "10.0.0.1".parse().unwrap();
+        let attacker_ip: IpAddr = "10.0.0.2".parse().unwrap();
+        let watcher_ip: IpAddr = "10.0.0.3".parse().unwrap();
+        let mut victim = AnnounceRequest::new(ih, [1; 20], 6881, 1);
+        victim.key = 0x1122_3344;
+        victim.event = Event::Started;
+        s.announce(victim_ip, &victim).unwrap();
+        let mut spoof = AnnounceRequest::new(ih, [1; 20], 7000, 1);
+        spoof.key = 0x5566_7788;
+        spoof.event = Event::None;
+        s.announce(attacker_ip, &spoof).unwrap();
+        let mut watcher = AnnounceRequest::new(ih, [9; 20], 7001, 1);
+        watcher.event = Event::Started;
+        let peers = s.announce(watcher_ip, &watcher).unwrap().peers;
+        assert!(
+            peers.contains(&"10.0.0.1:6881".parse().unwrap()),
+            "{peers:?}"
+        );
+        assert!(!peers.contains(&"10.0.0.2:7000".parse().unwrap()));
+        // The attacker cannot stop the victim either.
+        spoof.event = Event::Stopped;
+        s.announce(attacker_ip, &spoof).unwrap();
+        let mut stopped = victim.clone();
+        stopped.event = Event::Stopped;
+        s.announce(victim_ip, &stopped).unwrap();
+        assert_eq!(s.stats(&ih).incomplete, 1, "the watcher is left");
     }
 }

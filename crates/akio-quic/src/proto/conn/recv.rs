@@ -72,6 +72,16 @@ impl Connection {
         self.stats.udp_rx.ios += 1;
         if from == self.path.remote {
             self.path.recv_bytes += data.len() as u64;
+        } else {
+            if !self.path_resp_credit.contains_key(&from)
+                && self.path_resp_credit.len() >= MAX_PATH_RESPONSE_CREDITS
+            {
+                if let Some(k) = self.path_resp_credit.keys().next().copied() {
+                    self.path_resp_credit.remove(&k);
+                }
+            }
+            let c = self.path_resp_credit.entry(from).or_insert(0);
+            *c = c.saturating_add(data.len() as u64 * 3);
         }
         self.rx_ecn = ecn;
         self.datagram(now, from, data, true);
@@ -483,6 +493,10 @@ impl Connection {
         }
         if migrating && non_probing && is_largest && self.side == Side::Server {
             self.follow_peer(now, from, dgram_len);
+            if let Err(e) = self.retire_bound() {
+                self.close_transport(now, e);
+                return Outcome::Processed;
+            }
         }
         Outcome::Processed
     }
@@ -687,13 +701,19 @@ impl Connection {
                 self.confirm(now);
             }
             Frame::Datagram(r) => {
-                if self.cfg.transport.datagram_receive_buffer_size.is_none() {
+                let Some(cap) = self.cfg.transport.datagram_receive_buffer_size else {
                     return Err(TransportError::new(
                         code::PROTOCOL_VIOLATION,
                         "DATAGRAM frames not accepted",
                     ));
+                };
+                // RFC 9221 allows dropping datagrams: keep only what fits the configured
+                // receive buffer, counting what is already queued for the application.
+                let d = payload.slice(r);
+                if d.len() <= cap && self.dgram_rx_bytes.saturating_add(d.len()) <= cap {
+                    self.dgram_rx_bytes += d.len();
+                    self.events.push_back(Event::Datagram(d, self.rx_early));
                 }
-                self.events.push_back(Event::Datagram(payload.slice(r)));
             }
         }
         Ok(())
@@ -759,7 +779,7 @@ impl Connection {
 
     /// Refuses a peer that makes us retire connection IDs faster than the
     /// RETIRE_CONNECTION_ID frames for them can be sent (RFC 9000 §5.1.2).
-    fn retire_bound(&self) -> Result<(), TransportError> {
+    pub(super) fn retire_bound(&self) -> Result<(), TransportError> {
         if self.pending.retire_cids.len() > MAX_PENDING_RETIRE {
             return Err(TransportError::new(
                 code::CONNECTION_ID_LIMIT_ERROR,
@@ -779,7 +799,7 @@ impl Connection {
         if let Some(cid) = self.local_cids.remove(&seq) {
             self.ep_events.push_back(EndpointEvent::RetireCid(cid));
             if self.confirmed {
-                self.issue_cids();
+                self.issue_cids()?;
             }
         }
         Ok(())
@@ -1027,6 +1047,7 @@ impl Connection {
             self.cc.on_ack_event(now, &rs, self.bytes_in_flight);
         }
         self.pto_count = 0;
+        self.retire_bound()?;
         Ok(())
     }
 
@@ -1106,7 +1127,10 @@ impl Connection {
             }
             SentFrame::DataBlocked | SentFrame::StreamDataBlocked | SentFrame::StreamsBlocked => {}
             SentFrame::NewCid(seq) => {
-                if self.local_cids.contains_key(&seq) {
+                if self.local_cids.contains_key(&seq)
+                    && !self.pending.new_cids.contains(&seq)
+                    && self.pending.new_cids.len() < MAX_PENDING_NEW_CIDS
+                {
                     self.pending.new_cids.push(seq);
                 }
             }
@@ -1266,6 +1290,9 @@ impl Connection {
             .is_some_and(|t| t <= now)
         {
             self.detect_lost(now, sid);
+            if let Err(e) = self.retire_bound() {
+                self.close_transport(now, e);
+            }
             return;
         }
         self.pto_count += 1;
@@ -1392,5 +1419,115 @@ mod tests {
         // A frame naming an ID already retired adds to the queue under the same bound.
         let err = c.on_new_cid(0, 0, cid(0), [0; 16]).unwrap_err();
         assert_eq!(err.code, code::CONNECTION_ID_LIMIT_ERROR);
+    }
+
+    #[test]
+    fn new_cid_reissue_queue_is_bounded() {
+        let (mut sim, tls) = Sim::default_pair(10);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let c = sim.sconn();
+        c.pending.new_cids.clear();
+        let mut err = None;
+        for _ in 0..(MAX_PENDING_NEW_CIDS * 2) {
+            let Some(&seq) = c.local_cids.keys().next() else {
+                break;
+            };
+            match c.on_retire_cid(seq) {
+                Ok(()) => assert!(c.pending.new_cids.len() <= MAX_PENDING_NEW_CIDS),
+                Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            err.expect("the reissue queue is bounded").code,
+            code::CONNECTION_ID_LIMIT_ERROR
+        );
+    }
+
+    #[test]
+    fn retire_queue_bound_is_checked_after_loss() {
+        let (mut sim, tls) = Sim::default_pair(12);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let c = sim.sconn();
+        c.pending.retire_cids.clear();
+        for seq in 0..=MAX_PENDING_RETIRE as u64 {
+            c.on_frame_lost(SpaceId::Data, SentFrame::RetireCid(seq));
+        }
+        assert!(c.retire_bound().is_err());
+    }
+
+    #[test]
+    fn datagram_receive_buffer_is_enforced_and_marks_early() {
+        let (mut sim, tls) = Sim::default_pair(13);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let c = sim.sconn();
+        c.events.clear();
+        c.cfg.transport.datagram_receive_buffer_size = Some(8);
+        let from = c.path.remote;
+        let payload = Bytes::from(vec![7u8; 5]);
+        assert!(
+            c.on_frame(
+                Instant::now(),
+                SpaceId::Data,
+                from,
+                &payload,
+                Frame::Datagram(0..5)
+            )
+            .is_ok()
+        );
+        // The queue is now at its 8-byte limit: the next datagram is dropped, not queued.
+        let payload2 = Bytes::from(vec![8u8; 5]);
+        assert!(
+            c.on_frame(
+                Instant::now(),
+                SpaceId::Data,
+                from,
+                &payload2,
+                Frame::Datagram(0..5)
+            )
+            .is_ok()
+        );
+        let mut datagrams = 0;
+        while let Some(e) = c.poll_event() {
+            match e {
+                Event::Datagram(d, early) => {
+                    assert_eq!(&d[..], &[7u8; 5]);
+                    assert!(!early);
+                    datagrams += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(datagrams, 1);
+        // An oversized frame is dropped too, and early data keeps its marker.
+        c.cfg.transport.datagram_receive_buffer_size = Some(64);
+        c.rx_early = true;
+        let payload3 = Bytes::from(vec![9u8; 4]);
+        assert!(
+            c.on_frame(
+                Instant::now(),
+                SpaceId::Data,
+                from,
+                &payload3,
+                Frame::Datagram(0..4)
+            )
+            .is_ok()
+        );
+        assert!(matches!(c.poll_event(), Some(Event::Datagram(_, true))));
+        c.rx_early = false;
+        let big = Bytes::from(vec![0u8; 65]);
+        assert!(
+            c.on_frame(
+                Instant::now(),
+                SpaceId::Data,
+                from,
+                &big,
+                Frame::Datagram(0..65)
+            )
+            .is_ok()
+        );
+        assert!(c.poll_event().is_none());
     }
 }

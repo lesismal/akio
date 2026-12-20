@@ -240,7 +240,10 @@ pub fn new_token() -> String {
     try_new_token().expect("WebDAV lock tokens require an OS random source")
 }
 
-/// Locks in memory, by token, at most [`max`](Self::set_max) of them (no bound by default).
+/// The most locks a default [`MemLocks`] holds.
+pub(crate) const DEFAULT_MAX_LOCKS: usize = 1024;
+
+/// Locks in memory, by token, at most [`max`](Self::set_max) of them (default 1024).
 #[derive(Debug)]
 pub struct MemLocks {
     locks: Mutex<HashMap<String, Lock>>,
@@ -251,7 +254,7 @@ impl Default for MemLocks {
     fn default() -> MemLocks {
         MemLocks {
             locks: Mutex::default(),
-            max: AtomicUsize::new(usize::MAX),
+            max: AtomicUsize::new(DEFAULT_MAX_LOCKS),
         }
     }
 }
@@ -688,6 +691,8 @@ mod tests {
 
     #[test]
     fn bounded() {
+        assert_eq!(MemLocks::default().max(), DEFAULT_MAX_LOCKS);
+        assert!(DEFAULT_MAX_LOCKS < usize::MAX);
         let m = MemLocks::new(2);
         let a = m.lock(new("/a", false, true)).unwrap();
         m.lock(new("/b", false, true)).unwrap();

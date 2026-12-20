@@ -686,8 +686,10 @@ impl Decoder {
                     let mut b = std::mem::take(&mut self.mbuf);
                     b.clear();
                     if fin && len <= self.max_message as u64 {
-                        // The whole message is in this frame: size it once.
-                        b.reserve(len as usize);
+                        // Pre-reserve only the reusable size class; the rest grows in proportion
+                        // to payload bytes actually received (a declared length alone must not
+                        // allocate a whole max_message).
+                        b.reserve((len as usize).min(KEEP_BUF));
                     }
                     b
                 };
@@ -1436,8 +1438,16 @@ mod tests {
                 Event::Ping(b"ping".to_vec()),
                 Event::Pong(b"pong!".to_vec()),
             ];
-            assert_eq!(decode_split(&wire, wire.len()).unwrap(), want, "srv len {len}");
-            assert_eq!(decode_split(&wire, 17).unwrap(), want, "srv split len {len}");
+            assert_eq!(
+                decode_split(&wire, wire.len()).unwrap(),
+                want,
+                "srv len {len}"
+            );
+            assert_eq!(
+                decode_split(&wire, 17).unwrap(),
+                want,
+                "srv split len {len}"
+            );
 
             // Client side (unmasked)
             let mut cwire = Vec::new();
@@ -1464,6 +1474,19 @@ mod tests {
         assert_eq!(
             cd.decode(&cwire, &mut Vec::new()).unwrap_err().code,
             close::INVALID_DATA
+        );
+    }
+    #[test]
+    fn a_declared_frame_length_does_not_reserve_the_whole_message() {
+        let mut hdr = vec![0x82, 0xff]; // FIN binary, 64-bit length, masked
+        hdr.extend_from_slice(&(4u64 << 20).to_be_bytes());
+        hdr.extend_from_slice(&[1, 2, 3, 4]);
+        let mut d = Decoder::new(Role::Server, 16 << 20, None);
+        d.decode_ref(&hdr, |_| true).unwrap();
+        assert!(
+            d.mbuf.capacity() <= KEEP_BUF,
+            "reserved {} bytes before any payload",
+            d.mbuf.capacity()
         );
     }
 }

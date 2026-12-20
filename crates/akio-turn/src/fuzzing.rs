@@ -471,7 +471,8 @@ pub fn turn_dtls(data: &[u8]) {
     };
     let start = Instant::now();
     let verifier = std::sync::Arc::new(akio_dtls::HelloVerifier::new(start).expect("verifier"));
-    let mut s = crate::dtls::DtlsSession::new(dtls_config(), verifier, b"10.0.0.1:4000".to_vec());
+    let mut s =
+        crate::dtls::DtlsSession::new(dtls_config(), verifier, b"10.0.0.1:4000".to_vec(), 0);
     if mode % 2 == 1 {
         s.fuzz_accept(start);
     }

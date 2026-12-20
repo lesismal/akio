@@ -714,6 +714,111 @@ fn propfind_does_not_descend_into_unreadable_collections() {
     assert!(!t.contains("/secret/inside"), "{t}");
 }
 
+#[test]
+fn acl_protected_aces_keep_order_and_respect_locks() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![Ace::grant(
+            Principal::Authenticated,
+            &[Privilege::All],
+        )]);
+    let s = Server::start(dav.clone());
+    let admin = basic("admin", "pw");
+    let bob = basic("bob", "pw");
+    let admin_hdrs = [("Authorization", admin.as_str())];
+    let bob_hdrs = [("Authorization", bob.as_str())];
+    assert_eq!(s.req("PUT", "/f", &admin_hdrs, b"x").status, 201);
+    dav.set_acl(
+        "/f",
+        vec![Ace::deny(Principal::User("bob".into()), &[Privilege::Read]).protected()],
+    )
+    .unwrap();
+    // A new grant ahead of the protected deny would otherwise win the first-match scan.
+    let reordered = r#"<D:acl xmlns:D="DAV:"><D:ace><D:principal><D:href>/principals/bob</D:href></D:principal><D:grant><D:privilege><D:all/></D:privilege></D:grant></D:ace><D:ace><D:principal><D:href>/principals/bob</D:href></D:principal><D:deny><D:privilege><D:read/></D:privilege></D:deny><D:protected/></D:ace></D:acl>"#;
+    let r = s.req("ACL", "/f", &bob_hdrs, reordered.as_bytes());
+    assert_eq!(r.status, 403);
+    assert!(
+        r.text().contains("no-protected-ace-conflict"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(s.req("GET", "/f", &bob_hdrs, b"").status, 403);
+
+    // ACL is a write to the resource and needs the write-lock token.
+    assert_eq!(s.req("PUT", "/locked", &admin_hdrs, b"x").status, 201);
+    let lockinfo = r#"<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
+    let r = s.req("LOCK", "/locked", &admin_hdrs, lockinfo.as_bytes());
+    assert_eq!(r.status, 200);
+    let acl = r#"<D:acl xmlns:D="DAV:"><D:ace><D:principal><D:all/></D:principal><D:grant><D:privilege><D:read/></D:privilege></D:grant></D:ace></D:acl>"#;
+    assert_eq!(
+        s.req("ACL", "/locked", &bob_hdrs, acl.as_bytes()).status,
+        423
+    );
+}
+
+#[test]
+fn recursive_delete_and_move_require_unbind_on_the_collection() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![Ace::grant(
+            Principal::Authenticated,
+            &[Privilege::All],
+        )]);
+    let s = Server::start(dav.clone());
+    let admin = basic("admin", "pw");
+    let bob = basic("bob", "pw");
+    let admin_hdrs = [("Authorization", admin.as_str())];
+    let bob_hdrs = [("Authorization", bob.as_str())];
+    assert_eq!(s.req("MKCOL", "/col", &admin_hdrs, b"").status, 201);
+    assert_eq!(s.req("PUT", "/col/file", &admin_hdrs, b"x").status, 201);
+    dav.set_acl(
+        "/col",
+        vec![Ace::deny(
+            Principal::User("bob".into()),
+            &[Privilege::Unbind],
+        )],
+    )
+    .unwrap();
+    assert_eq!(s.req("DELETE", "/col", &bob_hdrs, b"").status, 403);
+    let dest = format!("http://{}/moved", s.addr());
+    let move_hdrs = [
+        ("Authorization", bob.as_str()),
+        ("Destination", dest.as_str()),
+    ];
+    assert_eq!(s.req("MOVE", "/col", &move_hdrs, b"").status, 403);
+    assert_eq!(s.req("GET", "/col/file", &admin_hdrs, b"").text(), "x");
+}
+
+#[test]
+fn hidden_search_scope_and_search_work_are_bounded() {
+    let fs = MemFs::new();
+    let git = DavPath::parse("/.git", "").unwrap();
+    let secret = DavPath::parse("/.git/config", "").unwrap();
+    fs.create_dir(&git).unwrap();
+    fs.write(&secret, b"secret token").unwrap();
+    let s = Server::start(WebDav::new(fs).hide(|n| n == ".git"));
+    let q = r#"<D:searchrequest xmlns:D="DAV:"><D:basicsearch><D:select><D:allprop/></D:select><D:from><D:scope><D:href>/.git/config</D:href><D:depth>0</D:depth></D:scope></D:from><D:where><D:contains>secret</D:contains></D:where></D:basicsearch></D:searchrequest>"#;
+    let r = s.req("SEARCH", "/", &[], q.as_bytes());
+    assert_eq!(r.status, 207);
+    let t = r.text();
+    assert!(!t.contains("secret token"), "{t}");
+    assert!(
+        t.contains("<D:href>/.git/config</D:href><D:status>HTTP/1.1 404"),
+        "{t}"
+    );
+
+    let s = Server::start(WebDav::new(MemFs::new()).max_propfind_responses(2));
+    for f in ["/a", "/b", "/c"] {
+        assert_eq!(s.req("PUT", f, &[], b"x").status, 201);
+    }
+    let q = r#"<D:searchrequest xmlns:D="DAV:"><D:basicsearch><D:select><D:allprop/></D:select><D:from><D:scope><D:href>/</D:href><D:depth>infinity</D:depth></D:scope></D:from></D:basicsearch></D:searchrequest>"#;
+    let r = s.req("SEARCH", "/", &[], q.as_bytes());
+    assert_eq!(r.status, 207);
+    let t = r.text();
+    assert!(t.contains("507 Insufficient Storage"), "{t}");
+    assert!(t.matches("<D:response>").count() <= 3, "{t}");
+}
+
 // --- SEARCH ----------------------------------------------------------------------------------
 
 #[test]
@@ -913,7 +1018,11 @@ fn state_outlives_the_server() {
         );
         token = r.header("lock-token").unwrap().to_owned();
         let acl = r#"<D:acl xmlns:D="DAV:"><D:ace><D:principal><D:all/></D:principal><D:deny><D:privilege><D:write-properties/></D:privilege></D:deny></D:ace></D:acl>"#;
-        assert_eq!(s.req("ACL", "/f", &[], acl.as_bytes()).status, 200);
+        let iff = format!("({token})");
+        assert_eq!(
+            s.req("ACL", "/f", &[("If", &iff)], acl.as_bytes()).status,
+            200
+        );
     }
     let s = Server::start(make());
     let props = r#"<D:propfind xmlns:D="DAV:" xmlns:Z="urn:z"><D:prop><Z:k/><D:lockdiscovery/><D:owner/><D:checked-in/></D:prop></D:propfind>"#;

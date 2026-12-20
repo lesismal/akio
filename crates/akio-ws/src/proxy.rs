@@ -555,6 +555,38 @@ enum Mode {
     /// The SOCKS handshake to run (cloned per connection; an error to report instead when the
     /// request cannot be expressed).
     Socks(Result<crate::socks::Handshake, (io::ErrorKind, String)>),
+    /// The target host was not fit for a proxy request.
+    Bad((io::ErrorKind, String)),
+}
+
+/// A target host fit for a proxy request line: no whitespace/control byte, including one
+/// written as a percent escape that a proxy might decode.
+fn valid_proxy_host(host: &str) -> bool {
+    if host.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return false;
+    }
+    let b = host.as_bytes();
+    let mut i = 0;
+    while i + 2 < b.len() {
+        if b[i] == b'%' {
+            let hex = |c: u8| match c {
+                b'0'..=b'9' => Some(c - b'0'),
+                b'a'..=b'f' => Some(c - b'a' + 10),
+                b'A'..=b'F' => Some(c - b'A' + 10),
+                _ => None,
+            };
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                let v = (h << 4) | l;
+                if v <= 0x20 || v == 0x7f {
+                    return false;
+                }
+                i += 3;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Wraps an acceptor (plain, or `Tls<A>`) so that its connection, dialed to the proxy, first
@@ -589,6 +621,19 @@ impl<A: Acceptor> Connect<A> {
         inner: A,
     ) -> Connect<A> {
         use crate::socks::{Cmd, Handshake, Target};
+        if !valid_proxy_host(host) {
+            return Connect {
+                mode: Mode::Bad((
+                    io::ErrorKind::InvalidInput,
+                    "invalid target host for the proxy".into(),
+                )),
+                refusal,
+                hooks: Arc::default(),
+                timeout: None,
+                outer: None,
+                inner,
+            };
+        }
         if let ProxyKind::Socks { version, .. } = proxy.kind {
             let auth = proxy
                 .credentials
@@ -693,6 +738,7 @@ impl<A: Acceptor> Acceptor for Connect<A> {
         let (request, socks) = match &self.mode {
             Mode::Http(r) => (Some(r.clone()), None),
             Mode::Socks(hs) => (None, Some(hs.clone())),
+            Mode::Bad(e) => (None, Some(Err(e.clone()))),
         };
         let tunnel = Box::new(Tunnel {
             request,
@@ -1450,5 +1496,19 @@ mod tests {
     struct Nop;
     impl akio::Handler for Nop {
         fn on_data(&mut self, _c: &Conn<Self>, _d: &[u8]) {}
+    }
+    #[test]
+    fn proxy_target_hosts_reject_controls_and_encoded_controls() {
+        assert!(valid_proxy_host("example.com"));
+        assert!(valid_proxy_host("[2001:db8::1]"));
+        for bad in [
+            "example.com\r\nX: y",
+            "example.com:80 ",
+            "a%0d%0ab",
+            "a%20b",
+            "a\x7fb",
+        ] {
+            assert!(!valid_proxy_host(bad), "{bad:?}");
+        }
     }
 }

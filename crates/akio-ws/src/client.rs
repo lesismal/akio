@@ -163,6 +163,33 @@ impl std::fmt::Display for WsClientError {
 
 impl std::error::Error for WsClientError {}
 
+/// Whether a URL part has a percent escape that decodes to a control byte (or, with
+/// `space`, to a space).
+fn escaped_control(s: &str, space: bool) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i + 2 < b.len() {
+        if b[i] == b'%' {
+            let hex = |c: u8| match c {
+                b'0'..=b'9' => Some(c - b'0'),
+                b'a'..=b'f' => Some(c - b'a' + 10),
+                b'A'..=b'F' => Some(c - b'A' + 10),
+                _ => None,
+            };
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                let v = (h << 4) | l;
+                if v < 0x20 || v == 0x7f || (space && v == 0x20) {
+                    return true;
+                }
+                i += 3;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// A parsed `ws://` / `wss://` URL.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WsUrl {
@@ -190,6 +217,15 @@ pub(crate) fn parse_url(url: &str) -> Result<WsUrl, WsClientError> {
         None => (rest, "/".to_owned()),
     };
     if authority.is_empty() || authority.contains('@') {
+        return Err(bad());
+    }
+    // Request line and Host are written from these: no raw control/whitespace bytes may
+    // become another field or request line.
+    if authority.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || target.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || escaped_control(&authority, true)
+        || escaped_control(&target, false)
+    {
         return Err(bad());
     }
     let default_port = if tls { 443 } else { 80 };
@@ -626,7 +662,8 @@ fn build_request(u: &WsUrl, key: &str, opts: &DialOptions, pmd: Option<&PmdOffer
     let mut r = format!(
         "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n",
-        u.target, u.host_header
+        clean(&u.target),
+        clean(&u.host_header)
     );
     if !opts.protocols.is_empty() {
         r.push_str(&format!(
@@ -790,6 +827,18 @@ fn follow(plan: &Plan, next: String) {
         u.tls == plan.secure && u.host.eq_ignore_ascii_case(&plan.host) && u.port == plan.port
     });
     if !same_origin {
+        // A client certificate is bound to the origin it was configured for: refuse a
+        // cross-origin redirect instead of presenting it to an origin the server chose.
+        if opts
+            .tls
+            .as_ref()
+            .is_some_and(|t| t.__parts().client_cert.is_some())
+        {
+            on_error(WsClientError::Handshake(
+                "cross-origin redirect with a TLS client certificate",
+            ));
+            return;
+        }
         opts.headers.retain(|(n, _)| {
             !["authorization", "cookie", "proxy-authorization"]
                 .iter()
@@ -954,6 +1003,11 @@ mod tests {
             "ws://h/#frag",
             "ws://[::1/",
             "ws://[::1]x/",
+            "ws://h/\r\nX: y",
+            "ws://h\r\nX: y/",
+            "ws://h/a b",
+            "ws://h%0d%0aX: y/",
+            "ws://h/a%0ab",
         ] {
             assert!(parse_url(bad).is_err(), "{bad}");
         }

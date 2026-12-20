@@ -147,9 +147,23 @@ impl TrackEnc {
         }
     }
 
+    /// Whether `nal` is a coded slice (H.264 slice / IDR, or an H.265 coded slice).
+    #[inline]
+    fn is_slice(&self, nal: &[u8]) -> bool {
+        let Some(&b0) = nal.first() else {
+            return false;
+        };
+        if self.hevc {
+            h265::is_slice(h265::nal_type(b0))
+        } else {
+            matches!(h264::nal_type(b0), 1..=5)
+        }
+    }
+
     /// Encrypts an H.264 or H.265 sample (AVCC / HVCC, 4-byte lengths) in place and appends
     /// its `senc` entry: every coded slice is a subsample whose clear bytes end with its slice
-    /// (segment) header. NAL units of other types (and slices whose header does not parse)
+    /// (segment) header. When a coded slice's header does not parse, its payload is encrypted
+    /// from after the NAL header rather than left in the clear. NAL units of other types
     /// stay clear.
     fn video_sample(&mut self, aes: &Aes, iv: &[u8; 16], data: &mut [u8]) {
         let mut subs: Vec<(usize, usize)> = Vec::new();
@@ -169,6 +183,16 @@ impl TrackEnc {
                     subs.push((clear + 4 + h, n - h));
                     clear = 0;
                     cbcs_range(aes, iv, &mut data[pos + 4 + h..pos + 4 + n], true);
+                }
+                None if self.is_slice(nal) => {
+                    let h = if self.hevc { 2 } else { 1 };
+                    if h < n {
+                        subs.push((clear + 4 + h, n - h));
+                        clear = 0;
+                        cbcs_range(aes, iv, &mut data[pos + 4 + h..pos + 4 + n], true);
+                    } else {
+                        clear += 4 + n;
+                    }
                 }
                 None => clear += 4 + n,
             }

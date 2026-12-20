@@ -285,8 +285,9 @@ pub fn compact_ntp(ntp: u64) -> u32 {
 }
 
 /// Largest TWCC status count accepted by the parser (larger feedback becomes
-/// [`Rtcp::Unknown`]), so a small packet cannot allocate megabytes.
-pub const MAX_TWCC_STATUSES: usize = 16_384;
+/// [`Rtcp::Unknown`]): the 400-status MTU-sized feedback the receiver sends. A tiny packet
+/// with run-length chunks cannot expand to thousands of entries.
+pub const MAX_TWCC_STATUSES: usize = 400;
 
 struct Reader<'a>(&'a [u8]);
 

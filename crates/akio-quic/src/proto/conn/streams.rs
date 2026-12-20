@@ -84,7 +84,8 @@ impl Connection {
 
     /// Whether data of stream `id` arrived in 0-RTT packets (server): it may be a replay.
     pub fn is_early(&self, id: StreamId) -> bool {
-        self.streams.get(&u64::from(id)).is_some_and(|s| s.early)
+        let raw = u64::from(id);
+        self.early_streams.contains(&raw) || self.streams.get(&raw).is_some_and(|s| s.early)
     }
 
     /// Opens a stream of `dir`; `None` while the peer's limit is reached.
@@ -431,6 +432,9 @@ impl Connection {
             ));
         }
         self.deliver_stream(raw);
+        if early {
+            self.early_streams.insert(raw);
+        }
         Ok(())
     }
 

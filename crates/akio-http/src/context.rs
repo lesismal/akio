@@ -3158,14 +3158,19 @@ fn open_stream(out: Out, mut resp: Response, req: &Request, end: EndGuard) -> Op
                 // Not beside `Transfer-Encoding` (RFC 9112, 6.3).
                 resp.headers.remove("Content-Length");
             }
+            // A response with no framing is delimited by closing the connection: it cannot
+            // stay alive (HTTP/1.0 cannot chunk; a bodyless or HEAD response has no body to
+            // frame).
+            let framed = chunked || len.is_some() || no_body || r.head_only;
+            let keep_alive = r.keep_alive && framed;
             let mut head = Vec::with_capacity(192);
-            let close = resp.encode(r.version, r.keep_alive, r.head_only, &mut head);
+            let close = resp.encode(r.version, keep_alive, r.head_only, &mut head);
             Inner::H1 {
                 conn: r.slot.conn().cloned(),
                 gone: r.gone,
                 stream: r.slot.stream(head),
                 chunked,
-                keep_alive: r.keep_alive && !close,
+                keep_alive: keep_alive && !close,
                 close_asked: close,
                 // A bodyless status sends no body and no chunked terminator, as a HEAD does.
                 head_only: r.head_only || no_body,
@@ -3470,6 +3475,9 @@ impl Inner {
                     let mut t = Vec::with_capacity(64);
                     t.extend_from_slice(b"0\r\n");
                     for (n, v) in trailers.iter() {
+                        if !crate::parse::is_token(n) {
+                            continue;
+                        }
                         t.extend_from_slice(n.as_bytes());
                         t.extend_from_slice(b": ");
                         t.extend(v.bytes().filter(|b| *b != b'\r' && *b != b'\n'));

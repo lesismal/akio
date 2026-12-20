@@ -96,7 +96,11 @@ impl CcfbReceiver {
         }
         match s.next_begin {
             Some(b) if ext < b => {
-                if s.reported || b - ext > MAX_REPORTS_PER_FEEDBACK {
+                // Bound the whole backward range against the highest sequence seen, not the
+                // just-updated `next_begin`: repeated descending steps must not walk it back
+                // arbitrarily far before the first report.
+                let furthest = s.last_seq.unwrap_or(b).max(b);
+                if s.reported || furthest.saturating_sub(ext) > MAX_REPORTS_PER_FEEDBACK {
                     return;
                 }
                 s.next_begin = Some(ext);
@@ -330,5 +334,24 @@ impl CcfbSender {
             }
         }
         out.into_values().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backward_arrival_is_bounded_from_the_highest_sequence() {
+        let now = Instant::now();
+        let mut rx = CcfbReceiver::new();
+        for seq in [1000u16, 600, 200] {
+            rx.on_received(1, seq, now, 0);
+        }
+        let s = rx.streams.get(&1).unwrap();
+        let base = 1u64 << 32;
+        assert!(s.pending.contains_key(&(base + 1000)));
+        assert!(s.pending.contains_key(&(base + 600)));
+        assert!(!s.pending.contains_key(&(base + 200)));
     }
 }

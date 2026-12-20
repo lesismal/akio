@@ -93,7 +93,9 @@ fn passive_candidate_reached_by_an_active_agent() {
     let mut s = TcpStream::connect(passive).unwrap();
     s.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
     let local = s.local_addr().unwrap();
-    let mut agent = IceAgent::new(IceConfig::new(false, false), Instant::now());
+    let mut cfg = IceConfig::new(false, false);
+    cfg.allow_loopback_remote = true;
+    let mut agent = IceAgent::new(cfg, Instant::now());
     agent.add_local_candidate(Candidate::host_tcp(local, TcpType::Active));
     agent.set_remote_credentials(Credentials::new(
         attr(&offer, "ice-ufrag"),
@@ -114,6 +116,44 @@ fn passive_candidate_reached_by_an_active_agent() {
             Ok(_) => {}
         }
     }
+    ep.close();
+    e.shutdown();
+}
+
+#[test]
+fn a_first_check_with_bad_integrity_does_not_claim_the_peer() {
+    let e = engine();
+    let ep = Endpoint::bind(&e, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let passive = ep.listen_tcp(&e, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let (peer, offer): (Peer, String) = ep
+        .create_offer(Nop, |api| {
+            api.add_channel("c");
+        })
+        .unwrap();
+    let user = format!("{}:x", attr(&offer, "ice-ufrag"));
+    let mut s = TcpStream::connect(passive).unwrap();
+    let m = akio_turn::stun::MessageBuilder::new(
+        akio_turn::stun::Method::BINDING,
+        akio_turn::stun::Class::Request,
+        [9; 12],
+    )
+    .attr(akio_turn::stun::attr::USERNAME, user.as_bytes())
+    .u32(akio_turn::stun::attr::PRIORITY, 1000)
+    .attr(
+        akio_turn::stun::attr::ICE_CONTROLLING,
+        &u64::MAX.to_be_bytes(),
+    )
+    .integrity(b"not the password")
+    .fingerprint()
+    .build();
+    s.write_all(&frame(&m).unwrap()).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut b = [0u8; 1];
+    assert!(
+        matches!(s.read(&mut b), Ok(0) | Err(_)),
+        "connection stayed open"
+    );
+    peer.close();
     ep.close();
     e.shutdown();
 }

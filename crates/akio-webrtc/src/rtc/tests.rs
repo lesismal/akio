@@ -1723,3 +1723,83 @@ fn plain_negotiation_is_refused_with_concealed_candidates() {
     SdpChanges(&mut ch).add_media(MediaKind::Audio, Direction::SendRecv, None, None);
     assert!(c.apply(now, ch).is_err());
 }
+
+#[test]
+fn inbound_rtp_is_rejected_on_stopped_or_non_receiving_lines() {
+    let (mut _a, mut b, mid, _) = pair_with(
+        ConfigInner::default(),
+        ConfigInner::default(),
+        Direction::SendRecv,
+        same,
+    );
+    let pt = b.rtc.media[0].codecs[0].pt;
+    let header = |pt| RtpHeader {
+        ssrc: 7,
+        payload_type: pt,
+        ext: ExtensionValues {
+            mid: Some(mid.as_str().to_owned()),
+            ..ExtensionValues::default()
+        },
+        ..RtpHeader::default()
+    };
+    assert!(b.rtc.route(&header(pt)).is_some());
+    b.rtc.media[0].stopped = true;
+    assert!(b.rtc.route(&header(pt)).is_none());
+
+    // The offerer receives only: the answerer's line must not receive either.
+    let (mut _a, mut b, mid, _) = pair_with(
+        ConfigInner::default(),
+        ConfigInner::default(),
+        Direction::RecvOnly,
+        same,
+    );
+    assert_eq!(b.rtc.media[0].dir, Direction::SendOnly);
+    let pt = b.rtc.media[0].codecs[0].pt;
+    let h = RtpHeader {
+        ssrc: 7,
+        payload_type: pt,
+        ext: ExtensionValues {
+            mid: Some(mid.as_str().to_owned()),
+            ..ExtensionValues::default()
+        },
+        ..RtpHeader::default()
+    };
+    assert!(b.rtc.route(&h).is_none());
+}
+
+#[test]
+fn msid_identifiers_are_validated_as_sdp_tokens() {
+    let now = Instant::now();
+    let a = Rtc::new(ConfigInner::default(), false, now).unwrap();
+    let mut ch = a.changes();
+    let mut api = SdpChanges(&mut ch);
+    let bad = "id\r\na=sendrecv";
+    api.add_media(
+        MediaKind::Audio,
+        Direction::SendRecv,
+        Some(bad.into()),
+        Some("track-ok".into()),
+    );
+    assert!(
+        api.add_simulcast_media(
+            MediaKind::Video,
+            Direction::SendOnly,
+            &["a"],
+            Some("stream-ok".into()),
+            Some(bad.into()),
+        )
+        .is_err()
+    );
+    assert_eq!(ch.ops.len(), 1);
+    match &ch.ops[0] {
+        Change::AddMedia {
+            stream_id,
+            track_id,
+            ..
+        } => {
+            assert!(stream_id.is_none(), "invalid stream id rejected");
+            assert_eq!(track_id.as_deref(), Some("track-ok"));
+        }
+        _ => panic!("expected an AddMedia change"),
+    }
+}

@@ -52,6 +52,13 @@ const MAX_BUFFERED_PACKETS: usize = 16;
 /// peer is told `CONNECTION_ID_LIMIT_ERROR` (RFC 9000 section 5.1.2): it makes them retire
 /// faster than this side can send the frames (a peer withholding ACKs closes the window).
 const MAX_PENDING_RETIRE: usize = 4 * LOCAL_CID_LIMIT as usize;
+/// Connection IDs waiting to be announced (NEW_CONNECTION_ID not sent yet) past which the
+/// peer is refused the same way: reissuing on every retirement must not grow the queue
+/// while ACKs are withheld.
+const MAX_PENDING_NEW_CIDS: usize = 4 * LOCAL_CID_LIMIT as usize;
+/// Non-current addresses whose received bytes may pay for PATH_RESPONSE replies (the
+/// anti-amplification credit, RFC 9000 section 8.1).
+const MAX_PATH_RESPONSE_CREDITS: usize = 8;
 /// Out-of-order CRYPTO bytes accepted per level.
 const MAX_CRYPTO_BUFFER: u64 = 64 * 1024;
 /// Out-of-order data held by a stream (or a CRYPTO level) is in at most one run per this many
@@ -316,7 +323,9 @@ pub enum Event {
     StreamsAvailable(Dir),
     /// A stream refused a write (or reported no room) and has room again.
     StreamWritable(StreamId),
-    Datagram(Bytes),
+    /// An unreliable datagram; the flag is true when it arrived in a 0-RTT packet (server):
+    /// such data may be a replay.
+    Datagram(Bytes, bool),
     Closed(ConnectionError),
 }
 
@@ -504,6 +513,9 @@ pub struct Connection {
     phase_first_rx: Option<u64>,
     pub(crate) path: Path,
     prev_path: Option<Path>,
+    /// Anti-amplification credit (3x received bytes) for PATH_RESPONSE datagrams to
+    /// addresses other than the current path; bounded to a few addresses.
+    path_resp_credit: BTreeMap<SocketAddr, u64>,
     // Connection IDs.
     local_cids: BTreeMap<u64, ConnectionId>,
     next_local_seq: u64,
@@ -554,6 +566,9 @@ pub struct Connection {
     pub(crate) send_held: u64,
     /// Streams waiting for room in their send buffer (`Event::StreamWritable`).
     pub(crate) writable_wait: Vec<u64>,
+    /// Streams that carried 0-RTT data: kept after the stream state is freed so is_early
+    /// still sees the queued StreamData events (bounded by the 0-RTT stream limit).
+    early_streams: BTreeSet<u64>,
     rx_max_data: u64,
     rx_data: u64,
     rx_delivered: u64,
@@ -561,6 +576,8 @@ pub struct Connection {
     // Datagrams.
     dgram_queue: VecDeque<Bytes>,
     dgram_queued_bytes: usize,
+    /// Bytes of received DATAGRAM payloads queued in `events`.
+    dgram_rx_bytes: usize,
     // Timers and bookkeeping.
     idle_deadline: Option<Instant>,
     /// Server: the handshake must be confirmed by then (`ConnConfig::handshake_timeout`).
@@ -685,6 +702,7 @@ impl Connection {
             phase_first_rx: None,
             path: Path::new(remote, side == Side::Client),
             prev_path: None,
+            path_resp_credit: BTreeMap::new(),
             local_cids,
             next_local_seq: 1,
             remote_cids,
@@ -726,12 +744,14 @@ impl Connection {
             window_blocked: false,
             send_held: 0,
             writable_wait: Vec::new(),
+            early_streams: BTreeSet::new(),
             rx_max_data,
             rx_data: 0,
             rx_delivered: 0,
             pending: PendingCtl::default(),
             dgram_queue: VecDeque::new(),
             dgram_queued_bytes: 0,
+            dgram_rx_bytes: 0,
             idle_deadline: None,
             handshake_deadline: match side {
                 Side::Server => cfg.handshake_timeout.map(|t| now + t),
@@ -948,6 +968,8 @@ impl Connection {
             }
         }
         c.events = std::mem::take(&mut self.events);
+        c.dgram_rx_bytes = self.dgram_rx_bytes;
+        c.early_streams = std::mem::take(&mut self.early_streams);
         c.ep_events = std::mem::take(&mut self.ep_events);
         c.stats = self.stats;
         *self = c;
@@ -1178,7 +1200,16 @@ impl Connection {
     }
 
     pub fn poll_event(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        let e = self.events.pop_front();
+        if let Some(Event::Datagram(d, _)) = &e {
+            self.dgram_rx_bytes = self.dgram_rx_bytes.saturating_sub(d.len());
+        }
+        e
+    }
+
+    /// The configured DATAGRAM receive buffer bound (bytes queued for the application).
+    pub(crate) fn datagram_receive_buffer_size(&self) -> Option<usize> {
+        self.cfg.transport.datagram_receive_buffer_size
     }
 
     pub fn poll_endpoint_event(&mut self) -> Option<EndpointEvent> {
@@ -1372,7 +1403,10 @@ impl Connection {
         self.zero_rtt = None;
         self.discard_space(now, SpaceId::Handshake);
         self.ep_events.push_back(EndpointEvent::HandshakeDone);
-        self.issue_cids();
+        if let Err(e) = self.issue_cids() {
+            self.close_transport(now, e);
+            return;
+        }
         if self.mtu_upper > self.mtu {
             self.mtu_probe = Some((self.next_probe_size(), 0));
         }
@@ -1468,7 +1502,7 @@ impl Connection {
 
     // ---- connection IDs ----
 
-    fn issue_cids(&mut self) {
+    fn issue_cids(&mut self) -> Result<(), TransportError> {
         if self
             .remote_cids
             .values()
@@ -1481,6 +1515,12 @@ impl Connection {
         }
         let limit = self.peer.active_connection_id_limit.min(LOCAL_CID_LIMIT);
         while (self.local_cids.len() as u64) < limit {
+            if self.pending.new_cids.len() >= MAX_PENDING_NEW_CIDS {
+                return Err(TransportError::new(
+                    code::CONNECTION_ID_LIMIT_ERROR,
+                    "connection id updates faster than they can be sent",
+                ));
+            }
             let cid = ConnectionId::random(&mut self.rng, LOCAL_CID_LEN);
             let seq = self.next_local_seq;
             self.next_local_seq += 1;
@@ -1488,6 +1528,7 @@ impl Connection {
             self.pending.new_cids.push(seq);
             self.ep_events.push_back(EndpointEvent::NewCid(cid));
         }
+        Ok(())
     }
 
     fn reset_token_for(&self, cid: &ConnectionId) -> ResetToken {

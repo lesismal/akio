@@ -143,6 +143,8 @@ impl Rtc {
         cfg.aggressive_nomination = self.cfg.ice_aggressive;
         cfg.renomination = self.cfg.ice_renomination;
         cfg.components = 2;
+        cfg.allow_loopback_remote = self.ice.allow_loopback_remote();
+        cfg.allow_link_local_remote = self.ice.allow_link_local_remote();
         let mut ice = IceAgent::new(cfg, now);
         for c in self.ice.local_candidates() {
             if c.kind() != akio_ice::CandidateKind::PeerReflexive {
@@ -217,8 +219,15 @@ impl Rtc {
                                 dtls_srtp(p, mki, rk, rs).map(|c| c.with_replay_window(512));
                         }
                     }
+                    if !self.latch_dtls_done(now, 2) {
+                        self.rtcp.dtls = None;
+                        self.rtcp.first = None;
+                        self.rtcp.dtls_up = false;
+                        self.rtcp.srtcp_tx = None;
+                        self.rtcp.srtcp_rx = None;
+                        continue;
+                    }
                     akio_log::debug!(target: "akio_webrtc", "dtls (rtcp): connected with {}", info.version);
-                    self.latch_dtls_done(now, 2);
                     self.rtcp.dtls_up = true;
                     self.check_connected(now);
                 }

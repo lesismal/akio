@@ -662,7 +662,7 @@ fn start_play(
 struct ServerInner {
     cfg: SrtConfig,
     hub: Hub,
-    listener: Mutex<Listener>,
+    listener: Listener,
     conns: Arc<AtomicUsize>,
 }
 
@@ -704,7 +704,7 @@ impl SrtServer {
         SrtServer(Arc::new(ServerInner {
             cfg,
             hub,
-            listener: Mutex::new(Listener::new()),
+            listener: Listener::new(),
             conns: Arc::new(AtomicUsize::new(0)),
         }))
     }
@@ -790,7 +790,7 @@ impl Handler for SrtPeer {
                         // authenticated conclusion may replace it.
                         let srv = self.server.clone();
                         let mut out = Vec::new();
-                        let _ = lock(&srv.listener).handle(
+                        let _ = srv.listener.handle(
                             data,
                             c.peer_addr(),
                             Instant::now(),
@@ -804,10 +804,11 @@ impl Handler for SrtPeer {
                     }
                     // A restart must authenticate (cookie, not a replay, connect hook)
                     // before the existing session is discarded.
-                    let req = {
-                        let listener = lock(&self.server.listener);
-                        listener.authenticated_request(data, c.peer_addr(), Instant::now())
-                    };
+                    let req = self.server.listener.authenticated_request(
+                        data,
+                        c.peer_addr(),
+                        Instant::now(),
+                    );
                     let Some(req) = req else {
                         return;
                     };
@@ -830,46 +831,46 @@ impl Handler for SrtPeer {
         let mut accepted = None;
         let mut reserved = false;
         let conn = {
-            let mut listener = lock(&srv.listener);
-            listener.handle(data, c.peer_addr(), Instant::now(), &mut out, |req| {
-                let id = StreamId::parse(&req.stream_id).ok_or(RejectReason::BAD_REQUEST)?;
-                if !preauthorized {
-                    if let Some(hook) = &cfg.on_connect {
-                        hook(req, &id)?;
-                    }
-                }
-                let info = PeerInfo::new("srt", Some(req.remote), id.query.clone());
-                match id.mode {
-                    Mode::Publish => {
-                        let p = srv
-                            .hub
-                            .reserve(&id.resource, info.clone())
-                            .map_err(|e| hub_reject(&e))?;
-                        accepted = Some(Accepted::Publish(p, id.resource, info));
-                    }
-                    Mode::Request => {
-                        srv.hub
-                            .authorize_subscribe(&id.resource, &info)
-                            .map_err(|e| hub_reject(&e))?;
-                        let live = srv
-                            .hub
-                            .stream_info(&id.resource)
-                            .is_some_and(|s| s.publishing);
-                        if !live && cfg.play_wait.is_none() {
-                            return Err(RejectReason::NOT_FOUND);
+            srv.listener
+                .handle(data, c.peer_addr(), Instant::now(), &mut out, |req| {
+                    let id = StreamId::parse(&req.stream_id).ok_or(RejectReason::BAD_REQUEST)?;
+                    if !preauthorized {
+                        if let Some(hook) = &cfg.on_connect {
+                            hook(req, &id)?;
                         }
-                        accepted = Some(Accepted::Play(id.resource, info));
                     }
-                    _ => return Err(RejectReason::BAD_MODE),
-                }
-                // Reserve the connection slot atomically with the limit check, under
-                // the listener lock. A later handshake rejection releases it below.
-                if !srv.reserve_slot(cfg.max_conns) {
-                    return Err(RejectReason::OVERLOAD);
-                }
-                reserved = true;
-                Ok(cfg.conn_config())
-            })
+                    let info = PeerInfo::new("srt", Some(req.remote), id.query.clone());
+                    match id.mode {
+                        Mode::Publish => {
+                            let p = srv
+                                .hub
+                                .reserve(&id.resource, info.clone())
+                                .map_err(|e| hub_reject(&e))?;
+                            accepted = Some(Accepted::Publish(p, id.resource, info));
+                        }
+                        Mode::Request => {
+                            srv.hub
+                                .authorize_subscribe(&id.resource, &info)
+                                .map_err(|e| hub_reject(&e))?;
+                            let live = srv
+                                .hub
+                                .stream_info(&id.resource)
+                                .is_some_and(|s| s.publishing);
+                            if !live && cfg.play_wait.is_none() {
+                                return Err(RejectReason::NOT_FOUND);
+                            }
+                            accepted = Some(Accepted::Play(id.resource, info));
+                        }
+                        _ => return Err(RejectReason::BAD_MODE),
+                    }
+                    // Reserve the connection slot atomically with the limit check. A later
+                    // handshake rejection releases it below.
+                    if !srv.reserve_slot(cfg.max_conns) {
+                        return Err(RejectReason::OVERLOAD);
+                    }
+                    reserved = true;
+                    Ok(cfg.conn_config())
+                })
         };
         for b in out {
             let _ = c.send(&b);

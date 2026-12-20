@@ -21,6 +21,16 @@ impl ReplayWindow {
         w
     }
 
+    /// A window whose highest index is `max` but no index is marked used (an index preset
+    /// by a caller before the first packet).
+    #[cfg(test)]
+    pub(crate) fn new_unseen(words: usize, max: u64) -> ReplayWindow {
+        ReplayWindow {
+            max,
+            bits: vec![0; words.max(1)],
+        }
+    }
+
     fn size(&self) -> u64 {
         self.bits.len() as u64 * 64
     }

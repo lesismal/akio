@@ -353,7 +353,7 @@ fn poll_oneoff<S>(c: &mut Caller<'_, S>, a: &[Value]) -> Errno {
         0
     } else {
         let first = subs.iter().filter_map(|s| s.wait).min().unwrap_or(0);
-        sleep(c, first);
+        sleep(c, first)?;
         first
     };
     let mut count = 0u32;
@@ -381,8 +381,9 @@ fn poll_oneoff<S>(c: &mut Caller<'_, S>, a: &[Value]) -> Errno {
 }
 
 /// Sleeps `ns` nanoseconds, or until the call's deadline or interrupt if sooner. The guest
-/// stops at its next check after either.
-fn sleep<S>(c: &Caller<'_, S>, ns: u64) {
+/// stops at its next check after either; each [`SLEEP_SLICE`] also spends fuel (one unit per
+/// microsecond), so a fuel-only budget bounds the wait as well.
+fn sleep<S>(c: &mut Caller<'_, S>, ns: u64) -> Result<(), Trap> {
     let start = Instant::now();
     let mut until = start.checked_add(Duration::from_nanos(ns));
     if let Some(d) = c.deadline() {
@@ -390,13 +391,14 @@ fn sleep<S>(c: &Caller<'_, S>, ns: u64) {
     }
     loop {
         if c.is_interrupted() {
-            return;
+            return Ok(());
         }
         let now = Instant::now();
         let left = until.map_or(SLEEP_SLICE, |u| u.saturating_duration_since(now));
         if left.is_zero() {
-            return;
+            return Ok(());
         }
+        c.consume_fuel(SLEEP_SLICE.as_micros() as u64)?;
         std::thread::sleep(left.min(SLEEP_SLICE));
     }
 }

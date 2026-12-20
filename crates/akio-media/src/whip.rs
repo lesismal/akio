@@ -528,7 +528,11 @@ impl WhipServer {
         };
         // The stream may go live meanwhile: then the sink hears its tracks right here and
         // hands the answer to the timer thread, which finds the request held.
-        match self.0.hub.subscribe(&path, sink, opts) {
+        match self
+            .0
+            .hub
+            .subscribe_boxed_authorized(&path, Box::new(sink), opts)
+        {
             Ok(sub) => {
                 let mut st = lock(&w.state);
                 if st.held.is_some() {
@@ -636,16 +640,19 @@ impl WhipServer {
                 Ok(p) => self.0.engine.publish(&info, p),
                 Err(e) => Err(WhipError::Hub(e)),
             },
-            Kind::Whep => {
-                if self.0.hub.stream_info(&path).is_none_or(|s| !s.publishing) {
-                    if !self.0.cfg.play_wait.is_zero() {
-                        return self.wait_for_publisher(ctx, info);
+            Kind::Whep => match self.0.hub.authorize_subscribe(&path, &info.peer) {
+                Err(e) => Err(WhipError::Hub(e)),
+                Ok(()) => {
+                    if self.0.hub.stream_info(&path).is_none_or(|s| !s.publishing) {
+                        if !self.0.cfg.play_wait.is_zero() {
+                            return self.wait_for_publisher(ctx, info);
+                        }
+                        Err(WhipError::Hub(HubError::NotFound))
+                    } else {
+                        self.0.engine.play(&info, &self.0.hub)
                     }
-                    Err(WhipError::Hub(HubError::NotFound))
-                } else {
-                    self.0.engine.play(&info, &self.0.hub)
                 }
-            }
+            },
         };
         let resp = match result {
             Ok(a) => match self.created(a, auth) {
@@ -1038,6 +1045,17 @@ mod tests {
 
     const RECV: Duration = Duration::from_secs(5);
 
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let end = std::time::Instant::now() + RECV;
+        while !f() {
+            assert!(
+                std::time::Instant::now() < end,
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// With `play_wait`, a WHEP offer for a stream with no publisher is held and answered
     /// 201 once a publisher brings tracks; the waiting subscription is gone afterwards.
     #[test]
@@ -1050,7 +1068,7 @@ mod tests {
         let viewer =
             std::thread::spawn(move || post(addr, "/whep/live/w", "application/sdp", OFFER));
         assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/w");
-        assert_eq!(srv.play_waiters(), 1);
+        wait_for("the waiter to be registered", || srv.play_waiters() == 1);
         assert_eq!(srv.sessions(), 0);
         let publisher = hub
             .publish("live/w", tracks(), PeerInfo::default())
@@ -1090,7 +1108,8 @@ mod tests {
         let (engine, addr, srv, _hub, rx) = waiting_server(waiting(Duration::ZERO, 4));
         let r = post(addr, "/whep/live/none", "application/sdp", OFFER);
         assert!(r.starts_with("HTTP/1.1 404"), "{r}");
-        assert!(rx.try_recv().is_err(), "a zero wait does not subscribe");
+        // The hook is asked before the stream state is checked, even though none waits.
+        assert_eq!(rx.try_recv().unwrap(), "live/none");
         assert_eq!(srv.play_waiters(), 0);
         engine.shutdown();
         engine.wait();
@@ -1106,9 +1125,11 @@ mod tests {
         assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/a");
         let b = std::thread::spawn(move || post(addr, "/whep/live/b", "application/sdp", OFFER));
         assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/b");
-        assert_eq!(srv.play_waiters(), 2);
+        wait_for("both waiters to be registered", || srv.play_waiters() == 2);
         let over = post(addr, "/whep/live/c", "application/sdp", OFFER);
         assert!(over.starts_with("HTTP/1.1 503"), "{over}");
+        // The authorization check ran before the waiter bound refused it.
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/c");
         assert_eq!(srv.play_waiters(), 2);
         let pa = hub
             .publish("live/a", tracks(), PeerInfo::default())
@@ -1117,7 +1138,7 @@ mod tests {
         assert!(ra.starts_with("HTTP/1.1 201"), "{ra}");
         let c = std::thread::spawn(move || post(addr, "/whep/live/c", "application/sdp", OFFER));
         assert_eq!(rx.recv_timeout(RECV).unwrap(), "live/c");
-        assert_eq!(srv.play_waiters(), 2);
+        wait_for("the replacement waiter", || srv.play_waiters() == 2);
         srv.close_all();
         assert_eq!(srv.play_waiters(), 0);
         let rb = b.join().unwrap();
@@ -1132,6 +1153,42 @@ mod tests {
         let r = post(addr, "/whep/live/a", "application/sdp", OFFER);
         assert!(r.starts_with("HTTP/1.1 503"), "{r}");
         assert_eq!(srv.play_waiters(), 0);
+        engine.shutdown();
+        engine.wait();
+    }
+
+    /// WHEP asks the hub's subscribe hook before looking at a path's liveness or creating a
+    /// session, so an unauthorized client sees 403 for live and missing paths alike.
+    #[test]
+    fn whep_authorizes_before_stream_lookup_or_session() {
+        let mut hc = crate::hub::HubConfig::default();
+        hc.on_subscribe = Some(Arc::new(|_, _| Err("denied".into())));
+        let hub = Hub::new(hc);
+        let closed = Arc::new(AtomicUsize::new(0));
+        let srv = WhipServer::new(
+            hub.clone(),
+            Arc::new(Echo {
+                closed: closed.clone(),
+            }),
+            WhipConfig::default(),
+        );
+        let engine = Engine::builder()
+            .listen(
+                Listener::tcp("127.0.0.1:0".parse().unwrap())
+                    .serve(serve(srv.routes(Router::new()))),
+            )
+            .build()
+            .unwrap();
+        engine.start().unwrap();
+        let addr = engine.local_addrs()[0];
+        let r = post(addr, "/whep/live/private", "application/sdp", OFFER);
+        assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+        let _p = hub
+            .publish("live/private", tracks(), PeerInfo::default())
+            .unwrap();
+        let r = post(addr, "/whep/live/private", "application/sdp", OFFER);
+        assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+        assert_eq!(srv.sessions(), 0);
         engine.shutdown();
         engine.wait();
     }

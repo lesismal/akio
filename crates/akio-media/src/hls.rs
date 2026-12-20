@@ -96,9 +96,10 @@
 use std::{
     collections::{HashMap, VecDeque},
     fmt::{self, Write as _},
+    net::SocketAddr,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -630,6 +631,8 @@ struct Inner {
     muxers: Mutex<HashMap<MuxKey, Arc<Stream>>>,
     /// Multivariant playlists by name (served at `/<name>.m3u8`).
     masters: Mutex<HashMap<String, Arc<Multivariant>>>,
+    /// Detached multivariant playlist requests waiting for their renditions.
+    master_waiters: AtomicUsize,
 }
 
 /// A muxer's key: the stream's path and its segment format.
@@ -780,12 +783,35 @@ enum Want {
     IFrame(u64),
 }
 
+/// Most parked requests one muxer holds (and how many from one peer).
+const MAX_WAITERS: usize = 1024;
+const MAX_WAITERS_PER_PEER: usize = 64;
+/// Most parked multivariant playlist requests in the service.
+const MAX_MASTER_WAITERS: usize = 1024;
+
 struct Waiter {
     want: Want,
     resp: Detached,
     deadline: Instant,
     /// The request's byte range (I-frame playlists name ranges of segments).
     range: Option<Range>,
+    peer: SocketAddr,
+}
+
+/// Whether another parked media request (from `peer` or in total) exceeds the bounds.
+fn waiters_full(total: usize, same_peer: usize) -> bool {
+    total >= MAX_WAITERS || same_peer >= MAX_WAITERS_PER_PEER
+}
+
+/// Keeps the parked-multivariant count until the request is answered.
+struct MasterWait(Weak<Inner>);
+
+impl Drop for MasterWait {
+    fn drop(&mut self) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.master_waiters.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
 }
 
 /// A single byte range of a request (`Range: bytes=a-b`, `a-` or `-n`).
@@ -817,17 +843,23 @@ fn parse_range(v: Option<&str>) -> Option<Range> {
     Some(Range::From(a, b))
 }
 
+/// The byte interval of `range` in a body of `len` bytes.
+fn range_bounds(len: usize, range: Range) -> (usize, usize) {
+    match range {
+        Range::From(a, b) => (a, b.map_or(len, |b| b.saturating_add(1).min(len))),
+        Range::Last(n) => (len - n.min(len), len),
+    }
+}
+
 /// Answers a media resource request with a byte range: 206 with that part of `r`'s body, or
 /// 416 when the range starts past its end.
+#[cfg(test)]
 fn ranged(mut r: Response, range: Option<Range>) -> Response {
     let Some(range) = range.filter(|_| r.status == 200) else {
         return r;
     };
     let len = r.body.len();
-    let (a, end) = match range {
-        Range::From(a, b) => (a, b.map_or(len, |b| b.saturating_add(1).min(len))),
-        Range::Last(n) => (len - n.min(len), len),
-    };
+    let (a, end) = range_bounds(len, range);
     if a >= end {
         r.status = 416;
         r.body.clear();
@@ -1019,6 +1051,7 @@ impl Hls {
             formats,
             muxers: Mutex::new(HashMap::new()),
             masters: Mutex::new(HashMap::new()),
+            master_waiters: AtomicUsize::new(0),
         }))
     }
 
@@ -1248,6 +1281,16 @@ impl Hls {
         if let Some(body) = self.master_playlist(name, &m, format, &query, false) {
             return ctx.respond(self.master_response(body));
         }
+        let slot =
+            match self
+                .0
+                .master_waiters
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                    (n < MAX_MASTER_WAITERS).then_some(n + 1)
+                }) {
+                Ok(_) => MasterWait(Arc::downgrade(&self.0)),
+                Err(_) => return ctx.text(503, "too many waiters"),
+            };
         let Some(d) = ctx.detach() else { return };
         let cfg = &self.0.cfg;
         let deadline = Instant::now() + 3 * cfg.target_duration + cfg.play_wait.unwrap_or_default();
@@ -1259,6 +1302,7 @@ impl Hls {
             query,
             d,
             deadline,
+            slot,
         );
     }
 
@@ -1422,6 +1466,7 @@ impl Hls {
 
 /// Checks a parked multivariant playlist request every 50 ms until it can be answered or its
 /// deadline passes.
+#[allow(clippy::too_many_arguments)]
 fn master_wait(
     hls: Weak<Inner>,
     name: String,
@@ -1430,6 +1475,7 @@ fn master_wait(
     query: String,
     d: Detached,
     deadline: Instant,
+    slot: MasterWait,
 ) {
     crate::timer::after(Duration::from_millis(50), move || {
         let Some(inner) = hls.upgrade() else {
@@ -1441,7 +1487,7 @@ fn master_wait(
         match h.master_playlist(&name, &m, format, &query, late) {
             Some(body) => d.respond(h.master_response(body)),
             None if late => d.respond(Response::text(503, "no rendition is ready")),
-            None => master_wait(hls, name, m, format, query, d, deadline),
+            None => master_wait(hls, name, m, format, query, d, deadline, slot),
         }
     });
 }
@@ -1609,15 +1655,23 @@ impl Service for Hls {
             }
             _ => None,
         };
+        let peer = ctx.peer();
         let mut g = lock(&st.state);
         g.last_access = Some(Instant::now());
-        if let Some(resp) = st.answer(&g, &want) {
+        if let Some(resp) = st.answer_ranged(&g, &want, range) {
             drop(g);
-            return ctx.respond(ranged(resp, range));
+            return ctx.respond(resp);
         }
         if !st.may_wait(&g, &want) {
             drop(g);
             return ctx.text(404, "not found");
+        }
+        if waiters_full(
+            g.waiters.len(),
+            g.waiters.iter().filter(|w| w.peer == peer).count(),
+        ) {
+            drop(g);
+            return ctx.text(503, "too many waiters");
         }
         let Some(d) = ctx.detach() else { return };
         let wait = 3 * st.cfg.target_duration + st.cfg.play_wait.unwrap_or_default();
@@ -1626,6 +1680,7 @@ impl Service for Hls {
             resp: d,
             deadline: Instant::now() + wait,
             range,
+            peer,
         });
         drop(g);
         let weak = Arc::downgrade(&st);
@@ -1666,7 +1721,14 @@ impl Stream {
     }
 
     /// The response for `want`, if it can be answered now.
+    #[cfg(test)]
     fn answer(&self, g: &State, want: &Want) -> Option<Response> {
+        self.answer_ranged(g, want, None)
+    }
+
+    /// [`answer`](Self::answer) applying `range` while copying only the requested slice of a
+    /// media resource.
+    fn answer_ranged(&self, g: &State, want: &Want, range: Option<Range>) -> Option<Response> {
         match *want {
             Want::Playlist {
                 msn,
@@ -1688,21 +1750,15 @@ impl Stream {
             }
             Want::Segment(n) => {
                 let s = g.segments.iter().find(|s| s.seq == n)?;
-                Some(self.headers(
-                    Response::with_body(200, self.cfg.format.content_type(), s.data.to_vec()),
-                    false,
-                ))
+                Some(self.media_response(self.cfg.format.content_type(), &s.data, range))
             }
             Want::Init(n) => {
                 let (_, data) = g.inits.iter().find(|(id, _)| *id == n)?;
-                Some(self.headers(Response::with_body(200, "video/mp4", data.to_vec()), false))
+                Some(self.media_response("video/mp4", data, range))
             }
             Want::IFrame(n) => {
                 let data = g.segments.iter().find_map(|s| s.sealed_iframe(n))?;
-                Some(self.headers(
-                    Response::with_body(200, self.cfg.format.content_type(), data.to_vec()),
-                    false,
-                ))
+                Some(self.media_response(self.cfg.format.content_type(), data, range))
             }
             Want::IFrames => {
                 if g.video == Some(false) {
@@ -1726,12 +1782,34 @@ impl Stream {
                         .filter(|b| b.seq == n)
                         .and_then(|b| b.parts.get(m))
                 }?;
-                Some(self.headers(
-                    Response::with_body(200, self.cfg.format.content_type(), part.data.to_vec()),
-                    false,
-                ))
+                Some(self.media_response(self.cfg.format.content_type(), &part.data, range))
             }
         }
+    }
+
+    /// A media resource response, copying only the requested byte interval.
+    fn media_response(&self, content_type: &str, data: &[u8], range: Option<Range>) -> Response {
+        let len = data.len();
+        let (status, body, content_range) = match range {
+            None => (200, data.to_vec(), None),
+            Some(range) => {
+                let (a, end) = range_bounds(len, range);
+                if a >= end {
+                    (416, Vec::new(), Some(format!("bytes */{len}")))
+                } else {
+                    (
+                        206,
+                        data[a..end].to_vec(),
+                        Some(format!("bytes {a}-{}/{len}", end - 1)),
+                    )
+                }
+            }
+        };
+        let mut r = self.headers(Response::with_body(status, content_type, body), false);
+        if let Some(cr) = content_range {
+            r = r.header("Content-Range", cr);
+        }
+        r
     }
 
     /// Whether segment `msn` (or its part `part`) is out.
@@ -2044,8 +2122,8 @@ impl Stream {
         let mut out = Vec::new();
         let waiters = std::mem::take(&mut g.waiters);
         for w in waiters {
-            match self.answer(g, &w.want) {
-                Some(r) => out.push((w.resp, ranged(r, w.range))),
+            match self.answer_ranged(g, &w.want, w.range) {
+                Some(r) => out.push((w.resp, r)),
                 None => g.waiters.push(w),
             }
         }
@@ -3884,5 +3962,20 @@ mod tests {
         assert_eq!(r(Range::From(100, None)).status, 416);
         let plain = ranged(Response::with_body(404, "x", vec![1]), Some(Range::Last(1)));
         assert_eq!(plain.status, 404);
+        // A media response copies only the requested slice.
+        let s = sink(HlsConfig::default());
+        let body: Vec<u8> = (0..100u8).collect();
+        let r =
+            s.st.media_response("video/mp2t", &body, Some(Range::From(10, Some(19))));
+        assert_eq!((r.status, r.body.len(), r.body[0]), (206, 10, 10));
+        assert_eq!(r.headers.get("Content-Range"), Some("bytes 10-19/100"));
+        let r =
+            s.st.media_response("video/mp2t", &body, Some(Range::From(100, None)));
+        assert_eq!(r.status, 416);
+        assert!(r.body.is_empty());
+        assert_eq!(r.headers.get("Content-Range"), Some("bytes */100"));
+        assert!(!waiters_full(0, 0));
+        assert!(waiters_full(MAX_WAITERS, 0));
+        assert!(waiters_full(1, MAX_WAITERS_PER_PEER));
     }
 }

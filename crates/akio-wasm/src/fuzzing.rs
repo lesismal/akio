@@ -24,6 +24,7 @@ fn small_limits() -> ModuleLimits {
         max_nesting: 4,
         max_br_table_targets: 4,
         max_elem_segments: 2,
+        max_elem_items: 16,
         max_data_segments: 2,
     }
 }
@@ -58,6 +59,11 @@ pub fn decode(data: &[u8]) {
             );
             assert!(m.globals.len() <= l.max_globals as usize);
             assert!(m.elems.len() <= l.max_elem_segments as usize);
+            assert!(
+                m.elems
+                    .iter()
+                    .all(|e| e.items.len() <= l.max_elem_items as usize)
+            );
             assert!(m.datas.len() <= l.max_data_segments as usize);
             for (i, b) in m.bodies.iter().enumerate() {
                 let ty = &m.types[m.funcs[m.imported_funcs as usize + i] as usize];

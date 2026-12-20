@@ -61,6 +61,10 @@ struct OutMsg {
     fsn: u32,
 }
 
+/// Most times one chunk may be retransmitted because a SACK reneged its gap ack; further
+/// reneging of the same chunk is reported as a protocol violation.
+const MAX_RENEGES: u32 = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FState {
     /// Sent, waiting for an ack.
@@ -96,6 +100,8 @@ struct Entry {
     sent_at: Instant,
     misses: u8,
     fast_rtxed: bool,
+    /// How many times this chunk was gap-acked and then reneged by a later SACK.
+    reneged: u32,
 }
 
 impl Entry {
@@ -185,6 +191,8 @@ pub(crate) struct Sender {
     started: Vec<(u16, usize)>,
     started_bytes: usize,
     start_limit: usize,
+    /// A chunk was reneged more than once: the peer violated RFC 9260 §6.2.1.
+    renege_violation: bool,
 }
 
 impl Sender {
@@ -225,6 +233,7 @@ impl Sender {
             started: Vec::new(),
             started_bytes: 0,
             start_limit: usize::MAX,
+            renege_violation: false,
         }
     }
 
@@ -259,6 +268,11 @@ impl Sender {
 
     pub(crate) fn cum_ack_point(&self) -> u32 {
         self.front_tsn.wrapping_sub(1)
+    }
+
+    /// Takes whether the last SACK reneged a chunk that had already been reneged once.
+    pub(crate) fn take_renege_violation(&mut self) -> bool {
+        std::mem::take(&mut self.renege_violation)
     }
 
     /// Queues a message on its stream.
@@ -494,6 +508,7 @@ impl Sender {
             sent_at,
             misses: 0,
             fast_rtxed: false,
+            reneged: 0,
         });
     }
 
@@ -781,6 +796,7 @@ impl Sender {
                 sent_at: now,
                 misses: 0,
                 fast_rtxed: false,
+                reneged: 0,
             };
             let size = m.data.len();
             m.off += len;
@@ -917,9 +933,15 @@ impl Sender {
                     FState::Acked | FState::Abandoned => {}
                 }
             } else if e.state == FState::Acked {
-                // Reneged (RFC 9260 §6.2.1): send it again.
-                e.state = FState::Rtx;
-                self.rtx_marked += 1;
+                // Reneged (RFC 9260 §6.2.1): send it again once, but a second renege of the
+                // same chunk is a protocol violation: do not retransmit forever.
+                e.reneged += 1;
+                if e.reneged > MAX_RENEGES {
+                    self.renege_violation = true;
+                } else {
+                    e.state = FState::Rtx;
+                    self.rtx_marked += 1;
+                }
             }
         }
 
@@ -1039,5 +1061,73 @@ impl Sender {
             Some(now + self.rto)
         };
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packet::Header;
+
+    fn sack(cum: u32, gaps: Vec<(u16, u16)>) -> Sack {
+        Sack {
+            cum_tsn: cum,
+            a_rwnd: 1 << 20,
+            gaps,
+            dups: Vec::new(),
+        }
+    }
+
+    /// A chunk gap-acked, then reneged, is retransmitted once; a second renege of the same
+    /// chunk is reported as a protocol violation instead of enabling unlimited retransmits.
+    #[test]
+    fn repeated_sack_reneging_is_limited() {
+        let now = Instant::now();
+        let mut s = Sender::new(
+            1200,
+            Timing {
+                rto_initial: Duration::from_secs(1),
+                rto_min: Duration::from_millis(200),
+                rto_max: Duration::from_secs(10),
+            },
+            100,
+            Scheduler::FirstComeFirstServed,
+        );
+        s.start(1 << 20, false, false);
+        for _ in 0..3 {
+            s.enqueue(0, 51, &[1u8; 100], false, Policy::Reliable, false);
+        }
+        let mut low = Vec::new();
+        let mut w = PacketWriter::new(
+            Header {
+                src_port: 5000,
+                dst_port: 5000,
+                vtag: 1,
+            },
+            1200,
+        );
+        s.fill(now, &mut w, true, &mut low);
+        assert_eq!(s.inflight.len(), 3);
+
+        // SACK cum 99 with gap at offset 2: TSN 101 (the second chunk) is gap-acked.
+        s.on_sack(now, &sack(99, vec![(2, 2)]), &mut low);
+        assert_eq!(s.inflight[1].state, FState::Acked);
+        // Another SACK whose gap starts past it reneges it; it retransmits up to the limit.
+        let mut reneges = 0u32;
+        loop {
+            s.on_sack(now, &sack(99, vec![(4, 4)]), &mut low);
+            reneges += 1;
+            if s.renege_violation {
+                break;
+            }
+            assert_eq!(s.inflight[1].state, FState::Rtx);
+            s.on_sack(now, &sack(99, vec![(2, 2)]), &mut low);
+            assert_eq!(s.inflight[1].state, FState::Acked);
+            assert!(reneges < 20);
+        }
+        assert_eq!(reneges, MAX_RENEGES + 1);
+        assert_eq!(s.inflight[1].state, FState::Acked);
+        assert!(s.take_renege_violation());
+        assert!(!s.renege_violation);
     }
 }

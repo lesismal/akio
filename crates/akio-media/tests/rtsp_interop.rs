@@ -265,6 +265,17 @@ fn announce_record_over_tcp_publishes_into_the_hub() {
         .0,
         453
     );
+    // A track id that is not one of the announced media is refused.
+    assert_eq!(
+        c.request(
+            "SETUP",
+            &format!("rtsp://{addr}/live/r/trackID=99"),
+            "Transport: RTP/AVP/TCP;unicast;interleaved=0-1;mode=record\r\n",
+            "",
+        )
+        .0,
+        404
+    );
     let (st, head, _) = c.request(
         "SETUP",
         &format!("rtsp://{addr}/live/r/streamid=0"),
@@ -322,6 +333,7 @@ fn digest_auth_challenge() {
     let (st, head, _) = c.request("DESCRIBE", &format!("rtsp://{addr}/live/x"), "", "");
     assert_eq!(st, 401);
     assert!(head.contains("WWW-Authenticate: Digest realm=\"akio-media\""));
+    assert!(!head.contains("WWW-Authenticate: Basic"), "{head}");
     engine.shutdown();
 }
 
@@ -1730,6 +1742,7 @@ fn credentials_are_checked_before_on_request() {
     let users: Arc<std::sync::Mutex<Vec<Users>>> = Arc::default();
     let mut cfg = RtspConfig::default();
     cfg.credentials = Some(Arc::new(|u: &str| (u == "admin").then(|| "pw".to_owned())));
+    cfg.allow_basic = true;
     cfg.on_request = Some({
         let users = users.clone();
         Arc::new(move |r: &RequestInfo<'_>| {
@@ -2014,5 +2027,37 @@ fn ffmpeg_publish_and_play_with_a_query_token() {
         "{s:?}"
     );
     drop(s);
+    engine.shutdown();
+}
+
+/// A live session's UDP source route cannot be replaced by another session from the same IP.
+#[test]
+fn udp_setup_cannot_replace_another_sessions_route() {
+    let hub = Hub::default();
+    let track = Track::video(Codec::H264, h264::Config::from_sets(SPS, PPS).encode());
+    let _p = hub
+        .publish("live/u", Arc::from(vec![track]), PeerInfo::default())
+        .unwrap();
+    let (engine, addr) = start_on(hub, RtspConfig::default());
+    let mut a = Client::connect(addr);
+    let mut b = Client::connect(addr);
+    let url = format!("rtsp://{addr}/live/u/trackID=0");
+    let transport = "Transport: RTP/AVP;unicast;client_port=40000-40001\r\n";
+    assert_eq!(a.request("SETUP", &url, transport, "").0, 200);
+    assert_eq!(
+        b.request("SETUP", &url, transport, "").0,
+        455,
+        "another session's live route was replaced"
+    );
+    assert_eq!(
+        b.request(
+            "SETUP",
+            &url,
+            "Transport: RTP/AVP;unicast;client_port=40002-40003\r\n",
+            ""
+        )
+        .0,
+        200
+    );
     engine.shutdown();
 }

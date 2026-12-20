@@ -1597,6 +1597,12 @@ impl UdpLoop {
                 }
             },
         }
+        if p.own.is_none() {
+            if let Some(b) = p.bind {
+                // Recompute the socket's write interest after its last blocked peer went.
+                self.bound_blocked(b, id, false);
+            }
+        }
         if let Some(t) = p.timer.take() {
             self.wheel.cancel(t);
         }
@@ -1664,6 +1670,12 @@ impl UdpLoop {
                             on_error(io::Error::new(
                                 io::ErrorKind::AlreadyExists,
                                 "the peer already has a connection",
+                            ));
+                        } else if !self.filter_allows(None, &peer) {
+                            self.shared.stats.filtered.add_local(1);
+                            on_error(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "peer refused by the accept filter",
                             ));
                         } else if self.open_with(None, peer, acceptor).is_none() {
                             on_error(io::Error::new(

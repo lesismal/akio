@@ -284,41 +284,57 @@ impl QuicTls {
             ));
         }
         self.hs.extend_from_slice(data);
-        loop {
+        // Parse by cursor and drop the consumed prefix once (linear for many small messages).
+        let mut off = 0usize;
+        let result = loop {
             if self.m.suspended() {
-                if self.hs.len() > MAX_HANDSHAKE {
-                    return Err(Fatal::new(
+                if self.hs.len() - off > MAX_HANDSHAKE {
+                    break Err(Fatal::new(
                         Alert::UnexpectedMessage,
                         "handshake data while the handshake is suspended",
                     ));
                 }
-                if !self.resume_now()? {
-                    return Ok(());
+                // resume_now checks the remaining handshake buffer; drop the already
+                // consumed prefix first (as the old per-message drain did).
+                if off > 0 {
+                    self.hs.drain(..off);
+                    off = 0;
                 }
-                continue;
+                match self.resume_now() {
+                    Ok(true) => continue,
+                    Ok(false) => break Ok(()),
+                    Err(e) => break Err(e),
+                }
             }
-            if self.hs.len() < 4 {
-                return Ok(());
+            if self.hs.len() - off < 4 {
+                break Ok(());
             }
-            let len = (usize::from(self.hs[1]) << 16)
-                | (usize::from(self.hs[2]) << 8)
-                | usize::from(self.hs[3]);
+            let len = (usize::from(self.hs[off + 1]) << 16)
+                | (usize::from(self.hs[off + 2]) << 8)
+                | usize::from(self.hs[off + 3]);
             if len > MAX_HANDSHAKE {
-                return Err(Fatal::new(Alert::DecodeError, "handshake message too long"));
+                break Err(Fatal::new(Alert::DecodeError, "handshake message too long"));
             }
-            if self.hs.len() < 4 + len {
-                return Ok(());
+            if self.hs.len() - off < 4 + len {
+                break Ok(());
             }
-            let msg: Vec<u8> = self.hs.drain(..4 + len).collect();
+            let msg: Vec<u8> = self.hs[off..off + 4 + len].to_vec();
+            off += 4 + len;
             let mut acts = Vec::new();
-            self.m.handle(&msg, &mut acts)?;
-            if self.push(acts) && !self.m.suspended() && !self.hs.is_empty() {
-                return Err(Fatal::new(
+            if let Err(e) = self.m.handle(&msg, &mut acts) {
+                break Err(e);
+            }
+            if self.push(acts) && !self.m.suspended() && off < self.hs.len() {
+                break Err(Fatal::new(
                     Alert::UnexpectedMessage,
                     "handshake data across a key change",
                 ));
             }
+        };
+        if off > 0 {
+            self.hs.drain(..off);
         }
+        result
     }
 
     /// The next thing to do, if any.

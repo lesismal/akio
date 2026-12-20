@@ -67,6 +67,8 @@ const MAX_PENDING: usize = 1024;
 const MAX_PES: usize = 8 << 20;
 /// Aggregate PES bytes across all elementary streams of one program.
 const MAX_PES_TOTAL: usize = 32 << 20;
+/// Most payload bytes held back while waiting for the tracks.
+const MAX_PENDING_BYTES: usize = MAX_PES_TOTAL;
 /// Capacity an empty PES buffer keeps for reuse.
 const MAX_PES_RETAIN: usize = 64 << 10;
 /// Largest in-band parameter set accepted (an SPS, PPS or VPS); real sets are a few KiB.
@@ -118,6 +120,7 @@ pub struct Demuxer {
     track_of: Vec<Option<usize>>,
     announced: Option<Tracks>,
     pending: Vec<(usize, Packet)>,
+    pending_bytes: usize,
     first_time: Option<Time>,
     last_raw: Option<i64>,
     unwrapped: i64,
@@ -332,6 +335,7 @@ impl Demuxer {
         self.track_of = vec![None; self.streams.len()];
         self.announced = None;
         self.pending.clear();
+        self.pending_bytes = 0;
         self.first_time = None;
     }
 
@@ -618,7 +622,10 @@ impl Demuxer {
             }
         }
         if self.announced.is_none() {
-            if self.pending.len() < MAX_PENDING {
+            if self.pending.len() < MAX_PENDING
+                && self.pending_bytes.saturating_add(pkt.data.len()) <= MAX_PENDING_BYTES
+            {
+                self.pending_bytes += pkt.data.len();
                 self.pending.push((i, pkt));
             }
             return;
@@ -649,6 +656,7 @@ impl Demuxer {
         self.announced = Some(tracks.clone());
         emit(Event::Tracks(tracks));
         if first {
+            self.pending_bytes = 0;
             for (i, mut p) in std::mem::take(&mut self.pending) {
                 if let Some(Some(t)) = self.track_of.get(i) {
                     p.track = *t;
@@ -752,6 +760,39 @@ mod tests {
         }
         d.flush(&mut emit);
         (tracks, pkts)
+    }
+
+    #[test]
+    fn pending_packets_are_bounded_by_bytes_too() {
+        let mut d = Demuxer::default();
+        d.streams.push(Stream {
+            pid: 256,
+            kind: Kind::H264,
+            channels: 0,
+            track: None,
+            vps: Vec::new(),
+            sps: Vec::new(),
+            pps: Vec::new(),
+            pes: Vec::new(),
+            started: false,
+            pes_len: 0,
+            cc: None,
+        });
+        d.by_pid.insert(256, 0);
+        d.track_of = vec![None];
+        let payload = vec![0u8; MAX_PES];
+        let mut emitted = 0;
+        let mut emit = |_e: Event| emitted += 1;
+        for _ in 0..10 {
+            d.out(0, Packet::new(0, 0, 0, true, payload.clone()), &mut emit);
+        }
+        assert_eq!(emitted, 0);
+        assert!(d.pending.len() < MAX_PENDING);
+        assert_eq!(d.pending_bytes, MAX_PENDING_BYTES);
+        assert_eq!(
+            d.pending_bytes,
+            d.pending.iter().map(|(_, p)| p.data.len()).sum::<usize>()
+        );
     }
 
     #[test]

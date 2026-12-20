@@ -699,7 +699,9 @@ impl Poly1305 {
         let t = u128::from(h1) + (t >> 64);
         let g1 = t as u64;
         let g2 = h2 + (t >> 64) as u64;
-        let mask = 0u64.wrapping_sub(g2 >> 2); // all ones if h + 5 >= 2^130
+        // `black_box` keeps the compiler from turning the masked select below into a
+        // secret-dependent branch.
+        let mask = std::hint::black_box(0u64.wrapping_sub(g2 >> 2)); // all ones if h + 5 >= 2^130
         h0 = (h0 & !mask) | (g0 & mask);
         h1 = (h1 & !mask) | (g1 & mask);
 

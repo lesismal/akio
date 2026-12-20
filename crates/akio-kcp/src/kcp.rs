@@ -232,7 +232,7 @@ impl Kcp {
         if first.frg == 0 {
             return Some(first.data.len());
         }
-        if self.rcv_queue.len() < first.frg as usize + 1 {
+        if first.frg as usize >= MAX_FRAGMENTS || self.rcv_queue.len() < first.frg as usize + 1 {
             return None;
         }
         let mut n = 0;
@@ -442,7 +442,7 @@ impl Kcp {
             let una = u32le(&p[16..]);
             let len = u32le(&p[20..]) as usize;
             p = &p[OVERHEAD..];
-            if len > p.len() || !(CMD_PUSH..=CMD_WINS).contains(&cmd) {
+            if len > p.len() || len > self.mss as usize || !(CMD_PUSH..=CMD_WINS).contains(&cmd) {
                 return Err(KcpError::Malformed);
             }
             self.rmt_wnd = u32::from(wnd);
@@ -783,5 +783,33 @@ mod tests {
         let mut b = Kcp::new(2);
         assert_eq!(b.input(&[0; 24], 0), Err(KcpError::Conv));
         assert_eq!(b.input(&[1, 2], 0), Err(KcpError::Malformed));
+    }
+
+    fn push_segment(conv: u32, len: usize) -> Vec<u8> {
+        let mut p = Vec::with_capacity(OVERHEAD + len);
+        p.extend_from_slice(&conv.to_le_bytes());
+        p.push(CMD_PUSH);
+        p.push(0); // frg
+        p.extend_from_slice(&0u16.to_le_bytes()); // wnd
+        p.extend_from_slice(&0u32.to_le_bytes()); // ts
+        p.extend_from_slice(&0u32.to_le_bytes()); // sn
+        p.extend_from_slice(&0u32.to_le_bytes()); // una
+        p.extend_from_slice(&(len as u32).to_le_bytes());
+        p.extend(std::iter::repeat_n(7u8, len));
+        p
+    }
+
+    #[test]
+    fn received_segments_are_bounded_by_the_mss() {
+        let mut k = Kcp::new(1);
+        let mss = k.mss as usize;
+        let big = push_segment(1, mss + 1);
+        assert_eq!(k.input(&big, 0), Err(KcpError::Malformed));
+        assert!(k.rcv_buf.is_empty() && k.rcv_queue.is_empty());
+        // A segment at the configured maximum is accepted.
+        let ok = push_segment(1, mss);
+        assert!(k.input(&ok, 0).is_ok());
+        assert_eq!(k.rcv_queue.len(), 1);
+        assert_eq!(k.rcv_queue[0].data.len(), mss);
     }
 }

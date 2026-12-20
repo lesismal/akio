@@ -141,31 +141,10 @@ impl Inner {
             self.write_version_to(path, h, n)
                 .map_err(|e| status(io_status(&e)))?;
         }
-        let updated = self.versions.update_vcr(path, |v| {
-            if v.history == h {
-                v.checked_in = n;
-            } else {
-                *v = Vcr {
-                    history: h,
-                    checked_in: n,
-                    checked_out: None,
-                    merge_set: Vec::new(),
-                    activity: None,
-                };
-            }
-        });
-        if !updated {
-            self.versions.bind_vcr(
-                path,
-                Vcr {
-                    history: h,
-                    checked_in: n,
-                    checked_out: None,
-                    merge_set: Vec::new(),
-                    activity: None,
-                },
-            );
-            self.set_owner(call, path);
+        match self.versions.bind_materialized_vcr(path, h, n) {
+            Some(true) => self.set_owner(call, path),
+            Some(false) => {}
+            None => return Err(status(404)),
         }
         Ok(())
     }
@@ -427,10 +406,10 @@ impl Inner {
                     "OPTIONS, GET, HEAD, PROPFIND, REPORT, LABEL, CHECKOUT",
                 )
             }
-            ("PUT", Res::Working(w)) => match self.versions.put(
-                Key::Working(*w),
-                Content::Bytes(Arc::new(call.req.body.clone())),
-            ) {
+            ("PUT", Res::Working(w)) => match self
+                .versions
+                .put_working(*w, Content::Bytes(Arc::new(call.req.body.clone())))
+            {
                 Ok(_) => status(204),
                 Err(e) => status(io_status(&e)),
             },
@@ -526,7 +505,7 @@ impl Inner {
             },
         ) {
             Ok(n) => {
-                self.versions.remove_working(w);
+                self.versions.remove_working_keep_history(w);
                 self.props.remove_tree(&key);
                 status(201).header("location", self.version_url(wk.history, n))
             }
@@ -925,6 +904,9 @@ impl Inner {
                 let mut s = xml_head();
                 s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
                 for (p, m) in found.into_iter().skip(1) {
+                    if !self.can_read(call, &p) {
+                        continue;
+                    }
                     if self
                         .versions
                         .vcr(&p)
@@ -1177,6 +1159,15 @@ impl Inner {
             return pre(409, "must-be-checked-out");
         };
         if hist.collection {
+            if let Err(r) = self.need(call, &call.path, Privilege::Unbind) {
+                return *r;
+            }
+            if let Err(r) = self.need(call, &call.path, Privilege::Bind) {
+                return *r;
+            }
+            if let Err(root) = self.locks.check(&call.path, true, &call.tokens) {
+                return self.locked(&root);
+            }
             let mut updated = Vec::new();
             if let Err(r) = self.select_version(call, &call.path, v.history, base, &mut updated) {
                 return r;

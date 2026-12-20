@@ -245,6 +245,9 @@ struct Table {
     own: NodeId,
     buckets: Vec<Vec<Entry>>,
     ips: HashSet<IpAddr>,
+    /// Explicit local-network opt-in (a loopback listener or loopback bootstrap): without it
+    /// loopback addresses obey the same one-node-per-IP rule as every other address.
+    allow_loopback: bool,
 }
 
 impl Table {
@@ -253,6 +256,7 @@ impl Table {
             own,
             buckets: vec![Vec::new(); 160],
             ips: HashSet::new(),
+            allow_loopback: false,
         }
     }
 
@@ -272,8 +276,9 @@ impl Table {
             let new_ip = info.addr.ip();
             if old_ip != new_ip {
                 // Keep the one-node-per-IP set in step with the entry, and refuse a move onto
-                // an address another entry already holds (loopback is exempt, as below).
-                if !new_ip.is_loopback() && self.ips.contains(&new_ip) {
+                // an address another entry already holds (loopback is exempt only when this
+                // node was explicitly configured for a local network).
+                if !(self.allow_loopback && new_ip.is_loopback()) && self.ips.contains(&new_ip) {
                     return;
                 }
                 self.ips.remove(&old_ip);
@@ -282,8 +287,12 @@ impl Table {
             e.info.addr = info.addr;
             return;
         }
-        // One node per IP (BEP 42's spirit), except loopback, where tests run whole networks.
-        if !info.addr.ip().is_loopback() && self.ips.contains(&info.addr.ip()) {
+        // One node per IP (BEP 42's spirit). Loopback is no exception unless the node was
+        // explicitly configured for a local network, so one loopback address cannot fill a
+        // bucket or the whole table with invented IDs.
+        if !(self.allow_loopback && info.addr.ip().is_loopback())
+            && self.ips.contains(&info.addr.ip())
+        {
             return;
         }
         if b.len() >= K {
@@ -419,6 +428,8 @@ pub struct Node {
     events: Vec<DhtEvent>,
     routers: Vec<SocketAddr>,
     read_only: bool,
+    /// Whether loopback peers are allowed (local test networks and loopback listeners only).
+    allow_loopback: bool,
 }
 
 fn now() -> Instant {
@@ -449,6 +460,7 @@ impl Node {
             events: Vec::new(),
             routers: Vec::new(),
             read_only: false,
+            allow_loopback: false,
         }
     }
 
@@ -456,6 +468,16 @@ impl Node {
     /// `nodes`, and lookups walk nodes of both families (BEP 32). Off by default.
     pub fn set_ipv6(&mut self, on: bool) {
         self.ipv6 = on;
+    }
+
+    /// Allows multiple loopback nodes in the routing table and loopback candidates in
+    /// lookups. Off by default: a local process must not be able to fill the table, and
+    /// remote nodes must not direct this node to localhost. The bundled client turns it on
+    /// only for a loopback listener or an explicitly configured loopback bootstrap node.
+    pub(crate) fn set_allow_loopback(&mut self, on: bool) {
+        self.allow_loopback = on;
+        self.table.allow_loopback = on;
+        self.table6.allow_loopback = on;
     }
 
     fn table_for(&mut self, addr: &SocketAddr) -> &mut Table {
@@ -605,6 +627,9 @@ impl Node {
             peers_found: 0,
         };
         for n in self.closest_any(&target, K * 2) {
+            if !self.allow_loopback && n.addr.ip().is_loopback() {
+                continue;
+            }
             l.candidates.insert(
                 NodeId(target).distance(&n.id.0),
                 Candidate {
@@ -738,7 +763,11 @@ impl Node {
             Msg::Response { t, r } => self.on_response(from, &t, &r),
             Msg::Error { t, .. } => {
                 if let Some(p) = self.pending.remove(&t) {
-                    if let Some(id) = p.lookup {
+                    if p.to != from {
+                        // An error can only answer the query sent to the address it came
+                        // from; put the genuine query back for the real answer.
+                        self.pending.insert(t, p);
+                    } else if let Some(id) = p.lookup {
                         self.lookup_failed(id, p.to);
                     }
                 }
@@ -771,11 +800,19 @@ impl Node {
             None => (from.is_ipv4(), from.is_ipv6()),
         };
         let nodes = |me: &Node, r: &mut Value, target: &[u8; 20]| {
+            let visible = |nodes: Vec<NodeInfo>| {
+                nodes
+                    .into_iter()
+                    .filter(|n| from.ip().is_loopback() || !n.addr.ip().is_loopback())
+                    .collect::<Vec<_>>()
+            };
             if n4 {
-                r.insert("nodes", compact_nodes(&me.table.closest(target, K)));
+                let list = visible(me.table.closest(target, K));
+                r.insert("nodes", compact_nodes(&list));
             }
             if n6 {
-                r.insert("nodes6", compact_nodes6(&me.table6.closest(target, K)));
+                let list = visible(me.table6.closest(target, K));
+                r.insert("nodes6", compact_nodes6(&list));
             }
         };
         match q {
@@ -913,7 +950,10 @@ impl Node {
             ));
         }
         for n in found {
-            if n.id == self.id || n.addr.port() == 0 {
+            if n.id == self.id
+                || n.addr.port() == 0
+                || (!self.allow_loopback && n.addr.ip().is_loopback())
+            {
                 continue;
             }
             l.candidates
@@ -1010,10 +1050,12 @@ impl Node {
 mod tests {
     use super::*;
 
-    /// An in-memory network of nodes on 127.0.0.1:(base + i).
+    /// An in-memory network of nodes at 192.0.2.(i + 1):(base + i) (one distinct address per
+    /// node, since loopback is not exempt from the one-node-per-IP rule by default).
     fn deliver(nodes: &mut [Node], base: u16, rounds: usize) -> Vec<Vec<DhtEvent>> {
         deliver_at(nodes, base, rounds, |p| {
-            SocketAddr::from(([127, 0, 0, 1], p))
+            let i = p.wrapping_sub(base) % 250;
+            SocketAddr::from(([192, 0, 2, (i + 1) as u8], p))
         })
     }
 
@@ -1078,7 +1120,7 @@ mod tests {
     fn network_bootstrap_announce_get_peers() {
         let base = 40000;
         let mut nodes: Vec<Node> = (0..40).map(|_| Node::new(NodeId::random())).collect();
-        let router = SocketAddr::from(([127, 0, 0, 1], base));
+        let router = SocketAddr::from(([192, 0, 2, 1], base));
         for n in nodes.iter_mut().skip(1) {
             n.bootstrap(&[router]);
         }
@@ -1113,7 +1155,7 @@ mod tests {
             .flatten()
             .collect();
         assert!(
-            found.contains(&SocketAddr::from(([127, 0, 0, 1], 6881))),
+            found.contains(&SocketAddr::from(([192, 0, 2, 8], 6881))),
             "{:?}",
             ev[23]
         );
@@ -1122,10 +1164,14 @@ mod tests {
     #[test]
     fn ipv6_network() {
         let base = 41000;
-        let v6 = |p: u16| SocketAddr::from((Ipv6Addr::LOCALHOST, p));
+        let v6 = |p: u16| {
+            let i = u16::from(p.wrapping_sub(base)) + 1;
+            SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, i], p))
+        };
         let mut nodes: Vec<Node> = (0..20)
             .map(|_| {
                 let mut n = Node::new(NodeId::random());
+                n.set_allow_loopback(true);
                 n.set_ipv6(true);
                 n
             })
@@ -1157,7 +1203,11 @@ mod tests {
             })
             .flatten()
             .collect();
-        assert!(found.contains(&v6(6881)), "{:?}", ev[11]);
+        assert!(
+            found.contains(&SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, 4], 6881))),
+            "{:?}",
+            ev[11]
+        );
         let n6 = vec![NodeInfo {
             id: NodeId([4; 20]),
             addr: v6(9),
@@ -1284,5 +1334,65 @@ mod tests {
             .find(|e| e.info.id == id)
             .unwrap();
         assert_eq!(held.info.addr, a2);
+    }
+
+    /// An error from any source could cancel a pending query before this check; only the
+    /// queried address may answer it now.
+    #[test]
+    fn error_from_the_wrong_address_keeps_the_query() {
+        let mut n = Node::new(NodeId([1; 20]));
+        let to: SocketAddr = "192.0.2.1:1000".parse().unwrap();
+        let liar: SocketAddr = "192.0.2.2:1000".parse().unwrap();
+        n.ping(to);
+        let (_, q) = n.take_outgoing().pop().unwrap();
+        let Some(Msg::Query { t, .. }) = Msg::parse(&q) else {
+            panic!("not a query")
+        };
+        let e = Msg::Error {
+            t: t.clone(),
+            code: 201,
+            msg: "generic".into(),
+        }
+        .encode();
+        n.handle(liar, &e);
+        assert!(
+            n.pending.contains_key(&t),
+            "spoofed error cancelled the query"
+        );
+        n.handle(to, &e);
+        assert!(!n.pending.contains_key(&t));
+    }
+
+    /// One loopback address is one table node unless the local-network opt-in is set.
+    #[test]
+    fn loopback_does_not_bypass_the_ip_rule_by_default() {
+        let mut t = Table::new(NodeId([0; 20]));
+        let now = Instant::now();
+        let a1: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let a2: SocketAddr = "127.0.0.1:2".parse().unwrap();
+        t.heard(
+            NodeInfo {
+                id: NodeId([0x80; 20]),
+                addr: a1,
+            },
+            now,
+        );
+        t.heard(
+            NodeInfo {
+                id: NodeId([0x81; 20]),
+                addr: a2,
+            },
+            now,
+        );
+        assert_eq!(t.len(), 1, "a second loopback node entered the table");
+        t.allow_loopback = true;
+        t.heard(
+            NodeInfo {
+                id: NodeId([0x81; 20]),
+                addr: a2,
+            },
+            now,
+        );
+        assert_eq!(t.len(), 2, "the local-network opt-in no longer works");
     }
 }

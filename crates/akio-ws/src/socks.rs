@@ -545,11 +545,20 @@ impl Handshake {
         if self.st == St::Done {
             return Ok((0, None));
         }
+        // While a GSS-API step is pending the proxy has nothing legitimate to send until the
+        // request: discard what it sent anyway instead of holding bytes without bound.
+        if self.st == St::GssWait {
+            self.buf.clear();
+            return Ok((data.len(), None));
+        }
         let before = self.buf.len();
         self.buf.extend_from_slice(data);
         loop {
             // Incomplete: everything is held.
             let Some((used, reply)) = self.step(out)? else {
+                if self.st == St::GssWait {
+                    self.buf.clear();
+                }
                 return Ok((data.len(), None));
             };
             self.buf.drain(..used);
@@ -1207,5 +1216,20 @@ mod tests {
             assert_eq!((back, n + 1), (t, b.len()));
             assert!(parse_addr(b[0], &b[1..b.len() - 1]).unwrap().is_none());
         }
+    }
+    #[test]
+    fn gss_wait_drops_proxy_bytes_instead_of_buffering() {
+        let mut h = Handshake::new(
+            Version::Socks5,
+            Cmd::Connect,
+            Target::parse("example.com", 80),
+            None,
+        )
+        .unwrap();
+        h.st = St::GssWait;
+        let mut out = Vec::new();
+        let junk = vec![b'x'; 1 << 20];
+        assert_eq!(h.feed(&junk, &mut out).unwrap(), (junk.len(), None));
+        assert!(h.buf.is_empty());
     }
 }

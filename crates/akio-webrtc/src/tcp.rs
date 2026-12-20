@@ -42,6 +42,9 @@ pub(crate) const MAX_CONNS: usize = 256;
 /// A passive connection whose first check has not arrived this long after it was accepted is
 /// closed.
 pub(crate) const FIRST_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Passive connections one peer may keep open at once (an authenticated peer must not fill
+/// every ICE-TCP slot).
+const MAX_PASSIVE_PER_PEER: usize = 8;
 /// Datagrams for a connection with more than this queued are dropped (they keep datagram
 /// semantics: DTLS, SCTP and RTP recover).
 const MAX_QUEUED: usize = 1 << 20;
@@ -675,7 +678,9 @@ fn identify(hub: &Hub, data: &[u8]) -> Option<u64> {
         return None;
     }
     let u = m.get_str(stun::attr::USERNAME)?;
-    hub.peer_by_ufrag(u.split(':').next().unwrap_or(""))
+    let id = hub.peer_by_ufrag(u.split(':').next().unwrap_or(""))?;
+    let p = hub.peer(id)?;
+    p.check_stun_integrity(&m).then_some(id)
 }
 
 impl Handler for IceTcp {
@@ -694,6 +699,15 @@ impl Handler for IceTcp {
                     Some(id) => id,
                     None => match identify(&hub, f) {
                         Some(id) => {
+                            let same_peer = lock(&side.conns)
+                                .passive
+                                .values()
+                                .filter(|e| e.peer == Some(id))
+                                .count();
+                            if same_peer >= MAX_PASSIVE_PER_PEER {
+                                close = true;
+                                return false;
+                            }
                             *peer = Some(id);
                             if let Some(e) = lock(&side.conns).passive.get_mut(&source) {
                                 e.peer = Some(id);

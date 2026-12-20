@@ -9,12 +9,16 @@ fn md5_hex(s: &str) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The `WWW-Authenticate` challenges for `realm` and `nonce` (Digest first, then Basic).
-pub(crate) fn challenges(realm: &str, nonce: &str) -> [String; 2] {
-    [
-        format!("Digest realm=\"{realm}\", nonce=\"{nonce}\", algorithm=MD5"),
-        format!("Basic realm=\"{realm}\""),
-    ]
+/// The `WWW-Authenticate` challenges for `realm` and `nonce`: Digest, and Basic only when the
+/// operator opted in (Basic is replayable and unbound to the connection nonce).
+pub(crate) fn challenges(realm: &str, nonce: &str, allow_basic: bool) -> Vec<String> {
+    let mut out = vec![format!(
+        "Digest realm=\"{realm}\", nonce=\"{nonce}\", algorithm=MD5"
+    )];
+    if allow_basic {
+        out.push(format!("Basic realm=\"{realm}\""));
+    }
+    out
 }
 
 /// Parses `k="v", k2=v2` parameters.
@@ -45,17 +49,26 @@ pub(crate) fn params(s: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Checks an `Authorization` header for `method` against the password `lookup` returns for
-/// the user it names. Returns the user on success.
+/// Checks an `Authorization` header for `method` and request target `uri` against the
+/// password `lookup` returns for the user it names. Returns the user on success. Basic is
+/// accepted only with `allow_basic`; a Digest header's `uri` must equal `uri`, and a
+/// `qop=auth` `nc` must be greater than the last accepted one in `last_nc`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify(
     header: &str,
     method: &str,
     realm: &str,
     nonce: &str,
+    uri: &str,
+    allow_basic: bool,
+    last_nc: &mut Option<u32>,
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
     let (scheme, rest) = header.trim().split_once(' ')?;
     if scheme.eq_ignore_ascii_case("basic") {
+        if !allow_basic {
+            return None;
+        }
         let raw = B64.decode(rest.trim()).ok()?;
         let s = String::from_utf8(raw).ok()?;
         let (u, p) = s.split_once(':')?;
@@ -71,16 +84,38 @@ pub(crate) fn verify(
     if get("realm")? != realm || get("nonce")? != nonce {
         return None;
     }
-    let uri = get("uri")?;
+    let digest_uri = get("uri")?;
+    if digest_uri != uri {
+        return None;
+    }
     let pass = lookup(user)?;
     let ha1 = md5_hex(&format!("{user}:{realm}:{pass}"));
-    let ha2 = md5_hex(&format!("{method}:{uri}"));
-    let want = match (get("qop"), get("nc"), get("cnonce")) {
-        (Some(qop), Some(nc), Some(cn)) => md5_hex(&format!("{ha1}:{nonce}:{nc}:{cn}:{qop}:{ha2}")),
-        _ => md5_hex(&format!("{ha1}:{nonce}:{ha2}")),
+    let ha2 = md5_hex(&format!("{method}:{digest_uri}"));
+    let (want, nc) = match (get("qop"), get("nc"), get("cnonce")) {
+        (Some(qop), Some(nc), Some(cn)) => {
+            if !qop.eq_ignore_ascii_case("auth") {
+                return None;
+            }
+            let n = u32::from_str_radix(nc, 16).ok()?;
+            if n == 0 || last_nc.is_some_and(|last| n <= last) {
+                return None;
+            }
+            (
+                md5_hex(&format!("{ha1}:{nonce}:{nc}:{cn}:{qop}:{ha2}")),
+                Some(n),
+            )
+        }
+        (None, None, None) => (md5_hex(&format!("{ha1}:{nonce}:{ha2}")), None),
+        _ => return None,
     };
     let response = get("response")?.to_ascii_lowercase();
-    akio_crypto::ct_eq(response.as_bytes(), want.as_bytes()).then(|| user.to_owned())
+    if !akio_crypto::ct_eq(response.as_bytes(), want.as_bytes()) {
+        return None;
+    }
+    if let Some(n) = nc {
+        *last_nc = Some(n);
+    }
+    Some(user.to_owned())
 }
 
 /// The Digest `response` (RFC 2617 section 3.2.2.1, MD5): with `qop` = `Some((nc, cnonce))`
@@ -223,21 +258,70 @@ mod tests {
         let h = format!(
             "Digest username=\"admin\", realm=\"akio\", nonce=\"n1\", uri=\"rtsp://h/live/s\", response=\"{resp}\""
         );
+        let mut nc = None;
         assert_eq!(
-            verify(&h, "DESCRIBE", "akio", "n1", &lookup).as_deref(),
+            verify(
+                &h,
+                "DESCRIBE",
+                "akio",
+                "n1",
+                "rtsp://h/live/s",
+                false,
+                &mut nc,
+                &lookup,
+            )
+            .as_deref(),
             Some("admin")
         );
-        assert!(verify(&h, "SETUP", "akio", "n1", &lookup).is_none());
-        assert!(verify(&h, "DESCRIBE", "akio", "n2", &lookup).is_none());
-        let b = format!("Basic {}", B64.encode("admin:secret"));
-        assert!(verify(&b, "X", "akio", "n", &lookup).is_some());
-        let bad = format!("Basic {}", B64.encode("admin:nope"));
-        assert!(verify(&bad, "X", "akio", "n", &lookup).is_none());
-        assert!(verify("Bearer x", "X", "akio", "n", &lookup).is_none());
-        assert_eq!(
-            challenges("r", "n")[0],
-            "Digest realm=\"r\", nonce=\"n\", algorithm=MD5"
+        assert!(
+            verify(
+                &h,
+                "DESCRIBE",
+                "akio",
+                "n1",
+                "rtsp://h/live/other",
+                false,
+                &mut nc,
+                &lookup,
+            )
+            .is_none()
         );
+        assert!(
+            verify(
+                &h,
+                "SETUP",
+                "akio",
+                "n1",
+                "rtsp://h/live/s",
+                false,
+                &mut nc,
+                &lookup
+            )
+            .is_none()
+        );
+        assert!(
+            verify(
+                &h,
+                "DESCRIBE",
+                "akio",
+                "n2",
+                "rtsp://h/live/s",
+                false,
+                &mut nc,
+                &lookup,
+            )
+            .is_none()
+        );
+        let b = format!("Basic {}", B64.encode("admin:secret"));
+        assert!(verify(&b, "X", "akio", "n", "*", false, &mut nc, &lookup).is_none());
+        assert!(verify(&b, "X", "akio", "n", "*", true, &mut nc, &lookup).is_some());
+        let bad = format!("Basic {}", B64.encode("admin:nope"));
+        assert!(verify(&bad, "X", "akio", "n", "*", true, &mut nc, &lookup).is_none());
+        assert!(verify("Bearer x", "X", "akio", "n", "*", true, &mut nc, &lookup).is_none());
+        let ch = challenges("r", "n", false);
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0], "Digest realm=\"r\", nonce=\"n\", algorithm=MD5");
+        assert_eq!(challenges("r", "n", true).len(), 2);
     }
 
     #[test]
@@ -260,12 +344,24 @@ mod tests {
     #[test]
     fn client_answers_verify_on_the_server() {
         let lookup = |u: &str| (u == "admin").then(|| "secret".to_owned());
-        let [d, b] = challenges("akio", "n1");
-        let digest = Challenge::pick([b.as_str(), d.as_str()].into_iter()).unwrap();
+        let ch = challenges("akio", "n1", true);
+        let (d, b) = (ch[0].as_str(), ch[1].as_str());
+        let digest = Challenge::pick([b, d].into_iter()).unwrap();
         assert!(matches!(digest, Challenge::Digest { qop: false, .. }));
         let h = digest.authorization("admin", "secret", "DESCRIBE", "rtsp://h/s", 1);
+        let mut nc = None;
         assert_eq!(
-            verify(&h, "DESCRIBE", "akio", "n1", &lookup).as_deref(),
+            verify(
+                &h,
+                "DESCRIBE",
+                "akio",
+                "n1",
+                "rtsp://h/s",
+                false,
+                &mut nc,
+                &lookup,
+            )
+            .as_deref(),
             Some("admin")
         );
         let qop = Challenge::pick(
@@ -275,11 +371,40 @@ mod tests {
         .unwrap();
         let h = qop.authorization("admin", "secret", "SETUP", "rtsp://h/s/trackID=0", 3);
         assert!(h.contains("nc=00000003") && h.contains("opaque=\"o\""));
-        assert!(verify(&h, "SETUP", "akio", "n1", &lookup).is_some());
-        let basic = Challenge::pick([b.as_str()].into_iter()).unwrap();
+        let mut qnc = None;
+        assert!(
+            verify(
+                &h,
+                "SETUP",
+                "akio",
+                "n1",
+                "rtsp://h/s/trackID=0",
+                false,
+                &mut qnc,
+                &lookup,
+            )
+            .is_some()
+        );
+        assert_eq!(qnc, Some(3));
+        // A duplicate or out-of-order nc is refused.
+        assert!(
+            verify(
+                &h,
+                "SETUP",
+                "akio",
+                "n1",
+                "rtsp://h/s/trackID=0",
+                false,
+                &mut qnc,
+                &lookup,
+            )
+            .is_none()
+        );
+        let basic = Challenge::pick([b].into_iter()).unwrap();
         assert_eq!(basic, Challenge::Basic);
         let h = basic.authorization("admin", "secret", "X", "u", 1);
-        assert!(verify(&h, "X", "akio", "n", &lookup).is_some());
+        assert!(verify(&h, "X", "akio", "n1", "*", true, &mut nc, &lookup).is_some());
+        assert!(verify(&h, "X", "akio", "n1", "*", false, &mut nc, &lookup).is_none());
         assert!(
             Challenge::pick(["Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256"].into_iter())
                 .is_none()

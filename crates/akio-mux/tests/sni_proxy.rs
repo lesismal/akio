@@ -334,7 +334,7 @@ fn real_client_hello_routes_to_tls_server() {
 
 #[test]
 fn proxy_v1_v2_local_and_composition_with_sni() {
-    let e = engine(ProxyProtocol::new_any(sni_mux()));
+    let e = engine(ProxyProtocol::new_any(sni_mux()).trusted(|_| true));
     let addr = e.local_addrs()[0];
     let hello = records(&hello_msg(Some("a.pass.test"), &[], 200), 50);
 
@@ -377,9 +377,25 @@ fn proxy_v1_v2_local_and_composition_with_sni() {
 }
 
 #[test]
+fn proxy_headers_are_not_trusted_without_a_predicate() {
+    let e = engine(ProxyProtocol::new(tagged("app")));
+    let addr = e.local_addrs()[0];
+    let v1 = b"PROXY TCP4 6.6.6.6 5.6.7.8 1 2\r\n";
+    let (tag, peer, data) = exchange(addr, v1, v1.len());
+    assert!(
+        tag == "app" && peer.starts_with("127.0.0.1:"),
+        "{tag} {peer}"
+    );
+    assert_eq!(data, v1);
+    e.shutdown();
+    e.wait();
+}
+
+#[test]
 fn proxy_limits_slowloris_and_trust() {
     let e = engine(
         ProxyProtocol::new(tagged("app"))
+            .trusted(|_| true)
             .header_timeout(Some(Duration::from_millis(300)))
             .max_header_bytes(256),
     );
@@ -416,7 +432,11 @@ fn proxy_limits_slowloris_and_trust() {
     e.wait();
 
     // allow_missing: a connection without a header passes untouched.
-    let e = engine(ProxyProtocol::new(tagged("app")).allow_missing(true));
+    let e = engine(
+        ProxyProtocol::new(tagged("app"))
+            .trusted(|_| true)
+            .allow_missing(true),
+    );
     let addr = e.local_addrs()[0];
     let (tag, peer, data) = exchange(addr, b"hello", 5);
     assert!(
@@ -453,9 +473,10 @@ fn dial_side_writes_the_header() {
             let _ = c.send(data);
         }
     }
-    let e = engine(ProxyProtocol::new(fn_acceptor(move |_c: &Conn<Server>| {
-        Server(seen2.clone())
-    })));
+    let e = engine(
+        ProxyProtocol::new(fn_acceptor(move |_c: &Conn<Server>| Server(seen2.clone())))
+            .trusted(|_| true),
+    );
     let addr = e.local_addrs()[0];
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     struct Client(mpsc::Sender<Vec<u8>>);
@@ -504,7 +525,7 @@ fn attached_header_has_its_wire_length() {
             let _ = c.send(&out);
         }
     }
-    let e = engine(ProxyProtocol::new(fn_acceptor(|_c: &Conn<Len>| Len)));
+    let e = engine(ProxyProtocol::new(fn_acceptor(|_c: &Conn<Len>| Len)).trusted(|_| true));
     let addr = e.local_addrs()[0];
     let h = ProxyHeader::proxy(
         "203.0.113.7:40000".parse().unwrap(),

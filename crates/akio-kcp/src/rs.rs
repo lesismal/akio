@@ -131,21 +131,69 @@ pub(crate) struct Rs {
     m: Matrix,
 }
 
+/// Most data shards a configuration may use. The cost of building (and of recovering with)
+/// the matrix grows with the cube of this; large values turn tiny FEC datagrams into heavy
+/// CPU work.
+pub(crate) const MAX_DATA_SHARDS: usize = 32;
+
+/// The default matrix for `(data, parity)`, built once per configuration and shared.
+fn rs_matrix(data: usize, parity: usize) -> Option<Matrix> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(usize, usize), Matrix>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(m) = cache
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&(data, parity)).cloned())
+    {
+        return Some(m);
+    }
+    let total = data + parity;
+    let vm: Matrix = (0..total)
+        .map(|r| (0..data).map(|c| pow(r as u8, c)).collect())
+        .collect();
+    let top = invert(&vm[..data].to_vec())?;
+    let m = matmul(&vm, &top);
+    if let Ok(mut c) = cache.lock() {
+        if c.len() < 16 {
+            c.insert((data, parity), m.clone());
+        }
+    }
+    Some(m)
+}
+
+/// The inverse of the `data` rows of `m` selected by `rows`, memoized (bounded).
+fn rs_inverse(data: usize, parity: usize, m: &Matrix, rows: &[usize]) -> Option<Matrix> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(usize, usize, Vec<usize>), Matrix>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (data, parity, rows.to_vec());
+    if let Some(dec) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return Some(dec);
+    }
+    let sub: Matrix = rows.iter().map(|&r| m[r].clone()).collect();
+    let dec = invert(&sub)?;
+    if let Ok(mut c) = cache.lock() {
+        if c.len() >= 64 {
+            c.clear();
+        }
+        c.insert(key, dec.clone());
+    }
+    Some(dec)
+}
+
 impl Rs {
-    /// 1..=255 data and parity shards, 256 at most in all.
+    /// 1..=255 parity shards, at most 32 data shards (see [`MAX_DATA_SHARDS`]), 256 in all.
     pub(crate) fn new(data: usize, parity: usize) -> Option<Rs> {
-        if data == 0 || parity == 0 || data + parity > 256 {
+        if data == 0 || parity == 0 || data > MAX_DATA_SHARDS || data + parity > 256 {
             return None;
         }
-        let total = data + parity;
-        let vm: Matrix = (0..total)
-            .map(|r| (0..data).map(|c| pow(r as u8, c)).collect())
-            .collect();
-        let top = invert(&vm[..data].to_vec())?;
         Some(Rs {
             data,
             parity,
-            m: matmul(&vm, &top),
+            m: rs_matrix(data, parity)?,
         })
     }
 
@@ -173,8 +221,7 @@ impl Rs {
         if rows.len() < self.data {
             return false;
         }
-        let sub: Matrix = rows.iter().map(|&r| self.m[r].clone()).collect();
-        let Some(dec) = invert(&sub) else {
+        let Some(dec) = rs_inverse(self.data, self.parity, &self.m, &rows) else {
             return false;
         };
         for (d, shard) in shards[..self.data].iter_mut().enumerate() {
@@ -207,6 +254,17 @@ impl Rs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_shards_are_capped() {
+        assert!(Rs::new(32, 3).is_some());
+        assert!(Rs::new(33, 3).is_none());
+        assert!(Rs::new(10, 3).is_some());
+        // The matrix cache returns the same table for the same configuration.
+        let a = Rs::new(10, 3).unwrap();
+        let b = Rs::new(10, 3).unwrap();
+        assert_eq!(a.m, b.m);
+    }
 
     #[test]
     fn recovers_any_lost_data_shards() {

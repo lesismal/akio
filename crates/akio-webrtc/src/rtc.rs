@@ -37,6 +37,13 @@ const RTP_PAYLOAD_MTU: usize = 1100;
 const SCTP_MTU: usize = 1200;
 /// Our `a=max-message-size`.
 const MAX_MESSAGE_SIZE: usize = 262_144;
+/// Data channels kept per session (local and peer-opened), the peers' as well as the app's.
+const MAX_CHANNELS: usize = 256;
+/// Longest DCEP label or sub-protocol accepted from a peer.
+const MAX_CHANNEL_LABEL: usize = 1024;
+/// SRTP packets kept for safe no-RTX NACK retransmissions (the original ciphertext, never
+/// re-protected with the same index).
+const MAX_PROTECTED_CACHE: usize = 1024;
 /// Media lines one session keeps, across renegotiations (the most one SDP can carry).
 const MAX_SESSION_MEDIA: usize = 64;
 /// Received RTP streams tracked per peer (more SSRCs are ignored).
@@ -91,6 +98,13 @@ pub(crate) struct RtcErr(pub(crate) String);
 
 fn err(s: impl Into<String>) -> RtcErr {
     RtcErr(s.into())
+}
+
+fn is_link_local(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
 }
 
 fn random_u32() -> u32 {
@@ -945,6 +959,9 @@ pub(crate) struct Rtc {
     sdes: sdes::Sdes,
     srtp_tx: Option<Srtp>,
     srtp_rx: Option<Srtp>,
+    /// Recently protected SRTP datagrams by (send time, SSRC, sequence number), for NACK
+    /// retransmissions of streams without RTX: the same bytes, same index, no nonce reuse.
+    protected: VecDeque<(Instant, u32, u16, Vec<u8>)>,
     sctp: Option<Association>,
     app_mid: Option<Mid>,
     app_negotiated: bool,
@@ -1130,6 +1147,7 @@ impl Rtc {
             sdes: sdes::Sdes::default(),
             srtp_tx: None,
             srtp_rx: None,
+            protected: VecDeque::new(),
             sctp: None,
             app_mid: None,
             app_negotiated: false,
@@ -1212,7 +1230,34 @@ impl Rtc {
         self.ice.local_credentials().ufrag.clone()
     }
 
+    /// Whether a STUN message carries a MESSAGE-INTEGRITY under the local password of this
+    /// peer's primary or any extra transport (the current or previous ICE generation).
+    pub(crate) fn check_stun_integrity(&self, m: &akio_turn::stun::Message<'_>) -> bool {
+        self.ice.check_stun_integrity(m)
+            || self
+                .xt
+                .tps
+                .iter()
+                .any(|(_, t)| t.agent().check_stun_integrity(m))
+    }
+
     pub(crate) fn add_local_candidate(&mut self, c: IceCandidate) {
+        if c.addr().ip().is_loopback() {
+            // A loopback-bound deployment (including local tests) legitimately exchanges
+            // loopback candidates; the ICE agent refuses them everywhere else.
+            self.ice.set_allow_loopback_remote(true);
+            if self.tp_entry() {
+                self.tp_each(|s| s.ice.set_allow_loopback_remote(true));
+            }
+        }
+        if is_link_local(c.addr().ip()) {
+            // A link-local deployment exchanges link-local candidates (mDNS-resolved
+            // addresses, for example); the ICE agent refuses them by default.
+            self.ice.set_allow_link_local_remote(true);
+            if self.tp_entry() {
+                self.tp_each(|s| s.ice.set_allow_link_local_remote(true));
+            }
+        }
         if c.tcp_type().is_some() {
             self.set_no_ecn(c.addr());
         }
@@ -2814,6 +2859,7 @@ impl Rtc {
                 fec,
                 at: now,
                 tp: 0,
+                protected: None,
             };
             self.send_rtp(now, class, q);
         }
@@ -3530,6 +3576,10 @@ impl Rtc {
         payload: &[u8],
         recovered: bool,
     ) -> bool {
+        let l = &self.media[line_idx];
+        if l.stopped || !l.dir.receives() {
+            return false;
+        }
         if payload.is_empty() {
             // Padding only: not a gap in the media stream.
             if !recovered && self.recv.contains_key(&p.ssrc) {
@@ -3636,6 +3686,10 @@ impl Rtc {
     /// Which line (and repaired stream) an incoming packet belongs to.
     fn route(&mut self, h: &RtpHeader) -> Option<Route> {
         if let Some(r) = self.routes.get(&h.ssrc) {
+            let l = &self.media[r.line];
+            if l.stopped || !l.dir.receives() {
+                return None;
+            }
             return Some(*r);
         }
         let mut found = None;
@@ -3693,6 +3747,10 @@ impl Rtc {
             found = Some(Route { line, repairs });
         }
         let r = found?;
+        let l = &self.media[r.line];
+        if l.stopped || !l.dir.receives() {
+            return None;
+        }
         if self.routes.len() < 256 {
             self.routes.insert(h.ssrc, r);
         }
@@ -3888,6 +3946,7 @@ impl Rtc {
         let ast_id = line.ext.id_of(Extension::AbsSendTime);
         let has_rrid = line.ext.id_of(Extension::RepairedRtpStreamId).is_some();
         let map = line.ext.clone();
+        let uses_rtx = rtx_pt.is_some() && line.send_mut(enc).rtx_ssrc().is_some();
         let pkts = line
             .send_mut(enc)
             .resend_with(now, lost, rtx_pt, &map, |e| {
@@ -3907,6 +3966,26 @@ impl Rtc {
                 }
             });
         for raw in pkts {
+            let protected = if uses_rtx {
+                None
+            } else {
+                // No RTX: resend the original protected datagram rather than protecting the
+                // old index again with freshly patched extension values (nonce reuse).
+                if raw.len() < 12 {
+                    continue;
+                }
+                let seq = u16::from_be_bytes([raw[2], raw[3]]);
+                let ssrc = u32::from_be_bytes([raw[8], raw[9], raw[10], raw[11]]);
+                let Some((_, _, _, p)) = self
+                    .protected
+                    .iter()
+                    .rev()
+                    .find(|(_, s, q, _)| *s == ssrc && *q == seq)
+                else {
+                    continue;
+                };
+                Some(p.clone())
+            };
             let q = pacing::Queued {
                 raw,
                 twcc: twcc_id,
@@ -3914,6 +3993,7 @@ impl Rtc {
                 fec: false,
                 at: now,
                 tp: 0,
+                protected,
             };
             self.send_rtp(now, pacing::Class::Retransmission, q);
         }
@@ -4205,8 +4285,18 @@ impl Rtc {
                             self.apply_srtp_options();
                         }
                     }
+                    if !self.latch_dtls_done(now, 1) {
+                        // The description moved during a tentative latch: drop this
+                        // association and let a fresh one start at the current pair.
+                        self.dtls = None;
+                        self.remote_addr = None;
+                        self.remote_local = None;
+                        self.dtls_up = false;
+                        self.srtp_tx = None;
+                        self.srtp_rx = None;
+                        continue;
+                    }
                     self.dtls_version = Some(info.version);
-                    self.latch_dtls_done(now, 1);
                     akio_log::debug!(target: "akio_webrtc", "dtls: connected with {}", info.version);
                     self.dtls_up = true;
                     self.check_connected(now);
@@ -4255,29 +4345,36 @@ impl Rtc {
             progress = true;
             match e {
                 SctpEvent::ChannelOpen { stream, label, .. } => {
-                    let id = match self.by_stream.get(&stream) {
-                        Some(id) => *id,
-                        None => {
-                            let id = ChannelId(self.next_channel);
-                            self.next_channel += 1;
-                            self.by_stream.insert(stream, id);
-                            let info = s.channel(stream);
-                            let mut cfg = ChannelConfig::new(label.clone());
-                            if let Some(i) = info {
-                                cfg.ordered = i.ordered;
-                                cfg.protocol = i.protocol;
-                                cfg.priority = ChannelPriority::from_dcep_value(i.priority);
-                            }
-                            self.channels.insert(
-                                id,
-                                Channel {
-                                    cfg,
-                                    stream: Some(stream),
-                                },
-                            );
-                            id
-                        }
-                    };
+                    if let Some(id) = self.by_stream.get(&stream).copied() {
+                        self.events.push_back(RtcEvent::ChannelOpen(id, label));
+                        continue;
+                    }
+                    let info = s.channel(stream);
+                    let protocol_len = info.as_ref().map_or(0, |i| i.protocol.len());
+                    if self.channels.len() >= MAX_CHANNELS
+                        || label.len() > MAX_CHANNEL_LABEL
+                        || protocol_len > MAX_CHANNEL_LABEL
+                    {
+                        akio_log::debug!(target: "akio_webrtc", "data channel {stream} refused: cap or label too long");
+                        s.close_channel(now, stream);
+                        continue;
+                    }
+                    let id = ChannelId(self.next_channel);
+                    self.next_channel += 1;
+                    self.by_stream.insert(stream, id);
+                    let mut cfg = ChannelConfig::new(label.clone());
+                    if let Some(i) = info {
+                        cfg.ordered = i.ordered;
+                        cfg.protocol = i.protocol;
+                        cfg.priority = ChannelPriority::from_dcep_value(i.priority);
+                    }
+                    self.channels.insert(
+                        id,
+                        Channel {
+                            cfg,
+                            stream: Some(stream),
+                        },
+                    );
                     self.events.push_back(RtcEvent::ChannelOpen(id, label));
                 }
                 SctpEvent::ChannelData {

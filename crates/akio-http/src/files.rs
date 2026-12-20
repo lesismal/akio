@@ -890,6 +890,24 @@ impl Files {
         Some(rel)
     }
 
+    /// The cleaned slash-prefixed form of a decoded request path: empty and `.` segments
+    /// dropped, the trailing slash kept for a directory. This is what `hide` is tested on.
+    fn clean_path(decoded: &str) -> String {
+        let mut out = String::from("/");
+        let mut first = true;
+        for seg in decoded.split('/').filter(|s| !s.is_empty() && *s != ".") {
+            if !first {
+                out.push('/');
+            }
+            first = false;
+            out.push_str(seg);
+        }
+        if decoded.ends_with('/') && out != "/" {
+            out.push('/');
+        }
+        out
+    }
+
     #[cfg(test)]
     fn mime(path: &Path) -> &'static str {
         Files::short_mime(path).unwrap_or("application/octet-stream")
@@ -1214,7 +1232,11 @@ impl Inner {
             let Some(rel) = Files::relative(&cand) else {
                 continue;
             };
-            if self.hide.as_ref().is_some_and(|h| h(&cand)) {
+            if self
+                .hide
+                .as_ref()
+                .is_some_and(|h| h(&Files::clean_path(&cand)))
+            {
                 continue;
             }
             let dir = cand.ends_with('/') || rel.as_os_str().is_empty();
@@ -2414,12 +2436,8 @@ impl Files {
         let Some(rel) = Files::relative(&decoded) else {
             return ctx.respond(inner.error(404));
         };
-        // The path asked for, with a leading slash: what `hide` and `{path}` see.
-        let asked = if decoded.starts_with('/') {
-            decoded
-        } else {
-            format!("/{decoded}")
-        };
+        // The path asked for, normalized with a leading slash: what `hide` and `{path}` see.
+        let asked = Files::clean_path(&decoded);
         if inner.hide.as_ref().is_some_and(|h| h(&asked)) {
             return ctx.respond(inner.error(404));
         }
@@ -3510,6 +3528,28 @@ mod tests {
             .try_paths(&["{path}"])
             .hide(|p| p == "/d/secret.html");
         assert_eq!(f2.inner.serve_tries(&req, "/d/").status, 404);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn hide_sees_the_normalized_request_path() {
+        let dir = scratch("hide-normalize");
+        fs::write(dir.join("secret.txt"), b"secret").unwrap();
+        assert_eq!(Files::clean_path("/./secret.txt"), "/secret.txt");
+        assert_eq!(Files::clean_path("//a//b/"), "/a/b/");
+        let f = Files::new(&dir).hide(|p| p == "/secret.txt");
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::serve_local(&f, Request::new(Method::Get, "/./secret.txt"), move |r| {
+            let _ = tx.send(r);
+        });
+        let r = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the request is answered");
+        assert_eq!(r.status, 404);
+        let f2 = Files::new(&dir)
+            .try_paths(&["/./{path}"])
+            .hide(|p| p == "/secret.txt");
+        let req = Request::new(Method::Get, "/secret.txt");
+        assert_eq!(f2.inner.serve_tries(&req, "/secret.txt").status, 404);
         let _ = fs::remove_dir_all(&dir);
     }
 }

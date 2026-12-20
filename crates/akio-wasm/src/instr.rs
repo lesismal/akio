@@ -772,7 +772,11 @@ pub(crate) fn optimize_code(
                 loop {
                     match code[j] {
                         Instr::Fuel { n: f_a } => {
-                            if let Some(sum) = f_a.checked_add(f_b) {
+                            // Never merge across the slice bound: the merged charge would
+                            // skip the budget/deadline check for longer than SLICE.
+                            if let Some(sum) = f_a.checked_add(f_b)
+                                && sum <= crate::budget::Budget::SLICE as u32
+                            {
                                 code[j] = Instr::Fuel { n: sum };
                                 s.flags[k] |= FLAG_DELETED;
                                 first_deleted = k;
@@ -780,7 +784,9 @@ pub(crate) fn optimize_code(
                             break;
                         }
                         Instr::BrIfNz { f: 0, .. } | Instr::BrIfZ { f: 0, .. } => {
-                            if let Ok(next_f) = u16::try_from(u64::from(f_b) + 1) {
+                            if f_b < crate::budget::Budget::SLICE as u32
+                                && let Ok(next_f) = u16::try_from(u64::from(f_b) + 1)
+                            {
                                 match &mut code[j] {
                                     Instr::BrIfNz { f, .. } | Instr::BrIfZ { f, .. } => {
                                         *f = next_f;
@@ -881,7 +887,9 @@ pub(crate) fn optimize_code(
                                     n_k = fuel;
                                 }
                             }
-                            if let Some(total_n) = n_br.checked_add(n_k) {
+                            if let Some(total_n) = n_br.checked_add(n_k)
+                                && total_n <= crate::budget::Budget::SLICE as u32
+                            {
                                 code[k] = Instr::Br {
                                     t: target_k,
                                     n: total_n,

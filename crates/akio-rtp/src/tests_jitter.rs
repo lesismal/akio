@@ -378,3 +378,25 @@ fn playout_delay_bounds() {
     assert_eq!(out[1].timestamp, out[0].timestamp + 960);
     assert_eq!(out[1].playout, out[0].playout + ms(20));
 }
+
+#[test]
+fn a_timestamp_far_ahead_does_not_stall_the_playout() {
+    let t0 = Instant::now();
+    let mut jb = JitterBuffer::<u64>::new(48_000, PlayoutDelay::adaptive(ms(20), ms(100)));
+    assert_eq!(jb.push(1, 0, true, t0, 1, 1), JitterPush::Buffered);
+    let due = jb.poll_timeout().expect("the first frame is due");
+    assert_eq!(jb.pop(due).expect("first frame").seq, 1);
+    let t1 = t0 + ms(20);
+    assert_eq!(
+        jb.push(2, 1_000_000_000, false, t1, 2, 1),
+        JitterPush::Buffered
+    );
+    let due = jb.poll_timeout().expect("the frame is still scheduled");
+    assert!(
+        due <= t1 + ms(100),
+        "playout {} ms after arrival, past the maximum delay",
+        due.saturating_duration_since(t1).as_millis()
+    );
+    assert_eq!(jb.pop(due).expect("due frame").seq, 2);
+    assert!(jb.delay() <= ms(100), "reported delay: {:?}", jb.delay());
+}

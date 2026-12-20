@@ -243,6 +243,7 @@ pub fn proxy_header(data: &[u8]) {
     let log: HeaderLog = Arc::default();
     let max = 16 + usize::from(cfg >> 3) * 64;
     let pp = ProxyProtocol::new(HdrRec(log.clone()))
+        .trusted(|_| true)
         .header_timeout(None)
         .allow_missing(cfg & 1 != 0)
         .versions(cfg & 2 == 0, cfg & 4 == 0)

@@ -406,6 +406,42 @@ fn push_promise_split_with_continuation_and_reset_push() {
 }
 
 #[test]
+fn push_promise_on_a_pushed_stream_is_a_connection_error() {
+    let mut opts = H2Options::default();
+    opts.enable_push = true;
+    let (tx, rx) = mpsc::channel();
+    let (e, c, t) = setup(opts, move |srv| {
+        let (sid, _) = srv.request();
+        let b = srv.block(&[
+            (":method", "GET"),
+            (":scheme", "http"),
+            (":path", "/p1"),
+            (":authority", "x"),
+        ]);
+        let mut p = 2u32.to_be_bytes().to_vec();
+        p.extend_from_slice(&b);
+        srv.send(PUSH_PROMISE, END_HEADERS, sid, &p);
+        // A PUSH_PROMISE on the pushed (even) stream would give that stream its own push
+        // budget and grow the map without bound.
+        let b = srv.block(&[
+            (":method", "GET"),
+            (":scheme", "http"),
+            (":path", "/p2"),
+            (":authority", "x"),
+        ]);
+        let mut p = 4u32.to_be_bytes().to_vec();
+        p.extend_from_slice(&b);
+        srv.send(PUSH_PROMISE, END_HEADERS, 2, &p);
+        let _ = tx.send(srv.goaway());
+    });
+    let r = c.send(get("/x")).wait();
+    assert!(r.is_err());
+    let code = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(code, Some(1), "GOAWAY PROTOCOL_ERROR");
+    stop(&e, t);
+}
+
+#[test]
 fn large_request_headers_and_streamed_upload() {
     let (e, c, t) = setup(H2Options::default(), |srv| {
         // A header block bigger than the server's max frame size arrives in CONTINUATIONs.

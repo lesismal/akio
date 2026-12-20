@@ -169,6 +169,21 @@ fn app(seen: &Arc<Seen>) -> Router {
             s.write(b"not sent").unwrap();
             s.finish();
         })
+        // Streamed without a length: chunked on HTTP/1.1, close-delimited on HTTP/1.0.
+        .get("/unframed", |ctx: &mut Context| {
+            let s = ctx.stream_response(200, Headers::new()).unwrap();
+            s.write(b"abc").unwrap();
+            s.finish();
+        })
+        // A trailer name that is not a token must not reach the wire; the valid one does.
+        .get("/bad-trailer", |ctx: &mut Context| {
+            let s = ctx.stream_response(200, Headers::new()).unwrap();
+            s.write(b"body").unwrap();
+            let mut t = Headers::new();
+            t.append("x-ok\r\nInjected: yes", "v");
+            t.append("x-good", "v");
+            s.finish_with_trailers(t);
+        })
         .get("/hello", |ctx: &mut Context| ctx.text(200, "hello"))
         .nest("", gz)
 }
@@ -455,5 +470,48 @@ fn a_bodyless_streamed_status_has_no_framing_or_body() {
     get(&mut s, "/hello");
     let (_, body) = read_response(&mut s, false);
     assert_eq!(body, b"hello");
+    stop(&e);
+}
+
+/// HTTP/1.0 with keep-alive: a streamed response without a length is close-delimited, not
+/// left unframed on a connection that claims to stay alive.
+#[test]
+fn http10_keep_alive_unframed_stream_closes() {
+    let seen = Arc::new(Seen::default());
+    let e = start(&seen);
+    let mut s = connect(&e);
+    s.write_all(b"GET /unframed HTTP/1.0\r\nHost: x\r\nConnection: keep-alive\r\n\r\n")
+        .unwrap();
+    let (raw, closed) = read_to_close(&mut s);
+    assert!(closed, "{raw:?}");
+    let text = String::from_utf8_lossy(&raw);
+    assert!(text.contains(" 200 "), "{text}");
+    assert!(
+        text.to_ascii_lowercase().contains("connection: close"),
+        "{text}"
+    );
+    assert!(text.ends_with("\r\n\r\nabc"), "{text}");
+    assert_eq!(text.matches(" 200 ").count(), 1, "{text}");
+    stop(&e);
+}
+
+/// A response trailer name that is not a token is dropped, not written raw into the chunked
+/// trailer section.
+#[test]
+fn response_trailer_names_must_be_tokens() {
+    let seen = Arc::new(Seen::default());
+    let e = start(&seen);
+    let mut s = connect(&e);
+    get(&mut s, "/bad-trailer");
+    let mut out = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !out.ends_with(b"x-good: v\r\n\r\n") {
+        let n = s.read(&mut buf).unwrap();
+        assert!(n > 0, "response ended: {:?}", String::from_utf8_lossy(&out));
+        out.extend_from_slice(&buf[..n]);
+    }
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.contains("x-good: v"), "{text}");
+    assert!(!text.contains("Injected"), "{text}");
     stop(&e);
 }

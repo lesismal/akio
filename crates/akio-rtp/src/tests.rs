@@ -675,10 +675,10 @@ fn twcc_chunk_kinds() {
     let cases: Vec<(Vec<Option<i64>>, u16)> = vec![
         // Run of 20 small: run-length chunk, symbol 1.
         (vec![Some(4); 20], 0x2000 | 20),
-        // Run of 9000 lost (more than one run-length chunk) then one received.
+        // Run of 399 lost (the MTU-sized sender limit allows 400 statuses), then one received.
         (
-            std::iter::repeat_n(None, 9000).chain([Some(1)]).collect(),
-            0x1fff,
+            std::iter::repeat_n(None, 399).chain([Some(1)]).collect(),
+            399,
         ),
         // Mixed small / lost: one-bit vector of 14.
         (
@@ -715,6 +715,14 @@ fn twcc_chunk_kinds() {
     };
     assert_eq!(fb.packets[0].1, Some(32767));
     assert_eq!(fb.packets[1].1, Some(-32768));
+    // More than the sender's MTU-sized status limit: kept as Unknown, even when run-length
+    // chunks could describe it in a few bytes.
+    let long = mk(std::iter::repeat_n(None, 9000).chain([Some(1)]).collect());
+    let b = write_compound(&[Rtcp::TransportCc(long)]);
+    assert!(matches!(
+        parse_compound(&b).unwrap()[0],
+        Rtcp::Unknown { .. }
+    ));
     // Too many statuses: kept as Unknown.
     let mut big = hex("8fcd0004 00000001 00000002 0000 ffff 000000 00 1fff 0000");
     big[2..4].copy_from_slice(&5u16.to_be_bytes());

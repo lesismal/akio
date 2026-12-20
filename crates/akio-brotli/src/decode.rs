@@ -5,8 +5,9 @@
 //! and distances beyond `min(output so far, window - 16)` address a raw dictionary, if any,
 //! then the static dictionary. Every length declared by the stream is checked against the
 //! meta-block length and the caller's limit before any byte is produced or any space is
-//! reserved for it, so memory stays within the limit plus the prefix code tables (a few
-//! megabytes at most, whatever the stream says). Reading past the end of the input yields zero
+//! reserved for it, so memory stays within the limit plus the prefix code tables (at most
+//! [`MAX_CODE_TABLE_ENTRIES`] `u32` entries, 8 MiB, across one meta-block, whatever the stream
+//! says). Reading past the end of the input yields zero
 //! bits that are counted, and the decoder checks at least once per command and per literal
 //! that none of them was consumed, so a truncated stream costs no more than its own length
 //! plus the output limit.
@@ -17,6 +18,19 @@ use crate::dictionary::{DICTIONARY, OFFSETS_BY_LENGTH, SIZE_BITS_BY_LENGTH, tran
 use crate::huffman::{Lengths, Tree, code_length_table, decode, decode_loaded_at, single};
 use crate::shared::{Dict, MAX_TRANSFORMED, Shared, SharedDictionary};
 use crate::tables::{BLOCK_LEN, CMD_LUT, CODE_LENGTH_ORDER, CONTEXT_LUT};
+
+/// The largest total number of `u32` entries in the literal, command and distance prefix-code
+/// decoding tables of one compressed meta-block (8 MiB). The format allows up to 256 trees in
+/// each category, all of them at their maximum size, which would take tens of MiB from a small
+/// header; this caps that amplification.
+const MAX_CODE_TABLE_ENTRIES: usize = 1 << 21;
+
+/// Whether `added` more table entries fit under [`MAX_CODE_TABLE_ENTRIES`] after `total`.
+fn code_tables_fit(total: usize, added: usize) -> bool {
+    total
+        .checked_add(added)
+        .is_some_and(|n| n <= MAX_CODE_TABLE_ENTRIES)
+}
 
 /// Decompresses the brotli stream `data`, which must be exactly one complete stream, into at
 /// most `limit` bytes.
@@ -947,6 +961,8 @@ impl<'a, 'd> Decoder<'a, 'd> {
                 }
             }
             6..=8 => {
+                let built =
+                    h.lit_codes.tables.len() + h.cmd_codes.tables.len() + h.dist_codes.tables.len();
                 let (g, n, size) = match h.stage {
                     6 => (&mut h.lit_codes, h.lit_map.0, 256),
                     7 => (&mut h.cmd_codes, h.cmd.types, 704),
@@ -972,6 +988,11 @@ impl<'a, 'd> Decoder<'a, 'd> {
                         g.tables.truncate(at);
                     }
                     r?;
+                    let added = g.tables.len() - at;
+                    if !code_tables_fit(built, added) {
+                        g.tables.truncate(at);
+                        return Err(Error::TooManyTables);
+                    }
                     g.starts.push(at);
                     if g.starts.len() < n {
                         return Ok(None);
@@ -1444,7 +1465,15 @@ impl<'a, 'd> Decoder<'a, 'd> {
 
 #[cfg(test)]
 mod tests {
-    use super::copy_match;
+    use super::*;
+
+    #[test]
+    fn code_table_budget_is_capped() {
+        assert!(code_tables_fit(0, 0));
+        assert!(code_tables_fit(MAX_CODE_TABLE_ENTRIES - 1, 1));
+        assert!(!code_tables_fit(MAX_CODE_TABLE_ENTRIES, 1));
+        assert!(!code_tables_fit(usize::MAX, 1));
+    }
 
     #[test]
     fn copy_match_is_a_bytewise_copy() {

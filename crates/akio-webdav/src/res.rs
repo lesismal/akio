@@ -866,6 +866,17 @@ impl Inner {
         s.push_str("</D:response>");
     }
 
+    /// Whether `call` may read the resource an expansion target names.
+    fn can_read_expansion(&self, call: &Call<'_>, r: &Res) -> bool {
+        match r {
+            Res::Fs(p, _) => !self.hidden(p) && self.need(call, p, Privilege::Read).is_ok(),
+            _ => {
+                self.need(call, &DavPath::root(), Privilege::Read).is_ok()
+                    && self.need_meta_target(call, r, false).is_ok()
+            }
+        }
+    }
+
     /// RFC 3253's `DAV:expand-property` for `r`: the properties `spec` names, each `DAV:href`
     /// in a value that `spec` expands replaced by a response for the resource it names.
     pub(crate) fn expand(
@@ -943,11 +954,20 @@ impl Inner {
                     let href = xml_unescape(&after[..end]);
                     match self.res_of_href(call.req, &href) {
                         Some(target) => {
-                            match self.expand(call, &target, p, depth + 1, left, active) {
-                                Some(v) => out.push_str(&v),
-                                None => {
-                                    active.pop();
-                                    return None;
+                            if !self.can_read_expansion(call, &target) {
+                                let _ = write!(
+                                    out,
+                                    "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
+                                    escape(&href),
+                                    status_line(403)
+                                );
+                            } else {
+                                match self.expand(call, &target, p, depth + 1, left, active) {
+                                    Some(v) => out.push_str(&v),
+                                    None => {
+                                        active.pop();
+                                        return None;
+                                    }
                                 }
                             }
                         }

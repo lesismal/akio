@@ -5,11 +5,12 @@
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use akio_core::{Acceptor, Conn, Handler};
 
 use super::ClientInner;
-use super::limits::DialSlot;
+use super::limits::{ConnSlot, DialSlot};
 use super::torrent::{Dial, Link, TorrentShared};
 use crate::mse::{self, CRYPTO_PLAINTEXT, CRYPTO_RC4, Initiator, Policy, Rc4, Receiver};
 use crate::port::{StreamHandler, UtpStream};
@@ -43,7 +44,14 @@ pub(crate) struct Session {
     got_bytes: bool,
     /// An outgoing connection's place among the client's dials, until its handshake ends.
     dial_slot: Option<DialSlot>,
+    /// The connection's place in `max_conns`, from accept (before the handshake) or from a
+    /// handshake that completed, until close.
+    conn_slot: Option<ConnSlot>,
 }
+
+/// How long an accepted or dialed TCP connection may stay idle before finishing its
+/// handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Session {
     fn new(
@@ -67,6 +75,7 @@ impl Session {
             torrent: None,
             got_bytes: false,
             dial_slot: None,
+            conn_slot: None,
         }
     }
 
@@ -87,6 +96,7 @@ impl Session {
 
     fn fail(&mut self) {
         self.phase = Phase::Dead;
+        self.conn_slot = None;
         if let Some(l) = &self.link {
             l.close();
         }
@@ -259,8 +269,12 @@ impl Session {
         let outgoing = self.dial.is_some();
         let addr = self.dial.as_ref().map_or(self.addr, |(d, _)| d.addr);
         let encrypted = self.encrypted;
-        let key = t.with(|st, cx| st.add_peer(link, enc, &hs, addr, outgoing, encrypted, cx));
+        let slot = self.conn_slot.take();
         self.dial_slot = None;
+        let key = t.with(|st, cx| st.add_peer(link, enc, &hs, addr, outgoing, encrypted, slot, cx));
+        if let Some(l) = &self.link {
+            l.set_idle_timeout(None);
+        }
         let Some(key) = key else { return self.fail() };
         self.torrent = Some((t, key));
         self.phase = Phase::Messages;
@@ -308,6 +322,7 @@ impl Session {
     fn on_close(&mut self) {
         self.phase = Phase::Dead;
         self.dial_slot = None;
+        self.conn_slot = None;
         if let Some((t, key)) = self.torrent.take() {
             t.with(|st, cx| st.remove_peer(key, cx));
             return;
@@ -342,12 +357,20 @@ impl Acceptor for TcpAcceptor {
         let client = self.client.get().cloned().unwrap_or_default();
         let addr = crate::port::canonical(c.peer_addr());
         // Refused by address, or the client's connections are all taken: closed as it opens.
-        let refused = client.upgrade().is_none_or(|cl| {
-            cl.closed.load(std::sync::atomic::Ordering::Relaxed)
-                || !cl.gate.allows(&addr)
-                || !cl.gate.conn_room()
-        });
+        // An accepted connection reserves a connection slot now, before its handshake.
+        let slot = match client.upgrade() {
+            Some(cl)
+                if !cl.closed.load(std::sync::atomic::Ordering::Relaxed)
+                    && cl.gate.allows(&addr) =>
+            {
+                cl.gate.try_take_conn()
+            }
+            _ => None,
+        };
+        let refused = slot.is_none();
         let mut s = Session::new(client, addr, None);
+        s.conn_slot = slot;
+        let _ = c.set_idle_timeout(Some(HANDSHAKE_TIMEOUT));
         s.start(Link::Tcp(c.inner().clone()));
         if refused {
             s.fail();
@@ -396,6 +419,7 @@ impl Acceptor for DialAcceptor {
             Some((self.dial, self.torrent.clone())),
         );
         s.dial_slot = self.slot.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let _ = c.set_idle_timeout(Some(HANDSHAKE_TIMEOUT));
         s.start(Link::Tcp(c.inner().clone()));
         TcpPeer { s }
     }
@@ -411,10 +435,14 @@ pub(crate) struct UtpPeer {
 }
 
 impl UtpPeer {
-    pub(crate) fn incoming(client: Weak<ClientInner>, addr: SocketAddr) -> UtpPeer {
-        UtpPeer {
-            s: Session::new(client, addr, None),
-        }
+    pub(crate) fn incoming(
+        client: Weak<ClientInner>,
+        addr: SocketAddr,
+        slot: Option<ConnSlot>,
+    ) -> UtpPeer {
+        let mut s = Session::new(client, addr, None);
+        s.conn_slot = slot;
+        UtpPeer { s }
     }
 }
 

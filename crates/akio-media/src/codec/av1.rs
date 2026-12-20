@@ -22,6 +22,10 @@ pub const OBU_FRAME: u8 = 6;
 /// OBU type of a tile list.
 pub const OBU_TILE_LIST: u8 = 8;
 
+/// Most OBUs parsed from one temporal unit. Real units carry a handful; a crafted unit of
+/// two-byte empty OBUs would otherwise allocate one 64-byte descriptor per two input bytes.
+const MAX_OBUS: usize = 4096;
+
 /// One OBU of a temporal unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -62,11 +66,19 @@ fn write_leb128(out: &mut Vec<u8>, mut v: usize) {
 }
 
 /// Splits a temporal unit into OBUs, up to the end or the first malformed OBU (forbidden bit,
-/// truncated header or size). An OBU without `obu_size` runs to the end.
+/// truncated header or size). An OBU without `obu_size` runs to the end. A unit with more
+/// than [`MAX_OBUS`] OBUs yields none instead of an unbounded descriptor list.
 pub fn obus(data: &[u8]) -> Vec<Obu<'_>> {
+    parse_obus(data).unwrap_or_default()
+}
+
+fn parse_obus(data: &[u8]) -> Option<Vec<Obu<'_>>> {
     let mut out = Vec::new();
     let mut pos = 0;
     while let Some(&h) = data.get(pos) {
+        if out.len() >= MAX_OBUS {
+            return None;
+        }
         if h & 0x80 != 0 {
             break;
         }
@@ -98,13 +110,15 @@ pub fn obus(data: &[u8]) -> Vec<Obu<'_>> {
         });
         pos += size;
     }
-    out
+    Some(out)
 }
 
 /// A temporal unit as ISO BMFF stores it: temporal delimiters and tile lists dropped, every OBU
 /// with `obu_size`, nothing after the first malformed OBU. Borrowed when already so.
 pub fn to_sample(tu: &[u8]) -> Cow<'_, [u8]> {
-    let list = obus(tu);
+    let Some(list) = parse_obus(tu) else {
+        return Cow::Owned(Vec::new());
+    };
     let used: usize = list.iter().map(|o| o.data.len()).sum();
     let clean = used == tu.len()
         && list.iter().all(|o| {
@@ -136,7 +150,9 @@ pub fn to_sample(tu: &[u8]) -> Cow<'_, [u8]> {
 /// `00 00 0x` (x <= 3) appears inside. OBUs keep `obu_size`, so a reader cuts them exactly.
 pub(crate) fn write_start_codes(out: &mut Vec<u8>, seq: &[u8], tu: &[u8]) {
     out.extend_from_slice(&[0, 0, 1, 0x12, 0x00]);
-    for o in obus(seq).into_iter().chain(obus(tu)) {
+    let seq_obus = parse_obus(seq).unwrap_or_default();
+    let tu_obus = parse_obus(tu).unwrap_or_default();
+    for o in seq_obus.into_iter().chain(tu_obus) {
         if o.obu_type == OBU_TEMPORAL_DELIMITER || o.obu_type == OBU_TILE_LIST {
             continue;
         }
@@ -501,7 +517,9 @@ pub fn sequence_header_obu(tu: &[u8]) -> Option<&[u8]> {
 /// (`reduced_still_picture_header` and frame ids are taken from the unit's sequence header,
 /// if it has one).
 pub fn is_keyframe(tu: &[u8]) -> bool {
-    let list = obus(tu);
+    let Some(list) = parse_obus(tu) else {
+        return false;
+    };
     let seq = list
         .iter()
         .find(|o| o.obu_type == OBU_SEQUENCE_HEADER)
@@ -585,5 +603,19 @@ mod tests {
         assert_eq!(ts_descriptor(&c), [0x81, 0x00, 0x0c, 0xc0]);
         // Truncated: what parses is kept.
         assert_eq!(&*to_sample(&[0x32, 0x05, 0x10]), &[] as &[u8]);
+        // A temporal unit of tiny empty OBUs is rejected, not expanded into millions of
+        // descriptors.
+        let mut many = Vec::with_capacity(2 * (MAX_OBUS + 1));
+        for _ in 0..=MAX_OBUS {
+            many.extend_from_slice(&[0x02, 0x00]);
+        }
+        assert!(obus(&many).is_empty());
+        assert!(to_sample(&many).is_empty());
+        assert!(!is_keyframe(&many));
+        let mut ok = Vec::with_capacity(2 * MAX_OBUS);
+        for _ in 0..MAX_OBUS {
+            ok.extend_from_slice(&[0x02, 0x00]);
+        }
+        assert_eq!(obus(&ok).len(), MAX_OBUS);
     }
 }

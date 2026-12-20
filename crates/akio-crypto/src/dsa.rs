@@ -3,9 +3,10 @@
 //!
 //! Domain parameters must have one of the FIPS 186-4 sizes `(L, N)` = (1024, 160),
 //! (2048, 224), (2048, 256) or (3072, 256), and a key is checked once when it is built:
-//! `1 < g < p`, `1 < y < p`, `g^q = y^q = 1 (mod p)` and `p`, `q` odd (the primality of `p` and
-//! `q` is not tested). Signatures are DER `Dss-Sig-Value`s with `0 < r, s < q`. Certificates
-//! reach this module through [`pkey::PublicKey::Dsa`](crate::pkey::PublicKey::Dsa).
+//! `1 < g < p`, `1 < y < p`, `g^q = y^q = 1 (mod p)`, `p`, `q` odd, `q | (p-1)`, and `p` and `q`
+//! are probable primes (Miller-Rabin with 32 hash-derived bases). Signatures are DER
+//! `Dss-Sig-Value`s with `0 < r, s < q`. Certificates reach this module through
+//! [`pkey::PublicKey::Dsa`](crate::pkey::PublicKey::Dsa).
 
 use crate::Error;
 use crate::bignum::{self, Mont};
@@ -82,6 +83,15 @@ impl PublicKey {
             if pm.pow_vartime(v, &ql) != pm.one() {
                 return Err(Error::InvalidKey);
             }
+        }
+        // q must divide p - 1, i.e. p mod q = 1 (p > q for every allowed size pair).
+        let mut one_q = vec![0u64; qk];
+        one_q[0] = 1;
+        if bignum::rem_vartime(&pl, &ql) != one_q {
+            return Err(Error::InvalidKey);
+        }
+        if !probable_prime(p, &pl) || !probable_prime(q, &ql) {
+            return Err(Error::InvalidKey);
         }
         Ok(PublicKey {
             p: pm,
@@ -212,6 +222,124 @@ fn parse_sig(sig: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((r, ss))
 }
 
+/// Odd primes below 1000 for a cheap trial-division prefilter of Miller-Rabin.
+const SMALL_PRIMES: [u64; 167] = [
+    3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
+    101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193,
+    197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307,
+    311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421,
+    431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541, 547,
+    557, 563, 569, 571, 577, 587, 593, 599, 601, 607, 613, 617, 619, 631, 641, 643, 647, 653, 659,
+    661, 673, 677, 683, 691, 701, 709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797,
+    809, 811, 821, 823, 827, 829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929,
+    937, 941, 947, 953, 967, 971, 977, 983, 991, 997,
+];
+
+/// Miller-Rabin on odd `n` (at least 160 bits) with 16 bases derived from `be` (its
+/// big-endian encoding). The bases depend on the candidate, so a composite chosen in advance
+/// cannot be a strong pseudoprime to them; the false-positive rate is at most 4⁻¹⁶.
+/// Results are memoized (bounded) because certificates commonly share domain parameters.
+fn probable_prime(be: &[u8], n: &[u64]) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<Vec<u8>, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = cache.lock().ok().and_then(|c| c.get(be).copied()) {
+        return v;
+    }
+    let result = probable_prime_uncached(be, n);
+    if let Ok(mut c) = cache.lock() {
+        if c.len() < 256 {
+            c.insert(be.to_vec(), result);
+        }
+    }
+    result
+}
+
+fn probable_prime_uncached(be: &[u8], n: &[u64]) -> bool {
+    for &small in &SMALL_PRIMES {
+        let mut r = 0u64;
+        for &limb in n.iter().rev() {
+            r = (((u128::from(r) << 64) | u128::from(limb)) % u128::from(small)) as u64;
+        }
+        if r == 0 {
+            return false;
+        }
+    }
+    let Some(mont) = Mont::new_public(n) else {
+        return false;
+    };
+    let k = n.len();
+    let mut d = n.to_vec();
+    {
+        let (v, mut borrow) = d[0].overflowing_sub(1);
+        d[0] = v;
+        let mut i = 1;
+        while borrow {
+            let (v, b) = d[i].overflowing_sub(1);
+            d[i] = v;
+            borrow = b;
+            i += 1;
+        }
+    }
+    // n - 1 = d * 2^s.
+    let mut s = 0usize;
+    for &limb in &d {
+        if limb == 0 {
+            s += 64;
+        } else {
+            s += limb.trailing_zeros() as usize;
+            break;
+        }
+    }
+    let (limb_shift, bit_shift) = (s / 64, s % 64);
+    for j in 0..k {
+        let lo = d.get(j + limb_shift).copied().unwrap_or(0);
+        let v = if bit_shift == 0 {
+            lo
+        } else {
+            let hi = d.get(j + limb_shift + 1).copied().unwrap_or(0);
+            (lo >> bit_shift) | (hi << (64 - bit_shift))
+        };
+        d[j] = v;
+    }
+    let one = mont.one();
+    let zero = vec![0u64; k];
+    let minus_one = mont.sub(&zero, &one);
+    let mut seed = Vec::with_capacity(be.len() + 4);
+    for round in 0u32..16 {
+        seed.clear();
+        seed.extend_from_slice(be);
+        seed.extend_from_slice(&round.to_le_bytes());
+        let h = crate::hash::Sha256::digest(&seed);
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&h[..8]);
+        let a = (u64::from_le_bytes(b) >> 1) + 2; // 2 <= a < 2^63 < n - 2
+        let mut al = vec![0u64; k];
+        al[0] = a;
+        let am = mont.to_mont(&al);
+        let mut x = mont.pow_vartime(&am, &d);
+        if x == one || x == minus_one {
+            continue;
+        }
+        let mut witnessed = false;
+        for _ in 1..s {
+            x = mont.mul(&x, &x);
+            if x == minus_one {
+                witnessed = true;
+                break;
+            }
+            if x == one {
+                return false;
+            }
+        }
+        if !witnessed {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,5 +458,16 @@ mod tests {
         // g = 1 and wrong sizes.
         assert!(PublicKey::from_components(&v.p, &q, &[1], &v.y).is_err());
         assert!(PublicKey::from_components(&v.p[1..], &q, &v.g, &v.y).is_err());
+    }
+
+    #[test]
+    fn probable_prime_rejects_composites() {
+        for composite in [561u64, 1105, 1729, 2465, 2047, 1373653, 3215031751] {
+            let v = vec![composite];
+            assert!(!probable_prime(&composite.to_be_bytes(), &v));
+        }
+        // 2^64 + 1 = 274177 * 67280421310721: no factor in SMALL_PRIMES.
+        let v = vec![1, 1];
+        assert!(!probable_prime(&bignum::to_be(&v, 16), &v));
     }
 }

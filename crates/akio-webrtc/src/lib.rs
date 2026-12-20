@@ -311,6 +311,12 @@ impl Peer {
         lock(&self.0.state).closed
     }
 
+    /// Whether a STUN message is authenticated with this peer's local ICE password.
+    pub(crate) fn check_stun_integrity(&self, m: &stun::Message<'_>) -> bool {
+        let st = lock(&self.0.state);
+        !st.closed && st.rtc.check_stun_integrity(m)
+    }
+
     fn with_rtc_inner<R>(&self, f: impl FnOnce(&mut Rtc) -> R) -> Result<R, Error> {
         let r = {
             let mut st = lock(&self.0.state);
@@ -756,7 +762,9 @@ impl Peer {
                     }
                 }
                 for a in plain {
-                    by_addr.insert(a, self.0.id);
+                    // An address already routed to another peer is a conflict: never let a
+                    // plain SDP claim take its datagrams over.
+                    by_addr.entry(a).or_insert(self.0.id);
                 }
             }
             // Latching: the hub offers datagrams from unknown sources while a transport may
@@ -1492,12 +1500,19 @@ impl Hub {
                             .copied()
                     };
                     if let Some(i) = id {
-                        // The ufrag is public (it is in the SDP): checks from spoofed sources
-                        // must not grow the address table without bound.
+                        // The ufrag is public (it is in the SDP): only a request whose
+                        // MESSAGE-INTEGRITY verifies against the peer's local password may
+                        // bind its source address. Spoofed checks are dropped unanswered.
+                        let Some(p) = self.peer(i) else {
+                            return;
+                        };
+                        if !p.check_stun_integrity(&m) {
+                            return;
+                        }
                         let cap = lock(&self.peers).len().max(1) * ADDRS_PER_PEER;
                         let mut by_addr = lock(&self.by_addr);
                         if by_addr.len() < cap {
-                            by_addr.insert(source, i);
+                            by_addr.entry(source).or_insert(i);
                         }
                     }
                 }

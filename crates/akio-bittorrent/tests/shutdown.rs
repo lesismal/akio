@@ -17,6 +17,8 @@ const BOUND: Duration = Duration::from_secs(5);
 
 fn cfg(enc: Policy) -> ClientConfig {
     let mut c = ClientConfig::default();
+    // The tests run over loopback: opt in to local-network peers explicitly.
+    c.filter = Some(Arc::new(|_: &std::net::SocketAddr| true));
     c.listen = "127.0.0.1:0".parse().unwrap();
     c.utp = false;
     c.encryption = enc;

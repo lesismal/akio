@@ -191,6 +191,10 @@ impl Decoder {
     /// recovers, and returns how many it recovered. Each recovered packet has its 2-byte size
     /// prefix removed.
     pub(crate) fn decode(&mut self, b: &[u8], input: &mut dyn FnMut(&[u8])) -> usize {
+        // Shards cannot be larger than the largest datagram the framing allows.
+        if b.len() < HEADER || b.len() > crate::crypt::MAX_PACKET {
+            return 0;
+        }
         let seqid = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let is_data = u16::from_le_bytes([b[4], b[5]]) == TYPE_DATA;
         if seqid >= self.paws {
@@ -287,5 +291,26 @@ mod tests {
             "oldest group evicted after four newer ones"
         );
         assert!(dec.sets.iter().all(|s| s.shards.len() == 13));
+    }
+
+    #[test]
+    fn shards_larger_than_a_datagram_are_dropped() {
+        let mut enc = Encoder::new(2, 1).unwrap();
+        let mut dec = Decoder::new(2, 1).unwrap();
+        let mut pkt = vec![0u8; HEADER + 2 + 20];
+        let parity = enc.add(&mut pkt, 0);
+        assert!(parity.is_empty());
+        let mut got = 0;
+        // A shard far larger than any datagram the framing allows is not stored.
+        let mut huge = vec![0u8; crate::crypt::MAX_PACKET + 1];
+        huge[..4].copy_from_slice(&0u32.to_le_bytes());
+        huge[4..6].copy_from_slice(&TYPE_DATA.to_le_bytes());
+        assert_eq!(dec.decode(&huge, &mut |_| got += 1), 0);
+        assert!(
+            dec.sets
+                .iter()
+                .all(|s| s.shards.iter().all(|b| b.is_empty()))
+        );
+        assert_eq!(got, 0);
     }
 }

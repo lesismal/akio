@@ -609,6 +609,23 @@ mod tests {
     }
 
     #[test]
+    fn xdp_syn_mode_charges_a_short_first_fragment() {
+        let (mut vm, prog) = limiter(true, 10, 1);
+        let dst: SocketAddr = "10.0.0.1:80".parse().unwrap();
+        let src: SocketAddr = "10.1.1.1:1000".parse().unwrap();
+        // First fragment (offset 0, MF set) with only 8 of the 20 TCP-header bytes present:
+        // the SYN flag lies in the next fragment, but the kernel reassembles the datagram.
+        let mut frag = frame(&net_packet(src, dst, 0x02));
+        frag.truncate(14 + 20 + 8);
+        frag[14 + 6] = 0x20;
+        assert_eq!(vm.run(&prog, &frag).unwrap().0, XDP_PASS as u64);
+        assert_eq!(counter(&vm, CTR_NEW), 1);
+        assert_eq!(vm.entries(SOURCES), 1);
+        assert_eq!(vm.run(&prog, &frag).unwrap().0, XDP_DROP as u64);
+        assert_eq!(counter(&vm, CTR_DROPPED), 1);
+    }
+
+    #[test]
     fn xdp_syn_mode_counts_only_syns() {
         let (mut vm, prog) = limiter(true, 1, 2);
         let dst: SocketAddr = "10.0.0.1:80".parse().unwrap();

@@ -154,6 +154,8 @@ fn check_live(hub: &Hub, path: &str, want: &Tracks) {
 fn cfg(t: RtspTransport) -> RtspClientConfig {
     let mut c = RtspClientConfig::default();
     c.transport = t;
+    // The interop servers may redirect to another host/port (mediamtx etc.).
+    c.allow_cross_server_redirects = true;
     c
 }
 

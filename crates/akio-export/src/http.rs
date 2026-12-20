@@ -5,7 +5,7 @@
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use akio_tls::{ClientConfig, stream::Stream};
@@ -92,6 +92,45 @@ impl Read for Conn {
             Conn::Tls(s) => s.read(buf),
         }
     }
+}
+
+/// A reader whose underlying socket can be given the remaining time of a response deadline.
+pub(crate) trait TimedRead: Read {
+    fn arm_deadline(&mut self, deadline: Option<Instant>) -> io::Result<()>;
+}
+
+impl TimedRead for Conn {
+    fn arm_deadline(&mut self, deadline: Option<Instant>) -> io::Result<()> {
+        let Some(deadline) = deadline else {
+            return Ok(());
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match self {
+            Conn::Plain(s) => s.set_read_timeout(Some(left)),
+            Conn::Tls(s) => s.get_ref().set_read_timeout(Some(left)),
+        }
+    }
+}
+
+impl TimedRead for &[u8] {
+    fn arm_deadline(&mut self, _deadline: Option<Instant>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn read_chunk<R: TimedRead + ?Sized>(
+    s: &mut R,
+    buf: &mut [u8],
+    deadline: Option<Instant>,
+) -> io::Result<usize> {
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    s.arm_deadline(deadline)?;
+    s.read(buf)
 }
 
 impl Write for Conn {
@@ -197,6 +236,9 @@ impl Client {
     }
 
     fn try_post(&mut self, path: &str, content_type: &str, body: &[u8]) -> io::Result<Response> {
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout too large"))?;
         if self.conn.is_none() {
             self.conn = Some(self.connect()?);
         }
@@ -221,7 +263,7 @@ impl Client {
             s.write_all(head.as_bytes())?;
             s.write_all(body)?;
             s.flush()?;
-            read_response(s)
+            read_response(s, Some(deadline))
         })();
         match res {
             Ok(r) => {
@@ -242,8 +284,13 @@ fn invalid(m: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, m)
 }
 
-/// Reads one response.
-pub(crate) fn read_response(s: &mut impl Read) -> io::Result<Response> {
+/// Reads one response, before `deadline` (None: no overall limit). Before every read the
+/// remaining time is put on the socket, so a slow-typing peer cannot extend the whole response
+/// to one timeout per byte.
+pub(crate) fn read_response(
+    s: &mut impl TimedRead,
+    deadline: Option<Instant>,
+) -> io::Result<Response> {
     let mut buf = Vec::with_capacity(512);
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -253,7 +300,7 @@ pub(crate) fn read_response(s: &mut impl Read) -> io::Result<Response> {
         if buf.len() > MAX_HEAD {
             return Err(invalid("response head too large"));
         }
-        let n = s.read(&mut chunk)?;
+        let n = read_chunk(s, &mut chunk, deadline)?;
         if n == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
@@ -304,7 +351,7 @@ pub(crate) fn read_response(s: &mut impl Read) -> io::Result<Response> {
             if body.len() > MAX_BODY {
                 return Err(invalid("response body too large"));
             }
-            let n = s.read(&mut chunk)?;
+            let n = read_chunk(s, &mut chunk, deadline)?;
             if n == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
@@ -379,7 +426,7 @@ pub(crate) fn read_response(s: &mut impl Read) -> io::Result<Response> {
                 if body.len() > MAX_BODY {
                     return Err(invalid("response body too large"));
                 }
-                match s.read(&mut chunk)? {
+                match read_chunk(s, &mut chunk, deadline)? {
                     0 => return Ok(done(false, body)),
                     n => body.extend_from_slice(&chunk[..n]),
                 }
@@ -418,7 +465,7 @@ mod tests {
     #[test]
     fn responses() {
         let r = |s: &str| {
-            read_response(&mut s.as_bytes()).map(|r| {
+            read_response(&mut s.as_bytes(), None).map(|r| {
                 (
                     r.status,
                     r.keep,
@@ -450,5 +497,46 @@ mod tests {
         assert!(r("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nok").is_err());
         assert!(r("SSH-2.0\r\n\r\n").is_err());
         assert!(r("HTTP/1.1 200 OK\r\nContent-Length: 99999999\r\n\r\n").is_err());
+    }
+
+    struct Drip {
+        data: Vec<u8>,
+        at: usize,
+        pause: Duration,
+    }
+
+    impl Read for Drip {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(self.pause);
+            let Some(&b) = self.data.get(self.at) else {
+                return Ok(0);
+            };
+            buf[0] = b;
+            self.at += 1;
+            Ok(1)
+        }
+    }
+
+    impl TimedRead for Drip {
+        fn arm_deadline(&mut self, _deadline: Option<Instant>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn slow_response_is_cut_at_one_overall_deadline() {
+        let mut slow = Drip {
+            data: b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n".to_vec(),
+            at: 0,
+            pause: Duration::from_millis(30),
+        };
+        let start = Instant::now();
+        let err = read_response(&mut slow, Some(start + Duration::from_millis(100))).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
     }
 }

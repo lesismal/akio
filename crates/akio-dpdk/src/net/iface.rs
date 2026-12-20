@@ -30,6 +30,11 @@ use super::{
     wire6::{self, ExtError, FRAG_HDR, ICMP6_HDR, IPV6_HDR, Icmp6, Ipv6, ND_MSG, Nd},
 };
 
+/// How long a sent UDP datagram may be quoted by an ICMP error, and how many distinct recent
+/// sends are remembered per stack instance.
+const UDP_SENT_LIFETIME: Duration = Duration::from_secs(60);
+const UDP_SENT_MAX: usize = 1024;
+
 /// Where frames go: a device queue. A frame is built in the buffer `buffer` returns and sent by
 /// `commit`.
 pub(crate) trait Tx {
@@ -1135,6 +1140,9 @@ pub(crate) struct Iface {
     udp_q: VecDeque<Datagram>,
     udp_bytes: usize,
     udp_pool: Vec<Vec<u8>>,
+    /// Recently sent UDP datagrams `(when, local port, remote)`, to validate a quoted source
+    /// before an ICMP error may tear the association down; bounded (oldest evicted).
+    udp_sent: VecDeque<(Instant, u16, SocketAddr)>,
     timers: BinaryHeap<Reverse<(Instant, u32, u32)>>,
     dirty: Vec<u32>,
     events: Vec<Event>,
@@ -1253,6 +1261,7 @@ impl Iface {
             udp_q: VecDeque::new(),
             udp_bytes: 0,
             udp_pool: Vec::new(),
+            udp_sent: VecDeque::new(),
             timers: BinaryHeap::new(),
             dirty: Vec::new(),
             events: Vec::new(),
@@ -1715,10 +1724,41 @@ impl Iface {
             wire::write_udp(b, src, dst, port, remote.port(), data.len());
         });
         if ok {
+            self.remember_udp_sent(now, port, remote);
             Ok(())
         } else {
             Err(CallError::Unreachable)
         }
+    }
+
+    /// Records a sent UDP datagram for ICMP error validation, dropping entries older than
+    /// [`UDP_SENT_LIFETIME`] and keeping the list bounded.
+    fn remember_udp_sent(&mut self, now: Instant, port: u16, remote: SocketAddr) {
+        while self
+            .udp_sent
+            .front()
+            .is_some_and(|(at, _, _)| now.saturating_duration_since(*at) > UDP_SENT_LIFETIME)
+        {
+            self.udp_sent.pop_front();
+        }
+        if let Some((at, p, r)) = self.udp_sent.back_mut() {
+            if *p == port && *r == remote {
+                *at = now;
+                return;
+            }
+        }
+        if self.udp_sent.len() >= UDP_SENT_MAX {
+            self.udp_sent.pop_front();
+        }
+        self.udp_sent.push_back((now, port, remote));
+    }
+
+    /// Whether a datagram from `port` to `remote` was sent recently enough that a quoted
+    /// ICMP error for it may be genuine.
+    fn udp_sent_recently(&self, now: Instant, port: u16, remote: SocketAddr) -> bool {
+        self.udp_sent.iter().any(|&(at, p, r)| {
+            p == port && r == remote && now.saturating_duration_since(at) <= UDP_SENT_LIFETIME
+        })
     }
 
     /// The next received datagram: (local port, sender, length copied into `out`).
@@ -2072,15 +2112,32 @@ impl Iface {
         }
     }
 
-    /// An ICMP / ICMPv6 error quoting one of our datagrams or segments.
-    fn on_icmp_error(&mut self, q: wire::Quoted, err: IcmpError, udp_hard: bool) -> bool {
+    /// An ICMP / ICMPv6 error quoting one of our datagrams or segments, received from `from`.
+    fn on_icmp_error(
+        &mut self,
+        now: Instant,
+        from: IpAddr,
+        q: wire::Quoted,
+        err: IcmpError,
+        udp_hard: bool,
+    ) -> bool {
+        // For UDP, an error from anywhere but the quoted destination is dropped: unlike
+        // TCP's, a UDP quoted header has no sequence number, so an off-path sender could
+        // otherwise name any recent flow and tear it down with a forged unreachable. TCP also
+        // accepts router ICMP errors (a packet-too-big for its in-flight sequence) on its own.
+        if q.proto == PROTO_UDP && from != q.dst {
+            return false;
+        }
         if q.src != self.net.src_for(q.dst) && !self.is_ours(q.src) {
             return false;
         }
         let remote = SocketAddr::new(q.dst, q.dst_port);
         match q.proto {
             PROTO_UDP => {
-                if udp_hard && self.udp_ports.contains(&q.src_port) {
+                if udp_hard
+                    && self.udp_ports.contains(&q.src_port)
+                    && self.udp_sent_recently(now, q.src_port, remote)
+                {
                     self.events.push(Event::UdpUnreachable {
                         port: q.src_port,
                         remote: Box::new(remote),
@@ -2147,7 +2204,7 @@ impl Iface {
                         | wire::UNREACH_PROTO
                         | wire::UNREACH_PORT
                 );
-                self.on_icmp_error(q, err, hard);
+                self.on_icmp_error(now, p.src, q, err, hard);
             }
             _ => {}
         }
@@ -2211,7 +2268,7 @@ impl Iface {
                 let mtu = u32::from_be_bytes(m.rest);
                 let Some(q) = m.quoted() else { return };
                 let mtu = mtu.max(wire6::MIN_MTU as u32);
-                if self.on_icmp_error(q, IcmpError::TooBig(mtu), false) {
+                if self.on_icmp_error(now, IpAddr::V6(src), q, IcmpError::TooBig(mtu), false) {
                     if let (Some(v6), IpAddr::V6(d)) = (self.net.v6.as_mut(), q.dst) {
                         v6.learn_pmtu(d, mtu as usize, now);
                     }
@@ -2226,12 +2283,12 @@ impl Iface {
                         | wire6::UNREACH6_ADDR
                         | wire6::UNREACH6_PORT
                 );
-                self.on_icmp_error(q, IcmpError::Unreachable, hard);
+                self.on_icmp_error(now, IpAddr::V6(src), q, IcmpError::Unreachable, hard);
             }
             wire6::ICMP6_PARAM_PROBLEM if m.code == wire6::PARAM_NEXT_HEADER => {
                 // The peer does not know the protocol: like IPv4's protocol unreachable.
                 let Some(q) = m.quoted() else { return };
-                self.on_icmp_error(q, IcmpError::Unreachable, true);
+                self.on_icmp_error(now, IpAddr::V6(src), q, IcmpError::Unreachable, true);
             }
             wire6::MLD_QUERY => {
                 // Answer queries for all groups or ours (RFC 3810 6.2; no random delay: one

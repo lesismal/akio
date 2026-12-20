@@ -546,7 +546,10 @@ pub(crate) fn xdp_rate_limit(p: LimitProg) -> Vec<Insn> {
             .op(ALU64_ADD_X, R2, R3, 0, 0)
             .i(mov_x(R4, R2))
             .op(ALU64_ADD_K, R4, 0, 0, 28)
-            .jmp(JMP_JGT_X, R4, R7, 0, pass)
+            // A first fragment shorter than its TCP header (IHL + 14 bytes) cannot be parsed
+            // for SYN here, but the kernel reassembles it: charge it instead of passing it
+            // unthrottled.
+            .jmp(JMP_JGT_X, R4, R7, 0, limit)
             .op(LDX_MEM_B, R3, R2, 27, 0)
             .op(ALU64_AND_K, R3, 0, 0, 0x12)
             .jmp(JMP_JNE_K, R3, 0, 0x02, pass);

@@ -160,6 +160,9 @@ pub enum Error {
     Truncated,
     /// The output would exceed the limit.
     TooLarge,
+    /// One meta-block's prefix-code decoding tables would exceed the decoder's fixed memory
+    /// bound (8 MiB of `u32` entries across the literal, command and distance trees).
+    TooManyTables,
     /// The stream's window is larger than the streaming decoder accepts
     /// ([`Decompressor::max_window_bits`]).
     WindowTooLarge,
@@ -184,6 +187,7 @@ impl std::fmt::Display for Error {
             Error::TrailingData => "data after the end of the brotli stream",
             Error::Truncated => "truncated stream",
             Error::TooLarge => "decompressed data too large",
+            Error::TooManyTables => "too many prefix code tables in a meta-block",
             Error::WindowTooLarge => "brotli window larger than allowed",
             Error::BadContainer => "invalid shared brotli container",
             Error::MissingDictionary => "unknown dictionary hash in shared brotli container",

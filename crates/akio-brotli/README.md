@@ -27,7 +27,8 @@ internal crate (docs/api-stability.md): use it through those crates.
   dictionary word is checked against the meta-block length and the limit before it is written,
   the output vector (which is also the window, zeroed up to 128 KiB ahead so that matches can be
   copied in 16-byte chunks) grows geometrically but never past the limit,
-  and the prefix code tables are bounded by the format (a few megabytes at most). Reading past
+  and the prefix code tables of one meta-block are capped at 8 MiB of table entries (the format
+  alone would allow tens of MiB; a header that needs more is refused with `TooManyTables`). Reading past
   the end of the input yields zero bits that are counted and checked at least once per command,
   so truncated input costs no more than its length plus the output.
   A 64-bit bit reader (refilled without branching on the bits left, three literals per refill)

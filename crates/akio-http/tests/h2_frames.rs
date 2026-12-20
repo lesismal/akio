@@ -682,6 +682,13 @@ fn malformed_requests_are_reset() {
             (":method", "GET"),
             (":scheme", "http"),
             (":path", "/"),
+            (":authority", "a.example"),
+            ("host", "b.example"),
+        ],
+        vec![
+            (":method", "GET"),
+            (":scheme", "http"),
+            (":path", "/"),
             ("te", "gzip"),
         ],
         vec![

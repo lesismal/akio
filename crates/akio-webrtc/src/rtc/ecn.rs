@@ -58,6 +58,8 @@ pub(super) const RETRY_FIRST: Duration = Duration::from_secs(10);
 pub(super) const RETRY_MAX: Duration = Duration::from_secs(300);
 /// Fallbacks from full marking after which a path is not tried again.
 pub(super) const MAX_FALLBACKS: u32 = 3;
+/// RFC 6679 sources whose last counters are remembered per path.
+const MAX_ECN_SOURCES: usize = 64;
 
 /// Where a path stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,6 +115,8 @@ pub(super) struct EcnPath {
     /// RFC 6679 (ADR-082): each source's last report (extended highest sequence number and
     /// counters).
     prev: HashMap<u32, (u32, akio_rtp::EcnCounters)>,
+    /// Insertion order of `prev` for eviction (at most [`MAX_ECN_SOURCES`]).
+    prev_order: VecDeque<u32>,
     /// Initiation marks every packet (leap of faith, ADR-086).
     leap: bool,
     /// An "ice" initiation waits for its STUN check to be started.
@@ -322,6 +326,15 @@ impl EcnPath {
     ) -> Option<(u64, u64)> {
         if !self.wants() {
             return None;
+        }
+        if !self.prev.contains_key(&ssrc) {
+            while self.prev.len() >= MAX_ECN_SOURCES {
+                let Some(old) = self.prev_order.pop_front() else {
+                    break;
+                };
+                self.prev.remove(&old);
+            }
+            self.prev_order.push_back(ssrc);
         }
         let (ph, pc) = self.prev.insert(ssrc, (highest, *c))?;
         let n = highest.wrapping_sub(ph);
@@ -767,5 +780,17 @@ mod tests {
         e.fail();
         assert!(!e.retry(t, false));
         assert!(e.retry(t + s(10), false));
+    }
+
+    #[test]
+    fn per_source_feedback_state_is_bounded() {
+        let mut e = EcnPath::default();
+        e.start(2, None);
+        let c = akio_rtp::EcnCounters::default();
+        for ssrc in 0..(MAX_ECN_SOURCES as u32 * 2) {
+            e.on_counters(ssrc, 1, &c);
+        }
+        assert!(e.prev.len() <= MAX_ECN_SOURCES);
+        assert_eq!(e.prev_order.len(), e.prev.len());
     }
 }

@@ -38,6 +38,8 @@ const RENDEZVOUS_TIMEOUT_FACTOR: i64 = 10;
 /// Key refreshes accepted from a peer per second; each costs a PBKDF2 derivation.
 const KM_REFRESH_WINDOW: i64 = 1_000_000;
 const KM_REFRESH_MAX: u32 = 8;
+/// Accepted key salts remembered per connection, rejecting replayed key material.
+const MAX_KM_SEEN: usize = 64;
 
 /// A connection's lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,6 +339,8 @@ pub struct Conn {
     /// Start and count of the current key-refresh allowance window.
     km_refresh_since: i64,
     km_refresh_count: u32,
+    /// Salts of the key material accepted so far (handshake and refreshes).
+    km_seen: VecDeque<[u8; 16]>,
     pub(crate) crypt: Option<Cryptor>,
     pub(crate) kk: u8,
     pub(crate) isn: u32,
@@ -453,6 +457,7 @@ impl Conn {
             km_msg: None,
             km_refresh_since: 0,
             km_refresh_count: 0,
+            km_seen: VecDeque::new(),
             crypt: None,
             kk: KK_NONE,
             isn: 0,
@@ -516,6 +521,7 @@ impl Conn {
             let km = KeyMaterial::generate(c.cfg.pbkeylen, p);
             c.km_msg = Some(km.encode());
             c.crypt = Cryptor::new(&km);
+            c.note_km_salt(km.salt);
             c.km = Some(km);
             c.kk = KK_EVEN;
         }
@@ -541,6 +547,7 @@ impl Conn {
             let km = KeyMaterial::generate(c.cfg.pbkeylen, p);
             c.km_msg = Some(km.encode());
             c.crypt = Cryptor::new(&km);
+            c.note_km_salt(km.salt);
             c.km = Some(km);
             c.kk = KK_EVEN;
         }
@@ -773,6 +780,7 @@ impl Conn {
                 self.kk = if km.even.is_some() { KK_EVEN } else { KK_ODD };
                 self.cfg.pbkeylen = km.key_len;
                 self.crypt = Some(crypt);
+                self.note_km_salt(km.salt);
                 self.km = Some(km);
             }
             (None, None) => {}
@@ -1201,6 +1209,17 @@ impl Conn {
         }
     }
 
+    /// Records an accepted key-material salt for replay rejection.
+    pub(crate) fn note_km_salt(&mut self, salt: [u8; 16]) {
+        if self.km_seen.contains(&salt) {
+            return;
+        }
+        if self.km_seen.len() >= MAX_KM_SEEN {
+            self.km_seen.pop_front();
+        }
+        self.km_seen.push_back(salt);
+    }
+
     fn snd_drop_age(&self) -> i64 {
         SND_DROP_MIN.max(self.snd_latency + self.snd_latency / 4 + 2 * ACK_INTERVAL)
     }
@@ -1232,7 +1251,13 @@ impl Conn {
         .write(&mut buf);
         buf.extend_from_slice(payload);
         if let Some(c) = &self.crypt {
-            c.xor(self.kk, self.snd_next, &mut buf[HEADER_SIZE..]);
+            if !c.xor(self.kk, self.snd_next, &mut buf[HEADER_SIZE..]) {
+                // Never transmit plaintext with the encryption bits set.
+                self.close_with(Some(SrtError::Transport(
+                    "missing active encryption key".into(),
+                )));
+                return Err(SrtError::Closed);
+            }
         }
         self.snd_next = seq_add(self.snd_next, 1);
         self.snd.push_back(SndPacket {
@@ -1404,7 +1429,21 @@ impl Conn {
             Some(k) if &k.salt == salt && k.key_len == len => k.kek.clone(),
             _ => derive_kek(&pass, salt, len),
         });
-        let Ok(mut km) = res else {
+        let mut km = match res {
+            Ok(km) => km,
+            Err(_) => {
+                self.send_control(
+                    now,
+                    CTRL_USER,
+                    EXT_KMRSP,
+                    0,
+                    &KM_STATE_BADSECRET.to_be_bytes(),
+                );
+                return;
+            }
+        };
+        if self.km_seen.contains(&km.salt) {
+            // A replayed handshake KMREQ or an earlier refresh must not roll the keys back.
             self.send_control(
                 now,
                 CTRL_USER,
@@ -1413,7 +1452,7 @@ impl Conn {
                 &KM_STATE_BADSECRET.to_be_bytes(),
             );
             return;
-        };
+        }
         if let Some(c) = &cur {
             if c.salt == km.salt {
                 if km.even.is_none() {
@@ -1424,9 +1463,31 @@ impl Conn {
                 }
             }
         }
+        let active_present = match self.kk {
+            KK_EVEN => km.even.is_some(),
+            KK_ODD => km.odd.is_some(),
+            _ => false,
+        };
+        if !active_present {
+            if km.even.is_some() {
+                self.kk = KK_EVEN;
+            } else if km.odd.is_some() {
+                self.kk = KK_ODD;
+            } else {
+                self.send_control(
+                    now,
+                    CTRL_USER,
+                    EXT_KMRSP,
+                    0,
+                    &KM_STATE_BADSECRET.to_be_bytes(),
+                );
+                return;
+            }
+        }
         let Some(crypt) = Cryptor::new(&km) else {
             return;
         };
+        self.note_km_salt(km.salt);
         self.km = Some(km);
         self.crypt = Some(crypt);
         self.send_control(now, CTRL_USER, EXT_KMRSP, 0, cif);
@@ -1750,6 +1811,89 @@ impl Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key_material(
+        pass: &str,
+        salt: [u8; 16],
+        even: Option<&[u8]>,
+        odd: Option<&[u8]>,
+    ) -> KeyMaterial {
+        let key_len = 16;
+        KeyMaterial {
+            salt,
+            key_len,
+            even: even.map(|k| k.to_vec()),
+            odd: odd.map(|k| k.to_vec()),
+            kek: derive_kek(pass, &salt, key_len),
+        }
+    }
+
+    #[test]
+    fn key_refresh_of_the_other_parity_switches_and_encrypts() {
+        let pass = "0123456789secret";
+        let now = Instant::now();
+        let mut c = Conn::caller(Config::default().passphrase(pass), now).unwrap();
+        c.state = State::Connected;
+        c.take_output();
+        let km = key_material(pass, [9; 16], None, Some(&[7; 16]));
+        c.handle_km_refresh(&km.encode(), 1_000_000);
+        assert_eq!(c.kk, KK_ODD);
+        assert_eq!(c.km.as_ref().unwrap().salt, [9; 16]);
+        c.take_output();
+        let payload = b"plaintext-media";
+        c.write(payload, now).unwrap();
+        let out = c.take_output();
+        let data = out
+            .iter()
+            .find(|b| b[0] & 0x80 == 0)
+            .expect("a data packet");
+        assert_ne!(&data[HEADER_SIZE..], payload, "the payload stayed in clear");
+    }
+
+    #[test]
+    fn write_fails_closed_when_the_active_parity_is_missing() {
+        let pass = "0123456789secret";
+        let now = Instant::now();
+        let mut c = Conn::caller(Config::default().passphrase(pass), now).unwrap();
+        c.state = State::Connected;
+        c.kk = KK_EVEN;
+        let km = key_material(pass, [10; 16], None, Some(&[7; 16]));
+        c.crypt = Cryptor::new(&km);
+        c.take_output();
+        assert!(c.write(b"secret", now).is_err());
+        assert_eq!(c.state, State::Closed);
+        let out = c.take_output();
+        assert!(
+            out.iter()
+                .all(|b| b[0] & 0x80 != 0 || &b[HEADER_SIZE..] != b"secret"),
+            "plaintext was transmitted"
+        );
+    }
+
+    #[test]
+    fn replayed_key_material_is_rejected() {
+        let pass = "0123456789secret";
+        let now = Instant::now();
+        let mut c = Conn::caller(Config::default().passphrase(pass), now).unwrap();
+        c.state = State::Connected;
+        let handshake = c.km.as_ref().unwrap().encode();
+        let fresh = key_material(pass, [11; 16], Some(&[1; 16]), Some(&[2; 16]));
+        let t = 1_000_000;
+        c.handle_km_refresh(&fresh.encode(), t);
+        assert_eq!(c.km.as_ref().unwrap().salt, [11; 16]);
+        c.handle_km_refresh(&handshake, t + KM_REFRESH_WINDOW);
+        assert_eq!(
+            c.km.as_ref().unwrap().salt,
+            [11; 16],
+            "a replayed handshake KMREQ rolled the key back"
+        );
+        c.handle_km_refresh(&fresh.encode(), t + 2 * KM_REFRESH_WINDOW);
+        assert_eq!(
+            c.km.as_ref().unwrap().salt,
+            [11; 16],
+            "a replayed refresh rolled the key back"
+        );
+    }
 
     #[test]
     fn key_refresh_derivations_are_rate_limited() {

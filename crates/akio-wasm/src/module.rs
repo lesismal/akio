@@ -662,7 +662,13 @@ impl Load<'_> {
                 }
             }
             let count = r.count(1)?;
-            let mut items = Vec::with_capacity(count as usize);
+            if count > self.limits.max_elem_items {
+                return Err(limit(at, Limit::ElemItems, "too many element items"));
+            }
+            let mut items = Vec::new();
+            items
+                .try_reserve_exact(count as usize)
+                .map_err(|_| limit(at, Limit::ElemItems, "too many element items"))?;
             for _ in 0..count {
                 items.push(if exprs {
                     self.const_expr(m, r, ty.into())?

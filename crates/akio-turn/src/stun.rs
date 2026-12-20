@@ -545,14 +545,26 @@ impl MessageBuilder {
     }
 
     fn set_len(&mut self) {
-        let len = (self.buf.len() - HEADER_LEN) as u16;
+        // The caller-side guards keep every encoded message within the 16-bit length field;
+        // never silently wrap it if a future caller does not.
+        let Ok(len) = u16::try_from(self.buf.len() - HEADER_LEN) else {
+            debug_assert!(false, "STUN message exceeds its 16-bit length field");
+            return;
+        };
         self.buf[2..4].copy_from_slice(&len.to_be_bytes());
     }
 
-    /// Appends an attribute (padded to 4 bytes). Values longer than 65535 bytes are truncated.
+    /// Appends an attribute (padded to 4 bytes). Values longer than 65535 bytes are
+    /// truncated; an attribute that would push the whole message past the 16-bit STUN length
+    /// field is not appended.
     #[must_use]
     pub fn attr(mut self, t: u16, v: &[u8]) -> Self {
         let v = &v[..v.len().min(usize::from(u16::MAX))];
+        let padded = (v.len() + 3) & !3;
+        let room = usize::from(u16::MAX).saturating_sub(self.buf.len() - HEADER_LEN);
+        if 4 + padded > room {
+            return self;
+        }
         self.buf.extend_from_slice(&t.to_be_bytes());
         self.buf.extend_from_slice(&(v.len() as u16).to_be_bytes());
         self.buf.extend_from_slice(v);
@@ -610,6 +622,9 @@ impl MessageBuilder {
     /// Appends `MESSAGE-INTEGRITY` keyed with `key`. Only `FINGERPRINT` may follow.
     #[must_use]
     pub fn integrity(mut self, key: &[u8]) -> Self {
+        if self.buf.len() - HEADER_LEN + 24 > usize::from(u16::MAX) {
+            return self;
+        }
         let len = self.buf.len() + 24 - HEADER_LEN;
         let mac = integrity(&self.buf, len, key);
         self.buf
@@ -623,6 +638,9 @@ impl MessageBuilder {
     /// Appends `FINGERPRINT`. Must be last.
     #[must_use]
     pub fn fingerprint(mut self) -> Self {
+        if self.buf.len() - HEADER_LEN + 8 > usize::from(u16::MAX) {
+            return self;
+        }
         let len = self.buf.len() + 8 - HEADER_LEN;
         let fp = fingerprint(&self.buf, len);
         self.buf.extend_from_slice(&attr::FINGERPRINT.to_be_bytes());
@@ -772,5 +790,30 @@ mod tests {
         let len = (raw.len() - HEADER_LEN) as u16;
         raw[2..4].copy_from_slice(&len.to_be_bytes());
         assert_eq!(Message::parse(&raw).unwrap_err(), StunError::Misplaced);
+    }
+
+    /// An attribute that does not fit the 16-bit STUN length field is refused, not written
+    /// with a wrapped length.
+    #[test]
+    fn oversize_attributes_are_refused_instead_of_wrapping() {
+        let tid = transaction_id();
+        let msg = MessageBuilder::new(Method::DATA, Class::Indication, tid)
+            .xor_addr(attr::XOR_PEER_ADDRESS, "[2001:db8::1]:7".parse().unwrap())
+            .attr(attr::DATA, &vec![0u8; 65_535])
+            .build();
+        let m = Message::parse(&msg).expect("still a valid STUN message");
+        assert_eq!(
+            usize::from(u16::from_be_bytes([msg[2], msg[3]])),
+            msg.len() - HEADER_LEN
+        );
+        assert!(!m.has(attr::DATA));
+        // A value that fits, plus an integrity/fingerprint that would not, leaves the message
+        // valid and simply omits the part that does not fit.
+        let msg = MessageBuilder::new(Method::BINDING, Class::Success, tid)
+            .attr(attr::SOFTWARE, &vec![0u8; 65_528])
+            .fingerprint()
+            .build();
+        assert!(Message::parse(&msg).is_ok());
+        assert!(!Message::parse(&msg).unwrap().has(attr::FINGERPRINT));
     }
 }

@@ -200,8 +200,10 @@ pub(crate) struct Shared {
     prefix: Range<usize>,
     /// `None`: brotli's built-in static dictionary.
     custom: Option<Custom>,
-    /// The encoder's index of each dictionary's transformed words, built when first needed.
-    index: OnceLock<Vec<Option<WordIndex>>>,
+    /// The encoder's indexes of the transformed words, built when first needed: for each
+    /// dictionary slot the unique `(word list, transform list)` pair it uses (`None` for
+    /// brotli's own pair), and the index of each distinct pair once.
+    index: OnceLock<(Vec<Option<usize>>, Vec<WordIndex>)>,
 }
 
 struct Custom {
@@ -654,6 +656,11 @@ const INDEX_BITS: u32 = 16;
 /// first transforms of a list are usually the most useful), and this many bytes of them.
 const MAX_ENTRIES: usize = 1 << 21;
 const MAX_BYTES: usize = 32 << 20;
+/// The same budgets across all distinct `(word list, transform list)` pairs of one shared
+/// dictionary: duplicate dictionary entries share an index, and distinct pairs cannot each
+/// retain a full per-dictionary index (up to 64 of them would take gigabytes).
+const MAX_TOTAL_ENTRIES: usize = MAX_ENTRIES;
+const MAX_TOTAL_BYTES: usize = MAX_BYTES;
 
 fn index_bucket(b: &[u8]) -> usize {
     let k = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
@@ -664,7 +671,7 @@ impl WordIndex {
     /// Calls `f(output length, word length, address)` for each indexed word whose
     /// transformation `s` starts with.
     pub(crate) fn matches(&self, s: &[u8], mut f: impl FnMut(usize, usize, u32)) {
-        if s.len() < 4 {
+        if s.len() < 4 || self.starts.is_empty() {
             return;
         }
         let b = index_bucket(s);
@@ -698,10 +705,38 @@ impl Shared {
         };
         let first = usize::from(c.context_map.map_or(0, |m| m[ctx & 63]));
         let index = self.index.get_or_init(|| {
-            c.dicts
-                .iter()
-                .map(|&(w, t)| ((w, t) != (BUILTIN, BUILTIN)).then(|| self.build_index(c, w, t)))
-                .collect()
+            let mut pairs: Vec<(u8, u8)> = Vec::new();
+            let mut which = Vec::with_capacity(c.dicts.len());
+            for &(w, t) in &c.dicts {
+                if (w, t) == (BUILTIN, BUILTIN) {
+                    which.push(None);
+                    continue;
+                }
+                let id = match pairs.iter().position(|&p| p == (w, t)) {
+                    Some(id) => id,
+                    None => {
+                        pairs.push((w, t));
+                        pairs.len() - 1
+                    }
+                };
+                which.push(Some(id));
+            }
+            let mut entries_left = MAX_TOTAL_ENTRIES;
+            let mut bytes_left = MAX_TOTAL_BYTES;
+            let mut indexes = Vec::with_capacity(pairs.len());
+            for (w, t) in pairs {
+                let ix = self.build_index(
+                    c,
+                    w,
+                    t,
+                    MAX_ENTRIES.min(entries_left),
+                    MAX_BYTES.min(bytes_left),
+                );
+                entries_left -= ix.entries.len();
+                bytes_left -= ix.bytes.len();
+                indexes.push(ix);
+            }
+            (which, indexes)
         });
         // The addresses of all words of length `len` of dictionary `d`.
         let size = |d: usize, len: usize| -> u32 {
@@ -713,8 +748,8 @@ impl Shared {
                 (Self::num_transforms(c, t) as u32) << shift
             }
         };
-        let search = |d: usize| match &index[d] {
-            Some(ix) => Search::Index(ix),
+        let search = |d: usize| match index.0[d] {
+            Some(id) => Search::Index(&index.1[id]),
             None => Search::Builtin,
         };
         f(search(first), &|_| 0);
@@ -730,8 +765,23 @@ impl Shared {
         }
     }
 
-    /// The index of the dictionary of word list `w` and transform list `t`.
-    fn build_index(&self, c: &Custom, w: u8, t: u8) -> WordIndex {
+    /// The index of the dictionary of word list `w` and transform list `t`, keeping at most
+    /// `max_entries` words and `max_bytes` transformed bytes.
+    fn build_index(
+        &self,
+        c: &Custom,
+        w: u8,
+        t: u8,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> WordIndex {
+        if max_entries == 0 || max_bytes == 0 {
+            return WordIndex {
+                starts: Vec::new(),
+                entries: Vec::new(),
+                bytes: Vec::new(),
+            };
+        }
         let ntrans = Self::num_transforms(c, t);
         let mut keyed: Vec<(u32, Entry)> = Vec::new();
         let mut bytes = Vec::new();
@@ -762,7 +812,7 @@ impl Shared {
                     if n < 4 {
                         continue;
                     }
-                    if keyed.len() >= MAX_ENTRIES || bytes.len() + n > MAX_BYTES {
+                    if keyed.len() >= max_entries || bytes.len() + n > max_bytes {
                         break 'all;
                     }
                     keyed.push((
@@ -777,6 +827,13 @@ impl Shared {
                     bytes.extend_from_slice(&out[..n]);
                 }
             }
+        }
+        if keyed.is_empty() {
+            return WordIndex {
+                starts: Vec::new(),
+                entries: Vec::new(),
+                bytes,
+            };
         }
         keyed.sort_by_key(|&(b, e)| (b, e.addr));
         let mut starts = vec![0u32; (1 << INDEX_BITS) + 1];
@@ -796,7 +853,7 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
-    use super::SharedDictionary;
+    use super::{Search, SharedDictionary};
     use crate::fuzzing::shared::{
         DictSpec, Reference, Source, TransformSpec, random_references, random_spec,
         references_stream,
@@ -854,6 +911,31 @@ mod tests {
 
     fn transforms(strings: &[&[u8]], list: &[(u8, u8, u8, u16)]) -> TransformSpec {
         (strings.iter().map(|s| s.to_vec()).collect(), list.to_vec())
+    }
+
+    #[test]
+    fn duplicate_dictionaries_share_an_index_and_indexes_obey_the_budget() {
+        let spec = DictSpec {
+            words: vec![words4(2, b"abcdabcdabcdabcd")],
+            transforms: vec![transforms(&[], &[(0, 0, 0, 0), (0, 10, 0, 0)])],
+            dicts: vec![(0, 0), (0, 0), (0, 0)],
+            ..DictSpec::default()
+        };
+        let dict = SharedDictionary::new(&spec.serialize()).unwrap();
+        let mut seen = 0;
+        dict.inner.search(0, |search, _| {
+            if matches!(search, Search::Index(_)) {
+                seen += 1;
+            }
+        });
+        assert_eq!(seen, 3);
+        let cache = dict.inner.index.get().unwrap();
+        assert_eq!(cache.0, vec![Some(0), Some(0), Some(0)]);
+        assert_eq!(cache.1.len(), 1, "the three slots share one index");
+        let c = dict.inner.custom.as_ref().unwrap();
+        let ix = dict.inner.build_index(c, 0, 0, 3, 12);
+        assert!(ix.entries.len() <= 3);
+        assert!(ix.bytes.len() <= 12);
     }
 
     #[test]

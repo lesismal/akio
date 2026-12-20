@@ -181,7 +181,9 @@ pub trait QuicHandler: Send + 'static {
     /// [`send_capacity`](Connection::send_capacity) was zero) has room again: its send buffer
     /// and the connection's are down to three quarters of their limits. Called once per refusal.
     fn on_stream_writable(&mut self, _c: &Connection, _id: StreamId) {}
-    /// An unreliable datagram (RFC 9221).
+    /// An unreliable datagram (RFC 9221). On a server, `c.is_early_datagram()` tells
+    /// whether it arrived in 0-RTT (and may be a replay): reject or only repeat idempotent
+    /// actions for those.
     fn on_datagram(&mut self, _c: &Connection, _data: Bytes) {}
     /// The connection is over; called once, last.
     fn on_close(&mut self, _c: &Connection, _reason: ConnectionError) {}
@@ -223,6 +225,10 @@ struct Shared {
     me: Weak<Shared>,
     state: Mutex<State>,
     events: Mutex<VecDeque<proto::Event>>,
+    /// Bytes of DATAGRAM payloads queued in `events` for the handler.
+    dgram_rx_bytes: Mutex<usize>,
+    /// Whether the datagram currently delivered to `QuicHandler::on_datagram` came in 0-RTT.
+    early_datagram: AtomicBool,
     handler: Mutex<Option<Box<dyn QuicHandler>>>,
     done: AtomicBool,
     /// Datagrams to send, in the order the state machine produced them; queued under the
@@ -293,6 +299,8 @@ impl Connection {
                     lost: false,
                 }),
                 events: Mutex::new(VecDeque::new()),
+                dgram_rx_bytes: Mutex::new(0),
+                early_datagram: AtomicBool::new(false),
                 handler: Mutex::new(None),
                 done: AtomicBool::new(false),
                 outq: Mutex::new(VecDeque::new()),
@@ -511,10 +519,17 @@ impl Connection {
 
     /// Whether data of stream `id` arrived in 0-RTT packets (server): it was sent before the
     /// handshake and may be a **replay** of another connection's, so only act on requests that
-    /// are safe to repeat (HTTP: answer others with `425 Too Early`, RFC 8470). `false` once
-    /// the stream is gone.
+    /// are safe to repeat (HTTP: answer others with `425 Too Early`, RFC 8470). It stays true
+    /// after the stream state is freed while its queued events are still delivered.
     pub fn is_early(&self, id: StreamId) -> bool {
         lock(&self.0.state).conn.is_early(id)
+    }
+
+    /// Whether the datagram currently passed to [`QuicHandler::on_datagram`] arrived in a
+    /// 0-RTT packet (server): it was sent before the handshake and may be a **replay**, so
+    /// reject it or only take actions safe to repeat. `false` outside that callback.
+    pub fn is_early_datagram(&self) -> bool {
+        self.0.early_datagram.load(Ordering::Acquire)
     }
 
     /// The QUIC version in use.
@@ -679,6 +694,7 @@ impl Connection {
             let mut st = lock(&self.0.state);
             let now = now.unwrap_or_else(Instant::now);
             let State { conn, armed, lost } = &mut *st;
+            let dgram_cap = conn.datagram_receive_buffer_size().unwrap_or(0);
             if transmit {
                 let mut q = lock(&self.0.outq);
                 while let Some(t) = conn.poll_transmit(now, MAX_DATAGRAMS) {
@@ -691,6 +707,13 @@ impl Connection {
                     if std::mem::replace(lost, true) {
                         continue;
                     }
+                }
+                if let proto::Event::Datagram(d, _) = &e {
+                    let mut bytes = lock(&self.0.dgram_rx_bytes);
+                    if bytes.checked_add(d.len()).is_none_or(|n| n > dgram_cap) {
+                        continue;
+                    }
+                    *bytes += d.len();
                 }
                 evs.push_back(e);
                 queued = true;
@@ -852,6 +875,7 @@ impl Connection {
             let Some(mut h) = lock(&self.0.handler).take() else {
                 if self.0.done.load(Ordering::Acquire) {
                     lock(&self.0.events).clear();
+                    *lock(&self.0.dgram_rx_bytes) = 0;
                 }
                 return;
             };
@@ -860,6 +884,10 @@ impl Connection {
             loop {
                 let ev = lock(&self.0.events).pop_front();
                 let Some(ev) = ev else { break };
+                if let proto::Event::Datagram(d, _) = &ev {
+                    let mut bytes = lock(&self.0.dgram_rx_bytes);
+                    *bytes = bytes.saturating_sub(d.len());
+                }
                 match ev {
                     proto::Event::Connected => h.on_connected(self),
                     proto::Event::StreamOpened(id) => h.on_stream_opened(self, id),
@@ -868,7 +896,11 @@ impl Connection {
                     proto::Event::StreamStopped(id, c) => h.on_stream_stopped(self, id, c),
                     proto::Event::StreamsAvailable(d) => h.on_streams_available(self, d),
                     proto::Event::StreamWritable(id) => h.on_stream_writable(self, id),
-                    proto::Event::Datagram(d) => h.on_datagram(self, d),
+                    proto::Event::Datagram(d, early) => {
+                        self.0.early_datagram.store(early, Ordering::Release);
+                        h.on_datagram(self, d);
+                        self.0.early_datagram.store(false, Ordering::Release);
+                    }
                     proto::Event::Closed(r) => {
                         self.0.done.store(true, Ordering::Release);
                         h.on_close(self, r);
@@ -886,6 +918,7 @@ impl Connection {
             DELIVERING.with(|d| d.set(prev));
             if closed {
                 lock(&self.0.events).clear();
+                *lock(&self.0.dgram_rx_bytes) = 0;
                 return;
             }
             *lock(&self.0.handler) = Some(h);

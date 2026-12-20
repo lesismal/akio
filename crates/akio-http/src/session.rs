@@ -709,6 +709,12 @@ impl<S: Service> Session<S> {
             if self.ws.is_some() || self.raw.is_some() {
                 return self.process_taken_over(src, pos);
             }
+            // An HTTP/1.1 -> h2c upgrade in this same read took the connection over: the
+            // remaining bytes are HTTP/2's, never another HTTP/1 request.
+            if let Some(h2) = &self.h2 {
+                h2.on_data(&src[pos..]);
+                return src.len();
+            }
             let step = match &mut self.state {
                 State::Closed => return src.len(),
                 State::Head => {
@@ -1081,6 +1087,11 @@ impl<S: Service> Session<S> {
         let Some(settings) = h2c_settings(&req) else {
             return Err(req);
         };
+        if c.inner().pending_responses().0 > 0 {
+            // An earlier pipelined response has not gone yet: its ordered position must come
+            // before the 101, so leave this request to HTTP/1 and its own ordered response.
+            return Err(req);
+        }
         // HTTP/2 takes the connection over: no HTTP/1 response slot is needed.
         let _ = c.send(
             b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n",
@@ -1098,6 +1109,7 @@ impl<S: Service> Session<S> {
             self.observer.clone(),
         )));
         self.h2_drain();
+        self.state = State::Closed;
         Ok(())
     }
 
@@ -1226,6 +1238,7 @@ fn framing(req: &mut Request, early: bool, draining: bool) -> Result<Framing, u1
     let mut declared = 0usize;
     let kind = match (te, cl.is_none() && !cl_bad) {
         (Some(_), false) => return Err(400), // request smuggling vector
+        (Some(_), true) if req.version != Version::Http11 => return Err(400),
         (Some(te), true) => {
             let last = te.rsplit(',').next().unwrap_or("").trim();
             if !last.eq_ignore_ascii_case("chunked") || te_n > 1 {

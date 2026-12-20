@@ -883,8 +883,8 @@ fn cryptex_round_trips() {
         let p = plain_tx.protect_rtp(&csrc_ext_packet(4)).unwrap();
         assert_eq!(rx.unprotect_rtp(&p).unwrap(), csrc_ext_packet(4));
         // Extensions cryptex cannot carry.
-        for prof in ["1001", "abcd"] {
-            let mut odd = rtp(5, 1, b"pl");
+        for (n, prof) in ["1001", "abcd"].into_iter().enumerate() {
+            let mut odd = rtp(5 + n as u16, 1, b"pl");
             odd[0] |= 0x10;
             odd.splice(12..12, hex(&format!("{prof}0001 01020304")));
             let r = tx.protect_rtp(&odd);
@@ -925,5 +925,27 @@ fn into_buffers_are_reused() {
             Err(Error::Authentication)
         );
         assert!(b.is_empty());
+    }
+}
+
+#[test]
+fn protect_rejects_a_reused_index_but_allows_unused_late_ones() {
+    for profile in Profile::ALL {
+        let (mut tx, mut rx) = pair(profile);
+        let first = tx.protect_rtp(&rtp(1, 1, b"a")).unwrap();
+        assert_eq!(
+            tx.protect_rtp(&rtp(1, 1, b"b")),
+            Err(Error::Replay),
+            "{profile:?}"
+        );
+        // A lower sequence number that was never protected is still allowed (out-of-order
+        // forwarding). Only an index actually used before is refused.
+        let three = tx.protect_rtp(&rtp(3, 1, b"c")).unwrap();
+        let two = tx.protect_rtp(&rtp(2, 1, b"d")).unwrap();
+        assert_ne!(three, two);
+        assert!(rx.unprotect_rtp(&first).is_ok());
+        assert!(rx.unprotect_rtp(&three).is_ok());
+        assert!(rx.unprotect_rtp(&two).is_ok());
+        assert_eq!(tx.protect_rtp(&rtp(2, 1, b"e")), Err(Error::Replay));
     }
 }

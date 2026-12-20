@@ -51,7 +51,7 @@ pub fn srt_listener(data: &[u8]) {
     let Some((&cfg, rest)) = data.split_first() else {
         return;
     };
-    let mut l = Listener::new();
+    let l = Listener::new();
     let from: SocketAddr = "192.0.2.1:9000"
         .parse()
         .unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
@@ -107,7 +107,7 @@ pub fn srt_conn(data: &[u8]) {
     let Ok(mut caller) = Conn::caller(cc, now) else {
         return;
     };
-    let mut l = Listener::new();
+    let l = Listener::new();
     let from: SocketAddr = "192.0.2.1:9000"
         .parse()
         .unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
@@ -228,7 +228,7 @@ mod tests {
             cc.passphrase = Some(PASS.into());
         }
         let mut caller = Conn::caller(cc, now).unwrap();
-        let mut l = Listener::new();
+        let l = Listener::new();
         let from: SocketAddr = "192.0.2.1:9000".parse().unwrap();
         let mut to_server = Vec::new();
         let mut to_caller = Vec::new();

@@ -184,7 +184,8 @@ impl FecHeader {
                     }
                     let len = usize::from(be16(lh, 0));
                     let start = pos + level_header;
-                    if lo.is_empty() || start + len > p.len() {
+                    if lo.is_empty() || start + len > p.len() || ulp_levels.len() >= MAX_ULP_LEVELS
+                    {
                         return None;
                     }
                     ulp_levels.push(UlpLevel {
@@ -885,6 +886,10 @@ fn unwrap16(last: u64, seq: u16) -> Option<u64> {
 const MEDIA_WINDOW: u64 = 1024;
 /// FEC packets waiting for recovery.
 const MAX_PENDING_FEC: usize = 64;
+/// ULPFEC levels accepted after level 0 in one FEC packet.
+const MAX_ULP_LEVELS: usize = 32;
+/// Level checks one recover call may do before leaving the rest for the next input.
+const MAX_RECOVER_WORK: usize = 16_384;
 
 /// One protection level of a pending FEC packet: its packets' bytes `start..start +
 /// repair.len()` after the fixed header XOR to `repair`.
@@ -1198,32 +1203,68 @@ impl FecDecoder {
 
     fn recover(&mut self) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
-        loop {
-            let mut progress = false;
-            for fi in 0..self.fec.len() {
-                for li in 0..self.fec[fi].levels.len() {
-                    let Some(level) = &self.fec[fi].levels[li] else {
+        let mut work: std::collections::VecDeque<(usize, usize)> =
+            std::collections::VecDeque::new();
+        for (fi, f) in self.fec.iter().enumerate() {
+            for (li, level) in f.levels.iter().enumerate() {
+                if level.is_some() {
+                    work.push_back((fi, li));
+                }
+            }
+        }
+        let mut budget = MAX_RECOVER_WORK;
+        while budget > 0 {
+            let Some((fi, li)) = work.pop_front() else {
+                break;
+            };
+            budget -= 1;
+            let missing = {
+                let Some(level) = self
+                    .fec
+                    .get(fi)
+                    .and_then(|f| f.levels.get(li))
+                    .and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                self.missing(level, li == 0)
+            };
+            match missing {
+                None => {}
+                Some(None) => {
+                    if let Some(f) = self.fec.get_mut(fi) {
+                        if let Some(level) = f.levels.get_mut(li) {
+                            *level = None;
+                        }
+                    }
+                }
+                Some(Some(e)) => {
+                    let Some(level) = self
+                        .fec
+                        .get_mut(fi)
+                        .and_then(|f| f.levels.get_mut(li))
+                        .and_then(Option::take)
+                    else {
                         continue;
                     };
-                    match self.missing(level, li == 0) {
-                        None => {}
-                        Some(None) => self.fec[fi].levels[li] = None,
-                        Some(Some(e)) => {
-                            if let Some(level) = self.fec[fi].levels[li].take() {
-                                if let Some(p) = self.rebuild(fi, &level, li == 0, e) {
-                                    out.push(p);
+                    if let Some(p) = self.rebuild(fi, &level, li == 0, e) {
+                        out.push(p);
+                    }
+                    // Only levels protecting the rebuilt packet can have become resolvable.
+                    for (j, f) in self.fec.iter().enumerate() {
+                        for (k, l) in f.levels.iter().enumerate() {
+                            if let Some(l) = l {
+                                if l.exts.contains(&e) && work.len() < MAX_RECOVER_WORK {
+                                    work.push_back((j, k));
                                 }
-                                progress = true;
                             }
                         }
                     }
                 }
             }
-            self.fec.retain(|f| f.levels.iter().any(Option::is_some));
-            if !progress {
-                return out;
-            }
         }
+        self.fec.retain(|f| f.levels.iter().any(Option::is_some));
+        out
     }
 
     /// Rebuilds the range of `level` (and for level 0 the header) of packet `ext`, all other

@@ -344,6 +344,22 @@ pub(super) fn cluster(input: &[Histo], max: usize) -> (Vec<Histo>, Vec<u8>) {
             BATCH * BATCH / 2,
         );
         clusters.extend_from_slice(&batch);
+        // Do not let the running set grow with the number of batches: merging it back to
+        // `max` every time it overflows keeps `combine`'s all-pairs step bounded (otherwise
+        // its final call would enumerate every pair of clusters the input produced).
+        if clusters.len() > max {
+            let nc = clusters.len();
+            let max_pairs = (64 * nc).min(nc / 2 * nc);
+            combine(
+                &mut out,
+                &mut tmp,
+                &mut sizes,
+                &mut symbols[..i + k],
+                &mut clusters,
+                max,
+                max_pairs,
+            );
+        }
     }
     let nc = clusters.len();
     let max_pairs = (64 * nc).min(nc / 2 * nc);
@@ -731,6 +747,7 @@ fn cluster_blocks<T: Copy + Into<usize>>(
     let mut all: Vec<Histo> = Vec::new();
     let mut all_sizes: Vec<u32> = Vec::new();
     let mut symbols = vec![0u32; nblocks];
+    let mut clusters: Vec<u32> = Vec::new();
     let mut pos = 0;
     for i in (0..nblocks).step_by(BATCH) {
         let k = (nblocks - i).min(BATCH);
@@ -746,19 +763,19 @@ fn cluster_blocks<T: Copy + Into<usize>>(
         }
         let mut sizes = vec![1u32; k];
         let mut syms: Vec<u32> = (0..k as u32).collect();
-        let mut clusters: Vec<u32> = (0..k as u32).collect();
+        let mut batch_clusters: Vec<u32> = (0..k as u32).collect();
         combine(
             &mut hs,
             &mut tmp,
             &mut sizes,
             &mut syms,
-            &mut clusters,
+            &mut batch_clusters,
             BATCH,
             BATCH * BATCH / 2,
         );
         let base = all.len() as u32;
         let mut remap = vec![0u32; k];
-        for (j, &c) in clusters.iter().enumerate() {
+        for (j, &c) in batch_clusters.iter().enumerate() {
             remap[c as usize] = j as u32;
             all.push(std::mem::replace(&mut hs[c as usize], Histo::new(0)));
             all_sizes.push(sizes[c as usize]);
@@ -766,10 +783,27 @@ fn cluster_blocks<T: Copy + Into<usize>>(
         for j in 0..k {
             symbols[i + j] = base + remap[syms[j] as usize];
         }
+        for j in 0..batch_clusters.len() {
+            clusters.push(base + j as u32);
+        }
+        // Keep the accumulated set capped at the final block-type limit: otherwise the final
+        // `combine` below enumerates all pairs of every batch's survivors.
+        if clusters.len() > 256 {
+            let nc = clusters.len();
+            let max_pairs = (64 * nc).min(nc / 2 * nc);
+            combine(
+                &mut all,
+                &mut tmp,
+                &mut all_sizes,
+                &mut symbols[..i + k],
+                &mut clusters,
+                256,
+                max_pairs,
+            );
+        }
     }
     let nc = all.len();
-    let mut clusters: Vec<u32> = (0..nc as u32).collect();
-    let max_pairs = (64 * nc).min(nc / 2 * nc);
+    let max_pairs = (64 * clusters.len()).min(clusters.len() / 2 * clusters.len());
     combine(
         &mut all,
         &mut tmp,
@@ -973,4 +1007,26 @@ pub(super) fn split_gain<T: Copy + Into<usize>>(
         one,
         types.iter().map(population_cost).sum::<f64>() + switches,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clustering_many_histograms_stays_bounded() {
+        let n = 2048;
+        let mut input = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut h = Histo::new(16);
+            h.add(i % 16);
+            h.add((i / 16) % 16);
+            h.cost = population_cost(&h);
+            input.push(h);
+        }
+        let (out, map) = cluster(&input, 16);
+        assert!(out.len() <= 16, "{} clusters", out.len());
+        assert_eq!(map.len(), n);
+        assert!(map.iter().all(|&m| usize::from(m) < out.len()));
+    }
 }

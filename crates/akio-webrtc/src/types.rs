@@ -1805,6 +1805,41 @@ impl fmt::Debug for SdpChanges<'_, '_> {
     }
 }
 
+/// An SDP token (RFC 4566 §9): non-empty ASCII excluding space, control characters and
+/// the token delimiters. Used for the msid stream and track identifiers so they cannot
+/// inject attribute lines.
+pub(crate) fn valid_sdp_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii()
+                && !b.is_ascii_control()
+                && !b.is_ascii_whitespace()
+                && !matches!(
+                    b,
+                    b'(' | b')'
+                        | b'<'
+                        | b'>'
+                        | b'@'
+                        | b','
+                        | b';'
+                        | b':'
+                        | b'\\'
+                        | b'"'
+                        | b'/'
+                        | b'['
+                        | b']'
+                        | b'?'
+                        | b'='
+                        | b'{'
+                        | b'}'
+                )
+        })
+}
+
+fn clean_sdp_token(id: Option<String>) -> Option<String> {
+    id.filter(|s| valid_sdp_token(s))
+}
+
 impl SdpChanges<'_, '_> {
     /// Adds a reliable, ordered data channel.
     pub fn add_channel(&mut self, label: impl Into<String>) -> ChannelId {
@@ -1833,8 +1868,8 @@ impl SdpChanges<'_, '_> {
             mid,
             kind,
             dir,
-            stream_id,
-            track_id,
+            stream_id: clean_sdp_token(stream_id),
+            track_id: clean_sdp_token(track_id),
             rids: Vec::new(),
         });
         mid
@@ -1865,6 +1900,11 @@ impl SdpChanges<'_, '_> {
             if !crate::rtc::valid_rid(r) || rids[..i].contains(r) {
                 return Err(Error::Sdp(format!("bad or repeated RID {r:?}")));
             }
+        }
+        if stream_id.as_deref().is_some_and(|s| !valid_sdp_token(s))
+            || track_id.as_deref().is_some_and(|s| !valid_sdp_token(s))
+        {
+            return Err(Error::Sdp("bad stream or track identifier".into()));
         }
         let mid = Mid::new(&self.0.next_mid.to_string());
         self.0.next_mid += 1;

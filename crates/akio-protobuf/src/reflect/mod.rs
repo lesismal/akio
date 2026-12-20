@@ -34,6 +34,11 @@ use crate::{
     },
 };
 
+/// Limits for descriptor sets accepted from untrusted callers: at most this many files in a
+/// pool and this many encoded bytes in one set.
+const MAX_FILES: usize = 4096;
+const MAX_DESCRIPTOR_BYTES: usize = 32 << 20;
+
 /// A generated message with a descriptor (akio-protobuf-build implements it when descriptors
 /// are on, the default).
 pub trait ReflectMessage: Message + Name {
@@ -258,6 +263,11 @@ impl DescriptorPool {
     /// Adds the files of an encoded `FileDescriptorSet` (files already in the pool, by name, are
     /// skipped). A file's imports must be in the pool or come before it in the set.
     pub fn add_file_descriptor_set(&mut self, bytes: &[u8]) -> Result<(), DescriptorError> {
+        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(DescriptorError::new(
+                "FileDescriptorSet exceeds the descriptor size limit",
+            ));
+        }
         let set = FileDescriptorSet::decode(bytes)
             .map_err(|e| DescriptorError::new(format!("FileDescriptorSet: {e}")))?;
         self.add_files(set.file)
@@ -282,35 +292,84 @@ impl DescriptorPool {
         if pending.is_empty() {
             return Ok(());
         }
-        // Order by dependencies.
-        let mut ordered = Vec::new();
-        let mut have: std::collections::HashSet<String> =
-            self.inner.file_by_name.keys().cloned().collect();
-        while !pending.is_empty() {
-            let before = pending.len();
-            let mut rest = Vec::new();
-            for f in pending {
-                if f.dependency.iter().all(|d| have.contains(d)) {
-                    have.insert(f.name.clone().unwrap_or_default());
-                    ordered.push(f);
-                } else {
-                    rest.push(f);
+        if self.inner.files.len().saturating_add(pending.len()) > MAX_FILES {
+            return Err(DescriptorError::new("too many descriptor files"));
+        }
+        let mut total = 0usize;
+        for f in &pending {
+            total = total.saturating_add(f.encoded_len());
+        }
+        if total > MAX_DESCRIPTOR_BYTES {
+            return Err(DescriptorError::new(
+                "descriptor set exceeds the size limit",
+            ));
+        }
+        // Order by dependencies in linear time: Kahn's algorithm over a name -> dependents
+        // map, starting from files whose imports are all already in the pool.
+        let n = pending.len();
+        let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(n);
+        for (i, f) in pending.iter().enumerate() {
+            by_name.insert(f.name.as_deref().unwrap_or_default(), i);
+        }
+        let in_pool: std::collections::HashSet<&str> =
+            self.inner.file_by_name.keys().map(String::as_str).collect();
+        let missing: Vec<String> = pending
+            .iter()
+            .flat_map(|f| f.dependency.iter())
+            .filter(|d| !in_pool.contains(d.as_str()) && !by_name.contains_key(d.as_str()))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            return Err(DescriptorError::new(format!(
+                "missing imports: {}",
+                missing.join(", ")
+            )));
+        }
+        let mut waiting = vec![0usize; n];
+        let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (i, f) in pending.iter().enumerate() {
+            for d in &f.dependency {
+                if in_pool.contains(d.as_str()) {
+                    continue;
+                }
+                if let Some(&j) = by_name.get(d.as_str()) {
+                    dependents[j].push(i);
+                    waiting[i] += 1;
                 }
             }
-            if rest.len() == before {
-                let missing: Vec<String> = rest
-                    .iter()
-                    .flat_map(|f| f.dependency.iter())
-                    .filter(|d| !have.contains(*d))
-                    .cloned()
-                    .collect();
-                return Err(DescriptorError::new(format!(
-                    "missing imports: {}",
-                    missing.join(", ")
-                )));
-            }
-            pending = rest;
         }
+        let mut ready: Vec<usize> = (0..n).filter(|&i| waiting[i] == 0).collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(i) = ready.pop() {
+            order.push(i);
+            for &j in &dependents[i] {
+                waiting[j] -= 1;
+                if waiting[j] == 0 {
+                    ready.push(j);
+                }
+            }
+        }
+        if order.len() != n {
+            let mut placed = vec![false; n];
+            for &i in &order {
+                placed[i] = true;
+            }
+            let missing: Vec<String> = pending
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !placed[*i])
+                .flat_map(|(_, f)| f.dependency.iter())
+                .filter(|d| !in_pool.contains(d.as_str()))
+                .cloned()
+                .collect();
+            return Err(DescriptorError::new(format!(
+                "missing imports: {}",
+                missing.join(", ")
+            )));
+        }
+        let mut slots: Vec<Option<FileDescriptorProto>> = pending.into_iter().map(Some).collect();
+        let ordered: Vec<FileDescriptorProto> =
+            order.into_iter().filter_map(|i| slots[i].take()).collect();
         let mut inner = (*self.inner).clone();
         let first_file = inner.files.len();
         let first_ext = inner.extensions.len();
@@ -1556,4 +1615,121 @@ pub(crate) fn json_name(name: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, deps: &[&str]) -> FileDescriptorProto {
+        FileDescriptorProto {
+            name: Some(name.to_string()),
+            package: Some("t".to_string()),
+            dependency: deps.iter().map(|d| d.to_string()).collect(),
+            syntax: Some("proto3".to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// A reverse dependency chain is ordered in linear time (and added in dependency order).
+    #[test]
+    fn reverse_dependency_chain_is_ordered() {
+        let mut files = Vec::new();
+        for i in (0..200usize).rev() {
+            let dep = format!("f{}.proto", i.saturating_sub(1));
+            let deps: Vec<&str> = if i == 0 {
+                Vec::new()
+            } else {
+                vec![dep.as_str()]
+            };
+            files.push(file(&format!("f{i}.proto"), &deps));
+        }
+        let mut p = DescriptorPool::new();
+        p.add_files(files).unwrap();
+        assert_eq!(p.inner.files.len(), 200);
+        // Missing imports and cycles are still errors.
+        assert!(
+            DescriptorPool::new()
+                .add_files([file("a.proto", &["missing.proto"])])
+                .is_err()
+        );
+        assert!(
+            DescriptorPool::new()
+                .add_files([file("a.proto", &["b.proto"]), file("b.proto", &["a.proto"])])
+                .is_err()
+        );
+    }
+
+    /// A recursive MessageSet extension decodes each level through the item payload; the
+    /// enclosing depth must be kept so crafted nesting ends in a RecursionLimit error.
+    #[test]
+    fn message_set_recursion_keeps_the_depth() {
+        use crate::encoding;
+        use crate::well_known::field_descriptor_proto::{Label, Type};
+        use crate::well_known::{
+            DescriptorProto, FileDescriptorProto, MessageOptions, descriptor_proto::ExtensionRange,
+        };
+
+        let msg = DescriptorProto {
+            name: Some("S".into()),
+            extension_range: vec![ExtensionRange {
+                start: Some(1),
+                end: Some(100),
+                ..Default::default()
+            }],
+            options: Some(MessageOptions {
+                message_set_wire_format: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let ext = FieldDescriptorProto {
+            name: Some("ext".into()),
+            number: Some(2),
+            label: Some(Label::OPTIONAL),
+            r#type: Some(Type::MESSAGE),
+            type_name: Some(".p.S".into()),
+            extendee: Some(".p.S".into()),
+            ..Default::default()
+        };
+        let fdp = FileDescriptorProto {
+            name: Some("s.proto".into()),
+            package: Some("p".into()),
+            message_type: vec![msg],
+            extension: vec![ext],
+            syntax: Some("proto2".into()),
+            ..Default::default()
+        };
+        let mut pool = DescriptorPool::new();
+        pool.add_files([fdp]).unwrap();
+        let desc = pool.get_message_by_name("p.S").unwrap();
+
+        // Item group (field 1) { type_id = 2; message = inner }.
+        let item = |inner: &[u8]| {
+            let mut v = vec![0x0b, 0x10, 2, 0x1a];
+            encoding::put_varint(&mut v, inner.len() as u64);
+            v.extend_from_slice(inner);
+            v.push(0x0c);
+            v
+        };
+        let mut wire = Vec::new();
+        for _ in 0..110 {
+            wire = item(&wire);
+        }
+        let e = DynamicMessage::decode(desc, &wire).unwrap_err();
+        assert_eq!(e.kind(), crate::DecodeErrorKind::RecursionLimit);
+    }
+
+    #[test]
+    fn descriptor_set_size_and_file_count_are_limited() {
+        let mut p = DescriptorPool::new();
+        assert!(
+            p.add_file_descriptor_set(&vec![0u8; MAX_DESCRIPTOR_BYTES + 1])
+                .is_err()
+        );
+        let files: Vec<_> = (0..=MAX_FILES)
+            .map(|i| file(&format!("f{i}.proto"), &[]))
+            .collect();
+        assert!(p.add_files(files).is_err());
+    }
 }

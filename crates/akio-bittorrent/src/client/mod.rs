@@ -31,7 +31,7 @@
 //! println!("{:?}", t.stats());
 //! ```
 
-mod limits;
+pub(crate) mod limits;
 mod lsd;
 mod peer;
 mod rate;
@@ -373,7 +373,9 @@ pub struct ClientConfig {
     pub disk_queue_bytes: u64,
     /// Peers refused by address (default: none). A refused peer is closed as soon as it
     /// connects over TCP, its uTP connection ignored, never dialed, and as a DHT node gets no
-    /// answers. Replace it with [`Client::set_filter`].
+    /// answers. Without a filter, dials only go to globally routable addresses (loopback,
+    /// private, link-local, multicast and unspecified addresses are refused); a filter is also
+    /// the explicit opt-in for local-network peers. Replace it with [`Client::set_filter`].
     pub filter: Option<PeerFilter>,
     /// I/O threads per listener (default 2).
     pub threads: usize,
@@ -773,7 +775,15 @@ impl Client {
                 listen.set_port(free_port(listen.ip())?);
             }
             let port = UdpPort::new();
+            // The gate bounds connections precisely (pre-handshake included); the engine's
+            // own bounds are a backstop for anything that reaches accept without the gate.
+            let mut engine_cfg = akio::Config::default();
+            if cfg.max_conns > 0 {
+                engine_cfg.max_connections = cfg.max_conns.saturating_add(cfg.max_half_open);
+                engine_cfg.max_accepted_connections = cfg.max_conns;
+            }
             let built = Engine::builder()
+                .config(engine_cfg)
                 .listen(
                     Listener::tcp(listen)
                         .threads(threads)
@@ -819,9 +829,18 @@ impl Client {
         pc.name = "akio-bittorrent-disk".to_owned();
         let pool = Pool::new(pc);
         let trackers = TrackerClient::new(engine.clone(), cfg.tracker_timeout, 3);
+        trackers.set_filter(cfg.filter.clone());
         let dht = cfg.dht.then(|| {
             let mut n = dht::Node::new(NodeId::random());
             n.set_ipv6(listen.is_ipv6());
+            // A loopback listener or an explicitly configured loopback bootstrap node is a
+            // local network: allow loopback DHT peers only then.
+            let local = listen.ip().to_canonical().is_loopback()
+                || cfg
+                    .dht_bootstrap
+                    .iter()
+                    .any(|a| a.ip().to_canonical().is_loopback());
+            n.set_allow_loopback(local);
             Mutex::new(n)
         });
         let http = akio_http::client::Client::new(engine.clone())
@@ -877,10 +896,15 @@ impl Client {
         port.on_accept(move |s| {
             let c = w.upgrade()?;
             let addr = s.peer_addr();
-            if c.closed.load(Ordering::Relaxed) || !c.gate.allows(&addr) || !c.gate.conn_room() {
+            if c.closed.load(Ordering::Relaxed) || !c.gate.allows(&addr) {
                 return None; // ignored
             }
-            Some(Box::new(peer::UtpPeer::incoming(w.clone(), addr)))
+            let slot = c.gate.try_take_conn()?;
+            Some(Box::new(peer::UtpPeer::incoming(
+                w.clone(),
+                addr,
+                Some(slot),
+            )))
         });
         let w = Arc::downgrade(&inner);
         port.on_datagram(move |from, data| {
@@ -990,9 +1014,10 @@ impl Client {
         }
     }
 
-    /// Replaces the peer filter ([`ClientConfig::filter`]; `None` allows every peer) and
-    /// closes the connected peers it refuses.
+    /// Replaces the peer filter ([`ClientConfig::filter`]; `None`: only globally routable peers
+    /// are dialed) and closes the connected peers it refuses.
     pub fn set_filter(&self, filter: Option<PeerFilter>) {
+        self.inner.trackers.set_filter(filter.clone());
         self.inner.gate.set_filter(filter);
         self.refilter();
     }

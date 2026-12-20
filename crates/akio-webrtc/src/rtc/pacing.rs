@@ -54,6 +54,9 @@ pub(super) struct Queued {
     pub(super) at: Instant,
     /// The transport it leaves on (sessions without BUNDLE; set by [`Rtc::send_rtp`]).
     pub(super) tp: usize,
+    /// Already-protected bytes to send instead of protecting `raw` again (a no-RTX
+    /// retransmission: same SRTP index, same ciphertext).
+    pub(super) protected: Option<Vec<u8>>,
 }
 
 /// What a sent packet is to the pacer.
@@ -311,6 +314,13 @@ impl Rtc {
         let (Some(_), Some((src, dest))) = (self.srtp_tx.as_ref(), self.ice.send_pair()) else {
             return 0;
         };
+        if let Some(protected) = q.protected.take() {
+            let raw_len = q.raw.len();
+            self.stats.bytes_sent += protected.len() as u64;
+            self.stats.packets_sent += 1;
+            self.transmits.push_back((src, dest, protected, 0));
+            return raw_len;
+        }
         let mut tw = None;
         if let Some(id) = q.twcc {
             let s = self.twcc_tx.next_seq();
@@ -352,6 +362,7 @@ impl Rtc {
         };
         match tx.protect_rtp(raw) {
             Ok(o) => {
+                self.remember_protected(now, raw, &o);
                 self.stats.bytes_sent += o.len() as u64;
                 self.stats.packets_sent += 1;
                 self.transmits.push_back((src, dest, o, ecn));
@@ -359,6 +370,28 @@ impl Rtc {
             }
             Err(_) => 0,
         }
+    }
+
+    /// Keeps a protected datagram for a possible no-RTX NACK (bounded by count and age).
+    fn remember_protected(&mut self, now: Instant, raw: &[u8], protected: &[u8]) {
+        if raw.len() < 12 {
+            return;
+        }
+        let seq = u16::from_be_bytes([raw[2], raw[3]]);
+        let ssrc = u32::from_be_bytes([raw[8], raw[9], raw[10], raw[11]]);
+        let keep = Duration::from_secs(2);
+        while self
+            .protected
+            .front()
+            .is_some_and(|(t, ..)| now.saturating_duration_since(*t) > keep)
+        {
+            self.protected.pop_front();
+        }
+        while self.protected.len() >= MAX_PROTECTED_CACHE {
+            self.protected.pop_front();
+        }
+        self.protected
+            .push_back((now, ssrc, seq, protected.to_vec()));
     }
 
     /// Releases what the pacer lets out at `now`, then padding.

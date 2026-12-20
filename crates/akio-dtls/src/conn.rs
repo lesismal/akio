@@ -211,6 +211,8 @@ pub(crate) struct Conn12 {
     cur_peer_flight_start: u16,
     retransmit_at: Option<Instant>,
     rto: Duration,
+    /// Last bounded on-demand retransmission (a repeated peer flight after the handshake).
+    on_demand_at: Option<Instant>,
     deadline: Instant,
     // record layer
     write_seq: [u64; 2],
@@ -387,6 +389,7 @@ impl Conn12 {
             cur_peer_flight_start: 0,
             retransmit_at: None,
             rto: config.initial_retransmit,
+            on_demand_at: None,
             deadline: now + config.handshake_timeout,
             write_seq: [0; 2],
             write_keys: None,
@@ -799,6 +802,35 @@ impl Conn12 {
 
     // ---- handshake messaging ----
 
+    /// Whether an epoch-0 handshake message of `msg_type` can legitimately be processed in
+    /// the current state. Epoch-0 messages are unauthenticated, so anything else is dropped
+    /// before it can fail the connection.
+    fn epoch0_expected(&self, msg_type: u8) -> bool {
+        let psk = self.suite.is_some_and(CipherSuite::is_psk);
+        match self.expect {
+            Expect::ServerHello => {
+                matches!(msg_type, hs::HELLO_VERIFY_REQUEST | hs::SERVER_HELLO)
+            }
+            Expect::ServerCertificate => msg_type == hs::CERTIFICATE,
+            Expect::ServerKeyExchange => msg_type == hs::SERVER_KEY_EXCHANGE,
+            Expect::CertificateRequestOrDone => match msg_type {
+                hs::SERVER_KEY_EXCHANGE => psk && self.key_share.is_none(),
+                hs::CERTIFICATE_REQUEST => !psk,
+                hs::SERVER_HELLO_DONE => true,
+                _ => false,
+            },
+            Expect::ServerHelloDone => msg_type == hs::SERVER_HELLO_DONE,
+            Expect::ServerFinished | Expect::ServerFinishedResumed => {
+                msg_type == hs::NEW_SESSION_TICKET && self.send_ticket && self.new_ticket.is_none()
+            }
+            Expect::ClientHello => msg_type == hs::CLIENT_HELLO,
+            Expect::ClientCertificate => msg_type == hs::CERTIFICATE,
+            Expect::ClientKeyExchange => msg_type == hs::CLIENT_KEY_EXCHANGE,
+            Expect::CertificateVerify => msg_type == hs::CERTIFICATE_VERIFY,
+            Expect::ClientFinished | Expect::Done => false,
+        }
+    }
+
     fn handle_handshake(&mut self, now: Instant, epoch: u16, payload: &[u8]) -> Result<(), Error> {
         // Unparsable fragments are dropped like unauthenticated records.
         let Ok(frags) = hs::parse_fragments(payload) else {
@@ -827,7 +859,21 @@ impl Conn12 {
                 }
             }
             if f.seq < self.recv_seq {
-                if Some(f.seq) == self.prev_peer_flight_start && f.offset == 0 {
+                // A repeated flight only triggers a resend at a bounded rate: while the
+                // backoff timer allows it during the handshake, and at most once per
+                // initial_retransmit interval after the handshake (for a lost final flight).
+                let repeat = Some(f.seq) == self.prev_peer_flight_start
+                    && f.offset == 0
+                    && !self.flight.is_empty()
+                    && match self.state {
+                        State::Handshake => self.retransmit_at.is_some_and(|t| now >= t),
+                        State::Connected => self.on_demand_at.is_none_or(|t| now >= t),
+                        _ => false,
+                    };
+                if repeat {
+                    if self.state == State::Connected {
+                        self.on_demand_at = Some(now + self.config.initial_retransmit);
+                    }
                     retransmit = true;
                 }
                 continue;
@@ -857,6 +903,10 @@ impl Conn12 {
         }
         if retransmit && !self.flight.is_empty() {
             self.transmit_flight()?;
+            if self.state == State::Handshake {
+                self.rto = (self.rto * 2).min(self.config.max_retransmit);
+                self.retransmit_at = Some(now + self.rto);
+            }
         }
         while self.state == State::Handshake {
             let ready = self
@@ -870,6 +920,12 @@ impl Conn12 {
                 break;
             };
             let (msg_type, body) = p.into_message();
+            if epoch == 0 && !self.epoch0_expected(msg_type) {
+                // Epoch-0 handshake records are unauthenticated. A message that is not what
+                // the handshake expects here (wrong type or would be Finished) is dropped
+                // without advancing, so a spoofed record cannot fail or stall the handshake.
+                continue;
+            }
             let seq = self.recv_seq;
             self.process_message(now, epoch, msg_type, seq, &body)?;
             if self.recv_seq == seq {
@@ -2026,5 +2082,82 @@ mod tests {
         assert!(check_peer_cid(&config, suite, None).is_ok());
         assert_eq!(cid_room(255, overhead, 205 + 1), Some(0));
         assert_eq!(cid_room(255, overhead, 206 + 1), None);
+    }
+
+    fn record(typ: u8, seq: u64, body: &[u8]) -> Vec<u8> {
+        let mut d = Vec::new();
+        Header {
+            content_type: typ,
+            version: 0xfefd,
+            epoch: 0,
+            seq,
+        }
+        .encode(body.len(), &mut d);
+        d.extend_from_slice(body);
+        d
+    }
+
+    /// A complete handshake message in unauthenticated epoch 0 that is not expected here
+    /// (a Finished before any keys) is dropped, not a fatal error, and does not advance.
+    #[test]
+    fn spoofed_epoch0_handshake_message_is_dropped() {
+        let id = Identity::generate_self_signed().unwrap();
+        let now = Instant::now();
+        let mut c =
+            Conn12::new(Arc::new(Config::new(id)), Role::Client, now, b"10.0.0.1:1").unwrap();
+        let frag = hs::encode_fragment(hs::FINISHED, 0, 0, 0, &[]);
+        let d = record(CT_HANDSHAKE, 0, &frag);
+        assert!(c.handle_datagram(now, &d).is_ok());
+        assert_eq!(c.state, State::Handshake);
+        assert_eq!(c.recv_seq, 0);
+        // A wrong type for the state (Certificate instead of ServerHello) is dropped too.
+        let frag = hs::encode_fragment(hs::CERTIFICATE, 0, 0, 0, &[]);
+        let d = record(CT_HANDSHAKE, 1, &frag);
+        assert!(c.handle_datagram(now, &d).is_ok());
+        assert_eq!(c.state, State::Handshake);
+        assert_eq!(c.recv_seq, 0);
+    }
+
+    /// Repeating the previous peer flight resends our flight only when the timer allows it
+    /// during the handshake, and at most once per interval after it.
+    #[test]
+    fn repeated_old_flight_retransmits_at_a_bounded_rate() {
+        let now = Instant::now();
+        let mut c = Conn12::new(
+            Arc::new(Config::without_identity()),
+            Role::Client,
+            now,
+            b"10.0.0.1:1",
+        )
+        .unwrap();
+        c.recv_seq = 1;
+        c.prev_peer_flight_start = Some(0);
+        c.flight = vec![FlightMsg {
+            epoch: 0,
+            msg: Some((hs::CLIENT_HELLO, 0, vec![1, 2, 3])),
+        }];
+        let frag = hs::encode_fragment(hs::CLIENT_HELLO, 0, 3, 0, &[1, 2, 3]);
+        let d = record(CT_HANDSHAKE, 0, &frag);
+        // Handshake: the backoff timer has not expired, so nothing is sent.
+        c.transmits.clear();
+        c.retransmit_at = Some(now + Duration::from_secs(60));
+        assert!(c.handle_datagram(now, &d).is_ok());
+        assert!(c.transmits.is_empty());
+        // Once it has expired, one repeat sends the flight and advances the timer.
+        c.retransmit_at = Some(now);
+        assert!(c.handle_datagram(now, &d).is_ok());
+        assert_eq!(c.transmits.len(), 1);
+        assert!(c.retransmit_at > Some(now));
+        assert!(c.handle_datagram(now, &d).is_ok());
+        assert_eq!(c.transmits.len(), 1);
+        // Connected: bounded by the on-demand interval, no longer once per record.
+        c.state = State::Connected;
+        c.retransmit_at = None;
+        c.on_demand_at = None;
+        c.transmits.clear();
+        for _ in 0..5 {
+            assert!(c.handle_datagram(now, &d).is_ok());
+        }
+        assert_eq!(c.transmits.len(), 1);
     }
 }

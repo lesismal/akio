@@ -29,6 +29,8 @@ fn data(n: usize, seed: u32) -> Vec<u8> {
 
 fn cfg() -> ClientConfig {
     let mut c = ClientConfig::default();
+    // The tests run over loopback: opt in to local-network peers explicitly.
+    c.filter = Some(Arc::new(|_: &SocketAddr| true));
     c.listen = "127.0.0.1:0".parse().unwrap();
     c.encryption = Policy::Prefer;
     c.dht = false;
@@ -399,7 +401,11 @@ fn dual_stack_peers_and_dht6() {
     let mut c0 = cfg();
     c0.listen = "[::]:0".parse().unwrap();
     c0.dht = true;
-    let router = Client::new(c0.clone()).unwrap();
+    // The bootstrap router is on the IPv6 loopback, which the DHT only treats as a local
+    // network when the listener itself is loopback.
+    let mut rc = c0.clone();
+    rc.listen = "[::1]:0".parse().unwrap();
+    let router = Client::new(rc).unwrap();
     let mut cs = c0;
     cs.dht_bootstrap = vec![SocketAddr::new(
         Ipv6Addr::LOCALHOST.into(),

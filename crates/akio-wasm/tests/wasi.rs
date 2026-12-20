@@ -557,3 +557,17 @@ fn wasi_coexists_with_the_hosts_functions() {
     assert!(l.func_type("env", "f").is_some());
     assert!(l.func_type(wasi::MODULE, "fd_write").is_some());
 }
+
+#[test]
+fn poll_oneoff_sleep_spends_fuel() {
+    let mut w = wasi(
+        "poll_oneoff",
+        &[I32, I32, I32, I32],
+        &[I32],
+        WasiConfig::new(),
+    );
+    clock_sub(&mut w, 64, 7, 1, 1_000_000_000, 0);
+    let start = Instant::now();
+    assert_eq!(poll(&mut w, 1, &Budget::fuel(1000)), Err(Trap::OutOfFuel));
+    assert!(start.elapsed() < Duration::from_secs(1));
+}

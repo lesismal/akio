@@ -122,7 +122,7 @@ impl DynamicMessage {
     /// The message as JSON.
     pub fn to_json(&self, opts: &PrintOptions) -> Result<String, JsonError> {
         let mut out = String::new();
-        print::message(self, opts, &mut out)?;
+        print::message(self, opts, &mut out, 0)?;
         Ok(out)
     }
 

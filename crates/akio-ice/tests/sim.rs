@@ -1316,6 +1316,55 @@ fn role_conflict_responses() {
     let r = y.poll_transmit().unwrap();
     assert_eq!(Message::parse(&r.contents).unwrap().class(), Class::Success);
     assert!(y.controlling());
+
+    // Once restarted, requests authenticated with the previous generation's credentials
+    // are still answered but cannot change the current role.
+    let old = y.local_credentials().clone();
+    y.restart(Credentials::random(), true);
+    assert!(y.controlling());
+    let stale = MessageBuilder::new(Method::BINDING, Class::Request, [4; 12])
+        .attr(attr::USERNAME, format!("{}:x", old.ufrag).as_bytes())
+        .u32(attr::PRIORITY, 1000)
+        .attr(attr::ICE_CONTROLLING, &u64::MAX.to_be_bytes())
+        .integrity(old.pwd.as_bytes())
+        .fingerprint()
+        .build();
+    assert!(y.handle_receive(now, src, dst, &stale));
+    let r = y.poll_transmit().unwrap();
+    let m = Message::parse(&r.contents).unwrap();
+    assert_eq!(m.class(), Class::Success);
+    assert!(m.check_integrity(old.pwd.as_bytes()));
+    assert!(y.controlling(), "old credentials must not change the role");
+}
+
+#[test]
+fn unsafe_remote_candidates_are_ignored() {
+    let now = Instant::now();
+    let mut y = IceAgent::new(full(true), now);
+    assert!(y.add_local_candidate(Candidate::host(a("10.0.0.2:2000"))));
+    y.set_remote_credentials(Credentials::new("abcd", "0123456789012345678901"));
+    for addr in [
+        "127.0.0.1:5000",
+        "[::1]:5000",
+        "169.254.1.1:5000",
+        "[fe80::1]:5000",
+        "224.0.0.1:5000",
+        "255.255.255.255:5000",
+        "0.0.0.0:5000",
+        "[::]:5000",
+        "10.0.0.3:0",
+    ] {
+        y.add_remote_candidate(Candidate::host(a(addr)));
+    }
+    assert!(y.remote_candidates().is_empty());
+    // A loopback deployment can explicitly allow loopback remote candidates.
+    let mut cfg = full(true);
+    cfg.allow_loopback_remote = true;
+    let mut l = IceAgent::new(cfg, now);
+    l.add_local_candidate(Candidate::host(a("127.0.0.1:2000")));
+    l.set_remote_credentials(Credentials::new("abcd", "0123456789012345678901"));
+    l.add_remote_candidate(Candidate::host(a("127.0.0.1:5000")));
+    assert_eq!(l.remote_candidates().len(), 1);
 }
 
 #[test]

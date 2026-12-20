@@ -39,6 +39,8 @@ impl std::error::Error for SdpError {}
 
 /// The most media descriptions (and the largest description) parsed.
 const MAX_MEDIA: usize = 64;
+/// Most payload types one media line may list.
+const MAX_FORMATS: usize = 64;
 const MAX_BYTES: usize = 64 << 10;
 
 /// An attribute line `a=name[:value]`.
@@ -398,7 +400,16 @@ pub fn track_media(track: &Track, pt: u8, control: &str) -> Option<Media> {
 /// The track a media description declares and its payload type; `None` when no format of it
 /// maps to a codec here.
 pub fn media_track(m: &Media) -> Option<(Track, u8)> {
+    if m.formats.len() > MAX_FORMATS {
+        return None;
+    }
+    let mut seen: Vec<&str> = Vec::new();
     for f in &m.formats {
+        // Repeated payload types are one format: parse each fmtp/rtpmap only once.
+        if seen.contains(&f.as_str()) {
+            continue;
+        }
+        seen.push(f.as_str());
         let Ok(pt) = f.parse::<u8>() else { continue };
         let (enc, rate, _channels) = match m.rtpmap(f) {
             Some(r) => r,
@@ -491,6 +502,22 @@ mod tests {
     use super::*;
 
     const FFMPEG_ANNOUNCE: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\na=tool:libavformat 61.7.100\r\nm=video 0 RTP/AVP 96\r\nb=AS:200\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z2QADazZQUH7ARAAAAMAEAAAAwMg8UKZYA==,aOvjyyLA; profile-level-id=64000D\r\na=control:streamid=0\r\nm=audio 0 RTP/AVP 97\r\nb=AS:64\r\na=rtpmap:97 MPEG4-GENERIC/44100/2\r\na=fmtp:97 profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3; config=121056E500\r\na=control:streamid=1\r\n";
+
+    #[test]
+    fn media_track_rejects_too_many_format_tokens() {
+        let mut text =
+            String::from("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=x\r\nt=0 0\r\nm=video 0 RTP/AVP");
+        for _ in 0..=MAX_FORMATS {
+            text.push_str(" 96");
+        }
+        text.push_str("\r\na=rtpmap:96 H264/90000\r\n");
+        let s = Session::parse(&text).unwrap();
+        assert!(media_track(&s.media[0]).is_none());
+        let mut s2 = s.clone();
+        s2.media[0].formats.truncate(MAX_FORMATS);
+        let t = media_track(&s2.media[0]).expect("bounded media line");
+        assert_eq!(t.0.codec, Codec::H264);
+    }
 
     #[test]
     fn parse_ffmpeg_announce() {

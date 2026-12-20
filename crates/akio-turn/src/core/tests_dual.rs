@@ -340,6 +340,36 @@ fn permissions_and_channels_per_family() {
     assert!(is_channel_data(&env.sent[n + 1].0));
 }
 
+/// A Data indication cannot exceed one STUN message: an IPv6 peer datagram that would wrap
+/// the length field is dropped, while one that exactly fits is still relayed.
+#[test]
+fn oversized_peer_datagram_is_dropped() {
+    let now = Instant::now();
+    let mut core = dual(now);
+    let mut env = Env::default();
+    send(
+        &mut core,
+        &mut env,
+        now,
+        udp().attr(attr::ADDITIONAL_ADDRESS_FAMILY, &family(true)),
+    );
+    let r6 = env.open[1];
+    send(
+        &mut core,
+        &mut env,
+        now,
+        req(Method::CREATE_PERMISSION).xor_addr(attr::XOR_PEER_ADDRESS, peer6()),
+    );
+    let n = env.sent.len();
+    core.handle_peer(now, r6, peer6(), &vec![0u8; 65_505], &mut env);
+    assert_eq!(env.sent.len(), n, "one byte too many is dropped");
+    core.handle_peer(now, r6, peer6(), &vec![0u8; 65_504], &mut env);
+    assert_eq!(env.sent.len(), n + 1);
+    let m = env.last();
+    assert_eq!(m.method(), Method::DATA);
+    assert_eq!(m.get(attr::DATA).map(<[u8]>::len), Some(65_504));
+}
+
 /// Refresh: REQUESTED-ADDRESS-FAMILY refreshes or deletes one family; without it, all. A
 /// deleted family takes its permissions and channels with it, the other keeps its own.
 #[test]

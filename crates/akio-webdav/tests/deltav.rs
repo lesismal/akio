@@ -196,10 +196,10 @@ fn version_histories_and_expand_property() {
     let lbh = r#"<D:locate-by-history xmlns:D="DAV:"><D:version-history-set><D:href>/.webdav/history/2</D:href></D:version-history-set><D:prop><D:version-history/></D:prop></D:locate-by-history>"#;
     let t = s.req("REPORT", "/d", &[], lbh).body;
     assert_eq!(hrefs(&t), ["/d/g", "/.webdav/history/2"], "{t}");
-    // A history in use cannot be deleted; once its VCRs are gone it can.
+    // A history in use cannot be deleted; once its last VCR is gone it is dropped with it.
     assert_eq!(s.req("DELETE", "/.webdav/history/1", &[], "").status, 409);
     s.req("DELETE", "/f", &[], "");
-    assert_eq!(s.req("DELETE", "/.webdav/history/1", &[], "").status, 204);
+    assert_eq!(s.req("DELETE", "/.webdav/history/1", &[], "").status, 404);
     assert_eq!(s.req("GET", "/.webdav/history/1/1", &[], "").status, 404);
 }
 
@@ -636,6 +636,9 @@ fn versioning_namespace_and_targets_check_per_resource_acl() {
         )
         .body;
     assert!(!t.contains("/.webdav/history/1"), "{t}");
+    let lbh = r#"<D:locate-by-history xmlns:D="DAV:"><D:version-history-set><D:href>/.webdav/history/1</D:href></D:version-history-set><D:prop><D:version-history/></D:prop></D:locate-by-history>"#;
+    let t = s.req("REPORT", "/", &bob_hdrs, lbh).body;
+    assert!(!t.contains("<D:href>/f</D:href>"), "{t}");
 
     // Bob may bind at the root, but the source version's VCR denies him read.
     let vc = r#"<D:version-control xmlns:D="DAV:"><D:version><D:href>/.webdav/history/1/1</D:href></D:version></D:version-control>"#;
@@ -700,6 +703,108 @@ fn versioning_namespace_and_targets_check_per_resource_acl() {
         s.req("BASELINE-CONTROL", "/copy2", &bob_hdrs, &bc).status,
         403
     );
+}
+
+#[test]
+fn expand_property_checks_read_on_targets() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![Ace::grant(
+            Principal::User("ann".into()),
+            &[Privilege::All],
+        )]);
+    let s = Server::start(dav.clone());
+    let admin = basic("ann");
+    let bob = basic("bob");
+    assert_eq!(
+        s.req("PUT", "/pub", &[("Authorization", &admin)], "x")
+            .status,
+        201
+    );
+    dav.set_acl(
+        "/pub",
+        vec![Ace::grant(Principal::Authenticated, &[Privilege::All])],
+    )
+    .unwrap();
+    let ex = r#"<D:expand-property xmlns:D="DAV:"><D:property name="owner"><D:property name="displayname"/></D:property></D:expand-property>"#;
+    let t = s.req("REPORT", "/pub", &[("Authorization", &bob)], ex).body;
+    assert!(
+        t.contains("<D:response><D:href>/principals/ann</D:href><D:status>HTTP/1.1 403"),
+        "{t}"
+    );
+}
+
+#[test]
+fn uncheckout_respects_descendant_locks() {
+    let s = mem();
+    assert_eq!(s.req("MKCOL", "/c", &[], "").status, 201);
+    assert_eq!(s.req("PUT", "/c/a", &[], "a").status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/c/a", &[], "").status, 200);
+    assert_eq!(s.req("VERSION-CONTROL", "/c", &[], "").status, 200);
+    assert_eq!(s.req("CHECKOUT", "/c", &[], "").status, 200);
+    assert_eq!(s.req("PUT", "/c/b", &[], "b").status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/c/b", &[], "").status, 200);
+    let lockinfo = r#"<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
+    let r = s.req("LOCK", "/c/b", &[("Timeout", "Second-3600")], lockinfo);
+    assert_eq!(r.status, 200);
+    let token = r.header("lock-token").unwrap().to_owned();
+    let r = s.req("UNCHECKOUT", "/c", &[], "");
+    assert_eq!(r.status, 423, "{}", r.body);
+    assert_eq!(s.req("GET", "/c/b", &[], "").body, "b");
+    assert_eq!(
+        s.req("UNLOCK", "/c/b", &[("lock-token", &token)], "")
+            .status,
+        204
+    );
+    let r = s.req("UNCHECKOUT", "/c", &[], "");
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(s.req("GET", "/c/b", &[], "").status, 404);
+}
+
+#[test]
+fn uncheckout_requires_collection_membership_privileges() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![Ace::grant(
+            Principal::User("ann".into()),
+            &[Privilege::All],
+        )]);
+    let s = Server::start(dav.clone());
+    let ann = basic("ann");
+    let bob = basic("bob");
+    assert_eq!(
+        s.req("MKCOL", "/c", &[("Authorization", &ann)], "").status,
+        201
+    );
+    assert_eq!(
+        s.req("PUT", "/c/a", &[("Authorization", &ann)], "a").status,
+        201
+    );
+    assert_eq!(
+        s.req("VERSION-CONTROL", "/c/a", &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    assert_eq!(
+        s.req("VERSION-CONTROL", "/c", &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    assert_eq!(
+        s.req("CHECKOUT", "/c", &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    dav.set_acl(
+        "/c",
+        vec![Ace::grant(
+            Principal::User("bob".into()),
+            &[Privilege::WriteContent],
+        )],
+    )
+    .unwrap();
+    let r = s.req("UNCHECKOUT", "/c", &[("Authorization", &bob)], "");
+    assert_eq!(r.status, 403, "{}", r.body);
 }
 
 #[test]

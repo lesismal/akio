@@ -275,6 +275,7 @@ fn pacer_queue_rules() {
         fec: false,
         at,
         tp: 0,
+        protected: None,
     };
     let mut p = Pacer::default();
     p.set_rates(800_000, 0, false); // 250 kB/s, 10 kB of burst

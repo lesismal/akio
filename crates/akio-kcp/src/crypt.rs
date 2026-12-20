@@ -9,7 +9,9 @@ use akio_crypto::hash::Sha1;
 pub(crate) const NONCE: usize = 16;
 pub(crate) const CRC: usize = 4;
 pub(crate) const HEADER: usize = NONCE + CRC;
-const MAX_PACKET: usize = 1472;
+/// Largest datagram `KcpConfig::mtu` allows; the XOR table must cover all of it (the
+/// first 1472 bytes are identical to the old table, so existing xor peers interoperate).
+pub(crate) const MAX_PACKET: usize = 1500;
 const IV: [u8; 16] = [
     167, 115, 79, 156, 18, 172, 27, 1, 164, 21, 242, 193, 252, 120, 230, 107,
 ];
@@ -295,6 +297,22 @@ mod tests {
         }
         assert!(Crypt::new("salsa20", b"k").is_err());
         assert!(Crypt::new("aes", &[1; 8]).is_err());
+    }
+
+    #[test]
+    fn xor_covers_the_largest_mtu() {
+        let c = Crypt::new("xor", b"pass").unwrap();
+        let payload: Vec<u8> = (0..MAX_PACKET - c.header()).map(|i| i as u8).collect();
+        let mut b = vec![0u8; c.header()];
+        b.extend_from_slice(&payload);
+        let sealed = c.seal(b);
+        assert_eq!(sealed.len(), MAX_PACKET);
+        // The whole datagram is transformed: changing its last byte breaks the check.
+        let last = sealed.len() - 1;
+        let mut bad = sealed.clone();
+        bad[last] ^= 1;
+        assert!(c.open(bad).is_none());
+        assert_eq!(c.open(sealed).as_deref(), Some(&payload[..]));
     }
 
     #[test]

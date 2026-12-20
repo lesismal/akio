@@ -397,8 +397,12 @@ impl DynamicMessage {
     }
 
     fn merge_message_set_item(&mut self, r: &mut Reader<'_>) -> Result<(), DecodeError> {
+        let depth = r.depth();
+        if depth >= encoding::RECURSION_LIMIT {
+            return Err(DecodeError::new(DecodeErrorKind::RecursionLimit));
+        }
         let raw = r.skip_field(1, WireType::StartGroup)?;
-        let mut item = Reader::new(raw);
+        let mut item = Reader::at_depth(raw, depth + 1);
         let mut id = None;
         let mut msg: Option<&[u8]> = None;
         loop {
@@ -420,7 +424,8 @@ impl DynamicMessage {
                 let Value::Message(sub) = self.get_mut(&fd) else {
                     return Err(DecodeError::new(DecodeErrorKind::WireTypeMismatch));
                 };
-                sub.merge(m)
+                // The extension payload is another nested message: keep the enclosing depth.
+                sub.merge_from(&mut Reader::at_depth(m, depth + 1), None)
             }
             _ => {
                 self.unknown.push_raw(1, WireType::StartGroup, raw);

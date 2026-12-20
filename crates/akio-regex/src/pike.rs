@@ -107,10 +107,12 @@ fn add(
     at: usize,
     prev: u8,
     next: u8,
+    steps: &mut u64,
 ) {
     stack.clear();
     stack.push(Frame::Explore(pc));
     while let Some(f) = stack.pop() {
+        *steps = steps.saturating_add(1);
         match f {
             Frame::Restore(slot, old) => {
                 if let Some(s) = cur.get_mut(slot as usize) {
@@ -190,13 +192,16 @@ fn run(prog: &Prog, text: &str, start: usize, out: &mut [usize], sc: &mut Scratc
     cur.resize(slots, NONE);
     let mut matched = false;
     let mut at = start;
+    let mut steps = 0u64;
     let mut prev = cat_before(prog, text, at);
     loop {
         let c = text.get(at..).and_then(|s| s.chars().next());
         let next = c.map_or(EDGE, |c| prog.category(c));
         if !matched && (!prog.anchored() || at == 0) {
             cur.fill(NONE);
-            add(insts, clist, stack, cur, slots, 0, at, prev, next);
+            add(
+                insts, clist, stack, cur, slots, 0, at, prev, next, &mut steps,
+            );
         }
         if clist.dense.is_empty() && (matched || prog.anchored()) {
             break;
@@ -206,6 +211,7 @@ fn run(prog: &Prog, text: &str, start: usize, out: &mut [usize], sc: &mut Scratc
         let mut i = 0;
         while let Some(&pc) = clist.dense.get(i) {
             i += 1;
+            steps = steps.saturating_add(1);
             let Some(&inst) = insts.get(pc as usize) else {
                 continue;
             };
@@ -225,7 +231,18 @@ fn run(prog: &Prog, text: &str, start: usize, out: &mut [usize], sc: &mut Scratc
                             cur.copy_from_slice(r);
                         }
                         let n = next;
-                        add(insts, nlist, stack, cur, slots, pc + 1, after, n, next2);
+                        add(
+                            insts,
+                            nlist,
+                            stack,
+                            cur,
+                            slots,
+                            pc + 1,
+                            after,
+                            n,
+                            next2,
+                            &mut steps,
+                        );
                     }
                 }
             }
@@ -238,6 +255,7 @@ fn run(prog: &Prog, text: &str, start: usize, out: &mut [usize], sc: &mut Scratc
         at = after;
         prev = next;
     }
+    crate::add_work(steps);
     matched
 }
 

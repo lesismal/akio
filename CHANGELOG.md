@@ -39,6 +39,17 @@ All notable changes to `akio` are documented here. The format follows
   verified versions. Regression tests were added throughout and `cargo test --workspace`
   passes.
 
+### Security: medium-severity audit remediation (M14-T06)
+
+- **workspace**: completed all 158 medium-severity findings: bounded BitTorrent tracker and
+  peer/DHT routing, HTTP/2/3 stream and response state, WebRTC/ICE/QUIC/SCTP state, TLS,
+  DTLS and TURN/SOCKS handshakes, WebDAV ACL ordering, locks, SEARCH and version storage,
+  protobuf recursion, Wasm fuel, zstd/brotli/parser allocation and regex/ARPc work.
+  Hardened numeric paths, default address policies and CI action pins. Several security
+  defaults are intentionally stricter: RTSP Basic auth and WebDAV PROXY-protocol trust now
+  require explicit opt-in, and non-global BitTorrent trackers/peers need an explicit filter.
+  Regression tests were added throughout; `cargo test --workspace` passes.
+
 ## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`

@@ -311,17 +311,22 @@ impl AclStore {
         lock(&self.entries.acls).insert(path.clone(), aces);
     }
 
-    /// The ACEs that apply to `path`, each with the path it is set on (itself, an ancestor,
-    /// or `None` for the server's default), nearest first.
+    /// The ACEs that apply to `path`, each with the path it is set on (an ancestor, itself,
+    /// or `None` for the server's default), from the root down to the resource.
     pub(crate) fn effective(&self, path: &DavPath) -> Vec<(Ace, Option<DavPath>)> {
         let acls = lock(&self.entries.acls);
-        let mut out = Vec::new();
+        let mut chain = Vec::new();
         let mut at = Some(path.clone());
         while let Some(p) = at {
+            at = p.parent();
+            chain.push(p);
+        }
+        chain.reverse();
+        let mut out = Vec::new();
+        for p in chain {
             if let Some(aces) = acls.get(&p) {
                 out.extend(aces.iter().map(|a| (a.clone(), Some(p.clone()))));
             }
-            at = p.parent();
         }
         if !acls.contains_key(&DavPath::root()) {
             out.extend(self.default.iter().map(|a| (a.clone(), None)));
@@ -335,14 +340,18 @@ impl AclStore {
         let groups = user
             .map(|u| self.directory.groups_of(u))
             .unwrap_or_default();
+        let mut granted = false;
         for (ace, _) in self.effective(path) {
             if ace.matches(user, owner.as_deref(), &groups)
                 && ace.privileges.iter().any(|p| p.covers(privilege))
             {
-                return ace.grant;
+                if !ace.grant {
+                    return false;
+                }
+                granted = true;
             }
         }
-        false
+        granted
     }
 
     /// The privileges `user` holds on `path`.
@@ -553,6 +562,28 @@ mod tests {
         assert!(!s.allows(&p("/home/ann/g"), Some("ann"), Privilege::WriteContent));
         assert_eq!(s.privileges(&p("/x"), Some("bob")), vec![Privilege::Read]);
         assert_eq!(s.effective(&p("/home/ann/f")).len(), 4);
+    }
+
+    #[test]
+    fn ancestor_deny_beats_descendant_grant() {
+        let s = AclStore::default();
+        s.set(
+            &p("/"),
+            vec![Ace::deny(Principal::User("bob".into()), &[Privilege::All])],
+        );
+        s.set(
+            &p("/pub/work"),
+            vec![Ace::grant(Principal::User("bob".into()), &[Privilege::All])],
+        );
+        assert!(!s.allows(&p("/pub/work"), Some("bob"), Privilege::Read));
+        assert!(!s.allows(&p("/pub/work"), Some("bob"), Privilege::WriteContent));
+        let eff = s.effective(&p("/pub/work"));
+        assert_eq!(
+            eff.iter()
+                .find(|(a, _)| a.principal == Principal::User("bob".into()))
+                .map(|x| x.1.clone()),
+            Some(Some(p("/")))
+        );
     }
 
     #[test]

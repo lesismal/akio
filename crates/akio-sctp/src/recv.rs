@@ -320,7 +320,9 @@ impl Receiver {
         let mut head = None;
         for k in first..=last {
             if let Some(c) = self.chunks.remove(&k) {
-                self.charged -= c.data.len() + CHUNK_OVERHEAD;
+                // The payload stays charged; collapse the per-fragment overheads into the
+                // one complete-message overhead added below.
+                self.charged -= CHUNK_OVERHEAD;
                 data.extend_from_slice(&c.data);
                 if head.is_none() {
                     head = Some((c.stream, c.ssn, c.ppid, c.unordered()));
@@ -356,7 +358,7 @@ impl Receiver {
         }
         // Charged as a complete message waiting for delivery (see `try_assemble`).
         self.held += payload.len();
-        self.charged += CHUNK_OVERHEAD;
+        self.charged += payload.len() + CHUNK_OVERHEAD;
         let msg = Message {
             stream,
             ppid,
@@ -400,13 +402,22 @@ impl Receiver {
             self.deliver(msg, out);
             self.drain_stream(stream, out);
         } else if self.seq_le(next, seq) {
-            if let Some(st) = self.streams.get_mut(&stream) {
+            // A new TSN repeating a buffered SSN/MID must not leak the old entry's
+            // accounting: drop the new message and release what it was charged.
+            let duplicate = self
+                .streams
+                .get(&stream)
+                .is_some_and(|st| st.ready.contains_key(&seq));
+            if duplicate {
+                self.held -= msg.data.len();
+                self.charged -= msg.data.len() + CHUNK_OVERHEAD;
+            } else if let Some(st) = self.streams.get_mut(&stream) {
                 st.ready.insert(seq, msg);
             }
         } else {
             // An old SSN / MID (duplicate after a reset or forward): drop.
             self.held -= msg.data.len();
-            self.charged -= CHUNK_OVERHEAD;
+            self.charged -= msg.data.len() + CHUNK_OVERHEAD;
         }
     }
 
@@ -479,7 +490,9 @@ impl Receiver {
         // Fragments past the last one (malformed) are dropped with it.
         let stray: usize = p.later.values().map(Vec::len).sum();
         self.held -= stray;
-        self.charged -= p.size + p.frags * CHUNK_OVERHEAD;
+        // Payload stays charged; stray fragments and the per-fragment overheads go, and one
+        // complete-message overhead is added.
+        self.charged -= stray + p.frags * CHUNK_OVERHEAD;
         self.charged += CHUNK_OVERHEAD;
         let msg = Message {
             stream: d.stream,
@@ -504,7 +517,7 @@ impl Receiver {
 
     fn deliver(&mut self, msg: Message, out: &mut Vec<Message>) {
         self.held -= msg.data.len();
-        self.charged -= CHUNK_OVERHEAD;
+        self.charged -= msg.data.len() + CHUNK_OVERHEAD;
         out.push(msg);
     }
 
@@ -652,7 +665,7 @@ impl Receiver {
         if let Some(st) = self.streams.remove(&stream) {
             for m in st.ready.into_values() {
                 self.held -= m.data.len();
-                self.charged -= CHUNK_OVERHEAD;
+                self.charged -= m.data.len() + CHUNK_OVERHEAD;
             }
         }
     }
@@ -668,6 +681,11 @@ impl Receiver {
     #[cfg(test)]
     pub(crate) fn held(&self) -> usize {
         self.held
+    }
+
+    #[cfg(test)]
+    pub(crate) fn charged(&self) -> usize {
+        self.charged
     }
 }
 
@@ -855,5 +873,45 @@ mod tests {
         r.on_iforward_tsn(3, &[(0, false, 0)], &mut out);
         assert_eq!((r.cum_tsn(), out.len()), (15, 2));
         assert_eq!(r.held(), 0);
+    }
+
+    /// Buffered complete messages keep their payload charged, and a duplicate SSN/MID
+    /// releases the replaced/new message's accounting rather than leaking it.
+    #[test]
+    fn complete_and_duplicate_messages_keep_accounting_exact() {
+        let mut r = Receiver::new(1, 1 << 20, 1 << 20, 1200, false);
+        let mut out = Vec::new();
+        // TSN 1 is the next expected; SSN 1 arrives first on TSN 2: 1000 bytes held as one
+        // complete message.
+        r.on_data(&data(2, 0, 1, BE, &[7u8; 1000]), &mut out)
+            .unwrap();
+        assert!(out.is_empty());
+        assert_eq!((r.held(), r.charged()), (1000, 1000 + 64));
+        // A new TSN repeating SSN 1 is dropped without leaking its 1000 + 64 bytes.
+        r.on_data(&data(3, 0, 1, BE, &[8u8; 1000]), &mut out)
+            .unwrap();
+        assert_eq!((r.held(), r.charged()), (1000, 1000 + 64));
+        // Delivering the buffered message releases both the payload and its overhead.
+        r.on_data(&data(1, 0, 0, BE, b"x"), &mut out).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!((r.held(), r.charged()), (0, 0));
+    }
+
+    /// I-DATA fragments that complete while out of order keep exactly one message charge.
+    #[test]
+    fn idata_completion_keeps_payload_charged() {
+        let mut r = Receiver::new(1, 1 << 20, 1 << 20, 1200, true);
+        let mut out = Vec::new();
+        // MID 1 ahead of MID 0: two fragments that complete into one buffered message.
+        r.on_idata(&idata(1, 0, 1, 0, FLAG_BEGIN, b"ab"), &mut out)
+            .unwrap();
+        assert_eq!(r.charged(), 2 + 64);
+        r.on_idata(&idata(2, 0, 1, 1, FLAG_END, b"cd"), &mut out)
+            .unwrap();
+        assert_eq!((r.held(), r.charged()), (4, 4 + 64));
+        // MID 0 arrives and drains MID 1 with it.
+        r.on_idata(&idata(3, 0, 0, 0, BE, b"x"), &mut out).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!((r.held(), r.charged()), (0, 0));
     }
 }

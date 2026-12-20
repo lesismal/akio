@@ -30,6 +30,43 @@ pub(crate) fn random_u64() -> u64 {
     u64::from_le_bytes(b)
 }
 
+/// Whether a remote candidate address may be used for connectivity checks: unicast, with a
+/// non-zero port, and not unspecified, link-local, multicast or broadcast. Loopback is
+/// refused unless `allow_loopback` (a loopback-bound deployment), since a peer could
+/// otherwise make the host probe local services.
+pub(crate) fn remote_addr_allowed(
+    addr: SocketAddr,
+    allow_loopback: bool,
+    allow_link_local: bool,
+) -> bool {
+    if addr.port() == 0 {
+        return false;
+    }
+    let ip = match addr.ip() {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            !(v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || (v4.is_link_local() && !allow_link_local)
+                || (v4.is_loopback() && !allow_loopback))
+        }
+        IpAddr::V6(v6) => {
+            let link_local = (v6.segments()[0] & 0xffc0) == 0xfe80;
+            !(v6.is_unspecified()
+                || v6.is_multicast()
+                || (link_local && !allow_link_local)
+                || (v6.is_loopback() && !allow_loopback))
+        }
+    }
+}
+
 /// ICE credentials: the `a=ice-ufrag` and `a=ice-pwd` of one side.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Credentials {

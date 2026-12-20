@@ -18,7 +18,7 @@ use std::{
     net::{SocketAddr, ToSocketAddrs},
     sync::{
         Arc, Condvar, Mutex, OnceLock, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -360,20 +360,63 @@ impl Watch {
 
 // ---- resolver ------------------------------------------------------------------------------
 
-/// Threads resolving `CONNECT` targets, and how many requests may wait for one.
+/// Threads dispatching `CONNECT` target lookups, how many requests may wait for one, and how
+/// many blocking lookups may run at once in their own helper threads.
 const RESOLVERS: usize = 4;
 const RESOLVE_QUEUE: usize = 1024;
+const MAX_LOOKUP_THREADS: usize = 128;
 
 pub(crate) type Resolved = Box<dyn FnOnce(io::Result<Vec<SocketAddr>>) + Send>;
+/// Whether the session that asked for a lookup has closed or timed out.
+pub(crate) type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
 
-type Job = (String, u16, Resolved);
+type Job = (String, u16, Option<Instant>, Cancelled, Resolved);
 
-/// Resolves `host:port` on a resolver thread and hands the result to `done` there. Fails at once
+/// One running blocking lookup thread; released when that thread ends.
+struct LookupPermit;
+
+impl Drop for LookupPermit {
+    fn drop(&mut self) {
+        LOOKING_UP.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+static LOOKING_UP: AtomicUsize = AtomicUsize::new(0);
+
+fn lookup_permit() -> Option<LookupPermit> {
+    let mut current = LOOKING_UP.load(Ordering::Acquire);
+    loop {
+        if current >= MAX_LOOKUP_THREADS {
+            return None;
+        }
+        match LOOKING_UP.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(LookupPermit),
+            Err(now) => current = now,
+        }
+    }
+}
+
+/// Resolves `host:port` on the resolver pool and hands the result to `done`. Fails at once
 /// (handing `done` back) when [`RESOLVE_QUEUE`] requests are already waiting.
 ///
-/// An HTTP `CONNECT` tunnel is a raw connection with no typed handle to the engine's logical
-/// pool, so it gets a small bounded pool of its own; name resolution never runs on an I/O thread.
-pub(crate) fn resolve(host: String, port: u16, done: Resolved) -> Result<(), Resolved> {
+/// The four pool threads only dispatch: the blocking `to_socket_addrs` runs in a helper thread
+/// (at most [`MAX_LOOKUP_THREADS`] at once), so a few names whose resolver stalls cannot occupy
+/// the pool. Jobs whose `deadline` has passed or whose session is `cancelled` are discarded
+/// without being looked up. An HTTP `CONNECT` tunnel is a raw connection with no typed handle to
+/// the engine's logical pool, so it gets a pool of its own; name resolution never runs on an
+/// I/O thread.
+pub(crate) fn resolve(
+    host: String,
+    port: u16,
+    deadline: Option<Instant>,
+    cancelled: Cancelled,
+    done: Resolved,
+) -> Result<(), Resolved> {
     static TX: OnceLock<mpsc::SyncSender<Job>> = OnceLock::new();
     let tx = TX.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel::<Job>(RESOLVE_QUEUE);
@@ -385,19 +428,52 @@ pub(crate) fn resolve(host: String, port: u16, done: Resolved) -> Result<(), Res
                 .spawn(move || {
                     loop {
                         let job = rx.lock().unwrap_or_else(|p| p.into_inner()).recv();
-                        let Ok((host, port, done)) = job else { return };
-                        let r = (host.as_str(), port)
-                            .to_socket_addrs()
-                            .map(|a| a.collect::<Vec<_>>());
-                        done(r);
+                        let Ok((host, port, deadline, cancelled, done)) = job else {
+                            return;
+                        };
+                        if cancelled() || deadline.is_some_and(|d| Instant::now() >= d) {
+                            done(Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "name resolution timed out",
+                            )));
+                            continue;
+                        }
+                        let Some(permit) = lookup_permit() else {
+                            done(Err(io::Error::new(
+                                io::ErrorKind::WouldBlock,
+                                "resolver busy",
+                            )));
+                            continue;
+                        };
+                        let done = Arc::new(Mutex::new(Some(done)));
+                        let finish = done.clone();
+                        let spawned = std::thread::Builder::new()
+                            .name("akio-socks-dns-lookup".into())
+                            .spawn(move || {
+                                let _permit = permit;
+                                let r = (host.as_str(), port)
+                                    .to_socket_addrs()
+                                    .map(|a| a.collect::<Vec<_>>());
+                                let done = finish.lock().unwrap_or_else(|p| p.into_inner()).take();
+                                if let Some(done) = done {
+                                    done(r);
+                                }
+                            });
+                        if spawned.is_err() {
+                            let done = done.lock().unwrap_or_else(|p| p.into_inner()).take();
+                            if let Some(done) = done {
+                                done(Err(io::Error::other("cannot spawn resolver thread")));
+                            }
+                        }
                     }
                 });
         }
         tx
     });
-    tx.try_send((host, port, done)).map_err(|e| match e {
-        mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j) => j.2,
-    })
+    tx.try_send((host, port, deadline, cancelled, done))
+        .map_err(|e| match e {
+            mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j) => j.4,
+        })
 }
 
 #[cfg(test)]
@@ -480,5 +556,33 @@ mod tests {
         assert!(t >= Duration::from_millis(100), "fired after {t:?}");
         // At most a 25 ms tick late, not the second the watchdog had begun to sleep.
         assert!(t < Duration::from_millis(600), "fired after {t:?}");
+    }
+
+    /// A lookup whose deadline has passed or whose session is closed is discarded without
+    /// starting the blocking resolver.
+    #[test]
+    fn expired_and_cancelled_lookups_are_discarded() {
+        for (deadline, cancelled) in [
+            (Some(Instant::now() - Duration::from_millis(1)), false),
+            (None, true),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            let done: Resolved = Box::new(move |r| {
+                let _ = tx.send(r);
+            });
+            let cancel: Cancelled = Arc::new(move || cancelled);
+            let queued = resolve(
+                "this-name-must-not-be-resolved.invalid".into(),
+                80,
+                deadline,
+                cancel,
+                done,
+            );
+            assert!(queued.is_ok());
+            let r = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("discard reported");
+            assert!(r.is_err());
+        }
     }
 }

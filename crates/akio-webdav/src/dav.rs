@@ -1224,9 +1224,8 @@ impl Inner {
             }
             "PUT" | "MKCOL" => vec![Region::write(p), parent()],
             "DELETE" => vec![Region::write_tree(p), parent()],
-            "PROPPATCH" | "ACL" | "CHECKOUT" | "CHECKIN" | "UNCHECKOUT" | "LABEL" => {
-                vec![Region::write(p)]
-            }
+            "PROPPATCH" | "ACL" | "CHECKOUT" | "CHECKIN" | "LABEL" => vec![Region::write(p)],
+            "UNCHECKOUT" => vec![Region::write_tree(p)],
             "VERSION-CONTROL" | "MKWORKSPACE" => vec![Region::write_tree(p), parent()],
             "UPDATE" | "MERGE" | "BASELINE-CONTROL" => vec![Region::write_tree(p)],
             "LOCK" => {
@@ -1775,7 +1774,7 @@ impl Inner {
         if let Some(v) = self.versions.vcr(path).filter(|v| v.checked_out.is_none()) {
             // A checked-in file written to: a new version (auto-versioning).
             if let Ok(c) = self.fs.read(path) {
-                let added = self.versions.add(
+                match self.versions.add(
                     v.history,
                     crate::version::NewVersion {
                         content: Some(c),
@@ -1783,9 +1782,11 @@ impl Inner {
                         creator: call.user.clone(),
                         ..crate::version::NewVersion::default()
                     },
-                );
-                if let Ok(n) = added {
-                    self.versions.update_vcr(path, |x| x.checked_in = n);
+                ) {
+                    Ok(n) => {
+                        self.versions.update_vcr(path, |x| x.checked_in = n);
+                    }
+                    Err(e) => return status(io_status(&e)),
                 }
             }
         }
@@ -1885,6 +1886,9 @@ impl Inner {
                 .is_some_and(|d| !d.trim().eq_ignore_ascii_case("infinity"))
         {
             return status(400);
+        }
+        if meta.is_dir {
+            tri!(self.need(call, path, Privilege::Unbind));
         }
         if let Some(r) = preconditions(call.req, Some(&meta), false) {
             return r;
@@ -2038,12 +2042,18 @@ impl Inner {
         }
         if moving {
             tri!(self.need_parent(call, src, Privilege::Unbind));
+            if meta.is_dir {
+                tri!(self.need(call, src, Privilege::Unbind));
+            }
         } else {
             tri!(self.need(call, src, Privilege::Read));
         }
         tri!(self.need_parent(call, &dest, Privilege::Bind));
         if dest_meta.is_some() {
             tri!(self.need_parent(call, &dest, Privilege::Unbind));
+            if dest_meta.as_ref().is_some_and(|m| m.is_dir) {
+                tri!(self.need(call, &dest, Privilege::Unbind));
+            }
         }
         let mut checks = Vec::new();
         if moving {
@@ -2756,6 +2766,9 @@ impl Inner {
             Ok(None) => return status(404),
             Err(c) => return status(c),
         }
+        if let Err(root) = self.locks.check(path, false, &call.tokens) {
+            return self.locked(&root);
+        }
         let Ok(root) = xml::parse(&call.req.body) else {
             return status(400);
         };
@@ -2805,10 +2818,12 @@ impl Inner {
             ace.protected = el.child(DAV, "protected").is_some();
             aces.push(ace);
         }
-        // Protected ACEs set on the resource must come back unchanged.
-        if let Some(own) = self.acls.own(path) {
-            for p in own.iter().filter(|a| a.protected) {
-                if !aces.contains(p) {
+        // Protected ACEs set on the resource must come back unchanged and no new ACE may be
+        // placed ahead of one (the prefix through the last protected ACE is fixed).
+        let own = self.acls.own(path);
+        if let Some(own) = &own {
+            if let Some(last) = own.iter().rposition(|a| a.protected) {
+                if aces.len() <= last || aces[..=last] != own[..=last] {
                     return dav_error(403, "<D:no-protected-ace-conflict/>");
                 }
             }
@@ -2846,10 +2861,16 @@ impl Inner {
         };
         let mut hits: Vec<(DavPath, Metadata)> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
+        let mut candidates = 0usize;
+        let mut truncated = false;
         for sc in &q.scopes {
             let Some(base) = self.scope_path(call, &sc.href) else {
                 return dav_error(400, "<D:scope-in-range/>");
             };
+            if self.hidden(&base) {
+                missing.push(sc.href.clone());
+                continue;
+            }
             if !self.can_read(call, &base) {
                 missing.push(sc.href.clone());
                 continue;
@@ -2860,9 +2881,22 @@ impl Inner {
             };
             let mut found = vec![(base.clone(), m)];
             if found[0].1.is_dir {
-                self.walk(call, &base, sc.depth.unwrap_or(usize::MAX), &mut found);
+                let remaining = self.max_responses.saturating_sub(candidates);
+                self.walk_upto(
+                    call,
+                    &base,
+                    sc.depth.unwrap_or(usize::MAX),
+                    &mut found,
+                    remaining.saturating_add(1),
+                );
+            }
+            let remaining = self.max_responses.saturating_sub(candidates);
+            let cut = found.len() > remaining;
+            if cut {
+                found.truncate(remaining);
             }
             for (p, m) in found {
+                candidates += 1;
                 if hits.iter().any(|(h, _)| *h == p) || !self.can_read(call, &p) {
                     continue;
                 }
@@ -2877,6 +2911,10 @@ impl Inner {
                 if keep {
                     hits.push((p, m));
                 }
+            }
+            if cut {
+                truncated = true;
+                break;
             }
         }
         if !q.order.is_empty() {
@@ -2925,6 +2963,15 @@ impl Inner {
                 "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
                 escape(&h),
                 status_line(404)
+            );
+        }
+        if truncated {
+            let collection = self.fs.metadata(&call.path).is_ok_and(|m| m.is_dir);
+            let _ = write!(
+                s,
+                "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
+                escape(&self.href(&call.path, collection)),
+                status_line(507)
             );
         }
         s.push_str("</D:multistatus>");

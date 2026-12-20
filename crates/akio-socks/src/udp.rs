@@ -274,6 +274,7 @@ impl Assoc {
     pub(crate) fn open(
         engine: &akio::Engine,
         control: Arc<ConnInner>,
+        client: SocketAddr,
         user: Option<String>,
         allow: Option<Allow>,
         declared: Option<SocketAddr>,
@@ -283,7 +284,9 @@ impl Assoc {
         frag_size: Option<usize>,
         gss: Option<DatagramGss>,
     ) -> std::io::Result<(Arc<Assoc>, SocketAddr)> {
-        let client_tcp = canon(control.peer_addr());
+        // The client's identity is the PROXY-protocol address the request hook saw, not the
+        // front-end socket's peer.
+        let client_tcp = canon(client);
         // The client's declared address only counts when it is its own IP (behind NAT it
         // often sends 0.0.0.0:0 or a private address): the port is what helps.
         let declared_port = declared

@@ -225,6 +225,10 @@ impl Connection {
             self.mtu_probe = Some((self.next_probe_size(), 0));
         }
         self.reset_idle(now);
+        if let Err(e) = self.retire_bound() {
+            self.close_transport(now, e);
+            return true;
+        }
         self.ep_events
             .push_back(EndpointEvent::Migrated { remote: p.remote });
         true
@@ -254,6 +258,10 @@ impl Connection {
             if self.remote_cids.remove(&s).is_some() {
                 self.pending.retire_cids.insert(s);
             }
+        }
+        if let Err(e) = self.retire_bound() {
+            self.close_transport(now, e);
+            return;
         }
         self.ep_events.push_back(EndpointEvent::MigrationFailed);
     }

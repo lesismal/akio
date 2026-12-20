@@ -88,6 +88,8 @@ pub enum Limit {
     BrTableTargets,
     /// [`ModuleLimits::max_elem_segments`](crate::ModuleLimits::max_elem_segments).
     ElemSegments,
+    /// [`ModuleLimits::max_elem_items`](crate::ModuleLimits::max_elem_items).
+    ElemItems,
     /// [`ModuleLimits::max_data_segments`](crate::ModuleLimits::max_data_segments).
     DataSegments,
 }
@@ -160,6 +162,7 @@ impl Limit {
             Self::Nesting => "max_nesting",
             Self::BrTableTargets => "max_br_table_targets",
             Self::ElemSegments => "max_elem_segments",
+            Self::ElemItems => "max_elem_items",
             Self::DataSegments => "max_data_segments",
         }
     }

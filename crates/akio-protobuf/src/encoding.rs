@@ -244,6 +244,13 @@ impl<'a> Reader<'a> {
         Reader { buf, depth: 0 }
     }
 
+    /// A reader over `buf` that is already `depth` levels deep (used when a nested payload is
+    /// decoded from bytes held in a field, which must keep the enclosing nesting count).
+    #[inline]
+    pub(crate) const fn at_depth(buf: &'a [u8], depth: u32) -> Reader<'a> {
+        Reader { buf, depth }
+    }
+
     /// The bytes not read yet.
     #[inline]
     pub const fn remaining(&self) -> &'a [u8] {
@@ -1840,7 +1847,10 @@ mod tests {
         let (f, wt) = r.read_tag().unwrap();
         let mut m = std::collections::BTreeMap::new();
         let err = merge_map::<StringCodec, Int32>(f, wt, &mut r, &mut m).unwrap_err();
-        assert_eq!((err.kind(), err.field()), (DecodeErrorKind::InvalidUtf8, Some(1)));
+        assert_eq!(
+            (err.kind(), err.field()),
+            (DecodeErrorKind::InvalidUtf8, Some(1))
+        );
 
         // Trailing unknown field after valid (key, val) falls through and skips cleanly.
         let trailing_unk = [0x1a, 0x07, 0x0a, 0x01, b'k', 0x10, 0x05, 0x18, 0x09];

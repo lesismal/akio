@@ -1155,12 +1155,39 @@ impl Conn13 {
         }
         self.last_record_seq = h.seq;
         match h.content_type {
-            CT_HANDSHAKE => self.handle_handshake(now, 0, (0, h.seq), fragment, retransmit),
+            CT_HANDSHAKE if self.read.is_empty() => {
+                self.handle_handshake(now, 0, (0, h.seq), fragment, retransmit)
+            }
+            CT_HANDSHAKE => {
+                // Once keyed epochs exist, handshake messages are authenticated there. An
+                // epoch-0 record can only be an old retransmission: detect that without
+                // reassembling or processing the fragment.
+                if let Ok(frags) = hs::parse_fragments(fragment) {
+                    for f in frags {
+                        if f.seq < self.recv_seq {
+                            *retransmit = true;
+                            self.ack_now = true;
+                        }
+                    }
+                }
+                Ok(())
+            }
             // Unauthenticated alerts are only believed before any keys exist.
             CT_ALERT if self.read.is_empty() && self.state == State::Handshake => {
                 self.handle_alert(fragment)
             }
             _ => Ok(()),
+        }
+    }
+
+    /// Whether a handshake message carried in `epoch` can legitimately be processed in the
+    /// current state. Messages from another (unauthenticated or future) epoch are dropped
+    /// before they can create a partial entry or fail the connection.
+    fn epoch_expected(&self, epoch: u64) -> bool {
+        match self.expect {
+            Expect::ServerHello | Expect::ClientHello => epoch == 0,
+            Expect::Done => epoch >= 3,
+            _ => epoch == 2,
         }
     }
 
@@ -1519,6 +1546,9 @@ impl Conn13 {
             if f.seq >= self.recv_seq.saturating_add(REASSEMBLY_WINDOW) {
                 continue;
             }
+            if !self.epoch_expected(epoch) {
+                continue;
+            }
             let entry = self
                 .partials
                 .entry(f.seq)
@@ -1677,7 +1707,14 @@ impl Conn13 {
                 self.retransmit_at = None;
                 self.ack_now = true;
                 self.connected()?;
-                if self.config.resumption && self.peer_psk_dhe && self.tickets_sent == 0 {
+                // External PSKs authenticate with the configured key, not with a
+                // resumable session secret: issuing them a ticket would let a removed PSK
+                // keep resuming until the ticket expires.
+                if self.config.resumption
+                    && self.peer_psk_dhe
+                    && self.tickets_sent == 0
+                    && !self.psk.as_ref().is_some_and(|p| p.1)
+                {
                     self.queue_post(Post::Ticket)?;
                 }
             }

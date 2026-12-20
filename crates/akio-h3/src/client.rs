@@ -1248,21 +1248,54 @@ struct ClientConn {
     fields: FieldBuf,
 }
 
-fn fields_to_response(fields: &FieldBuf) -> Option<Response> {
+/// Validates a response field section: one leading `:status` for a response head, and regular
+/// fields that pass the same RFC 9114 §4.2 checks as a request. Trailers allow no pseudo-header.
+fn response_fields(fields: &FieldBuf, trailers: bool) -> Option<(u16, Headers)> {
     let mut status = None;
     // The storage of a response dropped on this thread before, when there is one: callers that
     // do not keep the response give it back that way (ADR-081).
     let mut headers = akio_http::transport::response_headers(fields.len(), fields.bytes());
+    let mut regular = false;
     for (n, v) in fields.strs()? {
-        if n == ":status" {
-            status = v.parse::<u16>().ok();
-        } else if n.starts_with(':') {
-            return None;
-        } else {
-            headers.append(n, v);
+        if n.starts_with(':') {
+            if trailers || regular || n != ":status" || status.is_some() {
+                return None;
+            }
+            if v.len() != 3 || !v.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            status = Some(v.parse::<u16>().ok()?);
+            continue;
         }
+        regular = true;
+        if n.is_empty()
+            || !n
+                .bytes()
+                .all(|b| matches!(b, 0x21..=0x40 | 0x5b..=0x7e) && b != b':')
+            || !crate::field_value(v)
+        {
+            return None;
+        }
+        if matches!(
+            n,
+            "connection" | "keep-alive" | "proxy-connection" | "transfer-encoding" | "upgrade"
+        ) {
+            return None;
+        }
+        if n == "te" && v != "trailers" {
+            return None;
+        }
+        headers.append(n, v);
     }
-    let mut r = Response::new(status?);
+    if trailers {
+        return Some((0, headers));
+    }
+    Some((status?, headers))
+}
+
+fn fields_to_response(fields: &FieldBuf) -> Option<Response> {
+    let (status, headers) = response_fields(fields, false)?;
+    let mut r = Response::new(status);
     r.headers = headers;
     Some(r)
 }
@@ -1340,10 +1373,9 @@ fn dl_piece(
                         peer.dec.section_ack(sid(id), ric);
                     }
                     *d.trailers = true;
-                    let mut t = Headers::with_capacity(fields.len(), fields.bytes());
-                    for (n, v) in fields.iter() {
-                        t.append(String::from_utf8_lossy(n), String::from_utf8_lossy(v));
-                    }
+                    let Some((_, t)) = response_fields(fields, true) else {
+                        return Err(H3Error::Protocol("malformed response trailers"));
+                    };
                     if !d.s.up.cancelled() {
                         (d.s.ev)(H3Event::Trailers(&t));
                     }
@@ -1486,13 +1518,9 @@ impl ClientConn {
                                 None => return Err(H3Error::Protocol("malformed response")),
                             },
                             Some(r) => {
-                                let mut t = Headers::with_capacity(fields.len(), fields.bytes());
-                                for (n, v) in fields.iter() {
-                                    t.append(
-                                        String::from_utf8_lossy(n),
-                                        String::from_utf8_lossy(v),
-                                    );
-                                }
+                                let Some((_, t)) = response_fields(fields, true) else {
+                                    return Err(H3Error::Protocol("malformed response trailers"));
+                                };
                                 r.trailers = Some(t);
                             }
                         }
@@ -1950,6 +1978,9 @@ impl QuicHandler for ClientConn {
                 if self.peer.new_settings {
                     self.on_settings(c);
                 }
+                if fin || matches!(self.uni.get(&id), Some(Uni::Skip)) {
+                    self.uni.remove(&id);
+                }
                 self.unblock(c);
                 self.peer.dec.increment();
                 self.peer.after(c);
@@ -1983,6 +2014,10 @@ impl QuicHandler for ClientConn {
     }
 
     fn on_stream_reset(&mut self, c: &Connection, id: StreamId, code: u64) {
+        if id.dir() == Dir::Uni {
+            self.uni.remove(&id);
+            return;
+        }
         if let Some((_, mut ws)) = self.ws.remove(&id) {
             ws.on_transport_closed();
             return run_drain(&self.ws_drains, id);
@@ -2194,5 +2229,45 @@ mod timer {
             rx.recv_timeout(Duration::from_secs(5))
                 .expect("a job after a panicking one runs");
         }
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+
+    fn fields(list: &[(&str, &str)]) -> FieldBuf {
+        let mut b = Vec::new();
+        qpack::encode(list.iter().copied(), &mut b);
+        let mut f = FieldBuf::default();
+        qpack::decode_into(&b, 1 << 16, &mut f).unwrap();
+        f
+    }
+
+    #[test]
+    fn response_fields_validate_names_values_and_pseudo_headers() {
+        let ok = fields(&[(":status", "200"), ("x-a", "1")]);
+        let (s, h) = response_fields(&ok, false).unwrap();
+        assert_eq!(s, 200);
+        assert_eq!(h.get("x-a"), Some("1"));
+        let (s, h) = response_fields(&fields(&[("x-b", "2")]), true).unwrap();
+        assert_eq!(s, 0);
+        assert_eq!(h.get("x-b"), Some("2"));
+        for bad in [
+            vec![("x-a", "1")],
+            vec![(":status", "20")],
+            vec![(":status", "200"), (":status", "404")],
+            vec![(":status", "200"), (":path", "/")],
+            vec![("x-a", "1"), (":status", "200")],
+            vec![(":status", "200"), ("X-A", "1")],
+            vec![(":status", "200"), ("x a", "1")],
+            vec![(":status", "200"), ("x-a", "a\x1bb")],
+            vec![(":status", "200"), ("x-a", "a\rb")],
+        ] {
+            let f = fields(&bad);
+            assert!(response_fields(&f, false).is_none(), "{bad:?}");
+        }
+        assert!(response_fields(&fields(&[(":status", "200")]), true).is_none());
+        assert!(response_fields(&fields(&[("x-t", "1")]), true).is_some());
     }
 }

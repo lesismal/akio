@@ -37,7 +37,8 @@ use akio_core::{Acceptor, Conn, ConnInner, Handler};
 use crate::utp::{self, Connection, Event, Header};
 
 /// Callbacks of one uTP stream. They run on an I/O thread or the port's timer thread, one at a
-/// time per stream, and may write to any stream.
+/// time per stream, and may write to any stream. Calling [`UtpStream::abort`] from inside a
+/// callback is safe: its `on_close` is deferred until the callback returns (never re-entered).
 pub trait StreamHandler: Send + 'static {
     /// The handshake completed (a dialed stream), or the stream was accepted.
     fn on_connect(&mut self, _s: &UtpStream) {}
@@ -101,6 +102,9 @@ struct Inner {
     on_datagram: Mutex<Option<DatagramFn>>,
     epoch: Instant,
     max_inbound: AtomicUsize,
+    /// `on_close` callbacks of streams aborted while their handler was busy (in a callback);
+    /// the timer thread delivers them after the callback returns, never re-entrantly.
+    deferred_close: Mutex<Vec<(Shared, UtpStream, Option<io::ErrorKind>)>>,
 }
 
 /// A UDP port shared by uTP and other datagram protocols. Cheap to clone.
@@ -157,6 +161,7 @@ impl UdpPort {
             on_datagram: Mutex::new(None),
             epoch: Instant::now(),
             max_inbound: AtomicUsize::new(DEFAULT_MAX_INBOUND_UTP),
+            deferred_close: Mutex::new(Vec::new()),
         });
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
@@ -375,7 +380,40 @@ fn deliver(
     }
 }
 
+/// Delivers `on_close` for streams aborted during a callback (their handler lock is busy),
+/// retrying next tick if it is still busy.
+fn close_deferred(inner: &Arc<Inner>) {
+    let pending = {
+        let mut q = lock(&inner.deferred_close);
+        std::mem::take(&mut *q)
+    };
+    if pending.is_empty() {
+        return;
+    }
+    let mut retry = Vec::new();
+    for (handler, stream, err) in pending {
+        let busy = match handler.try_lock() {
+            Ok(mut h) => {
+                h.on_close(&stream, err);
+                false
+            }
+            Err(std::sync::TryLockError::Poisoned(p)) => {
+                p.into_inner().on_close(&stream, err);
+                false
+            }
+            Err(std::sync::TryLockError::WouldBlock) => true,
+        };
+        if busy {
+            retry.push((handler, stream, err));
+        }
+    }
+    if !retry.is_empty() {
+        lock(&inner.deferred_close).extend(retry);
+    }
+}
+
 fn tick(inner: &Arc<Inner>) {
+    close_deferred(inner);
     let now = micros(inner);
     let mut work = Vec::new();
     {
@@ -517,7 +555,27 @@ impl UtpStream {
         };
         send_all(&inner, self.peer, sends);
         if let Some(h) = handler {
-            lock(&h).on_close(self, Some(io::ErrorKind::ConnectionAborted));
+            // Called from a callback, the same thread already holds this handler's lock:
+            // defer `on_close` to the timer thread instead of deadlocking on it.
+            let busy = match h.try_lock() {
+                Ok(mut h) => {
+                    h.on_close(self, Some(io::ErrorKind::ConnectionAborted));
+                    false
+                }
+                Err(std::sync::TryLockError::Poisoned(p)) => {
+                    p.into_inner()
+                        .on_close(self, Some(io::ErrorKind::ConnectionAborted));
+                    false
+                }
+                Err(std::sync::TryLockError::WouldBlock) => true,
+            };
+            if busy {
+                lock(&inner.deferred_close).push((
+                    h,
+                    self.clone(),
+                    Some(io::ErrorKind::ConnectionAborted),
+                ));
+            }
         }
     }
 

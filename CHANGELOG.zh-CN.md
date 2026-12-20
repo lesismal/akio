@@ -34,6 +34,15 @@ akio 的所有重要变更都记录在这里。格式遵循
   帧、时间戳和 RSA 算术；拒绝畸形 protobuf import 路径；把 CI 和文档资源固定到已验证
   版本。补充了相应回归测试，`cargo test --workspace` 通过。
 
+### 安全：中危审计问题修复（M14-T06）
+
+- **workspace**：完成全部 158 条中危问题：限制 BitTorrent tracker、peer/DHT 路由，
+  HTTP/2/3 流与响应状态，WebRTC/ICE/QUIC/SCTP 状态，TLS、DTLS 与 TURN/SOCKS 握手，
+  WebDAV ACL 顺序、锁、SEARCH 与版本存储，protobuf 递归，Wasm fuel，zstd/brotli/解析器
+  分配，以及 regex/ARPc 工作量。加固数值路径、默认地址策略和 CI action 固定。安全默认值
+  更严格：RTSP Basic 认证与 WebDAV PROXY 协议信任需要显式开启，非全局 BitTorrent
+  tracker/peer 需要显式过滤器。补充了回归测试，`cargo test --workspace` 通过。
+
 ## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布

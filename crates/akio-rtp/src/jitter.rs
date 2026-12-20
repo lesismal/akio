@@ -375,6 +375,15 @@ impl<T> JitterBuffer<T> {
         let ext_ts = self.extend_ts(seq, ts);
         let ts_us = self.media_us(ext_ts);
         let now_us = self.since_epoch(arrival);
+        if ts_us.saturating_sub(now_us) > us(self.bounds.max) {
+            // A timestamp far ahead of its arrival is a discontinuity (possibly chosen by
+            // the peer): start the delay estimate and playout offset over instead of keeping
+            // a poisoned offset that only decreases one frame per second.
+            self.est = DelayEstimator::new(self.bounds.max);
+            self.target_us = us(self.bounds.min);
+            self.offset_us = None;
+            self.last_decrease_us = now_us;
+        }
         self.estimate(now_us, ts_us);
         self.adapt(now_us, seq, ext_ts, marker);
         if let Some((s, t)) = self.last_pushed {
@@ -458,10 +467,15 @@ impl<T> JitterBuffer<T> {
         }
     }
 
-    /// The playout instant (µs since the epoch) of a frame of media time `ts_us`: never
-    /// before the previous frame's.
-    fn playout_us(&self, ts_us: i64) -> i64 {
-        let p = ts_us + self.offset_us.unwrap_or(0);
+    /// The playout instant (µs since the epoch) of a frame of media time `ts_us` arriving at
+    /// `arrival`: at most `bounds.max` after its arrival (so a peer-chosen timestamp jump
+    /// cannot poison the head of the buffer), and never before the previous frame's.
+    fn playout_us(&self, ts_us: i64, arrival: Instant) -> i64 {
+        let p = ts_us.saturating_add(self.offset_us.unwrap_or(0));
+        let cap = self
+            .since_epoch(arrival)
+            .saturating_add(us(self.bounds.max));
+        let p = p.min(cap);
         self.last_out.map_or(p, |(_, _, last)| p.max(last))
     }
 
@@ -510,7 +524,7 @@ impl<T> JitterBuffer<T> {
     #[must_use]
     pub fn poll_timeout(&self) -> Option<Instant> {
         self.slots.iter().find_map(|s| match s {
-            Slot::Frame(e) => Some(self.at(self.playout_us(e.ts_us))),
+            Slot::Frame(e) => Some(self.at(self.playout_us(e.ts_us, e.arrival))),
             _ => None,
         })
     }
@@ -537,7 +551,7 @@ impl<T> JitterBuffer<T> {
         let Some(Slot::Frame(e)) = self.slots.pop_front() else {
             return None;
         };
-        let p = self.playout_us(e.ts_us);
+        let p = self.playout_us(e.ts_us, e.arrival);
         self.frames -= 1;
         self.bytes -= e.bytes;
         self.head = Some(head + 1);

@@ -255,6 +255,10 @@ pub struct TurnConfig {
     /// Connections of one TCP allocation, connecting, waiting for a ConnectionBind or bound
     /// (64): Connect beyond is refused with 508, peers' connections beyond are closed.
     pub max_tcp_connections: usize,
+    /// Failed long-term credential checks (per source address and per username) before a
+    /// lockout starts (5); the lockout doubles on each further failure, 1 s up to 60 s, and
+    /// clears on success or after 60 s without a failure. 0 disables the limit.
+    pub max_auth_failures: usize,
     /// Bytes a TCP relay holds per direction (64 KiB): a peer's data waiting for the client's
     /// ConnectionBind (reading the peer pauses at this mark, which closes its TCP window), and
     /// the send queue of one side at which reading the other side pauses until it drains.
@@ -379,6 +383,7 @@ impl TurnConfig {
             max_stream_queue: 256 * 1024,
             tcp_relays: true,
             max_tcp_connections: 64,
+            max_auth_failures: 5,
             tcp_relay_buffer: 64 * 1024,
             tcp_connect_timeout: Duration::from_secs(30),
             copy_dscp: true,
@@ -446,6 +451,7 @@ impl TurnConfig {
             max_permissions: self.max_permissions,
             max_channels: self.max_channels,
             max_tcp_connections: self.max_tcp_connections,
+            max_auth_failures: self.max_auth_failures,
         }
     }
 
@@ -631,6 +637,8 @@ struct Allocation {
     /// The `ADDRESS-ERROR-CODE` of a dual allocation that got one family (family, code), for
     /// retransmissions of the Allocate.
     addr_error: Option<(u8, u16)>,
+    /// The `EVEN-PORT` reservation this allocation created, if any.
+    reserved: Option<[u8; 8]>,
     perms: HashMap<IpAddr, Instant>,
     chans: HashMap<u16, (SocketAddr, Instant)>,
     chan_of: HashMap<SocketAddr, u16>,
@@ -908,6 +916,8 @@ pub struct TurnLimits {
     pub max_channels: usize,
     /// [`TurnConfig::max_tcp_connections`].
     pub max_tcp_connections: usize,
+    /// [`TurnConfig::max_auth_failures`]: failed credential checks before a lockout.
+    pub max_auth_failures: usize,
 }
 
 /// [`TurnLimits`] read without a lock by every shard: a field each. A change racing a request
@@ -915,8 +925,8 @@ pub struct TurnLimits {
 struct LiveLimits {
     /// Nanoseconds: default, max, permission, channel, nonce lifetimes.
     lifetimes: [AtomicU64; 5],
-    /// Allocations, per user, permissions, channels, TCP connections.
-    caps: [AtomicUsize; 5],
+    /// Allocations, per user, permissions, channels, TCP connections, auth failures.
+    caps: [AtomicUsize; 6],
 }
 
 impl LiveLimits {
@@ -925,7 +935,7 @@ impl LiveLimits {
         let c = || AtomicUsize::new(0);
         let live = LiveLimits {
             lifetimes: [z(), z(), z(), z(), z()],
-            caps: [c(), c(), c(), c(), c()],
+            caps: [c(), c(), c(), c(), c(), c()],
         };
         live.set(l);
         live
@@ -949,6 +959,7 @@ impl LiveLimits {
             l.max_permissions,
             l.max_channels,
             l.max_tcp_connections,
+            l.max_auth_failures,
         ];
         for (a, c) in self.caps.iter().zip(cs) {
             a.store(c, Ordering::Relaxed);
@@ -969,6 +980,7 @@ impl LiveLimits {
             max_permissions: c(2),
             max_channels: c(3),
             max_tcp_connections: c(4),
+            max_auth_failures: c(5),
         }
     }
 }
@@ -1018,6 +1030,83 @@ struct RequestLimiter {
     total: TokenBucket,
 }
 
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
+const AUTH_FAIL_BACKOFF: Duration = Duration::from_secs(1);
+const AUTH_FAIL_BACKOFF_MAX: Duration = Duration::from_secs(60);
+const MAX_AUTH_FAIL_KEYS: usize = 4096;
+
+#[derive(Clone, Copy)]
+struct AuthFail {
+    failures: u32,
+    blocked_until: Option<Instant>,
+    last: Instant,
+}
+
+impl AuthFail {
+    fn blocked(&mut self, now: Instant) -> bool {
+        if now.saturating_duration_since(self.last) >= AUTH_FAIL_WINDOW {
+            self.failures = 0;
+            self.blocked_until = None;
+        }
+        self.blocked_until.is_some_and(|until| now < until)
+    }
+}
+
+#[derive(Default)]
+struct AuthLimiter {
+    sources: HashMap<IpAddr, AuthFail>,
+    users: HashMap<String, AuthFail>,
+}
+
+fn note_auth_failure<K: Eq + std::hash::Hash + Clone>(
+    map: &mut HashMap<K, AuthFail>,
+    key: K,
+    now: Instant,
+    threshold: usize,
+) {
+    if !map.contains_key(&key) && map.len() >= MAX_AUTH_FAIL_KEYS {
+        let idle = map
+            .iter()
+            .filter(|(_, s)| s.blocked_until.is_none_or(|until| now >= until))
+            .min_by_key(|(_, s)| s.last)
+            .map(|(k, _)| k.clone());
+        let victim = idle.or_else(|| {
+            map.iter()
+                .min_by_key(|(_, s)| s.last)
+                .map(|(k, _)| k.clone())
+        });
+        if let Some(victim) = victim {
+            map.remove(&victim);
+        }
+    }
+    let s = map.entry(key).or_insert(AuthFail {
+        failures: 0,
+        blocked_until: None,
+        last: now,
+    });
+    if now.saturating_duration_since(s.last) >= AUTH_FAIL_WINDOW {
+        s.failures = 0;
+        s.blocked_until = None;
+    }
+    s.failures = s.failures.saturating_add(1);
+    s.last = now;
+    if s.failures as usize >= threshold {
+        let shift = (s.failures as usize - threshold).min(16);
+        let delay = AUTH_FAIL_BACKOFF
+            .saturating_mul(1u32 << shift)
+            .min(AUTH_FAIL_BACKOFF_MAX);
+        s.blocked_until = Some(now + delay);
+    }
+}
+
+/// A port set aside by `EVEN-PORT`'s R bit until its token is claimed or it expires; it is
+/// charged to the creating user's allocation quota until then.
+struct Reservation {
+    relay: SocketAddr,
+    expires: Instant,
+    user: String,
+}
+
 /// What the shards of one server share: the settings and nonce key (read without a lock), the
 /// limits (atomics, read without a lock), the credentials (read-locked per request), and the
 /// server-wide quotas and `EVEN-PORT` reservations (locked only by Allocate, allocation removal
@@ -1041,11 +1130,13 @@ pub(crate) struct Shared {
     per_user: Mutex<HashMap<String, usize>>,
     /// Relays set aside by `EVEN-PORT` with the R bit, by `RESERVATION-TOKEN`: the token may
     /// come from another 5-tuple, which may live in another shard.
-    reservations: Mutex<HashMap<[u8; 8], (SocketAddr, Instant)>>,
+    reservations: Mutex<HashMap<[u8; 8], Reservation>>,
     /// The next `CONNECTION-ID` (from a random start, never 0), server-wide.
     next_conn: AtomicU32,
     /// Request-response budgets for sources that have not authenticated yet.
     requests: Mutex<RequestLimiter>,
+    /// Failed credential checks per source address and per username.
+    auth_failures: Mutex<AuthLimiter>,
 }
 
 /// The nonce key derived from a shared `nonce_secret`.
@@ -1089,7 +1180,43 @@ impl Shared {
                 sources: HashMap::new(),
                 total: TokenBucket::full(OVERALL_BURST, epoch),
             }),
+            auth_failures: Mutex::new(AuthLimiter::default()),
         }
+    }
+
+    /// Whether `user` at `client` may try its credentials now (no active per-source or
+    /// per-username lockout).
+    fn auth_allowed(&self, now: Instant, client: SocketAddr, user: &str) -> bool {
+        if self.limits().max_auth_failures == 0 {
+            return true;
+        }
+        let ip = client.ip().to_canonical();
+        let mut state = lock(&self.auth_failures);
+        let source_blocked = state.sources.get_mut(&ip).is_some_and(|s| s.blocked(now));
+        let user_blocked = state.users.get_mut(user).is_some_and(|s| s.blocked(now));
+        !source_blocked && !user_blocked
+    }
+
+    /// Counts a failed credential check; past the configured threshold the source and
+    /// username get a doubling lockout.
+    fn auth_check_failed(&self, now: Instant, client: SocketAddr, user: &str) {
+        let threshold = self.limits().max_auth_failures;
+        if threshold == 0 {
+            return;
+        }
+        let ip = client.ip().to_canonical();
+        let mut state = lock(&self.auth_failures);
+        let AuthLimiter { sources, users } = &mut *state;
+        note_auth_failure(sources, ip, now, threshold);
+        note_auth_failure(users, user.to_owned(), now, threshold);
+    }
+
+    /// Clears the failure counts of `client` and `user` after a successful check.
+    fn auth_check_succeeded(&self, client: SocketAddr, user: &str) {
+        let ip = client.ip().to_canonical();
+        let mut state = lock(&self.auth_failures);
+        state.sources.remove(&ip);
+        state.users.remove(user);
     }
 
     /// Whether a request from `client`, which has not authenticated yet, may be answered now
@@ -1302,6 +1429,7 @@ impl Shared {
         };
         let ok = realm == self.cfg.realm
             && self.nonce_valid(now, client, nonce)
+            && self.auth_allowed(now, client, user)
             && self.key_for(&m, user, realm).is_some();
         if ok {
             ips.extend(self.cfg.relay_ip_for(v6));
@@ -1841,6 +1969,15 @@ impl TurnCore {
             .get(&peer)
             .copied()
             .filter(|c| a.chans.get(c).is_some_and(|&(_, e)| e > now));
+        if ch.is_none() {
+            // A Data indication must fit one STUN message: 20-byte header, XOR-PEER-ADDRESS
+            // (24 bytes for IPv6, 12 for IPv4), DATA attribute header and 4-byte padding.
+            let peer_attr = if peer.is_ipv6() { 24 } else { 12 };
+            let room = usize::from(u16::MAX) - peer_attr - 4;
+            if data.len() > (room & !3) {
+                return false;
+            }
+        }
         let out = if env.pads_channel_data(client) {
             IpFields::default()
         } else {
@@ -2000,21 +2137,18 @@ impl TurnCore {
     /// Frees expired allocations (closing their relays), permissions and channels. Call it
     /// about once a second.
     pub fn handle_timeout(&mut self, now: Instant, env: &mut dyn TurnEnv) {
-        let stale: Vec<SocketAddr> = {
+        let stale: Vec<Reservation> = {
             let mut res = lock(&self.shared.reservations);
-            let mut out = Vec::new();
-            res.retain(|_, (r, e)| {
-                if *e <= now {
-                    out.push(*r);
-                    false
-                } else {
-                    true
-                }
-            });
-            out
+            let expired: Vec<[u8; 8]> = res
+                .iter()
+                .filter(|(_, r)| r.expires <= now)
+                .map(|(&t, _)| t)
+                .collect();
+            expired.into_iter().filter_map(|t| res.remove(&t)).collect()
         };
         for r in stale {
-            env.close_relay(r);
+            self.shared.release(&r.user);
+            env.close_relay(r.relay);
         }
         let dead: Vec<SocketAddr> = self
             .allocs
@@ -2054,12 +2188,13 @@ impl TurnCore {
 
     /// Removes every allocation (closing the relays): server shutdown.
     pub fn close_all(&mut self, env: &mut dyn TurnEnv) {
-        let res: Vec<SocketAddr> = lock(&self.shared.reservations)
+        let res: Vec<Reservation> = lock(&self.shared.reservations)
             .drain()
-            .map(|(_, (r, _))| r)
+            .map(|(_, r)| r)
             .collect();
         for r in res {
-            env.close_relay(r);
+            self.shared.release(&r.user);
+            env.close_relay(r.relay);
         }
         let all: Vec<SocketAddr> = self.allocs.keys().copied().collect();
         for c in all {
@@ -2076,6 +2211,13 @@ impl TurnCore {
 
     fn remove(&mut self, client: SocketAddr, why: FreeReason, env: &mut dyn TurnEnv) {
         if let Some(a) = self.allocs.remove(&client) {
+            if let Some(res) = a
+                .reserved
+                .and_then(|t| lock(&self.shared.reservations).remove(&t))
+            {
+                self.shared.release(&res.user);
+                env.close_relay(res.relay);
+            }
             self.shared.release(&a.user);
             if self.shared.cfg.on_event.is_some() {
                 self.events.push(TurnEvent {
@@ -2248,12 +2390,19 @@ impl TurnCore {
             env.send_to_client(client, &out);
             return true;
         }
+        if !self.shared.auth_allowed(now, client, user) {
+            let out = self.challenge(now, client, m, 401, "Unauthorized");
+            env.send_to_client(client, &out);
+            return true;
+        }
         let Some(key) = self.shared.key_for(m, user, realm) else {
+            self.shared.auth_check_failed(now, client, user);
             let out = self.challenge(now, client, m, 401, "Unauthorized");
             env.send_to_client(client, &out);
             self.auth_failed(m, client, 401);
             return true;
         };
+        self.shared.auth_check_succeeded(client, user);
         self.shared.mark_proven(now, client);
         // Section 7.2: a server that cannot set DF treats an Allocate's DONT-FRAGMENT as
         // unknown and comprehension-required.
@@ -2389,7 +2538,7 @@ impl TurnCore {
         // Server-wide and per-user quotas: O(1), shared by every shard. A dual allocation is
         // one allocation.
         self.shared.reserve(user)?;
-        let (relay, reserved) = match self.open_for(now, client, ip, token, even, env) {
+        let (relay, reserved) = match self.open_for(now, client, ip, token, even, user, env) {
             Ok(r) => r,
             Err(r) => {
                 self.shared.release(user);
@@ -2402,7 +2551,7 @@ impl TurnCore {
             // The IPv6 one, or the reason it is missing (step 9: a partial success).
             match self.shared.cfg.relay_ip_for(true) {
                 None => addr_error = Some((2, 440)),
-                Some(ip6) => match self.open_for(now, client, ip6, None, even, env) {
+                Some(ip6) => match self.open_for(now, client, ip6, None, even, user, env) {
                     Ok((r6, _)) => relays.push(r6),
                     Err(_) => addr_error = Some((2, 508)),
                 },
@@ -2465,6 +2614,7 @@ impl TurnCore {
         ip: IpAddr,
         token: Option<[u8; 8]>,
         even: Option<&[u8]>,
+        user: &str,
         env: &mut dyn TurnEnv,
     ) -> Result<(SocketAddr, Option<[u8; 8]>), Reject> {
         let full = || Reject(508, "Insufficient Capacity");
@@ -2473,12 +2623,14 @@ impl TurnCore {
             (Some(t), _) => {
                 let taken = lock(&self.shared.reservations).remove(&t);
                 match taken {
-                    Some((r, exp)) if exp > now => {
-                        env.adopt_relay(r);
-                        Ok((r, None))
+                    Some(r) if r.expires > now => {
+                        self.shared.release(&r.user);
+                        env.adopt_relay(r.relay);
+                        Ok((r.relay, None))
                     }
-                    Some((r, _)) => {
-                        env.close_relay(r);
+                    Some(r) => {
+                        self.shared.release(&r.user);
+                        env.close_relay(r.relay);
                         Err(full())
                     }
                     None => Err(full()),
@@ -2489,9 +2641,23 @@ impl TurnCore {
                 let (r, next) = self.open_even(client, ip, reserve, env).ok_or_else(full)?;
                 let mut reserved = None;
                 if let Some(next) = next {
+                    // An outstanding reservation counts against the same allocation quota
+                    // until it is claimed or expires.
+                    if self.shared.reserve(user).is_err() {
+                        env.close_relay(next);
+                        env.close_relay(r);
+                        return Err(full());
+                    }
                     let mut t = [0u8; 8];
                     crate::fill_random(&mut t);
-                    lock(&self.shared.reservations).insert(t, (next, now + RESERVATION_LIFETIME));
+                    lock(&self.shared.reservations).insert(
+                        t,
+                        Reservation {
+                            relay: next,
+                            expires: now + RESERVATION_LIFETIME,
+                            user: user.to_owned(),
+                        },
+                    );
                     reserved = Some(t);
                 }
                 Ok((r, reserved))
@@ -2553,6 +2719,7 @@ impl TurnCore {
                 key,
                 created_tid: m.transaction_id(),
                 addr_error,
+                reserved,
                 perms: HashMap::new(),
                 chans: HashMap::new(),
                 chan_of: HashMap::new(),
@@ -2955,13 +3122,21 @@ impl TurnCore {
                 None,
             ));
         }
+        if !self.shared.auth_allowed(now, data_client, user) {
+            return Some((
+                self.challenge(now, data_client, m, 401, "Unauthorized"),
+                None,
+            ));
+        }
         let Some(key) = self.shared.key_for(m, user, realm) else {
+            self.shared.auth_check_failed(now, data_client, user);
             self.auth_failed(m, data_client, 401);
             return Some((
                 self.challenge(now, data_client, m, 401, "Unauthorized"),
                 None,
             ));
         };
+        self.shared.auth_check_succeeded(data_client, user);
         self.shared.mark_proven(now, data_client);
         let bad = |core: &mut Self| {
             core.refused(m, user, data_client, 400);
@@ -3592,6 +3767,112 @@ mod tests {
         sh.release("v");
         assert!(lock(&sh.per_user).is_empty());
         assert_eq!(sh.allocations.load(Ordering::Relaxed), 0);
+    }
+
+    /// Failed credential checks lock out the source and the username, double the lockout on
+    /// another failure, and clear on success.
+    #[test]
+    fn failed_auth_is_locked_out_per_source_and_user() {
+        let now = Instant::now();
+        let core = turn_core(now);
+        let sh = &core.shared;
+        for _ in 0..5 {
+            assert!(sh.auth_allowed(now, CLIENT, "u"));
+            sh.auth_check_failed(now, CLIENT, "u");
+        }
+        assert!(!sh.auth_allowed(now, CLIENT, "u"));
+        let other: SocketAddr = "10.0.0.9:5000".parse().unwrap();
+        assert!(!sh.auth_allowed(now, CLIENT, "other"), "source lockout");
+        assert!(!sh.auth_allowed(now, other, "u"), "username lockout");
+        assert!(sh.auth_allowed(now, other, "other"));
+        // After the first second the lockout is over; one more failure doubles it.
+        let later = now + Duration::from_secs(1);
+        assert!(sh.auth_allowed(later, CLIENT, "u"));
+        sh.auth_check_failed(later, CLIENT, "u");
+        assert!(!sh.auth_allowed(later, CLIENT, "u"));
+        assert!(!sh.auth_allowed(later + Duration::from_secs(1), CLIENT, "u"));
+        let later = later + Duration::from_secs(2);
+        assert!(sh.auth_allowed(later, CLIENT, "u"));
+        sh.auth_check_succeeded(CLIENT, "u");
+        assert!(sh.auth_allowed(later, CLIENT, "u"));
+        // A success clears both counters; failures decay after the window too.
+        sh.auth_check_failed(later, CLIENT, "u");
+        assert!(sh.auth_allowed(later + Duration::from_secs(61), CLIENT, "u"));
+    }
+
+    /// An EVEN-PORT reservation is charged to the creating user's allocation quota, its
+    /// socket is closed on failure/removal, and deleting the allocation frees both.
+    #[test]
+    fn even_port_reservation_uses_quota_and_is_dropped_with_allocation() {
+        #[derive(Default)]
+        struct EvenEnv {
+            next: u16,
+            open: Vec<SocketAddr>,
+            sent: Vec<Vec<u8>>,
+        }
+        impl TurnEnv for EvenEnv {
+            fn send_to_client(&mut self, _: SocketAddr, data: &[u8]) {
+                self.sent.push(data.to_vec());
+            }
+            fn send_to_peer(&mut self, _: SocketAddr, _: SocketAddr, _: &[u8]) {}
+            fn open_relay(&mut self, _: SocketAddr, addr: SocketAddr) -> io::Result<SocketAddr> {
+                let port = if addr.port() != 0 {
+                    addr.port()
+                } else {
+                    if self.next == 0 {
+                        self.next = 40_000;
+                    }
+                    let p = self.next;
+                    self.next = self.next.saturating_add(2);
+                    p
+                };
+                let r = SocketAddr::new(addr.ip(), port);
+                self.open.push(r);
+                Ok(r)
+            }
+            fn close_relay(&mut self, relay: SocketAddr) {
+                self.open.retain(|r| *r != relay);
+            }
+        }
+        let now = Instant::now();
+        let mut core = turn_core(now);
+        let mut limits = core.limits();
+        limits.max_allocations = 1;
+        core.set_limits(limits);
+        let mut env = EvenEnv::default();
+        let allocate = || {
+            req(Method::ALLOCATE)
+                .u32(attr::REQUESTED_TRANSPORT, 17 << 24)
+                .attr(attr::EVEN_PORT, &[0x80])
+        };
+        let m = authed(&core, now, CLIENT, allocate());
+        core.handle_client(now, CLIENT, &m, &mut env);
+        let resp = Message::parse(env.sent.last().unwrap()).unwrap();
+        assert_eq!(resp.error_code().map(|e| e.0), Some(508));
+        assert!(env.open.is_empty());
+        assert_eq!(core.shared.allocations.load(Ordering::Relaxed), 0);
+        assert!(lock(&core.shared.reservations).is_empty());
+
+        let mut limits = core.limits();
+        limits.max_allocations = 2;
+        core.set_limits(limits);
+        let m = authed(&core, now, CLIENT, allocate());
+        core.handle_client(now, CLIENT, &m, &mut env);
+        let resp = Message::parse(env.sent.last().unwrap()).unwrap();
+        assert_eq!(resp.class(), Class::Success);
+        assert_eq!(core.shared.allocations.load(Ordering::Relaxed), 2);
+        assert_eq!(lock(&core.shared.reservations).len(), 1);
+        assert_eq!(env.open.len(), 2);
+
+        core.remove_client(CLIENT, &mut env);
+        assert_eq!(core.shared.allocations.load(Ordering::Relaxed), 0);
+        assert!(lock(&core.shared.reservations).is_empty());
+        assert!(env.open.is_empty());
+        // The quota and sockets can be allocated again now.
+        let m = authed(&core, now, CLIENT, allocate());
+        core.handle_client(now, CLIENT, &m, &mut env);
+        let resp = Message::parse(env.sent.last().unwrap()).unwrap();
+        assert_eq!(resp.class(), Class::Success);
     }
 
     /// Unauthenticated responses are minimal (no SOFTWARE) and bounded per source; a source

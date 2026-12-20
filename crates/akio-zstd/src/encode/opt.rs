@@ -6,7 +6,7 @@
 
 use super::{Encoder, MIN_MATCH, Seq, offset_value, update_reps};
 use crate::tables::{
-    LL_BITS, LL_DEFAULT_LOG, LL_DEFAULT_NORM, ML_BITS, ML_DEFAULT_LOG, ML_DEFAULT_NORM,
+    LL_BITS, LL_DEFAULT_LOG, LL_DEFAULT_NORM, MAX_LL, ML_BITS, ML_DEFAULT_LOG, ML_DEFAULT_NORM,
     OF_DEFAULT_LOG, OF_DEFAULT_NORM, highbit, ll_code, ml_code,
 };
 
@@ -153,7 +153,7 @@ impl Costs {
     /// The cost of the literal length code of `ll` literals.
     #[inline]
     fn lit_len(&self, ll: usize) -> f32 {
-        let llc = usize::from(ll_code(ll as u32));
+        let llc = (usize::from(ll_code(ll as u32))).min(MAX_LL);
         self.ll[llc] + f32::from(LL_BITS[llc])
     }
 
@@ -494,5 +494,18 @@ impl Encoder<'_> {
         }
         self.lits.extend_from_slice(&d[anchor..end]);
         // Positions past the block's last match are entered later, as in the other parsers.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_length_codes_are_clamped_to_the_table() {
+        let c = Costs::empty();
+        for ll in [0usize, 1, 131_071, 131_072, 1 << 20] {
+            let _ = c.lit_len(ll);
+        }
     }
 }

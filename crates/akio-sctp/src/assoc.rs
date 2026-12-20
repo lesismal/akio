@@ -2,7 +2,7 @@
 //! 8260 §2.2), shutdown and abort (§9), chunk dispatch, stream reset (RFC 6525) and the data
 //! channel layer (RFC 8831 / 8832).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use akio_crypto::hash::Sha256;
@@ -33,6 +33,10 @@ const COOKIE_MAC_LEN: usize = 16;
 const STREAMS: u16 = u16::MAX;
 /// Peer RE-CONFIG requests remembered for retransmissions.
 const PEER_REQUESTS: usize = 16;
+/// Most channels one association keeps open (peer-opened channels past it are refused).
+const MAX_PEER_CHANNELS: usize = 1024;
+/// Most label and protocol bytes kept across all channels of one association.
+const MAX_CHANNEL_LABEL_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -158,6 +162,10 @@ pub struct Association {
     tx: Sender,
     rx: Receiver,
     channels: BTreeMap<u16, Channel>,
+    /// Sum of label and protocol bytes of all channels.
+    channel_label_bytes: usize,
+    /// Sum of bytes held in all channels' deprecated partial-message buffers.
+    partial_bytes: usize,
     // RE-CONFIG (RFC 6525).
     next_req_seq: u32,
     out_request: Option<OutRequest>,
@@ -168,7 +176,7 @@ pub struct Association {
     /// The peer's Incoming SSN Reset Request waiting for our Outgoing one.
     incoming_req: Option<u32>,
     /// Streams without a channel whose outgoing side the peer asked us to reset.
-    forced_out: Vec<u16>,
+    forced_out: BTreeSet<u16>,
     // HEARTBEAT (RFC 9260 §8.3).
     hb_timer: Option<Instant>,
     hb_deadline: Option<Instant>,
@@ -253,6 +261,8 @@ impl Association {
             t2: None,
             t2_count: 0,
             channels: BTreeMap::new(),
+            channel_label_bytes: 0,
+            partial_bytes: 0,
             next_req_seq: my_initial_tsn,
             out_request: None,
             reconfig_send: false,
@@ -260,7 +270,7 @@ impl Association {
             peer_req_expected: 0,
             peer_reqs: VecDeque::new(),
             incoming_req: None,
-            forced_out: Vec::new(),
+            forced_out: BTreeSet::new(),
             hb_timer: None,
             hb_deadline: None,
             hb_outstanding: None,
@@ -681,6 +691,8 @@ impl Association {
             }
         }
         self.channels.clear();
+        self.channel_label_bytes = 0;
+        self.partial_bytes = 0;
         self.ctrl.clear();
         self.delivered.clear();
         self.low_buf.clear();
@@ -769,6 +781,8 @@ impl Association {
             }
         }
         self.channels.clear();
+        self.channel_label_bytes = 0;
+        self.partial_bytes = 0;
         self.events.push_back(Event::Closed);
     }
 
@@ -947,6 +961,10 @@ impl Association {
                     self.tx.on_sack(now, &s, &mut low);
                     self.emit_low(&mut low);
                     self.low_buf = low;
+                    if self.tx.take_renege_violation() {
+                        self.abort_with(packet::CAUSE_PROTOCOL_VIOLATION);
+                        return false;
+                    }
                 }
             }
             CT_HEARTBEAT => {
@@ -1004,11 +1022,14 @@ impl Association {
                     let mut out = std::mem::take(&mut self.delivered);
                     self.rx.on_iforward_tsn(f.new_cum_tsn, &f.streams, &mut out);
                     self.delivered = out;
+                    let mut freed = 0usize;
                     for &(s, _, _) in &f.streams {
                         if let Some(ch) = self.channels.get_mut(&s) {
+                            freed += ch.partial.len();
                             ch.partial.clear();
                         }
                     }
+                    self.partial_bytes = self.partial_bytes.saturating_sub(freed);
                 }
             }
             CT_FORWARD_TSN if connected && !self.tx.idata => {
@@ -1016,11 +1037,14 @@ impl Association {
                     let mut out = std::mem::take(&mut self.delivered);
                     self.rx.on_forward_tsn(f.new_cum_tsn, &f.streams, &mut out);
                     self.delivered = out;
+                    let mut freed = 0usize;
                     for &(s, _) in &f.streams {
                         if let Some(ch) = self.channels.get_mut(&s) {
+                            freed += ch.partial.len();
                             ch.partial.clear();
                         }
                     }
+                    self.partial_bytes = self.partial_bytes.saturating_sub(freed);
                 }
             }
             CT_RECONFIG if connected => {
@@ -1084,6 +1108,7 @@ impl Association {
                     (m.data, binary)
                 } else {
                     let mut d = std::mem::take(&mut ch.partial);
+                    self.partial_bytes = self.partial_bytes.saturating_sub(d.len());
                     if d.len() + m.data.len() > max {
                         return;
                     }
@@ -1092,10 +1117,15 @@ impl Association {
                 }
             }
             PPID_STRING_PARTIAL | PPID_BINARY_PARTIAL => {
-                if ch.partial.len() + m.data.len() <= max {
+                if ch.partial.len() + m.data.len() <= max
+                    && self.partial_bytes.saturating_add(m.data.len()) <= max
+                {
                     ch.partial.extend_from_slice(&m.data);
+                    self.partial_bytes += m.data.len();
                 } else {
+                    let old = ch.partial.len();
                     ch.partial.clear();
+                    self.partial_bytes = self.partial_bytes.saturating_sub(old);
                 }
                 return;
             }
@@ -1110,6 +1140,13 @@ impl Association {
         });
     }
 
+    /// Refuses a peer-opened channel: drops any incoming state for the stream and asks the
+    /// peer to reset it, without retaining label/protocol data or queueing a DCEP ACK.
+    fn refuse_peer_channel(&mut self, stream: u16) {
+        self.rx.reset_stream(stream);
+        self.forced_out.insert(stream);
+    }
+
     fn on_dcep(&mut self, stream: u16, msg: &[u8]) {
         match msg.first() {
             Some(&dcep::MSG_OPEN) => {
@@ -1119,6 +1156,15 @@ impl Association {
                 let Some(open) = Open::parse(msg) else {
                     return;
                 };
+                let label_bytes = open.label.len().saturating_add(open.protocol.len());
+                if self.channels.len() >= MAX_PEER_CHANNELS
+                    || self.channel_label_bytes.saturating_add(label_bytes)
+                        > MAX_CHANNEL_LABEL_BYTES
+                {
+                    self.refuse_peer_channel(stream);
+                    return;
+                }
+                self.channel_label_bytes += label_bytes;
                 self.channels.insert(
                     stream,
                     Channel {
@@ -1229,6 +1275,10 @@ impl Association {
                 protocol: opts.protocol.clone(),
             });
         }
+        self.channel_label_bytes = self
+            .channel_label_bytes
+            .saturating_add(opts.label.len())
+            .saturating_add(opts.protocol.len());
         self.channels.insert(
             stream,
             Channel {
@@ -1390,8 +1440,14 @@ impl Association {
             ch.out_reset = OutReset::Queued;
             self.after(now);
         } else {
+            let Some(ch) = self.channels.remove(&stream) else {
+                return;
+            };
             let announced = ch.announced;
-            self.channels.remove(&stream);
+            self.channel_label_bytes = self
+                .channel_label_bytes
+                .saturating_sub(ch.label.len() + ch.protocol.len());
+            self.partial_bytes = self.partial_bytes.saturating_sub(ch.partial.len());
             self.tx.drop_pending_stream(stream);
             if announced {
                 self.events.push_back(Event::ChannelClose { stream });
@@ -1561,9 +1617,7 @@ impl Association {
                     any = true;
                 }
                 None => {
-                    if !self.forced_out.contains(&s) {
-                        self.forced_out.push(s);
-                    }
+                    self.forced_out.insert(s);
                     any = true;
                 }
             }
@@ -1635,6 +1689,7 @@ impl Association {
         for ch in self.channels.values_mut() {
             ch.partial.clear();
         }
+        self.partial_bytes = 0;
         let tsns = Some((sender_next, receiver_next));
         self.record_request(PeerRequest {
             req_seq,
@@ -1684,10 +1739,12 @@ impl Association {
         } else {
             streams
         };
+        let mut freed = 0usize;
         for &s in streams {
             self.rx.reset_stream(s);
             if let Some(ch) = self.channels.get_mut(&s) {
                 ch.in_reset = true;
+                freed += ch.partial.len();
                 ch.partial.clear();
                 if !ch.closing {
                     ch.closing = true;
@@ -1696,6 +1753,7 @@ impl Association {
             }
             self.maybe_finish_close(s);
         }
+        self.partial_bytes = self.partial_bytes.saturating_sub(freed);
     }
 
     fn maybe_finish_close(&mut self, stream: u16) {
@@ -1705,6 +1763,10 @@ impl Association {
             .is_some_and(|c| c.in_reset && c.out_reset == OutReset::Done);
         if done {
             if let Some(ch) = self.channels.remove(&stream) {
+                self.channel_label_bytes = self
+                    .channel_label_bytes
+                    .saturating_sub(ch.label.len() + ch.protocol.len());
+                self.partial_bytes = self.partial_bytes.saturating_sub(ch.partial.len());
                 self.tx.forget_stream(stream);
                 if ch.announced {
                     self.events.push_back(Event::ChannelClose { stream });
@@ -1721,7 +1783,7 @@ impl Association {
         let max = (self.cfg.mtu.saturating_sub(12 + 4 + 16)) / 2;
         let mut streams = Vec::new();
         while streams.len() < max {
-            match self.forced_out.pop() {
+            match self.forced_out.pop_last() {
                 Some(s) => streams.push(s),
                 None => break,
             }
@@ -1866,5 +1928,83 @@ impl Association {
         // RFC 9653: zero checksum once the peer announced SCTP over DTLS (never on this
         // path's INIT, INIT ACK or COOKIE ECHO, which go out before the association is up).
         Some(w.finish_with(self.zero_checksum()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assoc(cfg: Config) -> Association {
+        Association::with_random(cfg, Instant::now(), [7; 40])
+    }
+
+    fn open(label: &str, protocol: &str) -> Vec<u8> {
+        Open {
+            ordered: true,
+            reliability: Reliability::Reliable,
+            priority: 256,
+            label: label.into(),
+            protocol: protocol.into(),
+        }
+        .encode()
+    }
+
+    /// Peer-opened channels are capped, and a refused OPEN does not retain its label bytes.
+    #[test]
+    fn peer_channel_count_and_label_bytes_are_bounded() {
+        let mut a = assoc(Config::new(true));
+        for stream in 0..MAX_PEER_CHANNELS as u16 {
+            a.on_dcep(stream, &open("a", ""));
+        }
+        assert_eq!(a.channels.len(), MAX_PEER_CHANNELS);
+        a.on_dcep(MAX_PEER_CHANNELS as u16, &open("a", ""));
+        assert!(!a.channels.contains_key(&(MAX_PEER_CHANNELS as u16)));
+        assert!(a.forced_out.contains(&(MAX_PEER_CHANNELS as u16)));
+
+        let mut a = assoc(Config::new(true));
+        for stream in 0..4u16 {
+            a.on_dcep(stream, &open(&"x".repeat(60_000), ""));
+        }
+        assert_eq!(a.channels.len(), 4);
+        assert!(a.channel_label_bytes <= MAX_CHANNEL_LABEL_BYTES);
+        a.on_dcep(4, &open(&"x".repeat(60_000), ""));
+        assert_eq!(a.channels.len(), 4);
+        assert!(!a.channels.contains_key(&4));
+        assert!(a.forced_out.contains(&4));
+        assert!(a.channel_label_bytes <= MAX_CHANNEL_LABEL_BYTES);
+    }
+
+    /// Bytes in the deprecated per-channel partial buffers share one association budget; a
+    /// second channel cannot append past it, and dropping the partial releases its bytes.
+    #[test]
+    fn partial_channel_buffers_share_one_budget() {
+        let mut cfg = Config::new(true);
+        cfg.max_receive_message_size = 100;
+        let mut a = assoc(cfg);
+        a.on_dcep(0, &open("a", ""));
+        a.on_dcep(1, &open("b", ""));
+        a.on_message(Message {
+            stream: 0,
+            ppid: PPID_BINARY_PARTIAL,
+            data: vec![1u8; 100],
+        });
+        assert_eq!(a.partial_bytes, 100);
+        assert_eq!(a.channels[&0].partial.len(), 100);
+        a.on_message(Message {
+            stream: 1,
+            ppid: PPID_BINARY_PARTIAL,
+            data: vec![2u8; 1],
+        });
+        assert_eq!(a.partial_bytes, 100);
+        assert!(a.channels[&1].partial.is_empty());
+        // Completing with bytes that do not fit drops the partial and releases its budget.
+        a.on_message(Message {
+            stream: 0,
+            ppid: PPID_BINARY,
+            data: vec![3u8; 1],
+        });
+        assert_eq!(a.partial_bytes, 0);
+        assert!(a.channels[&0].partial.is_empty());
     }
 }

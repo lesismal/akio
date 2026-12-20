@@ -44,7 +44,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -71,6 +71,32 @@ const MAX_HANDSHAKE: usize = 4096;
 
 /// The same while GSS-API tokens are exchanged: one message (64 KiB token) and a little.
 const MAX_GSS_HANDSHAKE: usize = 4 + 65_535 + 4096;
+
+/// Most BIND requests waiting for their peer at once: each holds a listener and a thread.
+const MAX_BINDS: usize = 64;
+
+/// A BIND slot: decrements the shared count when the request's thread ends.
+struct BindSlot(Arc<AtomicUsize>);
+
+impl Drop for BindSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn try_bind_slot(binds: &Arc<AtomicUsize>) -> Option<BindSlot> {
+    let mut current = binds.load(Ordering::Acquire);
+    loop {
+        if current >= MAX_BINDS {
+            return None;
+        }
+        match binds.compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => return Some(BindSlot(binds.clone())),
+            Err(now) => current = now,
+        }
+    }
+}
 
 /// Queue size on the outgoing side above which reading from the incoming side pauses; also the
 /// most early data (sent before the upstream is connected) held for the upstream.
@@ -148,6 +174,9 @@ pub fn is_public(ip: IpAddr) -> bool {
                 || v6.is_loopback()
                 || v6.is_multicast()
                 || s[..6] == [0; 6] // IPv4-compatible (deprecated) and ::/96
+                || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001) // local-use NAT64 64:ff9b:1::/48
+                || s[..6] == [0, 0, 0, 0, 0xffff, 0] // IPv4-translatable ::ffff:0:0:0/96
+                || (s[0] == 0x2001 && s[1] == 0x0000) // Teredo 2001::/32
                 || (s[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
                 || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
                 || (s[0] & 0xffc0) == 0xfec0 // site-local fec0::/10 (deprecated)
@@ -878,6 +907,7 @@ pub struct Socks {
     engine: EngineRef,
     auth: Option<Auth>,
     auth_throttle: Arc<AuthThrottle>,
+    binds: Arc<AtomicUsize>,
     gss: Option<Arc<GssServer>>,
     allow: Option<Allow>,
     allow_socks4: bool,
@@ -906,6 +936,7 @@ impl Socks {
             engine,
             auth: None,
             auth_throttle: AuthThrottle::new(),
+            binds: Arc::new(AtomicUsize::new(0)),
             gss: None,
             allow: None,
             allow_socks4: true,
@@ -1091,6 +1122,7 @@ pub struct SocksSession {
     engine: EngineRef,
     auth: Option<Auth>,
     auth_throttle: Arc<AuthThrottle>,
+    binds: Arc<AtomicUsize>,
     gss: Option<Arc<GssServer>>,
     /// In a mutex only to keep the session `Sync`; reached through `&mut self` (`get_mut`).
     gss_ctx: Mutex<Option<Box<dyn gssapi::GssContext>>>,
@@ -1139,6 +1171,7 @@ impl Acceptor for Socks {
             engine: self.engine.clone(),
             auth: self.auth.clone(),
             auth_throttle: self.auth_throttle.clone(),
+            binds: self.binds.clone(),
             gss: self.gss.clone(),
             gss_ctx: Mutex::new(None),
             protection: gssapi::Protection::None,
@@ -1223,7 +1256,10 @@ pub(crate) fn parse_addr(atyp: u8, b: &[u8]) -> Option<(Dest, usize)> {
             o.copy_from_slice(&b[..16]);
             let port = u16::from_be_bytes([b[16], b[17]]);
             Some((
-                Dest::Addr(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(o)), port)),
+                Dest::Addr(udp::canon(SocketAddr::new(
+                    IpAddr::V6(Ipv6Addr::from(o)),
+                    port,
+                ))),
                 18,
             ))
         }
@@ -1428,6 +1464,9 @@ impl SocksSession {
         if !v5 && !local.is_ipv4() {
             return self.fail(c, bind_reply(v5, None, false));
         }
+        let Some(bind_slot) = try_bind_slot(&self.binds) else {
+            return self.fail(c, bind_reply(v5, None, false));
+        };
         let listener = match std::net::TcpListener::bind(local) {
             Ok(l) if l.set_nonblocking(true).is_ok() => l,
             _ => return self.fail(c, bind_reply(v5, None, false)),
@@ -1458,6 +1497,7 @@ impl SocksSession {
         let spawned = std::thread::Builder::new()
             .name("akio-socks-bind".into())
             .spawn(move || {
+                let _bind_slot = bind_slot;
                 let stream = loop {
                     if cancel.load(Ordering::Acquire) {
                         return;
@@ -1540,9 +1580,11 @@ impl SocksSession {
             }
             d
         };
+        let client = udp::canon(akio_mux::proxy::client_addr(c));
         match udp::Assoc::open(
             &engine,
             c.inner().clone(),
+            client,
             self.user.clone(),
             self.allow.clone(),
             declared,
@@ -2109,7 +2151,10 @@ pub fn connect_proxy_with(engine: EngineRef, cfg: ProxyConfig) -> impl Service {
         };
         // A literal address is checked before anything is set up.
         if let Ok(ip) = host.parse::<IpAddr>() {
-            if !cfg.destinations.allows(SocketAddr::new(ip, port)) {
+            if !cfg
+                .destinations
+                .allows(udp::canon(SocketAddr::new(ip, port)))
+            {
                 return ctx.text(403, "destination not allowed");
             }
         }
@@ -2509,7 +2554,7 @@ fn stream_tunnel(
     );
     time_connect(watch.as_deref(), cfg.connect_timeout, &pending);
     let dest = match host.parse::<IpAddr>() {
-        Ok(ip) => Dest::Addr(SocketAddr::new(ip, port)),
+        Ok(ip) => Dest::Addr(udp::canon(SocketAddr::new(ip, port))),
         Err(_) => Dest::Name(host.clone(), port),
     };
     let acceptor = Arc::new(StreamUpAcceptor {
@@ -2518,11 +2563,19 @@ fn stream_tunnel(
         check: cfg.connected.clone().map(|f| (f, Arc::new(dest))),
         watch,
     });
+    let alive = acceptor.side.clone();
+    let cancelled: guard::Cancelled = Arc::new(move || !alive.is_open());
+    let deadline = cfg
+        .connect_timeout
+        .or(cfg.handshake_timeout)
+        .map(|d| Instant::now() + d);
     let (engine, cfg, p) = (engine.clone(), cfg.clone(), pending.clone());
     // Resolution may block: it runs on the proxy's resolver threads, never on the I/O thread.
     let queued = guard::resolve(
         host,
         port,
+        deadline,
+        cancelled,
         Box::new(move |res| {
             if !acceptor.side.is_open() {
                 return;
@@ -2591,7 +2644,7 @@ impl RawHandler for Tunnel {
             .ok()
             .map(|ip| SocketAddr::new(ip, port));
         let dest = match literal {
-            Some(a) => Dest::Addr(a),
+            Some(a) => Dest::Addr(udp::canon(a)),
             None => Dest::Name(host.clone(), port),
         };
         let ctx = DialCtx {
@@ -2627,11 +2680,19 @@ impl RawHandler for Tunnel {
             return dial_one(&engine, addr, ctx, pending);
         }
         let p = pending.clone();
+        let alive = ctx.client.clone();
+        let cancelled: guard::Cancelled = Arc::new(move || !alive.is_open());
+        let deadline = cfg
+            .connect_timeout
+            .or(cfg.handshake_timeout)
+            .map(|d| Instant::now() + d);
         // Resolution may block: it runs on the proxy's resolver threads (a raw connection has
         // no typed handle for the logical pool), never on the I/O thread.
         let queued = guard::resolve(
             host,
             port,
+            deadline,
+            cancelled,
             Box::new(move |res| {
                 if !ctx.client.is_open() {
                     return;
@@ -2801,6 +2862,9 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
             "64:ff9b::7f00:1",
+            "64:ff9b:1::7f00:1",
+            "::ffff:0:7f00:1",
+            "2001::7f00:1",
             "2002:7f00:1::1",
             "::127.0.0.1",
             "2001:db8::1",
@@ -2812,6 +2876,33 @@ mod tests {
         let only_80 = Destinations::Custom(Arc::new(|a: SocketAddr| a.port() == 80));
         assert!(only_80.allows("10.0.0.1:80".parse().unwrap()));
         assert!(!only_80.allows("8.8.8.8:81".parse().unwrap()));
+    }
+
+    #[test]
+    fn mapped_socks_destination_is_canonicalized() {
+        // ATYP 4 with ::ffff:127.0.0.1 and port 80 is exposed as 127.0.0.1:80.
+        let bytes = [
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1, 0, 80,
+        ];
+        let (dest, n) = parse_addr(4, &bytes).unwrap();
+        assert_eq!(n, 18);
+        assert_eq!(dest, Dest::Addr("127.0.0.1:80".parse().unwrap()));
+    }
+
+    #[test]
+    fn bind_slots_are_bounded_and_released() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let mut slots = Vec::new();
+        for _ in 0..MAX_BINDS {
+            slots.push(try_bind_slot(&n).unwrap());
+        }
+        assert!(try_bind_slot(&n).is_none());
+        slots.pop();
+        assert_eq!(n.load(Ordering::Acquire), MAX_BINDS - 1);
+        let slot = try_bind_slot(&n).unwrap();
+        drop(slots);
+        drop(slot);
+        assert_eq!(n.load(Ordering::Acquire), 0);
     }
 
     #[test]

@@ -78,6 +78,12 @@ pub struct Decompressor {
     wpos: usize,
     flushed: usize,
     frame: Frame,
+    /// The frame's window/decoder tables have been set up for its first non-empty block.
+    prepared: bool,
+    /// This frame may refer to the decompressor's dictionary.
+    frame_uses_dict: bool,
+    /// Whether `win` still begins with the whole dictionary content (until a slide drops it).
+    dict_prefix: bool,
     hash: Xxh64,
     /// The input so far ends with a complete frame.
     at_end: bool,
@@ -132,6 +138,9 @@ impl Decompressor {
                 checksum: false,
                 produced: 0,
             },
+            prepared: false,
+            frame_uses_dict: false,
+            dict_prefix: false,
             hash: Xxh64::new(0),
             at_end: false,
             total_in: 0,
@@ -415,22 +424,55 @@ impl Decompressor {
             checksum: h.checksum,
             produced: 0,
         };
-        // Everything earlier was delivered (decoding stops while output is pending).
-        self.win.clear();
-        self.wpos = 0;
-        if let Some(d) = dict {
-            self.win.extend_from_slice(d.content());
-            self.wpos = self.win.len();
-        }
-        self.flushed = self.wpos;
-        self.dctx
-            .start_frame(dict.and_then(|d| d.0.entropy.as_ref()).map(|e| &e.dtables));
+        // The window and decoder tables are set up lazily on the first non-empty block:
+        // concatenated empty frames must not copy the dictionary or its tables per frame.
+        self.frame_uses_dict = dict.is_some();
+        self.prepared = false;
         self.hash = Xxh64::new(0);
         Ok(())
     }
 
+    /// Sets up the window (dictionary prefix included) and decoder tables for this frame,
+    /// once, before its first non-empty block.
+    fn prepare(&mut self) {
+        if self.prepared {
+            return;
+        }
+        self.prepared = true;
+        let dict = if self.frame_uses_dict {
+            self.dict.as_ref()
+        } else {
+            None
+        };
+        let dlen = dict.map_or(0, |d| d.content().len());
+        if dlen > 0 {
+            if self.dict_prefix && self.win.len() >= dlen {
+                // The dictionary still starts the window: just drop the previous frame's
+                // output from the end (normally nothing to copy).
+                self.win.truncate(dlen);
+            } else {
+                self.win.clear();
+                self.win
+                    .extend_from_slice(dict.map_or(&[][..], |d| d.content()));
+            }
+            self.wpos = dlen;
+            self.dict_prefix = true;
+        } else {
+            self.win.clear();
+            self.wpos = 0;
+            self.dict_prefix = false;
+        }
+        self.flushed = self.wpos;
+        self.dctx
+            .start_frame(dict.and_then(|d| d.0.entropy.as_ref()).map(|e| &e.dtables));
+    }
+
     /// Decodes a block of `kind` and `size` whose bytes (one for RLE) are `src`.
     fn block(&mut self, kind: u8, size: usize, src: &[u8]) -> Result<(), Error> {
+        if size == 0 && kind != 2 {
+            return Ok(()); // an empty raw/RLE block changes nothing and needs no dictionary
+        }
+        self.prepare();
         let f = self.frame;
         let n = if kind == 2 { f.block_max } else { size };
         // Slide: keep the window, once the dictionary (if any) is out of reach (the encoder
@@ -440,6 +482,7 @@ impl Decompressor {
             self.win.copy_within(drop..self.wpos, 0);
             self.wpos -= drop;
             self.flushed = self.wpos;
+            self.dict_prefix = false;
         }
         let need = self.wpos + n + WILD;
         if self.win.capacity() < need {

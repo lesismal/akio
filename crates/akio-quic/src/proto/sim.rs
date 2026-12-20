@@ -620,7 +620,7 @@ impl Collector {
                 Event::StreamOpened(id) => self.opened.push(id),
                 Event::StreamReset(id, c) => self.resets.push((id, c)),
                 Event::StreamStopped(id, c) => self.stops.push((id, c)),
-                Event::Datagram(d) => self.datagrams.push(d),
+                Event::Datagram(d, _) => self.datagrams.push(d),
                 Event::Closed(r) => self.closed = Some(r),
                 Event::StreamsAvailable(d) => self.available.push(d),
                 Event::StreamWritable(id) => self.writable.push(id),

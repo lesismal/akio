@@ -202,6 +202,7 @@ impl Rtc {
             fec: false,
             at: now,
             tp: 0,
+            protected: None,
         };
         self.send_rtp(now, class, q);
         if self.next_rtcp.is_none() {

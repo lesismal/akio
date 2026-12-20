@@ -348,7 +348,10 @@ impl PublicKey {
             &em_full[..]
         };
         let h_len = hash.output_len();
-        if m_hash.len() != h_len || em_len < h_len + salt_len + 2 || em[em_len - 1] != 0xbc {
+        let Some(min_len) = h_len.checked_add(salt_len).and_then(|n| n.checked_add(2)) else {
+            return Err(Error::Verification);
+        };
+        if m_hash.len() != h_len || em_len < min_len || em[em_len - 1] != 0xbc {
             return Err(Error::Verification);
         }
         let (masked_db, rest) = em.split_at(em_len - h_len - 1);
@@ -362,7 +365,7 @@ impl PublicKey {
         if top_bits > 0 {
             db[0] &= 0xff >> top_bits;
         }
-        let ps_len = em_len - h_len - salt_len - 2;
+        let ps_len = em_len - h_len - salt_len - 2; // `min_len <= em_len` was checked above.
         if db[..ps_len].iter().any(|&b| b != 0) || db[ps_len] != 1 {
             return Err(Error::Verification);
         }
@@ -842,6 +845,23 @@ mod tests {
         for m in [&[][..], &[7u8; 214][..]] {
             let ct = pubk.encrypt_oaep(HashAlg::Sha1, m, b"l").unwrap();
             assert_eq!(k.decrypt_oaep(HashAlg::Sha1, &ct, b"l").unwrap(), m);
+        }
+    }
+
+    #[test]
+    fn pss_salt_len_out_of_range_is_rejected() {
+        let k = key("rsa2048_test_key.pem");
+        let pubk = k.public_key();
+        let msg = b"pss salt length";
+        let sig = k.sign_pss(HashAlg::Sha256, msg).unwrap();
+        let h_len = HashAlg::Sha256.output_len();
+        assert_eq!(pubk.verify_pss(HashAlg::Sha256, msg, &sig, h_len), Ok(()));
+        for salt_len in [usize::MAX, usize::MAX - 33, usize::MAX - 31, 256, 100_000] {
+            assert_eq!(
+                pubk.verify_pss(HashAlg::Sha256, msg, &sig, salt_len),
+                Err(Error::Verification),
+                "salt_len {salt_len}"
+            );
         }
     }
 

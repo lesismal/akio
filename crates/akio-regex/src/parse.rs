@@ -2,8 +2,14 @@
 //! the tree only has characters, classes, `.`, assertions, concatenation, alternation, counted
 //! repetition (greedy or lazy, `(?U)` applied) and capturing groups.
 
+use std::collections::HashMap;
+
 use crate::{Error, tables};
 
+/// Largest pattern, in bytes. Parsing is linear-ish in the pattern except for class
+/// de-duplication, which is indexed; this bounds the memory a caller-supplied pattern can make
+/// the parser allocate before the instruction/emit limits apply.
+const MAX_PATTERN_LEN: usize = 32 * 1024;
 /// Largest repetition count in `{m,n}`.
 const MAX_REPEAT: u32 = 1000;
 /// Deepest group nesting.
@@ -72,6 +78,12 @@ pub(crate) struct Options {
 }
 
 pub(crate) fn parse(pattern: &str, opts: Options) -> Result<Parsed, Error> {
+    if pattern.len() > MAX_PATTERN_LEN {
+        return Err(Error {
+            pos: MAX_PATTERN_LEN,
+            msg: "pattern too large",
+        });
+    }
     let mut p = Parser {
         ascii: opts.ascii,
         chars: pattern.char_indices().collect(),
@@ -82,6 +94,7 @@ pub(crate) fn parse(pattern: &str, opts: Options) -> Result<Parsed, Error> {
         names: Vec::new(),
         groups: vec![None],
         classes: Vec::new(),
+        class_index: HashMap::new(),
     };
     let root = p.alt()?;
     if p.peek().is_some() {
@@ -349,6 +362,8 @@ struct Parser {
     /// The name of each capturing group so far, by number (`None` for group 0 and unnamed ones).
     groups: Vec<Option<Box<str>>>,
     classes: Vec<Box<[(u32, u32)]>>,
+    /// The same classes as `classes`, indexed by their ranges, for constant-time interning.
+    class_index: HashMap<Box<[(u32, u32)]>, u32>,
 }
 
 impl Parser {
@@ -382,11 +397,14 @@ impl Parser {
 
     /// Interns a class (sorted, merged ranges) and returns its node.
     fn class_node(&mut self, r: Vec<(u32, u32)>) -> Node {
-        if let Some(i) = self.classes.iter().position(|c| **c == *r) {
-            return Node::Class(i as u32);
+        let r = r.into_boxed_slice();
+        if let Some(&i) = self.class_index.get(&r) {
+            return Node::Class(i);
         }
-        self.classes.push(r.into_boxed_slice());
-        Node::Class((self.classes.len() - 1) as u32)
+        let i = self.classes.len() as u32;
+        self.classes.push(r.clone());
+        self.class_index.insert(r, i);
+        Node::Class(i)
     }
 
     /// A literal, case-folded under `(?i)`.

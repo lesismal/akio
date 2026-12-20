@@ -639,9 +639,16 @@ impl RequestBody {
                 let mut t = Vec::with_capacity(64);
                 t.extend_from_slice(b"0\r\n");
                 for (n, v) in trailers.iter() {
+                    // A trailer is a field line as much as a head field: a name that is not
+                    // a token would inject a line, and control bytes do not belong in values.
+                    if !crate::parse::is_token(n) {
+                        continue;
+                    }
                     t.extend_from_slice(n.as_bytes());
                     t.extend_from_slice(b": ");
-                    t.extend(v.bytes().filter(|b| *b != b'\r' && *b != b'\n'));
+                    t.extend(v.bytes().filter(|b| {
+                        !matches!(*b, b'\r' | b'\n' | 0x7f) && !(*b < 0x20 && *b != b'\t')
+                    }));
                     t.extend_from_slice(b"\r\n");
                 }
                 t.extend_from_slice(b"\r\n");
@@ -1668,7 +1675,7 @@ impl Client {
             } else if crate::parse::is_token(n)
                 && !n.eq_ignore_ascii_case("host")
                 && !n.eq_ignore_ascii_case("content-length")
-                && !(streamed.is_some() && n.eq_ignore_ascii_case("transfer-encoding"))
+                && !n.eq_ignore_ascii_case("transfer-encoding")
                 && !(v.is_empty() && n.eq_ignore_ascii_case("user-agent"))
             {
                 bytes.extend_from_slice(

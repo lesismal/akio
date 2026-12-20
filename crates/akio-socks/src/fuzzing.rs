@@ -302,11 +302,12 @@ mod tests {
             .unwrap();
             let mut out = Vec::new();
             h.start(&mut out);
-            // One read: what follows the reply here came while a step was pending, which a
-            // proxy cannot do (it waits for the request); the handshake drops it.
+            // Feed one byte at a time: a GSS step must run before the proxy's next message,
+            // and bytes arriving during that wait are deliberately dropped rather than held.
             let mut p = &data[2..];
             while !h.is_done() {
-                let (n, _) = h.feed(p, &mut out).unwrap();
+                assert!(!p.is_empty(), "handshake stopped before completion");
+                let (n, _) = h.feed(&p[..1], &mut out).unwrap();
                 p = &p[n..];
                 while let Some(job) = h.take_gss_job() {
                     h.gss_done(job.run(), &mut out).unwrap();

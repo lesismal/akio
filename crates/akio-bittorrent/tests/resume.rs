@@ -85,6 +85,8 @@ type Events = Arc<Mutex<Vec<TorrentEvent>>>;
 
 fn cfg(dir: &Path, resume: bool) -> (ClientConfig, Events) {
     let mut c = ClientConfig::default();
+    // The tests run over loopback: opt in to local-network peers explicitly.
+    c.filter = Some(Arc::new(|_: &std::net::SocketAddr| true));
     c.listen = "127.0.0.1:0".parse().unwrap();
     c.dht = false;
     c.lsd = false;
@@ -103,6 +105,8 @@ fn cfg(dir: &Path, resume: bool) -> (ClientConfig, Events) {
 
 fn seeder(mi: &MetaInfo, payload: &[u8]) -> Client {
     let mut c = ClientConfig::default();
+    // The tests run over loopback: opt in to local-network peers explicitly.
+    c.filter = Some(Arc::new(|_: &std::net::SocketAddr| true));
     c.listen = "127.0.0.1:0".parse().unwrap();
     c.dht = false;
     c.lsd = false;

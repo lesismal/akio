@@ -30,6 +30,17 @@ struct Slot<T> {
     v: T,
 }
 
+/// A sent SRTP index: the highest one plus a window of recently protected indices, so a
+/// retransmission can never reuse an AEAD nonce while legitimate out-of-order (never used)
+/// sequence numbers still go through.
+struct OutIndex {
+    v: u64,
+    seen: ReplayWindow,
+}
+
+/// Indices remembered per sent SSRC (64 words = 4096 indices).
+const SENT_WINDOW_WORDS: usize = 64;
+
 /// One master key with the session keys derived from it.
 struct Key {
     mki: Vec<u8>,
@@ -65,7 +76,7 @@ pub struct Context {
     max_ssrcs: usize,
     tick: u64,
     /// Highest SRTP index sent per SSRC.
-    rtp_out: HashMap<u32, Slot<u64>>,
+    rtp_out: HashMap<u32, Slot<OutIndex>>,
     /// Replay window (and highest index) received per SSRC.
     rtp_in: HashMap<u32, Slot<ReplayWindow>>,
     /// Next SRTCP index to send per SSRC.
@@ -560,7 +571,7 @@ impl Context {
     /// The rollover counter last used for sending (`protect_rtp`) on `ssrc`.
     #[must_use]
     pub fn send_roc(&self, ssrc: u32) -> Option<u32> {
-        self.rtp_out.get(&ssrc).map(|s| (s.v >> 16) as u32)
+        self.rtp_out.get(&ssrc).map(|s| (s.v.v >> 16) as u32)
     }
 
     /// The rollover counter of the highest packet received (`unprotect_rtp`) on `ssrc`.
@@ -583,8 +594,9 @@ impl Context {
     /// # Errors
     ///
     /// [`Error::Malformed`] for an invalid RTP header (or a header extension element running
-    /// past the extension, with RFC 6904), [`Error::IndexExhausted`] after 2^48 packets on one
-    /// SSRC, [`Error::Unsupported`] for a header extension cryptex cannot carry (not one-byte
+    /// past the extension, with RFC 6904), [`Error::Replay`] for an index already protected
+    /// on that SSRC, [`Error::IndexExhausted`] after 2^48 packets on one SSRC,
+    /// [`Error::Unsupported`] for a header extension cryptex cannot carry (not one-byte
     /// `0xBEDE` or two-byte `0x1000`).
     pub fn protect_rtp(&mut self, packet: &[u8]) -> Result<Vec<u8>, Error> {
         let mut out = Vec::with_capacity(packet.len() + self.rtp_overhead());
@@ -604,7 +616,13 @@ impl Context {
         // One lookup per packet (the slot is updated at the end; new SSRCs are inserted there).
         let slot = self.rtp_out.get_mut(&h.ssrc);
         let roc = match &slot {
-            Some(s) => estimate_roc(s.v, h.seq).ok_or(Error::IndexExhausted)?,
+            Some(s) => {
+                let roc = estimate_roc(s.v.v, h.seq).ok_or(Error::IndexExhausted)?;
+                // Never protect an index already used on this SSRC: that would reuse the
+                // AEAD nonce even if the header (and so AAD) changed.
+                s.v.seen.check(index(roc, h.seq))?;
+                roc
+            }
             None => 0,
         };
         let idx = index(roc, h.seq);
@@ -634,11 +652,21 @@ impl Context {
         match slot {
             Some(s) => {
                 s.used = tick;
-                s.v = s.v.max(idx);
+                s.v.v = s.v.v.max(idx);
+                s.v.seen.accept(idx);
             }
             None => {
                 evict(&mut self.rtp_out, self.max_ssrcs);
-                self.rtp_out.insert(h.ssrc, Slot { used: tick, v: idx });
+                self.rtp_out.insert(
+                    h.ssrc,
+                    Slot {
+                        used: tick,
+                        v: OutIndex {
+                            v: idx,
+                            seen: ReplayWindow::new(SENT_WINDOW_WORDS, idx),
+                        },
+                    },
+                );
             }
         }
         Ok(())
@@ -951,7 +979,16 @@ impl Context {
 
     #[cfg(test)]
     pub(crate) fn set_send_index(&mut self, ssrc: u32, index: u64) {
-        self.rtp_out.insert(ssrc, Slot { used: 0, v: index });
+        self.rtp_out.insert(
+            ssrc,
+            Slot {
+                used: 0,
+                v: OutIndex {
+                    v: index,
+                    seen: ReplayWindow::new_unseen(SENT_WINDOW_WORDS, index),
+                },
+            },
+        );
     }
 }
 

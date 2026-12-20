@@ -28,8 +28,30 @@ pub struct StderrLogger;
 
 impl Logger for StderrLogger {
     fn log(&self, record: &Record<'_>) {
-        let line = format!("{}: {}\n", record.target(), record.args());
+        let msg = escape_control(&record.args().to_string());
+        let line = format!("{}: {}\n", record.target(), msg);
         let _ = std::io::stderr().lock().write_all(line.as_bytes());
+    }
+}
+
+/// Escapes control characters (CR/LF, ESC, NUL and every other Unicode control) so a message or
+/// value cannot forge a log record or drive a terminal. Printable characters are kept as they
+/// are.
+pub(crate) fn escape_control(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    escape_control_into(&mut out, text);
+    out
+}
+
+fn escape_control_into(out: &mut String, text: &str) {
+    for c in text.chars() {
+        if c.is_control() {
+            for e in c.escape_default() {
+                out.push(e);
+            }
+        } else {
+            out.push(c);
+        }
     }
 }
 
@@ -261,7 +283,7 @@ impl FmtLogger {
         }
         let _ = write!(s, "{:<5} {}: ", record.level(), record.target());
         let start = s.len();
-        let _ = write!(s, "{}", record.args());
+        escape_control_into(&mut s, &record.args().to_string());
         let msg = start..s.len();
         if let Some(c) = crate::span::current() {
             let _ = write!(
@@ -276,7 +298,7 @@ impl FmtLogger {
             let _ = write!(s, " {k}={v}");
             if s[start..]
                 .bytes()
-                .any(|b| b.is_ascii_whitespace() || b == b'"' || b == b'=')
+                .any(|b| b.is_ascii_control() || b.is_ascii_whitespace() || b == b'"' || b == b'=')
                 || s.len() == start
             {
                 let raw = s.split_off(start);
@@ -440,6 +462,21 @@ mod tests {
             Record::new(Level::Info, "akio", format_args!("connection {}", "opened"))
                 .with_key_values(&kvs),
         );
+    }
+
+    #[test]
+    fn control_characters_are_escaped_in_messages_and_key_values() {
+        let f = FmtLogger::new().without_timestamps();
+        let kvs = [("bad", "a\nb\x1b[31m".to_value())];
+        let r = Record::new(Level::Info, "akio", format_args!("line\nforged\x1b[2J"))
+            .with_key_values(&kvs);
+        let line = f.format(&r);
+        let body = line.strip_suffix('\n').unwrap();
+        assert!(!body.chars().any(char::is_control), "{line:?}");
+        assert_eq!(line.matches('\n').count(), 1, "{line:?}");
+        assert!(body.contains("line\\nforged"), "{line:?}");
+        assert!(body.contains("bad=\"a\\nb"), "{line:?}");
+        assert_eq!(escape_control("a\rb\u{1b}"), "a\\rb\\u{1b}");
     }
 
     /// An output that blocks until released, like a pipe nobody reads.

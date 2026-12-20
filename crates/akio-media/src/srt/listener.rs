@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     fmt,
     net::{IpAddr, SocketAddr},
+    sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -46,12 +47,16 @@ pub struct Request {
 /// The listener half of the handshake (sans-IO).
 pub struct Listener {
     secret: [u8; 32],
-    keks: HashMap<(String, [u8; 8], usize), Vec<u8>>,
+    keks: Mutex<HashMap<(String, [u8; 8], usize), Vec<u8>>>,
     /// Recently accepted conclusions by source address and caller socket ID, so a replay
     /// within the cookie validity window cannot recreate an ended session.
-    recent: HashMap<(SocketAddr, u32), Instant>,
+    recent: Mutex<HashMap<(SocketAddr, u32), Instant>>,
     /// Failed conclusion attempts by source IP in the current window.
-    failures: HashMap<IpAddr, Failures>,
+    failures: Mutex<HashMap<IpAddr, Failures>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 #[derive(Clone, Copy)]
@@ -107,9 +112,9 @@ impl Listener {
         random(&mut secret);
         Listener {
             secret,
-            keks: HashMap::new(),
-            recent: HashMap::new(),
-            failures: HashMap::new(),
+            keks: Mutex::new(HashMap::new()),
+            recent: Mutex::new(HashMap::new()),
+            failures: Mutex::new(HashMap::new()),
         }
     }
 
@@ -131,46 +136,49 @@ impl Listener {
             .map_or(0, |d| d.as_secs() / COOKIE_BUCKET)
     }
 
-    fn kek(&mut self, pass: &str, salt: &[u8; 16], len: usize) -> Vec<u8> {
+    fn kek(&self, pass: &str, salt: &[u8; 16], len: usize) -> Vec<u8> {
         let mut s8 = [0u8; 8];
         s8.copy_from_slice(&salt[8..]);
         let key = (pass.to_owned(), s8, len);
-        if let Some(k) = self.keks.get(&key) {
+        if let Some(k) = lock(&self.keks).get(&key) {
             return k.clone();
         }
-        if self.keks.len() >= 256 {
-            self.keks.clear();
-        }
+        // PBKDF2 runs without the cache lock: a slow derivation for one source must not
+        // stall other handshakes.
         let k = derive_kek(pass, salt, len);
-        self.keks.insert(key, k.clone());
+        let mut keks = lock(&self.keks);
+        if keks.len() >= 256 {
+            keks.clear();
+        }
+        keks.insert(key, k.clone());
         k
     }
 
     fn blocked(&self, from: SocketAddr, now: Instant) -> bool {
-        self.failures
+        lock(&self.failures)
             .get(&from.ip())
             .is_some_and(|e| e.blocked_until.is_some_and(|u| now < u))
     }
 
-    fn note_failure(&mut self, from: SocketAddr, now: Instant) {
+    fn note_failure(&self, from: SocketAddr, now: Instant) {
         let ip = from.ip();
-        if self.failures.len() >= AUTH_MAX_SOURCES && !self.failures.contains_key(&ip) {
-            self.failures.retain(|_, e| match e.blocked_until {
+        let mut failures = lock(&self.failures);
+        if failures.len() >= AUTH_MAX_SOURCES && !failures.contains_key(&ip) {
+            failures.retain(|_, e| match e.blocked_until {
                 Some(u) => u > now,
                 None => now.saturating_duration_since(e.since) < AUTH_FAIL_WINDOW,
             });
-            if self.failures.len() >= AUTH_MAX_SOURCES {
-                if let Some(k) = self
-                    .failures
+            if failures.len() >= AUTH_MAX_SOURCES {
+                if let Some(k) = failures
                     .iter()
                     .min_by_key(|(_, e)| e.since)
                     .map(|(k, _)| *k)
                 {
-                    self.failures.remove(&k);
+                    failures.remove(&k);
                 }
             }
         }
-        let e = self.failures.entry(ip).or_insert(Failures {
+        let e = failures.entry(ip).or_insert(Failures {
             count: 0,
             since: now,
             blocked_until: None,
@@ -189,25 +197,38 @@ impl Listener {
         }
     }
 
-    fn note_success(&mut self, from: SocketAddr) {
-        self.failures.remove(&from.ip());
+    fn note_success(&self, from: SocketAddr) {
+        lock(&self.failures).remove(&from.ip());
     }
 
     fn replayed(&self, from: SocketAddr, socket_id: u32, now: Instant) -> bool {
-        self.recent
+        lock(&self.recent)
             .get(&(from, socket_id))
             .is_some_and(|&t| now.saturating_duration_since(t) < REPLAY_WINDOW)
     }
 
-    fn remember(&mut self, from: SocketAddr, socket_id: u32, now: Instant) {
-        self.recent
-            .retain(|_, t| now.saturating_duration_since(*t) < REPLAY_WINDOW);
-        if self.recent.len() >= MAX_RECENT {
-            if let Some(k) = self.recent.iter().min_by_key(|(_, t)| **t).map(|(k, _)| *k) {
-                self.recent.remove(&k);
+    /// Claims an accepted conclusion before its potentially slow accept/key derivation, so a
+    /// concurrent duplicate cannot slip through while the claim is being processed.
+    fn claim_recent(&self, from: SocketAddr, socket_id: u32, now: Instant) -> bool {
+        let mut recent = lock(&self.recent);
+        recent.retain(|_, t| now.saturating_duration_since(*t) < REPLAY_WINDOW);
+        if recent.contains_key(&(from, socket_id)) {
+            return false;
+        }
+        if recent.len() >= MAX_RECENT {
+            if let Some(k) = recent.iter().min_by_key(|(_, t)| **t).map(|(k, _)| *k) {
+                recent.remove(&k);
             }
         }
-        self.recent.insert((from, socket_id), now);
+        recent.insert((from, socket_id), now);
+        true
+    }
+
+    fn forget_recent(&self, from: SocketAddr, socket_id: u32, now: Instant) {
+        let mut recent = lock(&self.recent);
+        if recent.get(&(from, socket_id)) == Some(&now) {
+            recent.remove(&(from, socket_id));
+        }
     }
 
     /// The [`Request`] of an authenticated conclusion, without accepting it: the cookie
@@ -251,7 +272,7 @@ impl Listener {
     /// `accept` decides from the [`Request`], returning the connection's configuration or a
     /// rejection, which is answered too.
     pub fn handle(
-        &mut self,
+        &self,
         b: &[u8],
         from: SocketAddr,
         now: Instant,
@@ -304,11 +325,15 @@ impl Listener {
                     self.note_failure(from, now);
                     return None;
                 }
+                if !self.claim_recent(from, hs.socket_id, now) {
+                    self.note_failure(from, now);
+                    return None;
+                }
                 let res = self.conclusion(&h, &hs, from, now, out, accept);
                 if res.is_some() {
                     self.note_success(from);
-                    self.remember(from, hs.socket_id, now);
                 } else {
+                    self.forget_recent(from, hs.socket_id, now);
                     self.note_failure(from, now);
                 }
                 res
@@ -318,7 +343,7 @@ impl Listener {
     }
 
     fn conclusion(
-        &mut self,
+        &self,
         h: &Header,
         hs: &Handshake,
         from: SocketAddr,
@@ -376,15 +401,19 @@ impl Listener {
                 c.kk = if km.even.is_some() { KK_EVEN } else { KK_ODD };
                 c.cfg.pbkeylen = km.key_len;
                 c.crypt = Some(crypt);
+                c.note_km_salt(km.salt);
                 c.km = Some(km);
             }
             (None, None) => {}
         }
         c.socket_id = socket_id_of(rand_u32());
         c.peer_id = hs.socket_id;
-        c.isn = hs.isn;
-        c.snd_base = hs.isn;
-        c.snd_next = hs.isn;
+        // Each direction gets its own random ISN: sharing the caller's ISN would reuse the
+        // same AES-CTR keystream for equal sequence numbers in both directions.
+        let server_isn = rand_u32() & (MAX_SEQ - 1);
+        c.isn = server_isn;
+        c.snd_base = server_isn;
+        c.snd_next = server_isn;
         c.rcv_base = hs.isn;
         c.rcv_max = hs.isn;
         c.ack_acked = hs.isn;
@@ -397,7 +426,7 @@ impl Listener {
         let mut resp = Handshake {
             version: 5,
             ext_field: EXT_FLAG_HSREQ,
-            isn: hs.isn,
+            isn: server_isn,
             mtu: hs.mtu,
             flow_window: c.cfg.flow_window as u32,
             typ: HS_CONCLUSION,
@@ -515,7 +544,7 @@ mod tests {
     use super::*;
 
     /// A caller's conclusion datagram after the listener answered its induction.
-    fn conclusion(listener: &mut Listener, from: SocketAddr, now: Instant, cfg: Config) -> Vec<u8> {
+    fn conclusion(listener: &Listener, from: SocketAddr, now: Instant, cfg: Config) -> Vec<u8> {
         let mut caller = Conn::caller(cfg, now).unwrap();
         let mut out = Vec::new();
         for b in caller.take_output() {
@@ -594,6 +623,67 @@ mod tests {
             .is_some(),
             "the source was not released after the lockout"
         );
+    }
+
+    #[test]
+    fn listener_picks_its_own_isn() {
+        let now = Instant::now();
+        let from: SocketAddr = "127.0.0.1:9003".parse().unwrap();
+        let l = Listener::new();
+        let mut caller = Conn::caller(Config::default(), now).unwrap();
+        let caller_isn = caller.isn;
+        let mut out = Vec::new();
+        for b in caller.take_output() {
+            assert!(
+                l.handle(&b, from, now, &mut out, |_| Ok(Config::default()))
+                    .is_none()
+            );
+        }
+        caller.handle(&out.pop().unwrap(), now);
+        let c = caller.take_output().pop().unwrap();
+        let mut out = Vec::new();
+        let server = l
+            .handle(&c, from, now, &mut out, |_| Ok(Config::default()))
+            .unwrap();
+        assert_eq!(server.rcv_base, caller_isn);
+        assert_ne!(server.isn, caller_isn);
+        assert_eq!((server.snd_base, server.snd_next), (server.isn, server.isn));
+        let resp = server.hs_resp.as_ref().unwrap();
+        let hs = Handshake::parse(&resp[HEADER_SIZE..]).unwrap();
+        assert_eq!(
+            hs.isn, server.isn,
+            "the response carries the listener's own ISN"
+        );
+    }
+
+    #[test]
+    fn accept_runs_without_a_listener_wide_lock() {
+        use std::sync::{Arc, Barrier};
+        let now = Instant::now();
+        let a: SocketAddr = "127.0.0.1:9004".parse().unwrap();
+        let b: SocketAddr = "127.0.0.1:9005".parse().unwrap();
+        let l = Listener::new();
+        let ca = conclusion(&l, a, now, Config::default());
+        let cb = conclusion(&l, b, now, Config::default());
+        let l = Arc::new(l);
+        let barrier = Arc::new(Barrier::new(3));
+        let spawn = |from: SocketAddr, c: Vec<u8>| {
+            let l = l.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                let r = l.handle(&c, from, now, &mut out, |_| {
+                    barrier.wait();
+                    Ok(Config::default())
+                });
+                assert!(r.is_some());
+            })
+        };
+        let ta = spawn(a, ca);
+        let tb = spawn(b, cb);
+        barrier.wait();
+        ta.join().unwrap();
+        tb.join().unwrap();
     }
 
     #[test]

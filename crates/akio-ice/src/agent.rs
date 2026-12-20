@@ -77,6 +77,15 @@ pub struct IceConfig {
     /// number are ignored. The agent is `Connected` once every component has a selected pair.
     /// Values outside 1..=256 are clamped.
     pub components: u16,
+    /// Accept remote candidates whose address is loopback. Off by default: a remote peer
+    /// could otherwise make this host send connectivity checks to local services. Enable it
+    /// only for a loopback-bound deployment (the WebRTC layer does so when it has a loopback
+    /// local candidate).
+    pub allow_loopback_remote: bool,
+    /// Accept remote candidates whose address is link-local (IPv4 169.254/16 or IPv6
+    /// fe80::/10). Off by default; the WebRTC layer enables it when it has a link-local
+    /// local candidate.
+    pub allow_link_local_remote: bool,
 }
 
 impl IceConfig {
@@ -97,6 +106,8 @@ impl IceConfig {
             aggressive_nomination: false,
             renomination: false,
             components: 1,
+            allow_loopback_remote: false,
+            allow_link_local_remote: false,
         }
     }
 }
@@ -500,6 +511,39 @@ impl IceAgent {
         }
     }
 
+    /// Whether `m` carries a MESSAGE-INTEGRITY under the current (or the previous
+    /// generation's) local password.
+    pub fn check_stun_integrity(&self, m: &Message<'_>) -> bool {
+        m.check_integrity(self.config.local.pwd.as_bytes())
+            || self
+                .prev_local
+                .as_ref()
+                .is_some_and(|p| m.check_integrity(p.pwd.as_bytes()))
+    }
+
+    /// Whether remote loopback candidates are accepted ([`IceConfig::allow_loopback_remote`]).
+    pub fn allow_loopback_remote(&self) -> bool {
+        self.config.allow_loopback_remote
+    }
+
+    /// Sets whether remote loopback candidates are accepted
+    /// ([`IceConfig::allow_loopback_remote`]).
+    pub fn set_allow_loopback_remote(&mut self, yes: bool) {
+        self.config.allow_loopback_remote = yes;
+    }
+
+    /// Whether remote link-local candidates are accepted
+    /// ([`IceConfig::allow_link_local_remote`]).
+    pub fn allow_link_local_remote(&self) -> bool {
+        self.config.allow_link_local_remote
+    }
+
+    /// Sets whether remote link-local candidates are accepted
+    /// ([`IceConfig::allow_link_local_remote`]).
+    pub fn set_allow_link_local_remote(&mut self, yes: bool) {
+        self.config.allow_link_local_remote = yes;
+    }
+
     /// The remote supports ICE renomination (`renomination` in its `a=ice-options`): with
     /// [`IceConfig::renomination`] this controlling agent renominates better pairs found
     /// after nomination.
@@ -549,6 +593,13 @@ impl IceAgent {
             return;
         }
         if !self.has_component(c.component()) {
+            return;
+        }
+        if !candidate::remote_addr_allowed(
+            c.addr(),
+            self.config.allow_loopback_remote,
+            self.config.allow_link_local_remote,
+        ) {
             return;
         }
         if let (Some(u), Some(rc)) = (c.ufrag(), self.remote_creds.as_ref()) {
@@ -799,7 +850,9 @@ impl IceAgent {
             return true;
         };
         // Role conflict, RFC 8445 §7.3.1.1 (the role is the agent's, for every component).
-        if !self.config.lite {
+        // Requests authenticated with the previous generation's credentials are answered
+        // below but must never change this generation's role or pair priorities.
+        if !self.config.lite && current {
             let conflict = if self.controlling {
                 remote_controlling.map(|t| self.tie_breaker >= t)
             } else {

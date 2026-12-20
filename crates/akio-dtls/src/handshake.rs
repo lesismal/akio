@@ -136,7 +136,17 @@ pub(crate) struct Partial {
     body: Vec<u8>,
     /// Received byte ranges, sorted and merged.
     ranges: Vec<(usize, usize)>,
+    /// Fragment bytes received so far (overlaps and repeats included).
+    received: usize,
 }
+
+/// Most disjoint ranges a partial message may hold. Contiguous fragments merge into one, so
+/// a well-behaved sender stays far below this; extra disjoint holes are dropped.
+const MAX_RANGES: usize = 64;
+/// How far past the bytes actually received a fragment may start. This lets an in-order
+/// stream (and the usual small reordering) reassemble while bounding the body a single
+/// fragment can force to allocate.
+const MAX_FRAGMENT_SLACK: usize = 2048;
 
 impl Partial {
     pub(crate) fn new(f: &Fragment<'_>) -> Partial {
@@ -145,6 +155,7 @@ impl Partial {
             length: f.length,
             body: Vec::new(),
             ranges: Vec::new(),
+            received: 0,
         }
     }
 
@@ -154,26 +165,45 @@ impl Partial {
         self.body.capacity()
     }
 
-    /// Adds a fragment; inconsistent ones (other type or length) are ignored.
+    /// Adds a fragment; inconsistent ones (other type or length) are ignored. Ranges are
+    /// kept sorted and mutated in place (linear in the number of disjoint ranges, capped at
+    /// [`MAX_RANGES`]) and the buffer never grows far past the bytes received.
     pub(crate) fn add(&mut self, f: &Fragment<'_>) {
         if f.msg_type != self.msg_type || f.length != self.length || f.body.is_empty() {
             return;
         }
         let (s, e) = (f.offset, f.offset + f.body.len());
+        if s > self.received.saturating_add(MAX_FRAGMENT_SLACK) {
+            return;
+        }
+        // Find the run of existing ranges this one touches (overlapping or adjacent).
+        let mut i = self.ranges.partition_point(|&(rs, _)| rs < s);
+        let overlaps = i > 0 && self.ranges[i - 1].1 >= s;
+        if overlaps {
+            i -= 1;
+        }
+        let mut ns = s;
+        let mut ne = e;
+        let mut j = i;
+        if overlaps {
+            ns = self.ranges[i].0;
+            ne = ne.max(self.ranges[i].1);
+            j += 1;
+        }
+        while j < self.ranges.len() && self.ranges[j].0 <= ne {
+            ne = ne.max(self.ranges[j].1);
+            j += 1;
+        }
+        // A new disjoint range may not exceed the cap.
+        if j == i && self.ranges.len() >= MAX_RANGES {
+            return;
+        }
         if self.body.len() < e {
             self.body.resize(e, 0);
         }
         self.body[s..e].copy_from_slice(f.body);
-        self.ranges.push((s, e));
-        self.ranges.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.ranges.len());
-        for &(s, e) in &self.ranges {
-            match merged.last_mut() {
-                Some(last) if s <= last.1 => last.1 = last.1.max(e),
-                _ => merged.push((s, e)),
-            }
-        }
-        self.ranges = merged;
+        self.received = self.received.saturating_add(f.body.len());
+        self.ranges.splice(i..j, [(ns, ne)]);
     }
 
     /// End of the bytes received contiguously from the start.
@@ -1241,6 +1271,37 @@ mod tests {
         p.add(&f);
         assert!(p.allocated() < 1024, "{}", p.allocated());
         assert!(!p.is_complete());
+    }
+
+    /// Offsets far past the bytes received are ignored, and the number of disjoint ranges a
+    /// message holds is capped (so tiny fragments cannot grow the buffer or the work without
+    /// bound).
+    #[test]
+    fn reassembly_offsets_and_ranges_are_bounded() {
+        let byte = [7u8];
+        let frag = |o: usize| Fragment {
+            msg_type: CERTIFICATE,
+            length: MAX_MESSAGE,
+            seq: 3,
+            offset: o,
+            body: &byte,
+        };
+        let mut p = Partial::new(&frag(0));
+        p.add(&frag(0));
+        p.add(&frag(MAX_FRAGMENT_SLACK + 2)); // too far ahead for the one byte received
+        assert!(p.allocated() < 1024, "{}", p.allocated());
+        assert!(!p.is_complete());
+        // One-byte disjoint fragments: each jump is allowed only up to the slack, so the
+        // buffer stays close to the bytes actually sent, and the range list is capped.
+        let mut p = Partial::new(&frag(0));
+        let mut off = 0usize;
+        for _ in 0..200 {
+            p.add(&frag(off));
+            off += MAX_FRAGMENT_SLACK;
+            assert!(off >= p.prefix());
+        }
+        assert!(p.ranges.len() <= MAX_RANGES);
+        assert!(p.allocated() <= p.received + MAX_FRAGMENT_SLACK * MAX_RANGES);
     }
 
     #[test]
