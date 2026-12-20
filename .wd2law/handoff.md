@@ -1,10 +1,10 @@
 ---
-created_at: "2026-12-20T18:14:30+08:00"
+created_at: "2026-12-20T19:37:44+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: 10f25b6c6
-note: 'Security-audit verification: 11 citations resolved; O-002 no-defect; audit remains INCOMPLETE'
+commit: 6eedf25d3
+note: 'Security-audit verification: L-002 and O-007 resolved; new finding X-5e87ec0411 recorded'
 sessions:
     - S20261208-031329
     - S20261210-011256
@@ -18,7 +18,7 @@ sessions:
 
 ## S20261210-011256 [open] lead TM1: Benchmark and optimization backlog
 - by lesismal (agent:dsh) [main], since 12-10 01:12, tasks 
-- last: Security-audit verification (2026-12-20): corrected and rechecked 11 citation-location gaps in run-1 (318 ok, 4 soft, 0 bad at commit 8eb9f50); resolved O-002 as no-defect from rustc ABI tables/source; L-002 and O-007 remain deployment facts; overall audit still INCOMPLETE (round2 not run, 184 variant candidates unexpanded, C-5-v007 unresolved). Added report/fact-check/cross-unit.json and VERIFICATION-2026-12-20.md.
+- last: Security-audit follow-up: resolved L-002 as no separate defect (Pages unpublished, no CSP, related low F-04439ef352 fixed by SRI in 6cc70e5e8) and O-007 as new confirmed medium finding X-5e87ec0411 (glibc tier-1/macOS getaddrinfo returns all addresses; unbounded Vec/cache and O(n^2) dedup remain). Report now 323 findings/127 facts; all round-1 owner facts closed; overall still INCOMPLETE due round2, 184 variant candidates, C-5-v007, and new finding remediation.
 - next: T05 needs a multi-node NUMA host (dual-socket, or a 5995WX board with working NPS2/NPS4)
 - next: T07 needs an aarch64 host
 - next: T20 needs a real-NIC DPDK host. Resume the team when hardware is available.
