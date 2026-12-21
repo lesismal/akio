@@ -93,8 +93,18 @@ fn setup() -> Setup {
     let quic = akio_h3::server_config(vec![cert], key)
         .unwrap()
         .transport(&t);
+    // The fixture queues up to ~64 MiB of response bodies at once (8 × (file + big + small));
+    // the M14-T08 connection pending-byte cap (default 16 MiB) would reset those streams with
+    // EXCESSIVE_LOAD. Raise it above the fixture so this test keeps covering what it was
+    // written for — responses waiting for send-buffer room and arriving whole. The cap's own
+    // reset behaviour is unit-tested in lib.rs (`outs_enforces_connection_pending_byte_limit`).
+    let mut cfg = akio_h3::H3Config::default();
+    cfg.max_conn_pending_bytes = 128 << 20;
     let e = Engine::builder()
-        .listen(Listener::udp("127.0.0.1:0".parse().unwrap()).serve(akio_h3::serve(quic, app)))
+        .listen(
+            Listener::udp("127.0.0.1:0".parse().unwrap())
+                .serve(akio_h3::serve_with(quic, cfg, app)),
+        )
         .udp_client_threads(1)
         .build()
         .unwrap();
