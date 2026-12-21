@@ -293,6 +293,37 @@ pub(crate) enum ActivityCreate {
     StorageFull,
 }
 
+/// Outcome of deleting an activity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RemoveActivity {
+    Removed,
+    InUse,
+    NotFound,
+}
+
+/// Why binding a materialized VCR failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BindError {
+    NotFound,
+    WorkspaceClash,
+}
+
+/// Why creating a working resource failed.
+#[derive(Debug)]
+pub(crate) enum WorkingError {
+    NotFound,
+    MustBeActivity,
+    Io(io::Error),
+}
+
+/// Why checking out a VCR failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CheckoutError {
+    NotFound,
+    AlreadyCheckedOut,
+    MustBeActivity,
+}
+
 impl VersionStore {
     /// A store that keeps contents under `dir` (made if missing).
     pub(crate) fn on_disk(dir: PathBuf) -> io::Result<VersionStore> {
@@ -604,6 +635,33 @@ impl VersionStore {
     /// with the history check; returns whether a new VCR binding was created.
     pub(crate) fn bind_materialized_vcr(&self, path: &DavPath, h: u64, n: u32) -> Option<bool> {
         let mut m = lock(&self.model);
+        Self::bind_vcr_in(&mut m, path, h, n)
+    }
+
+    /// Atomically checks that no other VCR in the same workspace already tracks history `h`
+    /// and binds `path` to version `n` of `h` under the model lock.
+    pub(crate) fn bind_materialized_vcr_unique(
+        &self,
+        path: &DavPath,
+        h: u64,
+        n: u32,
+    ) -> Result<bool, BindError> {
+        let mut m = lock(&self.model);
+        if m.histories.get(&h).and_then(|hist| hist.get(n)).is_none() {
+            return Err(BindError::NotFound);
+        }
+        let ws = Self::workspace_of_in(&m, path);
+        let clash = m
+            .vcrs
+            .iter()
+            .any(|(p, v)| p != path && v.history == h && Self::workspace_of_in(&m, p) == ws);
+        if clash {
+            return Err(BindError::WorkspaceClash);
+        }
+        Self::bind_vcr_in(&mut m, path, h, n).ok_or(BindError::NotFound)
+    }
+
+    fn bind_vcr_in(m: &mut Model, path: &DavPath, h: u64, n: u32) -> Option<bool> {
         m.histories.get(&h)?.get(n)?;
         let was_new = !m.vcrs.contains_key(path);
         if m.vcrs.get(path).is_some_and(|v| v.history == h) {
@@ -623,6 +681,30 @@ impl VersionStore {
             );
         }
         Some(was_new)
+    }
+
+    /// Checks out the VCR at `path` under the model lock, verifying that it is checked in
+    /// and that any requested `activity` still exists.
+    pub(crate) fn checkout_vcr(
+        &self,
+        path: &DavPath,
+        activity: Option<String>,
+    ) -> Result<(), CheckoutError> {
+        let mut m = lock(&self.model);
+        if let Some(a) = &activity {
+            if !m.activities.contains_key(a) {
+                return Err(CheckoutError::MustBeActivity);
+            }
+        }
+        let Some(v) = m.vcrs.get_mut(path) else {
+            return Err(CheckoutError::NotFound);
+        };
+        if v.checked_out.is_some() {
+            return Err(CheckoutError::AlreadyCheckedOut);
+        }
+        v.checked_out = Some(v.checked_in);
+        v.activity = activity;
+        Ok(())
     }
 
     /// Adds, sets or removes `label` on version `n` of `h`.
@@ -718,28 +800,60 @@ impl VersionStore {
         ActivityCreate::Created
     }
 
-    /// A working resource from version `n` of `h`, holding `content`.
+    /// Removes activity `name` under the model lock when no VCR, working resource or version
+    /// still references it.
+    pub(crate) fn remove_activity(&self, name: &str) -> RemoveActivity {
+        let mut m = lock(&self.model);
+        if !m.activities.contains_key(name) {
+            return RemoveActivity::NotFound;
+        }
+        let in_use = m
+            .vcrs
+            .values()
+            .any(|v| v.activity.as_deref() == Some(name))
+            || m.working
+                .values()
+                .any(|w| w.activity.as_deref() == Some(name))
+            || m.histories.values().any(|hist| {
+                hist.versions
+                    .iter()
+                    .any(|v| v.activity.as_deref() == Some(name))
+            });
+        if in_use {
+            return RemoveActivity::InUse;
+        }
+        m.activities.remove(name);
+        RemoveActivity::Removed
+    }
+
+    /// A working resource from version `n` of `h`, holding `content`. Validates that any
+    /// requested `activity` still exists under the same lock.
     pub(crate) fn new_working(
         &self,
         h: u64,
         n: u32,
         content: Option<Content>,
         activity: Option<String>,
-    ) -> io::Result<u64> {
+    ) -> Result<u64, WorkingError> {
         let mut m = lock(&self.model);
         if m.histories.get(&h).and_then(|hist| hist.get(n)).is_none() {
-            return Err(nf());
+            return Err(WorkingError::NotFound);
+        }
+        if let Some(a) = &activity {
+            if !m.activities.contains_key(a) {
+                return Err(WorkingError::MustBeActivity);
+            }
         }
         if m.working.len() >= MAX_WORKING {
-            return Err(storage_full());
+            return Err(WorkingError::Io(storage_full()));
         }
         let new_bytes = content.as_ref().map_or(0, content_len);
         if !self.has_room(&m, new_bytes) {
-            return Err(storage_full());
+            return Err(WorkingError::Io(storage_full()));
         }
         let id = m.id();
         if let Some(c) = content {
-            self.put(Key::Working(id), c)?;
+            self.put(Key::Working(id), c).map_err(WorkingError::Io)?;
         }
         m.working.insert(
             id,
@@ -865,9 +979,7 @@ impl VersionStore {
         }
     }
 
-    /// The workspace `path` lies in: the nearest workspace at or above it.
-    pub(crate) fn workspace_of(&self, path: &DavPath) -> Option<DavPath> {
-        let m = lock(&self.model);
+    fn workspace_of_in(m: &Model, path: &DavPath) -> Option<DavPath> {
         let mut at = Some(path.clone());
         while let Some(p) = at {
             if m.workspaces.contains(&p) {
@@ -876,6 +988,12 @@ impl VersionStore {
             at = p.parent();
         }
         None
+    }
+
+    /// The workspace `path` lies in: the nearest workspace at or above it.
+    pub(crate) fn workspace_of(&self, path: &DavPath) -> Option<DavPath> {
+        let m = lock(&self.model);
+        Self::workspace_of_in(&m, path)
     }
 
     pub(crate) fn vcc_of_root(&self, root: &DavPath) -> Option<Vcc> {
@@ -1112,10 +1230,10 @@ mod tests {
             file,
             len: MAX_RETAINED_BYTES + 1,
         };
-        assert_eq!(
-            s.new_working(h, 1, Some(large), None).unwrap_err().kind(),
-            io::ErrorKind::StorageFull
-        );
+        assert!(matches!(
+            s.new_working(h, 1, Some(large), None),
+            Err(WorkingError::Io(e)) if e.kind() == io::ErrorKind::StorageFull
+        ));
         let _ = std::fs::remove_file(&tmp);
 
         // A collection version's member list keeps a history alive.
@@ -1128,10 +1246,10 @@ mod tests {
         s.remove_tree(&p("/c"));
         assert!(s.history(parent).is_none());
         assert!(s.history(h).is_none());
-        assert_eq!(
-            s.new_working(h, 1, None, None).unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
+        assert!(matches!(
+            s.new_working(h, 1, None, None),
+            Err(WorkingError::NotFound)
+        ));
         assert_eq!(s.bind_materialized_vcr(&p("/x"), h, 1), None);
     }
 
@@ -1225,5 +1343,33 @@ mod tests {
                 .kind(),
             io::ErrorKind::StorageFull
         );
+    }
+
+    #[test]
+    fn bind_unique_in_workspace_and_activity_ref_checks() {
+        let s = VersionStore::default();
+        let h = s.start(&p("/src"), b(b"v1"), None, None).unwrap();
+        s.with(|m| {
+            m.workspaces.insert(p("/ws1"));
+            m.workspaces.insert(p("/ws2"));
+        });
+        assert_eq!(s.bind_materialized_vcr_unique(&p("/ws1/a"), h, 1), Ok(true));
+        // Second path in same workspace is rejected atomically.
+        assert_eq!(
+            s.bind_materialized_vcr_unique(&p("/ws1/b"), h, 1),
+            Err(BindError::WorkspaceClash)
+        );
+        // Another workspace can bind the same history.
+        assert_eq!(s.bind_materialized_vcr_unique(&p("/ws2/a"), h, 1), Ok(true));
+
+        // Activity cannot be deleted while referenced, and binding a missing activity fails.
+        assert_eq!(s.add_activity("act".into(), None), ActivityCreate::Created);
+        assert_eq!(s.checkout_vcr(&p("/src"), Some("missing".into())), Err(CheckoutError::MustBeActivity));
+        assert_eq!(s.checkout_vcr(&p("/src"), Some("act".into())), Ok(()));
+        assert_eq!(s.remove_activity("act"), RemoveActivity::InUse);
+        assert!(matches!(
+            s.new_working(h, 1, None, Some("missing".into())),
+            Err(WorkingError::MustBeActivity)
+        ));
     }
 }

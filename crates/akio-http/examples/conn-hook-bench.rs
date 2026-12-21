@@ -96,14 +96,22 @@ fn connect_from(at: SocketAddr, n: u64) -> std::io::Result<TcpStream> {
         sin_addr: libc::in_addr {
             s_addr: u32::from(ip).to_be(),
         },
+        // SAFETY: `sockaddr_in` is a plain C struct with no validity invariants; zeroing it
+        // and then assigning the fields above leaves a well-formed address.
         ..unsafe { std::mem::zeroed() }
     };
+    // SAFETY: `socket(AF_INET, SOCK_STREAM, 0)` creates a TCP socket; the returned fd is
+    // checked for `< 0` before use and is not owned by anyone else.
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
+    // SAFETY: `fd` is a valid, open, unowned socket fd from the call above; `from_raw_fd`
+    // takes its ownership exactly once.
     let s = unsafe { TcpStream::from_raw_fd(fd) };
     let local = sock_addr(src, 0);
+    // SAFETY: `fd` is the valid socket fd owned by `s` above; `local` is a well-formed
+    // `sockaddr_in` of the size passed.
     let rc = unsafe {
         libc::bind(
             fd,
@@ -115,6 +123,8 @@ fn connect_from(at: SocketAddr, n: u64) -> std::io::Result<TcpStream> {
         return Err(std::io::Error::last_os_error());
     }
     let remote = sock_addr(*dst.ip(), dst.port());
+    // SAFETY: `fd` is the valid socket fd owned by `s` above; `remote` is a well-formed
+    // `sockaddr_in` of the size passed.
     let rc = unsafe {
         libc::connect(
             fd,

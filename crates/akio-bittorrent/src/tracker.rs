@@ -1270,6 +1270,10 @@ pub struct TrackerConfig {
     /// Peers recorded per swarm; a new peer beyond it still gets a peer list but is not
     /// recorded until others leave or expire. Default 1000.
     pub max_peers_per_swarm: usize,
+    /// Failed [`authorize`](Self::authorize) attempts from one source address within a
+    /// 60-second window before that source is locked out with doubling backoff (1 s up to
+    /// 60 s). `0` disables the lockout. Default 5.
+    pub max_auth_failures: usize,
 }
 
 impl Default for TrackerConfig {
@@ -1287,6 +1291,7 @@ impl Default for TrackerConfig {
             max_scrape: 64,
             max_swarms: DEFAULT_MAX_SWARMS,
             max_peers_per_swarm: DEFAULT_MAX_PEERS_PER_SWARM,
+            max_auth_failures: 5,
         }
     }
 }
@@ -1306,6 +1311,7 @@ impl fmt::Debug for TrackerConfig {
             .field("max_scrape", &self.max_scrape)
             .field("max_swarms", &self.max_swarms)
             .field("max_peers_per_swarm", &self.max_peers_per_swarm)
+            .field("max_auth_failures", &self.max_auth_failures)
             .finish()
     }
 }
@@ -1318,6 +1324,81 @@ impl TrackerConfig {
     }
 }
 
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
+const AUTH_FAIL_BACKOFF: Duration = Duration::from_secs(1);
+const AUTH_FAIL_BACKOFF_MAX: Duration = Duration::from_secs(60);
+const MAX_AUTH_FAIL_KEYS: usize = 4096;
+
+#[derive(Clone, Copy)]
+struct AuthFail {
+    failures: u32,
+    blocked_until: Option<Instant>,
+    last: Instant,
+}
+
+impl AuthFail {
+    fn blocked(&mut self, now: Instant) -> bool {
+        if now.saturating_duration_since(self.last) >= AUTH_FAIL_WINDOW {
+            self.failures = 0;
+            self.blocked_until = None;
+        }
+        self.blocked_until.is_some_and(|until| now < until)
+    }
+}
+
+#[derive(Default)]
+struct AuthLimiter {
+    sources: HashMap<IpAddr, AuthFail>,
+}
+
+impl AuthLimiter {
+    fn allowed(&mut self, now: Instant, ip: IpAddr) -> bool {
+        !self.sources.get_mut(&ip).is_some_and(|s| s.blocked(now))
+    }
+
+    fn note_failure(&mut self, now: Instant, ip: IpAddr, threshold: usize) {
+        if !self.sources.contains_key(&ip) && self.sources.len() >= MAX_AUTH_FAIL_KEYS {
+            let idle = self
+                .sources
+                .iter()
+                .filter(|(_, s)| s.blocked_until.is_none_or(|until| now >= until))
+                .min_by_key(|(_, s)| s.last)
+                .map(|(k, _)| *k);
+            let victim = idle.or_else(|| {
+                self.sources
+                    .iter()
+                    .min_by_key(|(_, s)| s.last)
+                    .map(|(k, _)| *k)
+            });
+            if let Some(victim) = victim {
+                self.sources.remove(&victim);
+            }
+        }
+        let s = self.sources.entry(ip).or_insert(AuthFail {
+            failures: 0,
+            blocked_until: None,
+            last: now,
+        });
+        if now.saturating_duration_since(s.last) >= AUTH_FAIL_WINDOW {
+            s.failures = 0;
+            s.blocked_until = None;
+        }
+        s.failures = s.failures.saturating_add(1);
+        s.last = now;
+        if s.failures as usize >= threshold {
+            let shift = (s.failures as usize - threshold).min(16);
+            let delay = AUTH_FAIL_BACKOFF
+                .saturating_mul(1u32 << shift)
+                .min(AUTH_FAIL_BACKOFF_MAX);
+            s.blocked_until = Some(now + delay);
+        }
+    }
+
+    fn note_success(&mut self, ip: IpAddr) {
+        self.sources.remove(&ip);
+    }
+}
+
 struct ServerInner {
     cfg: RwLock<Arc<TrackerConfig>>,
     shards: Box<[Mutex<SwarmShard>]>,
@@ -1325,6 +1406,8 @@ struct ServerInner {
     swarm_count: AtomicUsize,
     /// Peers in all swarms.
     peer_count: AtomicUsize,
+    /// Failed `authorize` attempts per source address.
+    auth_failures: Mutex<AuthLimiter>,
     secret: [u8; 16],
 }
 
@@ -1398,6 +1481,7 @@ impl TrackerServer {
                     .collect(),
                 swarm_count: AtomicUsize::new(0),
                 peer_count: AtomicUsize::new(0),
+                auth_failures: Mutex::new(AuthLimiter::default()),
                 secret,
             }),
         }
@@ -1595,8 +1679,9 @@ impl TrackerServer {
         id == self.conn_id(addr, m) || id == self.conn_id(addr, m.wrapping_sub(1))
     }
 
-    /// Asks [`TrackerConfig::authorize`] about a request.
+    /// Asks [`TrackerConfig::authorize`] about a request, applying per-source failure backoff.
     fn authorize(
+        &self,
         cfg: &TrackerConfig,
         mut auth: TrackerAuth,
         query: Option<(&str, &str)>,
@@ -1604,6 +1689,18 @@ impl TrackerServer {
         let Some(f) = &cfg.authorize else {
             return Ok(());
         };
+        let ip = auth.remote.ip().to_canonical();
+        let now = Instant::now();
+        if cfg.max_auth_failures > 0
+            && !self
+                .inner
+                .auth_failures
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .allowed(now, ip)
+        {
+            return Err("too many failed authorization attempts".to_owned());
+        }
         if let Some((path, query)) = query {
             auth.url = if query.is_empty() {
                 path.to_owned()
@@ -1612,7 +1709,19 @@ impl TrackerServer {
             };
             auth.passkey = passkey_of(path, query);
         }
-        f(&auth)
+        let res = f(&auth);
+        if cfg.max_auth_failures > 0 {
+            let mut lim = self
+                .inner
+                .auth_failures
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            match &res {
+                Ok(()) => lim.note_success(ip),
+                Err(_) => lim.note_failure(now, ip, cfg.max_auth_failures),
+            }
+        }
+        res
     }
 
     /// Answers one UDP datagram from `from`; `None` when it gets no answer: one it cannot
@@ -1647,7 +1756,7 @@ impl TrackerServer {
                     url: String::new(),
                     passkey: None,
                 };
-                if let Err(e) = Self::authorize(&cfg, auth, None) {
+                if let Err(e) = self.authorize(&cfg, auth, None) {
                     return Some(err(tid, &e));
                 }
                 if !cfg.allows(&req.info_hash) {
@@ -1696,7 +1805,7 @@ impl TrackerServer {
                     url: String::new(),
                     passkey: None,
                 };
-                if let Err(e) = Self::authorize(&cfg, auth, None) {
+                if let Err(e) = self.authorize(&cfg, auth, None) {
                     return Some(err(tid, &e));
                 }
                 let mut b = udp::SCRAPE.to_be_bytes().to_vec();
@@ -1749,7 +1858,7 @@ impl TrackerServer {
                 url: String::new(),
                 passkey: None,
             };
-            if let Err(e) = Self::authorize(&cfg, auth, Some((path, query))) {
+            if let Err(e) = self.authorize(&cfg, auth, Some((path, query))) {
                 return failure(&e);
             }
             if !cfg.allows(&req.info_hash) {
@@ -1822,7 +1931,7 @@ impl TrackerServer {
                 url: String::new(),
                 passkey: None,
             };
-            if let Err(e) = Self::authorize(&cfg, auth, Some((path, query))) {
+            if let Err(e) = self.authorize(&cfg, auth, Some((path, query))) {
                 return failure(&e);
             }
             let mut files = Value::dict();
@@ -2370,5 +2479,74 @@ mod tests {
         stopped.event = Event::Stopped;
         s.announce(victim_ip, &stopped).unwrap();
         assert_eq!(s.stats(&ih).incomplete, 1, "the watcher is left");
+    }
+
+    #[test]
+    fn authorize_failures_are_rate_limited_per_source() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let hook_calls = calls.clone();
+        let s = TrackerServer::new(TrackerConfig {
+            max_auth_failures: 3,
+            authorize: Some(Arc::new(move |a: &TrackerAuth| {
+                hook_calls.fetch_add(1, Ordering::Relaxed);
+                if a.passkey.as_deref() == Some("good") {
+                    Ok(())
+                } else {
+                    Err("bad passkey".into())
+                }
+            })),
+            ..Default::default()
+        });
+        let bad_q = format!(
+            "/announce?info_hash={}&peer_id={}&port=7000&passkey=wrong",
+            "%0B".repeat(20),
+            "%09".repeat(20)
+        );
+        let good_q = format!(
+            "/announce?info_hash={}&peer_id={}&port=7000&passkey=good",
+            "%0B".repeat(20),
+            "%09".repeat(20)
+        );
+        let attacker: IpAddr = "10.0.0.10".parse().unwrap();
+        let other: IpAddr = "10.0.0.11".parse().unwrap();
+        for _ in 0..3 {
+            let (_, b) = s.handle_http(attacker, &bad_q);
+            assert_eq!(
+                bdict(&b).bytes_at("failure reason"),
+                Some(b"bad passkey".as_slice())
+            );
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        // Fourth attempt (even with a valid passkey) is refused before reaching the hook.
+        let (_, b) = s.handle_http(attacker, &good_q);
+        assert_eq!(
+            bdict(&b).bytes_at("failure reason"),
+            Some(b"too many failed authorization attempts".as_slice())
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        // Another source IP is unaffected and succeeds.
+        let (_, b) = s.handle_http(other, &good_q);
+        assert!(bdict(&b).bytes_at("failure reason").is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        // Direct limiter check: doubling backoff and reset on success.
+        let mut lim = AuthLimiter::default();
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            lim.note_failure(t0, attacker, 3);
+        }
+        assert!(!lim.allowed(t0, attacker));
+        let t1 = t0 + AUTH_FAIL_BACKOFF;
+        assert!(lim.allowed(t1, attacker));
+        lim.note_failure(t1, attacker, 3);
+        assert!(!lim.allowed(t1 + AUTH_FAIL_BACKOFF, attacker));
+        assert!(lim.allowed(t1 + AUTH_FAIL_BACKOFF * 2, attacker));
+        lim.note_success(attacker);
+        assert!(lim.allowed(t1, attacker));
+        // max_auth_failures == 0 disables the lockout.
+        let mut cfg = s.config();
+        cfg.max_auth_failures = 0;
+        s.set_config(cfg);
+        let (_, b) = s.handle_http(attacker, &good_q);
+        assert!(bdict(&b).bytes_at("failure reason").is_none());
     }
 }

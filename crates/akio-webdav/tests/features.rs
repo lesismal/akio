@@ -1270,3 +1270,67 @@ fn root_acl_preserves_protected_default_aces() {
         403
     );
 }
+
+#[test]
+fn basic_auth_failed_attempts_are_rate_limited() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let checks = std::sync::Arc::new(AtomicUsize::new(0));
+    let seen = checks.clone();
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("test", move |u, p| {
+            seen.fetch_add(1, Ordering::Relaxed);
+            u == "ann" && p == "secret"
+        })
+        .max_auth_failures(3);
+    let s = Server::start(dav);
+    let bad = basic("ann", "wrong");
+    let good = basic("ann", "secret");
+    for _ in 0..3 {
+        let r = s.req("GET", "/", &[("Authorization", &bad)], b"");
+        assert_eq!(r.status, 401);
+    }
+    assert_eq!(checks.load(Ordering::Relaxed), 3);
+    // Next attempt is locked out with 429 + Retry-After before calling the credential check.
+    let r = s.req("GET", "/", &[("Authorization", &good)], b"");
+    assert_eq!(r.status, 429, "{}", r.text());
+    assert!(r.header("retry-after").is_some());
+    assert_eq!(checks.load(Ordering::Relaxed), 3);
+
+    // max_auth_failures(0) disables the lockout.
+    let dav_off = WebDav::new(MemFs::new())
+        .basic_auth("test", |u, p| u == "ann" && p == "secret")
+        .max_auth_failures(0);
+    let s_off = Server::start(dav_off);
+    for _ in 0..5 {
+        assert_eq!(
+            s_off.req("GET", "/", &[("Authorization", &bad)], b"").status,
+            401
+        );
+    }
+    assert_eq!(
+        s_off
+            .req("GET", "/", &[("Authorization", &good)], b"")
+            .status,
+        200
+    );
+}
+
+#[test]
+fn get_collection_listing_respects_max_responses() {
+    let s = Server::start(WebDav::new(MemFs::new()).max_propfind_responses(3));
+    assert_eq!(s.req("MKCOL", "/dir", &[], b"").status, 201);
+    for i in 1..=5 {
+        assert_eq!(
+            s.req("PUT", &format!("/dir/f{i}.txt"), &[], b"x").status,
+            201
+        );
+    }
+    let r = s.req("GET", "/dir/", &[], b"");
+    assert_eq!(r.status, 200);
+    let html = r.text();
+    assert!(html.contains("f1.txt"), "{html}");
+    assert!(html.contains("f3.txt"), "{html}");
+    assert!(!html.contains("f4.txt"), "{html}");
+    assert!(!html.contains("f5.txt"), "{html}");
+    assert!(html.contains("Only the first 3 entries are listed."), "{html}");
+}

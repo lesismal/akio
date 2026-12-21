@@ -397,6 +397,9 @@ impl Inner {
             .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("version=")))
             .and_then(|v| v.parse().ok());
         let path = self.uri_to_path(req, raw).ok()?;
+        if self.hidden(&path) || (!self.extensions && is_meta(&path)) {
+            return None;
+        }
         self.res_at(&path, version)
     }
 
@@ -483,7 +486,6 @@ impl Inner {
             return Live::Absent;
         };
         let val = Live::Value;
-        let model = self.versions.model();
         match local {
             "resourcetype" => val(String::new()),
             "version-name" => val(n.to_string()),
@@ -494,11 +496,14 @@ impl Inner {
             "creationdate" => rfc3339(v.created).map_or(Live::Absent, val),
             "getcontenttype" if !hist.collection => {
                 // The content type of the file the version came from, by any of its names.
-                let ct = model
-                    .vcrs
-                    .iter()
-                    .find(|(_, x)| x.history == h)
-                    .map_or_else(|| "application/octet-stream".to_owned(), |(p, _)| self.content_type(p));
+                let vcr_path = self.versions.with(|m| {
+                    m.vcrs
+                        .iter()
+                        .find(|(_, x)| x.history == h)
+                        .map(|(p, _)| p.clone())
+                });
+                let ct = vcr_path
+                    .map_or_else(|| "application/octet-stream".to_owned(), |p| self.content_type(&p));
                 val(escape(&ct).into_owned())
             }
             "getetag" => val(escape(&format!("\"v{h:x}-{n}\"")).into_owned()),
@@ -509,19 +514,31 @@ impl Inner {
                 .map(|p| self.href_xml(&self.version_url(h, p)))
                 .collect()),
             "checkout-set" => {
+                let (vcr_paths, working_ids): (Vec<DavPath>, Vec<u64>) = self.versions.with(|m| {
+                    let vp = m
+                        .vcrs
+                        .iter()
+                        .filter(|(_, x)| x.history == h && x.checked_out == Some(n))
+                        .map(|(p, _)| p.clone())
+                        .collect();
+                    let wi = m
+                        .working
+                        .values()
+                        .filter(|w| w.history == h && w.base == n)
+                        .map(|w| w.id)
+                        .collect();
+                    (vp, wi)
+                });
                 let mut s = String::new();
-                for (p, x) in &model.vcrs {
-                    if x.history == h && x.checked_out == Some(n) && self.can_read(call, p) {
+                for p in &vcr_paths {
+                    if !self.hidden(p) && self.can_read(call, p) {
                         let dir = self.fs.metadata(p).is_ok_and(|m| m.is_dir);
                         s.push_str(&self.href_xml(&self.href(p, dir)));
                     }
                 }
-                for w in model.working.values() {
-                    if w.history == h
-                        && w.base == n
-                        && self.meta_owner_readable(call, &Res::Working(w.id))
-                    {
-                        s.push_str(&self.href_xml(&self.res_href(&Res::Working(w.id))));
+                for id in working_ids {
+                    if self.meta_owner_readable(call, &Res::Working(id)) {
+                        s.push_str(&self.href_xml(&self.res_href(&Res::Working(id))));
                     }
                 }
                 val(s)
@@ -539,16 +556,42 @@ impl Inner {
                 .collect()),
             "version-controlled-binding-set" => match &v.members {
                 None => Live::Absent,
-                Some(ms) => val(ms
-                    .iter()
-                    .map(|(name, mh)| {
-                        format!(
-                            "<D:version-controlled-binding><D:binding-name>{}</D:binding-name><D:version-history>{}</D:version-history></D:version-controlled-binding>",
-                            escape(name),
-                            self.href_xml(&self.res_href(&Res::History(*mh)))
-                        )
-                    })
-                    .collect()),
+                Some(ms) => {
+                    let coll_paths = self.versions.vcr_paths(h);
+                    let direct_coll = coll_paths.contains(&call.path);
+                    val(ms
+                        .iter()
+                        .filter(|(name, mh)| {
+                            if self.hide.as_ref().is_some_and(|f| f(name)) {
+                                return false;
+                            }
+                            if !self.meta_owner_readable(call, &Res::History(*mh)) {
+                                return false;
+                            }
+                            if direct_coll {
+                                call.path
+                                    .join(name)
+                                    .is_some_and(|mp| !self.hidden(&mp) && self.can_read(call, &mp))
+                            } else if !coll_paths.is_empty() {
+                                coll_paths.iter().any(|cp| {
+                                    self.can_read(call, cp)
+                                        && cp.join(name).is_some_and(|mp| {
+                                            !self.hidden(&mp) && self.can_read(call, &mp)
+                                        })
+                                })
+                            } else {
+                                true
+                            }
+                        })
+                        .map(|(name, mh)| {
+                            format!(
+                                "<D:version-controlled-binding><D:binding-name>{}</D:binding-name><D:version-history>{}</D:version-history></D:version-controlled-binding>",
+                                escape(name),
+                                self.href_xml(&self.res_href(&Res::History(*mh)))
+                            )
+                        })
+                        .collect())
+                }
             },
             _ => {
                 let _ = call;

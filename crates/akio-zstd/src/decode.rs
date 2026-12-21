@@ -930,6 +930,7 @@ impl Decoder {
                     self.have_huf = true;
                     src = &src[h..];
                 }
+                huffman::validate_stream(&self.huf, src, size, four)?;
                 lits_room(buf, size);
                 huffman::decode(&mut self.huf, src, &mut buf[..size], four, csize)?;
                 Ok((None, size, lh + csize))
@@ -1096,5 +1097,62 @@ impl Decoder {
         out.room(rest.len() as u64)?;
         out.extend(rest);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compressed_literals_short_stream_fails_before_allocating_lits_buffer() {
+        // Build a minimal valid Huffman tree (direct weights: 2 symbols of weight 1 -> 1-bit codes).
+        // head = 128 + (count - 1) = 128 -> count = 1, 1 nibble = weight 1 (0x10); implied last
+        // symbol has weight 1, total = 2, log = 1, rank[1] = 2.
+        let huf_tree = [128u8, 0x10];
+        // Compressed literals header (type = 2, sf = 3 -> 5-byte header, 4-stream):
+        // Declare `size = 128 KiB` (0x20000) literals with a tiny `csize = huf_tree.len() + 1`
+        // (only 1 byte of Huffman stream after the tree).
+        let size: usize = 128 << 10;
+        let csize: usize = huf_tree.len() + 1;
+        let lhc: u32 = 2 | (3 << 2) | ((size as u32) << 4) | (((csize & 0x3FF) as u32) << 22);
+        let b4: u8 = (csize >> 10) as u8;
+        let mut block = Vec::new();
+        block.extend_from_slice(&lhc.to_le_bytes());
+        block.push(b4);
+        block.extend_from_slice(&huf_tree);
+        block.push(0x80); // 1-byte stream (cannot hold jump table or 128 KiB of literals)
+
+        let mut d = Decoder::default();
+        let mut lits = Vec::new();
+        let err = d.literals(&block, &mut lits, 1 << 20, BLOCK_MAX).unwrap_err();
+        assert_eq!(err, Error::BadLiterals);
+        assert_eq!(
+            lits.capacity(),
+            0,
+            "must reject invalid stream before resizing literals scratch buffer"
+        );
+
+        // Also test a 4-stream header with a valid jump table of 1-byte streams declaring 128 KiB:
+        // must fail with BadHuffmanStream without touching `lits`.
+        let jump_and_streams = [1u8, 0, 1, 0, 1, 0, 0x80, 0x80, 0x80, 0x80];
+        let csize2 = huf_tree.len() + jump_and_streams.len();
+        let lhc2: u32 = 2 | (3 << 2) | ((size as u32) << 4) | (((csize2 & 0x3FF) as u32) << 22);
+        let b4_2: u8 = (csize2 >> 10) as u8;
+        let mut block2 = Vec::new();
+        block2.extend_from_slice(&lhc2.to_le_bytes());
+        block2.push(b4_2);
+        block2.extend_from_slice(&huf_tree);
+        block2.extend_from_slice(&jump_and_streams);
+
+        let err2 = d
+            .literals(&block2, &mut lits, 1 << 20, BLOCK_MAX)
+            .unwrap_err();
+        assert_eq!(err2, Error::BadHuffmanStream);
+        assert_eq!(
+            lits.capacity(),
+            0,
+            "must reject under-provisioned Huffman streams before allocating literals buffer"
+        );
     }
 }

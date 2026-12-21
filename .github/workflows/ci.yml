@@ -160,7 +160,7 @@ jobs:
           shared-key: msrv
           save-if: true
       - name: cargo check on the MSRV
-        # rust-toolchain.toml pins `stable`; this job overrides it.
+        # rust-toolchain.toml pins an exact release; this job overrides it.
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
         run: cargo check --workspace --all-targets

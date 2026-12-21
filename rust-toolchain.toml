@@ -1,3 +1,5 @@
 [toolchain]
-channel = "stable"
+# Pinned to an exact release (audit finding X-9fe370c6bc): a mutable channel makes
+# every build resolve to whatever rustup considers "stable" that day.
+channel = "1.98.0"
 components = ["rustfmt", "clippy"]

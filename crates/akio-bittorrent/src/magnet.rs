@@ -82,7 +82,13 @@ impl Magnet {
                 }
                 ("dn", _) => m.name = Some(v),
                 ("tr", _) => m.trackers.push(v),
-                ("ws", _) => m.web_seeds.push(v),
+                ("ws", _) => {
+                    if m.web_seeds.len() < crate::client::webseed::MAX_WEB_SEEDS
+                        && !m.web_seeds.contains(&v)
+                    {
+                        m.web_seeds.push(v);
+                    }
+                }
                 ("xl", _) => m.length = v.parse().ok(),
                 ("x", Some("pe")) => {
                     if let Ok(a) = v.parse() {
@@ -254,5 +260,20 @@ mod tests {
         assert_eq!((m.info_hash, m.info_hash_v2), (v1, Some(v2)));
         assert_eq!(Magnet::parse(&m.to_string()).unwrap(), m);
         assert!(Magnet::parse("magnet:?xt=urn:btmh:1114aa").is_err());
+    }
+
+    #[test]
+    fn web_seeds_are_capped_and_deduplicated() {
+        let h = InfoHash::of(b"ws");
+        let mut s = format!("magnet:?xt=urn:btih:{}", h.to_hex());
+        // Duplicate the first URL and add many distinct URLs beyond MAX_WEB_SEEDS.
+        s.push_str("&ws=http%3A%2F%2Fseed.example%2F0");
+        for i in 0..(crate::client::webseed::MAX_WEB_SEEDS * 3) {
+            s.push_str(&format!("&ws=http%3A%2F%2Fseed.example%2F{i}"));
+        }
+        let m = Magnet::parse(&s).unwrap();
+        assert_eq!(m.web_seeds.len(), crate::client::webseed::MAX_WEB_SEEDS);
+        assert_eq!(m.web_seeds[0], "http://seed.example/0");
+        assert_eq!(m.web_seeds[1], "http://seed.example/1");
     }
 }

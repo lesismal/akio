@@ -73,9 +73,13 @@ impl Inner {
     }
 
     /// A request for a principal resource; `None` when `req` is not one.
-    pub(crate) fn principal_request(&self, req: &Request) -> Option<Response> {
+    pub(crate) fn principal_request(
+        &self,
+        req: &Request,
+        peer: Option<std::net::IpAddr>,
+    ) -> Option<Response> {
         let r = self.principal_at(req.path())?;
-        let user = match self.user_of(req) {
+        let user = match self.user_of(req, peer) {
             Ok(u) => u,
             Err(resp) => return Some(*resp),
         };

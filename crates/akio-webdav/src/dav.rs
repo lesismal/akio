@@ -1,10 +1,12 @@
 //! The server: [`WebDav`], an [`akio_http::Service`] answering RFC 4918's methods, with access
 //! control (RFC 3744), versioning (RFC 3253's core), SEARCH (RFC 5323) and quotas (RFC 4331).
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io;
+use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use akio_http::files::MimeTypes;
@@ -161,6 +163,8 @@ pub(crate) struct Inner {
     pub(crate) max_put: Option<u64>,
     pub(crate) max_ranges: usize,
     pub(crate) search_content_max: u64,
+    pub(crate) max_auth_failures: usize,
+    pub(crate) auth_failures: Mutex<AuthLimiter>,
 }
 
 impl std::fmt::Debug for WebDav {
@@ -182,6 +186,123 @@ impl std::fmt::Debug for WebDav {
 pub(crate) const MEMORY_PUT_BYTES: u64 = 64 << 20;
 /// The default bound on resources one `PROPFIND` or report walks and answers for.
 const DEFAULT_MAX_RESPONSES: usize = 10_000;
+/// Default failed authentication attempts before per-source / per-username backoff kicks in.
+const DEFAULT_MAX_AUTH_FAILURES: usize = 5;
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
+const AUTH_FAIL_BACKOFF: Duration = Duration::from_secs(1);
+const AUTH_FAIL_BACKOFF_MAX: Duration = Duration::from_secs(60);
+const MAX_AUTH_FAIL_KEYS: usize = 4096;
+
+#[derive(Clone, Copy)]
+struct AuthFail {
+    failures: u32,
+    blocked_until: Option<Instant>,
+    last: Instant,
+}
+
+impl AuthFail {
+    fn retry_after(&mut self, now: Instant) -> Option<Duration> {
+        if now.saturating_duration_since(self.last) >= AUTH_FAIL_WINDOW {
+            self.failures = 0;
+            self.blocked_until = None;
+        }
+        self.blocked_until
+            .and_then(|until| until.checked_duration_since(now))
+            .filter(|d| !d.is_zero())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct AuthLimiter {
+    sources: HashMap<IpAddr, AuthFail>,
+    users: HashMap<String, AuthFail>,
+}
+
+fn note_auth_failure<K: Eq + std::hash::Hash + Clone>(
+    map: &mut HashMap<K, AuthFail>,
+    key: K,
+    now: Instant,
+    threshold: usize,
+) {
+    if !map.contains_key(&key) && map.len() >= MAX_AUTH_FAIL_KEYS {
+        let idle = map
+            .iter()
+            .filter(|(_, s)| s.blocked_until.is_none_or(|until| now >= until))
+            .min_by_key(|(_, s)| s.last)
+            .map(|(k, _)| k.clone());
+        let victim = idle.or_else(|| {
+            map.iter()
+                .min_by_key(|(_, s)| s.last)
+                .map(|(k, _)| k.clone())
+        });
+        if let Some(victim) = victim {
+            map.remove(&victim);
+        }
+    }
+    let s = map.entry(key).or_insert(AuthFail {
+        failures: 0,
+        blocked_until: None,
+        last: now,
+    });
+    if now.saturating_duration_since(s.last) >= AUTH_FAIL_WINDOW {
+        s.failures = 0;
+        s.blocked_until = None;
+    }
+    s.failures = s.failures.saturating_add(1);
+    s.last = now;
+    if s.failures as usize >= threshold {
+        let shift = (s.failures as usize - threshold).min(16);
+        let delay = AUTH_FAIL_BACKOFF
+            .saturating_mul(1u32 << shift)
+            .min(AUTH_FAIL_BACKOFF_MAX);
+        s.blocked_until = Some(now + delay);
+    }
+}
+
+impl AuthLimiter {
+    fn retry_after(&mut self, now: Instant, peer: Option<IpAddr>, user: Option<&str>) -> Option<Duration> {
+        let mut wait: Option<Duration> = None;
+        if let Some(ip) = peer {
+            if let Some(d) = self.sources.get_mut(&ip).and_then(|s| s.retry_after(now)) {
+                wait = Some(wait.map_or(d, |w| w.max(d)));
+            }
+        }
+        if let Some(u) = user {
+            if let Some(d) = self.users.get_mut(u).and_then(|s| s.retry_after(now)) {
+                wait = Some(wait.map_or(d, |w| w.max(d)));
+            }
+        }
+        wait
+    }
+
+    fn note_failure(&mut self, now: Instant, peer: Option<IpAddr>, user: Option<&str>, threshold: usize) {
+        if let Some(ip) = peer {
+            note_auth_failure(&mut self.sources, ip, now, threshold);
+        }
+        if let Some(u) = user {
+            note_auth_failure(&mut self.users, u.to_owned(), now, threshold);
+        }
+    }
+
+    fn note_success(&mut self, peer: Option<IpAddr>, user: &str) {
+        if let Some(ip) = peer {
+            self.sources.remove(&ip);
+        }
+        self.users.remove(user);
+    }
+}
+
+fn basic_username(req: &Request) -> Option<String> {
+    let h = req.headers.get("authorization")?;
+    let (scheme, rest) = h.trim().split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    let raw = akio_crypto::base64::STANDARD.decode(rest.trim()).ok()?;
+    let s = String::from_utf8(raw).ok()?;
+    let (u, _) = s.split_once(':')?;
+    Some(u.to_owned())
+}
 
 impl Inner {
     /// The most a `PUT` body gathered in memory may hold: `max_put_bytes`, or
@@ -223,6 +344,8 @@ impl Inner {
             max_put: None,
             max_ranges: 16,
             search_content_max: 16 << 20,
+            max_auth_failures: DEFAULT_MAX_AUTH_FAILURES,
+            auth_failures: Mutex::new(AuthLimiter::default()),
         }
     }
 
@@ -251,6 +374,7 @@ impl Inner {
         i.principal.clone_from(&o.principal);
         i.on_put.clone_from(&o.on_put);
         i.on_refused.clone_from(&o.on_refused);
+        i.max_auth_failures = o.max_auth_failures;
         i
     }
 }
@@ -464,6 +588,14 @@ impl WebDav {
         self.with(|i| i.max_responses = n)
     }
 
+    /// Failed authentication attempts per source address or Basic username within a 60-second
+    /// window before further checks are locked out with `429 Too Many Requests` and doubling
+    /// backoff (1 s up to 60 s). `0` disables the lockout (default: 5).
+    #[must_use]
+    pub fn max_auth_failures(self, n: usize) -> WebDav {
+        self.with(|i| i.max_auth_failures = n)
+    }
+
     /// Whether the methods and resources beyond RFC 4918 are served (the default): access
     /// control, versioning (and `<prefix>/.webdav/`), `SEARCH`, principals. Off, the server
     /// is RFC 4918's classes 1 and 2 alone: other methods answer 405 and `OPTIONS` reports
@@ -566,7 +698,7 @@ impl WebDav {
     /// Answers `req` on the calling thread (which the file system may block). The body is
     /// `req.body`, whole.
     pub fn handle(&self, req: &Request) -> Response {
-        self.inner.handle(req, None)
+        self.inner.handle(req, None, None)
     }
 }
 
@@ -597,11 +729,12 @@ impl Service for WebDav {
             ctx.respond(r);
             return;
         }
+        let peer = Some(ctx.peer().ip().to_canonical());
         let mut user = inner.principal.as_ref().and_then(|f| f(ctx));
         // A `PUT` with no body (`Content-Length: 0`, an empty file from rclone or Finder) is
         // dispatched whole even though it asks for a stream: its sink would never hear `End`.
         if *ctx.method() == Method::Put && ctx.body_streams() {
-            crate::upload::start(inner, ctx, user);
+            crate::upload::start(inner, ctx, user, peer);
             return;
         }
         if ctx.body_streams() {
@@ -619,14 +752,14 @@ impl Service for WebDav {
                 BodyEvent::End(_) => {
                     if let Some(mut r) = req.take() {
                         r.body = std::mem::take(&mut buf);
-                        dispatch(inner.clone(), ctx, Some(r), user.take());
+                        dispatch(inner.clone(), ctx, Some(r), user.take(), peer);
                     }
                 }
                 BodyEvent::TooLarge => {}
             });
             return;
         }
-        dispatch(inner, ctx, None, user);
+        dispatch(inner, ctx, None, user, peer);
     }
 
     fn body_mode(&self, req: &Request) -> BodyMode {
@@ -645,6 +778,7 @@ pub(crate) fn dispatch(
     ctx: &mut Context,
     req: Option<Request>,
     user: Option<String>,
+    peer: Option<IpAddr>,
 ) {
     let given = inner.pool.clone();
     let refused = inner.on_refused.clone();
@@ -655,7 +789,7 @@ pub(crate) fn dispatch(
     };
     let run = move |d: Detached| {
         let r = req.as_ref().unwrap_or_else(|| d.req());
-        match inner.answer(r, user) {
+        match inner.answer(r, user, peer) {
             Answer::Whole(resp) => d.respond(resp),
             Answer::List(list) => crate::listing::stream(inner, list, d, runner),
         }
@@ -1089,8 +1223,13 @@ impl Inner {
     }
 
     /// Answers `req` whole, on the calling thread.
-    pub(crate) fn handle(&self, req: &Request, user: Option<String>) -> Response {
-        match self.answer(req, user) {
+    pub(crate) fn handle(
+        &self,
+        req: &Request,
+        user: Option<String>,
+        peer: Option<IpAddr>,
+    ) -> Response {
+        match self.answer(req, user, peer) {
             Answer::Whole(r) => r,
             Answer::List(mut list) => {
                 let mut s = String::new();
@@ -1101,7 +1240,12 @@ impl Inner {
     }
 
     /// Answers `req`: whole, or a large multistatus to write a piece at a time.
-    pub(crate) fn answer(&self, req: &Request, user: Option<String>) -> Answer {
+    pub(crate) fn answer(
+        &self,
+        req: &Request,
+        user: Option<String>,
+        peer: Option<IpAddr>,
+    ) -> Answer {
         if let Some(r) = self.refused_early(req) {
             return r.into();
         }
@@ -1109,11 +1253,11 @@ impl Inner {
             return self.options_here().into();
         }
         if self.extensions {
-            if let Some(r) = self.principal_request(req) {
+            if let Some(r) = self.principal_request(req, peer) {
                 return r.into();
             }
         }
-        let mut call = match self.begin(req, user) {
+        let mut call = match self.begin(req, user, peer) {
             Ok(c) => c,
             Err(r) => return (*r).into(),
         };
@@ -1134,6 +1278,7 @@ impl Inner {
         &self,
         req: &'a Request,
         principal: Option<String>,
+        peer: Option<IpAddr>,
     ) -> Result<Call<'a>, Refusal> {
         let path = match DavPath::parse(req.path(), &self.prefix) {
             Ok(p) => p,
@@ -1145,7 +1290,7 @@ impl Inner {
             return Err(Box::new(status(404)));
         }
         let user = match self.auth {
-            Some(_) => self.user_of(req)?,
+            Some(_) => self.user_of(req, peer)?,
             None => principal,
         };
         let version = match req.query_param("version") {
@@ -1164,11 +1309,50 @@ impl Inner {
         })
     }
 
-    /// The user of `req` (401 for wrong credentials).
-    pub(crate) fn user_of(&self, req: &Request) -> Result<Option<String>, Refusal> {
-        match &self.auth {
-            None => Ok(None),
-            Some(a) => a(req).map_err(|()| Box::new(self.unauthorized())),
+    /// The user of `req` (401 for wrong credentials, 429 during auth-failure backoff).
+    pub(crate) fn user_of(
+        &self,
+        req: &Request,
+        peer: Option<IpAddr>,
+    ) -> Result<Option<String>, Refusal> {
+        let Some(a) = &self.auth else {
+            return Ok(None);
+        };
+        let basic_user = basic_username(req);
+        let now = Instant::now();
+        if self.max_auth_failures > 0 {
+            let wait = self
+                .auth_failures
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .retry_after(now, peer, basic_user.as_deref());
+            if let Some(d) = wait {
+                let secs = d.as_secs().max(1);
+                return Err(Box::new(
+                    Response::text(429, "Too Many Requests").header("retry-after", secs.to_string()),
+                ));
+            }
+        }
+        match a(req) {
+            Ok(Some(u)) => {
+                if self.max_auth_failures > 0 {
+                    self.auth_failures
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .note_success(peer, &u);
+                }
+                Ok(Some(u))
+            }
+            Ok(None) => Ok(None),
+            Err(()) => {
+                if self.max_auth_failures > 0 {
+                    self.auth_failures
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .note_failure(now, peer, basic_user.as_deref(), self.max_auth_failures);
+                }
+                Err(Box::new(self.unauthorized()))
+            }
         }
     }
 
@@ -1707,6 +1891,8 @@ impl Inner {
                 escape(&self.href(&parent, true))
             );
         }
+        let mut shown = 0usize;
+        let mut truncated = false;
         for n in names {
             if path.is_root() && n == crate::res::META {
                 continue;
@@ -1714,6 +1900,10 @@ impl Inner {
             let Some(child) = path.join(&n) else { continue };
             if !self.can_read(call, &child) {
                 continue;
+            }
+            if shown >= self.max_responses {
+                truncated = true;
+                break;
             }
             let dir = self.fs.metadata(&child).is_ok_and(|m| m.is_dir);
             let _ = write!(
@@ -1723,8 +1913,17 @@ impl Inner {
                 escape(&n),
                 if dir { "/" } else { "" }
             );
+            shown += 1;
         }
-        s.push_str("</ul></body></html>\n");
+        s.push_str("</ul>");
+        if truncated {
+            let _ = write!(
+                s,
+                "<p>Only the first {} entries are listed.</p>",
+                self.max_responses
+            );
+        }
+        s.push_str("</body></html>\n");
         Response::with_body(200, "text/html; charset=utf-8", s.into_bytes())
     }
 
@@ -2426,7 +2625,7 @@ impl Inner {
                 None => "<D:unauthenticated/>".to_owned(),
             }),
             "supported-query-grammar-set" if m.is_dir => v(search::GRAMMARS.to_owned()),
-            _ => match self.vcr_live(local, path, m.is_dir) {
+            _ => match self.vcr_live(call, local, path, m.is_dir) {
                 Some(l) => l,
                 None => self.res_live(
                     call,
@@ -3101,5 +3300,29 @@ mod tests {
         assert!(!etag_list_matches("W/\"b\"", "\"b\"", false));
         assert!(etag_list_matches("W/\"b\"", "\"b\"", true));
         assert!(etag_list_matches("*", "\"b\"", false));
+    }
+
+    #[test]
+    fn auth_limiter_tracks_source_and_username_with_backoff() {
+        let mut lim = AuthLimiter::default();
+        let ip1: IpAddr = "10.0.0.1".parse().unwrap();
+        let ip2: IpAddr = "10.0.0.2".parse().unwrap();
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            lim.note_failure(t0, Some(ip1), Some("ann"), 3);
+        }
+        // Locked out by source IP even for another username, and by username even from another IP.
+        assert!(lim.retry_after(t0, Some(ip1), Some("other")).is_some());
+        assert!(lim.retry_after(t0, Some(ip2), Some("ann")).is_some());
+        assert!(lim.retry_after(t0, Some(ip2), Some("other")).is_none());
+        // After 1s backoff, lockout clears; one more failure doubles backoff to 2s.
+        let t1 = t0 + AUTH_FAIL_BACKOFF;
+        assert!(lim.retry_after(t1, Some(ip1), Some("ann")).is_none());
+        lim.note_failure(t1, Some(ip1), Some("ann"), 3);
+        assert!(lim.retry_after(t1 + AUTH_FAIL_BACKOFF, Some(ip1), Some("ann")).is_some());
+        assert!(lim.retry_after(t1 + AUTH_FAIL_BACKOFF * 2, Some(ip1), Some("ann")).is_none());
+        // Success clears both source and username failure state.
+        lim.note_success(Some(ip1), "ann");
+        assert!(lim.retry_after(t1, Some(ip1), Some("ann")).is_none());
     }
 }

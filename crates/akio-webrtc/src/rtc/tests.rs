@@ -1895,3 +1895,121 @@ fn add_resolved_candidate_enforces_same_family_loopback_and_link_local() {
     rtc.add_resolved_candidate(cand("[fe80::2]"), "rufr");
     assert_eq!(rtc.ice.remote_candidates().len(), 2);
 }
+
+#[test]
+fn remote_extmap_handles_thousands_of_duplicate_lines_linearly() {
+    let mut sdp = String::from(
+        "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n\
+         m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
+         a=rtpmap:96 H264/90000\r\n",
+    );
+    let mid_uri = Extension::Mid.uri();
+    let ast_uri = Extension::AbsSendTime.uri();
+    let twcc_uri = Extension::TransportCc.uri();
+    // 700 rounds = 2 800 duplicate extmap lines, kept under the 256 KiB `MAX_SDP`
+    // parse cap while still proving the one-pass dedup scales linearly.
+    for _ in 0..700 {
+        sdp.push_str(&format!("a=extmap:1 {mid_uri}\r\n"));
+        sdp.push_str(&format!("a=extmap:2 {ENCRYPT_URI} {mid_uri}\r\n"));
+        sdp.push_str(&format!("a=extmap:3 {ast_uri}\r\n"));
+        sdp.push_str(&format!("a=extmap:4 {ENCRYPT_URI} {twcc_uri}\r\n"));
+    }
+    let parsed = Sdp::parse(&sdp).unwrap();
+    let (map, enc_ids) = remote_extmap(&parsed.media[0], true);
+    // Mid offered both plain (1) and encrypted (2): taken encrypted on id 2.
+    assert_eq!(map.id_of(Extension::Mid), Some(2));
+    // AbsSendTime offered plain only: taken plain on id 3.
+    assert_eq!(map.id_of(Extension::AbsSendTime), Some(3));
+    // TransportCc offered encrypted only: taken encrypted on id 4.
+    assert_eq!(map.id_of(Extension::TransportCc), Some(4));
+    assert_eq!(enc_ids, vec![2, 4]);
+
+    // With encrypt=false, encrypted extmap lines are ignored.
+    let (map_plain, enc_ids_plain) = remote_extmap(&parsed.media[0], false);
+    assert_eq!(map_plain.id_of(Extension::Mid), Some(1));
+    assert_eq!(map_plain.id_of(Extension::AbsSendTime), Some(3));
+    assert_eq!(map_plain.id_of(Extension::TransportCc), None);
+    assert!(enc_ids_plain.is_empty());
+}
+
+#[test]
+fn nack_does_not_retransmit_on_stopped_or_non_sending_line() {
+    let (mut a, mut b, _ch, audio, _video, start) = pair(false);
+    let mut net = Net {
+        rng: 7,
+        loss: 0,
+        jitter_ms: 0,
+        queue: Vec::new(),
+    };
+    let mut now = start;
+    // Connect ICE + DTLS-SRTP.
+    for _ in 0..200 {
+        step(&mut a, &mut b, now, &mut net);
+        now += Duration::from_millis(10);
+        if a.rtc.srtp_tx.is_some() && b.rtc.srtp_rx.is_some() {
+            break;
+        }
+    }
+    assert!(a.rtc.srtp_tx.is_some() && a.rtc.ice.send_pair().is_some());
+
+    // Send one audio packet so SendStream history is populated.
+    let pt = a.rtc.payload_type(audio, Codec::Opus).unwrap();
+    let sent = a
+        .rtc
+        .write_media(
+            now,
+            audio,
+            None,
+            pt,
+            MediaTime::new(960, Frequency::FORTY_EIGHT_KHZ),
+            &[0xaa; 40],
+        )
+        .unwrap();
+    assert!(sent);
+    // Drain any queued transmits from the initial send, capturing the sent RTP seq.
+    let line_idx = a.rtc.media.iter().position(|l| l.mid == audio).unwrap();
+    let ssrc = a.rtc.media[line_idx].send.ssrc();
+    let mut seq = None;
+    loop {
+        match a.rtc.poll_output(now) {
+            Output::Timeout(_) => break,
+            Output::Transmit(_, _, d, _) => {
+                if d.len() >= 12 && u32::from_be_bytes([d[8], d[9], d[10], d[11]]) == ssrc {
+                    seq = Some(u16::from_be_bytes([d[2], d[3]]));
+                }
+            }
+            Output::Event(_) => {}
+        }
+    }
+    let seq = seq.expect("initial audio RTP packet must be transmitted");
+
+    // Helper: invoke resend for the sent packet and count transmitted RTP datagrams.
+    let mut count_resends = |rtc: &mut Rtc, t: Instant| -> usize {
+        rtc.resend(t, ssrc, &[seq]);
+        let mut n = 0;
+        loop {
+            match rtc.poll_output(t) {
+                Output::Timeout(_) => break,
+                Output::Transmit(..) => n += 1,
+                Output::Event(_) => {}
+            }
+        }
+        n
+    };
+
+    // Sanity check: while sending, NACK retransmits the packet.
+    assert!(count_resends(&mut a.rtc, now) >= 1);
+
+    // Non-sending negotiated direction (RecvOnly / Inactive): must NOT retransmit.
+    a.rtc.media[line_idx].dir = Direction::RecvOnly;
+    a.rtc.media[line_idx].negotiated = true;
+    assert_eq!(count_resends(&mut a.rtc, now), 0);
+
+    a.rtc.media[line_idx].dir = Direction::Inactive;
+    assert_eq!(count_resends(&mut a.rtc, now), 0);
+
+    // Stopped line (even if dir is SendRecv): must NOT retransmit.
+    a.rtc.media[line_idx].dir = Direction::SendRecv;
+    a.rtc.media[line_idx].stopped = true;
+    assert_eq!(count_resends(&mut a.rtc, now), 0);
+}

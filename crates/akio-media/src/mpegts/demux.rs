@@ -543,11 +543,12 @@ impl Demuxer {
     }
 
     fn aac(&mut self, i: usize, pts: Time, body: &[u8], emit: &mut dyn FnMut(Event)) {
-        let Ok((frames, _)) = aac::split_adts(body) else {
+        // Validate the whole PES first (all-or-nothing) without allocating a Vec<AdtsFrame>.
+        if aac::for_each_adts(body, |_| {}).is_err() {
             return;
-        };
+        }
         let mut t = pts;
-        for f in frames {
+        let _ = aac::for_each_adts(body, |f| {
             let s = &mut self.streams[i];
             let asc = f.config.encode();
             if s.track.as_ref().is_none_or(|tr| tr.config != asc) {
@@ -560,7 +561,7 @@ impl Demuxer {
             let rate = f.config.sample_rate.max(1);
             self.out(i, Packet::new(0, t, t, true, f.payload.to_vec()), emit);
             t += from_ticks(i64::from(aac::FRAME_SAMPLES), rate);
-        }
+        });
     }
 
     fn opus(&mut self, i: usize, pts: Time, body: &[u8], emit: &mut dyn FnMut(Event)) {

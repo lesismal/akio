@@ -630,6 +630,7 @@ fn set_umask(mask: u32) -> u32 {
     // SAFETY: `umask(2)` takes only a mode value and touches no memory.
     #[cfg(target_os = "linux")]
     let old = unsafe { ffi::umask(mask) };
+    // SAFETY: `umask(2)` takes only a mode value and touches no memory.
     #[cfg(target_os = "macos")]
     let old = unsafe { u32::from(ffi::umask(mask as u16)) };
     old as u32

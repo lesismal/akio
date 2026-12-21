@@ -21,7 +21,10 @@ use crate::fs::Content;
 use crate::path::DavPath;
 use crate::props::Patch;
 use crate::res::{MetaPath, Res, parse_meta};
-use crate::version::{ActivityCreate, Key, LabelError, LabelOp, NewVersion, Vcr, bytes_of};
+use crate::version::{
+    ActivityCreate, BindError, CheckoutError, Key, LabelError, LabelOp, NewVersion, RemoveActivity,
+    Vcr, WorkingError, bytes_of,
+};
 use crate::xml::{self, DAV, Element, Name, escape};
 
 fn body_xml(call: &Call<'_>) -> Result<Option<Element>, Refusal> {
@@ -106,6 +109,17 @@ impl Inner {
     /// Makes `path` the version-controlled resource of version `n` of `h`: the content (a
     /// file) or the collection made, and the VCR bound. Missing ancestors are made too.
     fn materialize(&self, call: &Call<'_>, path: &DavPath, h: u64, n: u32) -> Result<(), Response> {
+        self.materialize_inner(call, path, h, n, false)
+    }
+
+    fn materialize_inner(
+        &self,
+        call: &Call<'_>,
+        path: &DavPath,
+        h: u64,
+        n: u32,
+        unique_in_workspace: bool,
+    ) -> Result<(), Response> {
         let coll = self
             .versions
             .history(h)
@@ -141,10 +155,31 @@ impl Inner {
             self.write_version_to(path, h, n)
                 .map_err(|e| status(io_status(&e)))?;
         }
-        match self.versions.bind_materialized_vcr(path, h, n) {
-            Some(true) => self.set_owner(call, path),
-            Some(false) => {}
-            None => return Err(status(404)),
+        let bind = if unique_in_workspace {
+            self.versions.bind_materialized_vcr_unique(path, h, n)
+        } else {
+            self.versions
+                .bind_materialized_vcr(path, h, n)
+                .ok_or(BindError::NotFound)
+        };
+        match bind {
+            Ok(true) => self.set_owner(call, path),
+            Ok(false) => {}
+            Err(err) => {
+                if existed.is_none() {
+                    if coll {
+                        let _ = self.fs.remove_dir(path);
+                    } else {
+                        let _ = self.fs.remove_file(path);
+                    }
+                }
+                return Err(match err {
+                    BindError::NotFound => status(404),
+                    BindError::WorkspaceClash => {
+                        pre(409, "one-version-controlled-resource-per-history-per-workspace")
+                    }
+                });
+            }
         }
         Ok(())
     }
@@ -294,7 +329,13 @@ impl Inner {
     }
 
     /// The live versioning properties of a file-system resource.
-    pub(crate) fn vcr_live(&self, local: &str, path: &DavPath, is_dir: bool) -> Option<Live> {
+    pub(crate) fn vcr_live(
+        &self,
+        call: &Call<'_>,
+        local: &str,
+        path: &DavPath,
+        is_dir: bool,
+    ) -> Option<Live> {
         let href = |h: String| format!("<D:href>{}</D:href>", escape(&h));
         let v = self.versions.vcr(path);
         let val = |s: String| Some(Live::Value(s));
@@ -348,16 +389,25 @@ impl Inner {
                 None => Some(Live::Absent),
             },
             "workspace-checkout-set" if is_dir => {
-                let ws = self.versions.with(|m| m.workspaces.contains(path));
-                if !ws {
+                let checked_out: Option<Vec<DavPath>> = self.versions.with(|m| {
+                    if !m.workspaces.contains(path) {
+                        return None;
+                    }
+                    Some(
+                        m.vcrs
+                            .iter()
+                            .filter(|(p, x)| x.checked_out.is_some() && path.contains(p))
+                            .map(|(p, _)| p.clone())
+                            .collect(),
+                    )
+                });
+                let Some(checked_out) = checked_out else {
                     return Some(Live::Absent);
-                }
-                let model = self.versions.model();
-                val(model
-                    .vcrs
+                };
+                val(checked_out
                     .iter()
-                    .filter(|(p, x)| x.checked_out.is_some() && path.contains(p))
-                    .map(|(p, _)| {
+                    .filter(|p| !self.hidden(p) && self.can_read(call, p))
+                    .map(|p| {
                         let d = self.fs.metadata(p).is_ok_and(|m| m.is_dir);
                         href(self.href(p, d))
                     })
@@ -445,10 +495,11 @@ impl Inner {
                     pre(409, "version-history-is-in-use")
                 }
             }
-            ("DELETE", Res::Activity(a)) => {
-                self.versions.with(|m| m.activities.remove(a));
-                status(204)
-            }
+            ("DELETE", Res::Activity(a)) => match self.versions.remove_activity(a) {
+                RemoveActivity::Removed => status(204),
+                RemoveActivity::InUse => pre(409, "activity-is-in-use"),
+                RemoveActivity::NotFound => status(404),
+            },
             ("CHECKOUT", Res::Version(h, n)) => {
                 let body = match body_xml(call) {
                     Ok(b) => b,
@@ -502,7 +553,9 @@ impl Inner {
         };
         match self.versions.new_working(h, n, content, activity) {
             Ok(w) => status(201).header("location", self.res_href(&Res::Working(w))),
-            Err(e) => status(io_status(&e)),
+            Err(WorkingError::NotFound) => status(404),
+            Err(WorkingError::MustBeActivity) => pre(409, "must-be-activity"),
+            Err(WorkingError::Io(e)) => status(io_status(&e)),
         }
     }
 
@@ -874,8 +927,18 @@ impl Inner {
                 let find = prop_find(&body);
                 let mut s = xml_head();
                 s.push_str("<D:multistatus xmlns:D=\"DAV:\">");
-                for v in &hist.versions {
+                let limit = self.max_responses;
+                let cut = hist.versions.len() > limit;
+                for v in hist.versions.iter().take(limit) {
                     self.write_res(&mut s, call, &Res::Version(h, v.n), &find, now);
+                }
+                if cut {
+                    let _ = write!(
+                        s,
+                        "<D:response><D:href>{}</D:href><D:status>{}</D:status></D:response>",
+                        escape(&self.res_href(r)),
+                        status_line(507)
+                    );
                 }
                 s.push_str("</D:multistatus>");
                 xml_response(207, s)
@@ -1038,7 +1101,7 @@ impl Inner {
                     "one-version-controlled-resource-per-history-per-workspace",
                 );
             }
-            return match self.materialize(call, path, h, n) {
+            return match self.materialize_inner(call, path, h, n, true) {
                 Ok(()) => status(201),
                 Err(r) => r,
             };
@@ -1099,14 +1162,12 @@ impl Inner {
             };
             return self.new_working_resource(v.history, n, activity);
         }
-        if v.checked_out.is_some() {
-            return pre(409, "must-be-checked-in");
+        match self.versions.checkout_vcr(&call.path, activity) {
+            Ok(()) => status(200),
+            Err(CheckoutError::NotFound) => pre(409, "must-be-version-controlled-resource"),
+            Err(CheckoutError::AlreadyCheckedOut) => pre(409, "must-be-checked-in"),
+            Err(CheckoutError::MustBeActivity) => pre(409, "must-be-activity"),
         }
-        self.versions.update_vcr(&call.path, |x| {
-            x.checked_out = Some(x.checked_in);
-            x.activity = activity;
-        });
-        status(200)
     }
 
     pub(crate) fn checkin(&self, call: &Call<'_>) -> Response {

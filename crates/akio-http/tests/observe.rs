@@ -282,3 +282,37 @@ fn registered_collectors_are_scraped_over_http() {
     assert!(body.contains("akio_http_requests_by_version_total"));
     e.shutdown();
 }
+
+#[test]
+fn debug_endpoint_rate_limits_failed_bearer_attempts() {
+    let mut cfg = Config::default();
+    cfg.shutdown_timeout = Duration::from_millis(300);
+    let tel = cfg.telemetry.clone();
+    let app = Router::new().get(
+        "/debug/akio/*view",
+        observe::debug_handler(tel, Some("s3cret".into())),
+    );
+    let e = Engine::builder()
+        .config(cfg)
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse().unwrap())
+                .backend(backend())
+                .threads(1)
+                .serve(serve(app)),
+        )
+        .build()
+        .unwrap();
+    e.start().unwrap();
+    let addr = e.local_addrs()[0];
+
+    for _ in 0..10 {
+        let (st, _) = get(addr, "/debug/akio/live", "Authorization: Bearer wrong\r\n");
+        assert_eq!(st, 401);
+    }
+    // 11th request from the same peer IP is locked out with 429 even with the right token.
+    let (st, _) = get(addr, "/debug/akio/live", "Authorization: Bearer s3cret\r\n");
+    assert_eq!(st, 429);
+
+    e.shutdown();
+    e.wait();
+}

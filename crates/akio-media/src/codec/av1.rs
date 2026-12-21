@@ -178,42 +178,51 @@ pub(crate) fn write_start_codes(out: &mut Vec<u8>, seq: &[u8], tu: &[u8]) {
     }
 }
 
+fn find_start_code(data: &[u8], from: usize) -> Option<usize> {
+    data.get(from..)?
+        .windows(3)
+        .position(|w| w == [0, 0, 1])
+        .map(|p| from + p)
+}
+
 /// Reads a temporal unit back from the start-code format ([`write_start_codes`]) into the
 /// canonical form ([`to_sample`]): each `00 00 01` starts one OBU, emulation prevention bytes
 /// are removed, a sized OBU is cut at its `obu_size` and an unsized one loses trailing zero
 /// bytes (the zero byte of a 4-byte start code). Bytes before the first start code are dropped.
 pub(crate) fn read_start_codes(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut starts = Vec::new();
-    let mut i = 0;
-    while i + 2 < data.len() {
-        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
-            starts.push(i + 3);
-            i += 3;
-        } else {
-            i += 1;
-        }
-    }
-    for (k, &begin) in starts.iter().enumerate() {
-        let end = starts.get(k + 1).map_or(data.len(), |&s| s - 3);
-        let raw = crate::bits::unescape_rbsp(&data[begin..end]);
-        let Some(o) = obus(&raw).into_iter().next() else {
-            continue;
+    let Some(first) = find_start_code(data, 0) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(data.len().min(64 << 10));
+    let mut begin = first + 3;
+    loop {
+        let (end, next_begin) = match find_start_code(data, begin) {
+            Some(s) => (s, Some(s + 3)),
+            None => (data.len(), None),
         };
-        if o.obu_type == OBU_TEMPORAL_DELIMITER || o.obu_type == OBU_TILE_LIST || o.obu_type == 0 {
-            continue;
-        }
-        if o.sized {
-            out.extend_from_slice(o.data);
-        } else {
-            let mut payload = o.payload;
-            while let [rest @ .., 0] = payload {
-                payload = rest;
+        let raw = crate::bits::unescape_rbsp(&data[begin..end]);
+        if let Some(o) = obus(&raw).into_iter().next() {
+            if o.obu_type != OBU_TEMPORAL_DELIMITER
+                && o.obu_type != OBU_TILE_LIST
+                && o.obu_type != 0
+            {
+                if o.sized {
+                    out.extend_from_slice(o.data);
+                } else {
+                    let mut payload = o.payload;
+                    while let [rest @ .., 0] = payload {
+                        payload = rest;
+                    }
+                    out.push(o.header[0] | 0x02);
+                    out.extend_from_slice(&o.header[1..]);
+                    write_leb128(&mut out, payload.len());
+                    out.extend_from_slice(payload);
+                }
             }
-            out.push(o.header[0] | 0x02);
-            out.extend_from_slice(&o.header[1..]);
-            write_leb128(&mut out, payload.len());
-            out.extend_from_slice(payload);
+        }
+        match next_begin {
+            Some(nb) => begin = nb,
+            None => break,
         }
     }
     out
@@ -617,5 +626,14 @@ mod tests {
             ok.extend_from_slice(&[0x02, 0x00]);
         }
         assert_eq!(obus(&ok).len(), MAX_OBUS);
+        // Repeated empty start codes stream sequentially without building an offset Vec or
+        // preallocating the entire input length.
+        let mut sc_spam = Vec::with_capacity(3 * 20_000 + 6);
+        for _ in 0..20_000 {
+            sc_spam.extend_from_slice(&[0, 0, 1]);
+        }
+        sc_spam.extend_from_slice(&[0x32, 0x01, 0x10]);
+        assert_eq!(read_start_codes(&sc_spam), vec![0x32, 0x01, 0x10]);
+        assert!(read_start_codes(&[9, 9, 9]).is_empty());
     }
 }

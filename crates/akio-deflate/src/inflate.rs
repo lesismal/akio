@@ -34,6 +34,18 @@ const LIT_BITS: u32 = 10;
 const DIST_BITS: u32 = 8;
 const CL_BITS: u32 = 7;
 
+/// Upper bounds on total decoding-table entries for valid RFC 1951 Huffman codes (15-bit max,
+/// 286 literal/length symbols with 10-bit root; 30 distance symbols with 8-bit root; 19 code-
+/// length symbols with 7-bit root).
+const MAX_LIT_TABLE: usize = 2536;
+const MAX_DIST_TABLE: usize = 672;
+const MAX_CL_TABLE: usize = 128;
+
+/// Table capacities retained across [`Inflater::reset`] / [`Inflater::reset_keep_window`]:
+/// keeps typical tables without retaining worst-case 15-bit subtable allocations on idle peers.
+const LIT_KEEP_CAP: usize = (1 << LIT_BITS) + 256;
+const DIST_KEEP_CAP: usize = (1 << DIST_BITS) + 64;
+
 const fn entry(kind: u32, val: u32, len: u32, extra: u32) -> u32 {
     (val << 16) | (kind << 10) | (extra << 5) | len
 }
@@ -56,6 +68,14 @@ impl Table {
             Table::CodeLens => CL_BITS,
             Table::Lit => LIT_BITS,
             Table::Dist => DIST_BITS,
+        }
+    }
+
+    const fn max_entries(self) -> usize {
+        match self {
+            Table::CodeLens => MAX_CL_TABLE,
+            Table::Lit => MAX_LIT_TABLE,
+            Table::Dist => MAX_DIST_TABLE,
         }
     }
 
@@ -97,6 +117,9 @@ fn build_table(lens: &[u8], code: Table, out: &mut Vec<u32>) -> bool {
     let bad = entry(K_BAD, 0, pbits, 0);
     if max == 0 {
         out.clear();
+        if out.capacity() < psize {
+            out.reserve_exact(psize);
+        }
         out.resize(psize, bad);
         return true;
     }
@@ -110,13 +133,6 @@ fn build_table(lens: &[u8], code: Table, out: &mut Vec<u32>) -> bool {
     if left > 0 && (code == Table::CodeLens || max != 1) {
         return false;
     }
-    if left > 0 {
-        out.clear();
-    } else {
-        // A complete code writes every entry: the old contents need no clearing.
-        out.truncate(psize);
-    }
-    out.resize(psize, bad);
     let mut next = [0u32; 16];
     let mut c = 0u32;
     for len in 1..16 {
@@ -124,8 +140,9 @@ fn build_table(lens: &[u8], code: Table, out: &mut Vec<u32>) -> bool {
         next[len] = c;
     }
     let pmask = (psize - 1) as u32;
+    let mut sub = [0u8; 1 << LIT_BITS];
+    let mut total = psize;
     if max > pbits {
-        let mut sub = [0u8; 1 << LIT_BITS];
         let mut nx = next;
         for &l in lens {
             let l = u32::from(l);
@@ -139,6 +156,26 @@ fn build_table(lens: &[u8], code: Table, out: &mut Vec<u32>) -> bool {
                 sub[p] = sub[p].max((l - pbits) as u8);
             }
         }
+        for &sb in &sub[..psize] {
+            if sb != 0 {
+                total += 1usize << sb;
+            }
+        }
+        if total > code.max_entries() {
+            return false;
+        }
+    }
+    if left > 0 {
+        out.clear();
+    } else {
+        // A complete code writes every entry: the old contents need no clearing.
+        out.truncate(psize);
+    }
+    if out.capacity() < total {
+        out.reserve_exact(total - out.len());
+    }
+    out.resize(psize, bad);
+    if max > pbits {
         for (p, &sb) in sub[..psize].iter().enumerate() {
             if sb != 0 {
                 let sb = u32::from(sb);
@@ -474,6 +511,12 @@ impl Inflater {
         self.hcrc = Crc32::new();
         self.adler = Adler32::new();
         self.crc = Crc32::new();
+        if self.lit.capacity() > LIT_KEEP_CAP {
+            self.lit = Vec::new();
+        }
+        if self.dist.capacity() > DIST_KEEP_CAP {
+            self.dist = Vec::new();
+        }
     }
 
     /// The stream ended (and all of its output was delivered).
@@ -1375,5 +1418,42 @@ mod tests {
         let compressed = crate::compress(Format::Zlib, crate::Level::DEFAULT, &big);
         let round = decompress(Format::Zlib, &compressed, big.len()).unwrap();
         assert_eq!(round, big);
+    }
+
+    #[test]
+    fn huffman_table_allocation_is_exact_bounded_and_reclaimed_on_reset() {
+        // Construct a valid 15-bit literal code (many long codes creating subtables):
+        // 1 of len 1, 1 of len 2, ..., 1 of len 14, 2 of len 15 (Kraft sum = 1).
+        let mut lens = [0u8; 286];
+        for l in 1..=14 {
+            lens[l - 1] = l as u8;
+        }
+        lens[14] = 15;
+        lens[15] = 15;
+        let mut t = Vec::new();
+        assert!(build_table(&lens, Table::Lit, &mut t));
+        assert!(t.len() <= MAX_LIT_TABLE);
+        // Exact capacity reservation avoids Vec doubling (would be 2048 for >1024 entries).
+        assert_eq!(t.capacity(), t.len());
+
+        // Construct a valid 15-bit canonical tree producing > LIT_KEEP_CAP entries (1312 entries:
+        // Kraft sum = 1/2 + 1/4 + 1/8 + 1/16 + 1/32 + 1/64 + 1/256 + 1/512 + 1/1024 + 1/2048
+        // + 272/32768 = 1) and verify reset_keep_window reclaims oversized table capacity.
+        let mut inf = Inflater::new(Format::Raw);
+        let mut heavy = [0u8; 286];
+        let short = [1u8, 2, 3, 4, 5, 6, 8, 9, 10, 11];
+        heavy[..short.len()].copy_from_slice(&short);
+        heavy[short.len()..short.len() + 272].fill(15);
+        assert!(build_table(&heavy, Table::Lit, &mut inf.lit));
+        assert!(inf.lit.len() > LIT_KEEP_CAP);
+        assert!(inf.lit.len() <= MAX_LIT_TABLE);
+        assert_eq!(inf.lit.capacity(), inf.lit.len());
+
+        inf.reset_keep_window();
+        assert_eq!(
+            inf.lit.capacity(),
+            0,
+            "oversized dynamic Huffman table must be reclaimed on reset"
+        );
     }
 }

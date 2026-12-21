@@ -162,14 +162,17 @@ fn endless_head_and_endless_interim_responses_end() {
     let c = client(&e, |_| {});
     let r = get(&c, &format!("{}/", srv.addr));
     assert!(matches!(r, Err(ClientError::TooLarge(_))), "{r:?}");
-    // 100 Continue, forever: every interim head counts toward the limit.
+    // 100 Continue, forever: the interim-response cap ends this with a protocol error.
     let srv = server(|mut s| {
         if read_head(&mut s) {
             while s.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_ok() {}
         }
     });
     let r = get(&c, &format!("{}/", srv.addr));
-    assert!(matches!(r, Err(ClientError::TooLarge(_))), "{r:?}");
+    assert!(
+        matches!(r, Err(ClientError::Protocol(msg)) if msg == "too many interim responses"),
+        "{r:?}"
+    );
     stop(&e);
 }
 

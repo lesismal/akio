@@ -75,6 +75,25 @@ akio 的所有重要变更都记录在这里。格式遵循
   SOCKS/DNS 解析超时上限与回调 panic 隔离、`akio-uring` 拨号回调隔离，并固定 Docker/CI 镜像
   （`rust:1`、`coturn`、`cargo-fuzz`）及 `persist-credentials: false`。
 
+### 安全：变体扩展低危漏洞修复（M14-T09）
+
+- **workspace**：分拣并修复 2026-12-20 变体扩展新增的全部 41 条低危漏洞（32 条新修复并补
+  回归测试，8 条已在 `main` 覆盖，1 项基础设施固定）：限制 BitTorrent web-seed URL 列表
+  （`MAX_WEB_SEEDS`）、DTLS key-share 组、SOCKS UDP ASSOCIATE 中继套接字与空闲刷新时机、
+  HTTP/1 Content-Length 预分配、H2 客户端拨号/WebSocket 等待保留与 PUSH_PROMISE `:path`
+  校验、`/debug/akio` Bearer token 限速、ICE candidate 主机名校验、WebRTC NACK 重发门控与
+  单遍 extmap 去重、WebSocket 代理 1xx 处理、WebDAV Basic 认证限速、集合列举与
+  version-tree REPORT 上限、ACL 隐藏的 checkout/binding/expand-property 过滤、活动删除
+  引用检查及工作区冲突的原子绑定；限制 H.264 AVCC/Annex-B NAL 分割器、AV1 起始码扫描、
+  AAC ADTS 帧、X.509 DER `Name` 尺寸、deflate Huffman 表构建、Wasm 批量指令 fuel 分块、
+  zstd Huffman 流校验与 tracker passkey 钩子；Autobahn 与 h2spec CI 镜像按摘要固定；
+  `rust-toolchain.toml` 固定到确切版本 `1.98.0`，Pages workflow 的 `dtolnay/rust-toolchain`
+  action 固定到提交 SHA。配套修复：按 M14-T08 的中间响应上限更新过期的 `client_limits`
+  断言，为新的活动校验调整 WebDAV `round_trip` 测试顺序，移除 `akio-rtp` 中两处不再需要
+  的 `into_iter()`，并为 `akio-sys/net.rs` 与 `conn-hook-bench` 示例补齐缺失的
+  `// SAFETY:` 注释（`clippy::undocumented_unsafe_blocks` deny）。全程补充回归测试，受影响
+  crate 的 `cargo test` 与 clippy 通过。
+
 ## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布

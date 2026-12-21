@@ -951,10 +951,18 @@ impl MetaInfo {
                 .filter(|s| !s.is_empty())
                 .map(|s| vec![s.to_owned()])
                 .unwrap_or_default(),
-            Some(Value::List(l)) => l
-                .iter()
-                .filter_map(|u| u.as_str().map(str::to_owned))
-                .collect(),
+            Some(Value::List(l)) => {
+                let mut out: Vec<String> = Vec::new();
+                for u in l.iter().filter_map(Value::as_str) {
+                    if out.len() >= crate::client::webseed::MAX_WEB_SEEDS {
+                        break;
+                    }
+                    if !u.is_empty() && !out.iter().any(|x| x == u) {
+                        out.push(u.to_owned());
+                    }
+                }
+                out
+            }
             _ => Vec::new(),
         };
         mi.comment = v.str_at("comment").map(str::to_owned);
@@ -1866,5 +1874,27 @@ mod tests {
             Info::parse(&raw(boundary + 16384)),
             Err(MetaError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn url_list_is_capped_and_deduplicated() {
+        let base = Builder::new("f.bin")
+            .piece_length(16384)
+            .build_bytes(b"hello")
+            .unwrap();
+        let mut urls: Vec<Value> = vec![Value::from("http://seed.example/0")];
+        for i in 0..(crate::client::webseed::MAX_WEB_SEEDS * 3) {
+            urls.push(Value::from(format!("http://seed.example/{i}")));
+        }
+        let raw = Value::dict()
+            .with("info", bencode::decode(base.info.raw()).unwrap())
+            .with("url-list", Value::List(urls));
+        let parsed = MetaInfo::parse(&bencode::encode(&raw)).unwrap();
+        assert_eq!(
+            parsed.url_list.len(),
+            crate::client::webseed::MAX_WEB_SEEDS
+        );
+        assert_eq!(parsed.url_list[0], "http://seed.example/0");
+        assert_eq!(parsed.url_list[1], "http://seed.example/1");
     }
 }

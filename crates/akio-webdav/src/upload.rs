@@ -10,6 +10,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use akio_http::{BodyEvent, BodyReads, Context, Deadline, Detached, Request, Response};
@@ -61,11 +62,17 @@ struct Upload {
     reads: Option<BodyReads>,
     req: Request,
     user: Option<String>,
+    peer: Option<IpAddr>,
     st: Mutex<State>,
 }
 
 /// Takes over a `PUT`: its body comes as a stream (`BodyMode::Stream`).
-pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) {
+pub(crate) fn start(
+    inner: Arc<Inner>,
+    ctx: &mut Context,
+    user: Option<String>,
+    peer: Option<IpAddr>,
+) {
     let meta = inner.extensions
         && (ctx.req().query_param("version").is_some()
             || DavPath::parse(ctx.req().path(), &inner.prefix)
@@ -82,7 +89,7 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) 
             BodyEvent::Chunk(c) => buf.extend_from_slice(c),
             BodyEvent::End(_) => {
                 req.body = std::mem::take(&mut buf);
-                crate::dav::dispatch(inner.clone(), ctx, Some(req.clone()), user.clone());
+                crate::dav::dispatch(inner.clone(), ctx, Some(req.clone()), user.clone(), peer);
             }
             BodyEvent::TooLarge => {}
         });
@@ -106,7 +113,7 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) 
             BodyEvent::Chunk(c) => buf.extend_from_slice(c),
             BodyEvent::End(_) => {
                 req.body = std::mem::take(&mut buf);
-                let r = inner.handle(&req, user.clone());
+                let r = inner.handle(&req, user.clone(), peer);
                 ctx.respond(r);
             }
             BodyEvent::TooLarge => {}
@@ -125,6 +132,7 @@ pub(crate) fn start(inner: Arc<Inner>, ctx: &mut Context, user: Option<String>) 
         reads,
         req: ctx.req().clone(),
         user,
+        peer,
         st: Mutex::new(State {
             queue: VecDeque::new(),
             queued: 0,
@@ -276,7 +284,7 @@ impl Upload {
         }
         let inner = &self.inner;
         let checked = (|| -> Result<(Sink, DavPath), Refusal> {
-            let mut call = inner.begin(&self.req, self.user.clone())?;
+            let mut call = inner.begin(&self.req, self.user.clone(), self.peer)?;
             let _held = inner.regions.take(inner.regions_for(&call));
             if let Some(h) = self.req.headers.get("if") {
                 (call.tokens, call.foreign) =
@@ -383,7 +391,7 @@ impl Upload {
             (*r, Some(e))
         };
         let inner = &self.inner;
-        let mut call = match inner.begin(&self.req, self.user.clone()) {
+        let mut call = match inner.begin(&self.req, self.user.clone(), self.peer) {
             Ok(c) => c,
             Err(r) => return refused(r),
         };

@@ -24,9 +24,11 @@
 
 use std::{
     cell::Cell,
+    collections::HashMap,
     fmt::Write as _,
+    net::IpAddr,
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -476,7 +478,7 @@ impl HttpMetrics {
             return Vec::new();
         };
         let mut rows: Vec<RouteSnapshot> = Vec::new();
-        let mut index: std::collections::HashMap<(String, String), usize> = Default::default();
+        let mut index: HashMap<(String, String), usize> = Default::default();
         for slot in 0..t.max + 2 {
             let (method, route) = if slot < t.max {
                 match t.infos[slot].get() {
@@ -828,6 +830,66 @@ fn log_escaped(s: &str) -> std::borrow::Cow<'_, str> {
 /// Maximum concurrent `/debug/akio/conns` table gathers handled by one [`debug_handler`].
 const MAX_CONNS_GATHERS: usize = 4;
 
+/// Maximum failed bearer-token attempts allowed per peer IP within [`DEBUG_AUTH_WINDOW`]
+/// before temporary lockout (`429 Too Many Requests`).
+const DEBUG_AUTH_MAX_FAILS: u32 = 10;
+
+/// Window for counting failed bearer-token attempts and locking out a peer IP.
+const DEBUG_AUTH_WINDOW: Duration = Duration::from_secs(60);
+
+/// Maximum peer IPs tracked simultaneously in [`DebugAuthLimiter`] so spoofed/distributed
+/// sources cannot grow the failure map without bound.
+const DEBUG_AUTH_MAX_PEERS: usize = 1024;
+
+/// Bounded per-peer-IP failed-attempt rate limiter for [`debug_handler`]'s bearer token.
+struct DebugAuthLimiter {
+    peers: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+}
+
+impl DebugAuthLimiter {
+    fn new() -> Self {
+        Self {
+            peers: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn is_locked(&self, ip: IpAddr, now: Instant) -> bool {
+        let map = self.peers.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(&ip)
+            .is_some_and(|&(fails, reset_at)| now < reset_at && fails >= DEBUG_AUTH_MAX_FAILS)
+    }
+
+    fn record_failure(&self, ip: IpAddr, now: Instant) {
+        let mut map = self.peers.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((fails, reset_at)) = map.get_mut(&ip) {
+            if now >= *reset_at {
+                *fails = 1;
+                *reset_at = now + DEBUG_AUTH_WINDOW;
+            } else {
+                *fails = fails.saturating_add(1);
+                if *fails >= DEBUG_AUTH_MAX_FAILS {
+                    *reset_at = now + DEBUG_AUTH_WINDOW;
+                }
+            }
+            return;
+        }
+        if map.len() >= DEBUG_AUTH_MAX_PEERS {
+            map.retain(|_, &mut (_, reset_at)| now < reset_at);
+            if map.len() >= DEBUG_AUTH_MAX_PEERS {
+                if let Some((&oldest, _)) = map.iter().min_by_key(|(_, (_, r))| *r) {
+                    map.remove(&oldest);
+                }
+            }
+        }
+        map.insert(ip, (1, now + DEBUG_AUTH_WINDOW));
+    }
+
+    fn record_success(&self, ip: IpAddr) {
+        let mut map = self.peers.lock().unwrap_or_else(|p| p.into_inner());
+        map.remove(&ip);
+    }
+}
+
 /// Tracks an in-flight `/debug/akio/conns` gather slot and releases it on drop.
 struct DebugSlot(Arc<AtomicUsize>);
 
@@ -869,22 +931,34 @@ impl Drop for DebugSlot {
 /// * `live`: the live (reloadable) settings;
 /// * anything else: the list of views.
 ///
-/// With `token`, requests must carry `Authorization: Bearer <token>` or get `401`. The
-/// connection table is gathered off the I/O thread (the request is detached), so it never stalls
-/// the thread serving it.
+/// With `token`, requests must carry `Authorization: Bearer <token>` or get `401`. Use a
+/// high-entropy secret token; repeated failed attempts from the same peer IP are rate-limited
+/// (`429 Too Many Requests`). The connection table is gathered off the I/O thread (the request
+/// is detached), so it never stalls the thread serving it.
 pub fn debug_handler(tel: Arc<Telemetry>, token: Option<String>) -> impl Service {
     let conns_in_flight = Arc::new(AtomicUsize::new(0));
+    let auth_limiter = Arc::new(DebugAuthLimiter::new());
     move |ctx: &mut Context| {
         if let Some(t) = &token {
+            let ip = ctx.peer().ip();
+            let now = Instant::now();
+            if auth_limiter.is_locked(ip, now) {
+                return ctx.respond(
+                    Response::text(429, "too many authentication failures")
+                        .header("Retry-After", "60"),
+                );
+            }
             let ok = ctx
                 .header("authorization")
                 .and_then(|v| v.strip_prefix("Bearer "))
                 .is_some_and(|v| ct_eq(v.trim(), t));
             if !ok {
+                auth_limiter.record_failure(ip, now);
                 return ctx.respond(
                     Response::text(401, "unauthorized").header("WWW-Authenticate", "Bearer"),
                 );
             }
+            auth_limiter.record_success(ip);
         }
         let view = ctx
             .path()
@@ -970,7 +1044,10 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    use super::{DebugSlot, MAX_CONNS_GATHERS, log_escaped};
+    use super::{
+        DEBUG_AUTH_MAX_FAILS, DEBUG_AUTH_MAX_PEERS, DEBUG_AUTH_WINDOW, DebugAuthLimiter,
+        DebugSlot, MAX_CONNS_GATHERS, log_escaped,
+    };
 
     #[test]
     fn access_log_escapes_control_characters() {
@@ -996,5 +1073,41 @@ mod tests {
         assert!(DebugSlot::acquire(&counter, MAX_CONNS_GATHERS).is_some());
         drop(slots);
         assert_eq!(counter.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn debug_auth_limiter_locks_out_after_failures_and_bounds_table() {
+        use std::{
+            net::{IpAddr, Ipv4Addr},
+            time::Instant,
+        };
+
+        let limiter = DebugAuthLimiter::new();
+        let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+        let other = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
+        let now = Instant::now();
+
+        for _ in 0..DEBUG_AUTH_MAX_FAILS - 1 {
+            limiter.record_failure(ip, now);
+            assert!(!limiter.is_locked(ip, now));
+        }
+        limiter.record_failure(ip, now);
+        assert!(limiter.is_locked(ip, now));
+        assert!(!limiter.is_locked(other, now));
+
+        // After the window expires, the peer is unlocked again.
+        assert!(!limiter.is_locked(ip, now + DEBUG_AUTH_WINDOW));
+
+        // A successful auth resets prior failures.
+        limiter.record_failure(other, now);
+        limiter.record_success(other);
+        assert!(!limiter.peers.lock().unwrap().contains_key(&other));
+
+        // Table size never exceeds DEBUG_AUTH_MAX_PEERS.
+        for i in 0..(DEBUG_AUTH_MAX_PEERS + 50) {
+            let peer = IpAddr::V4(Ipv4Addr::new(10, 0, (i >> 8) as u8, (i & 0xff) as u8));
+            limiter.record_failure(peer, now);
+        }
+        assert!(limiter.peers.lock().unwrap().len() <= DEBUG_AUTH_MAX_PEERS);
     }
 }

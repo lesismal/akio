@@ -6,6 +6,13 @@ use akio_crypto::der::{Reader, Writer, oid, tag};
 
 use crate::Error;
 
+/// Largest DER `Name` [`Name::from_der`] parses (matching [`crate::csr::MAX_REQUEST_LEN`]).
+const MAX_NAME_LEN: usize = 64 * 1024;
+/// Most relative distinguished names (`SET`) one [`Name`] may contain.
+const MAX_NAME_RDNS: usize = 128;
+/// Most total attributes across all RDNs in one [`Name`].
+const MAX_NAME_ATTRIBUTES: usize = 128;
+
 /// Attribute type OIDs (2.5.4.x) used in names.
 pub mod attr {
     /// commonName, 2.5.4.3.
@@ -78,12 +85,19 @@ pub struct Name {
 impl Name {
     /// Parses a DER `Name` (the whole SEQUENCE element).
     pub fn from_der(der: &[u8]) -> Result<Name, Error> {
+        if der.len() > MAX_NAME_LEN {
+            return Err(Error::Encoding);
+        }
         let mut r = Reader::new(der);
         let mut seq = r.sequence()?;
         r.finish()?;
         let mut rdns = Vec::new();
         let mut rdn_der = Vec::new();
+        let mut total_attrs = 0usize;
         while !seq.is_empty() {
+            if rdns.len() >= MAX_NAME_RDNS {
+                return Err(Error::Encoding);
+            }
             let whole = seq.read_element(tag::SET)?;
             let mut set = Reader::new(whole).constructed(tag::SET)?;
             let mut attrs = Vec::new();
@@ -91,6 +105,10 @@ impl Name {
                 return Err(Error::Encoding);
             }
             while !set.is_empty() {
+                if total_attrs >= MAX_NAME_ATTRIBUTES {
+                    return Err(Error::Encoding);
+                }
+                total_attrs += 1;
                 let mut a = set.sequence()?;
                 let oid = a.read_oid()?.to_vec();
                 let (t, v, _) = a.read_tlv()?;
@@ -356,5 +374,63 @@ mod tests {
         assert_eq!(universal.value_str().as_deref(), Some("a@b.test"));
         universal.tag = 0x1b; // GeneralString: still not decoded, must fail closed
         assert!(universal.value_str().is_none());
+    }
+
+    #[test]
+    fn name_from_der_enforces_size_and_count_limits() {
+        // Total DER length cap.
+        let mut w = Writer::new();
+        let big = vec![b'a'; MAX_NAME_LEN + 1];
+        w.sequence(|w| {
+            w.nested(tag::SET, |w| {
+                w.sequence(|w| {
+                    w.oid(attr::COMMON_NAME);
+                    w.tlv(tag::UTF8_STRING, &big);
+                });
+            });
+        });
+        assert_eq!(Name::from_der(w.as_bytes()), Err(Error::Encoding));
+
+        // RDN count cap: MAX_NAME_RDNS accepted, MAX_NAME_RDNS + 1 rejected.
+        let build_rdns = |n: usize| {
+            let mut w = Writer::new();
+            w.sequence(|w| {
+                for _ in 0..n {
+                    w.nested(tag::SET, |w| {
+                        w.sequence(|w| {
+                            w.oid(attr::COMMON_NAME);
+                            w.tlv(tag::UTF8_STRING, b"a");
+                        });
+                    });
+                }
+            });
+            w.into_vec()
+        };
+        assert!(Name::from_der(&build_rdns(MAX_NAME_RDNS)).is_ok());
+        assert_eq!(
+            Name::from_der(&build_rdns(MAX_NAME_RDNS + 1)),
+            Err(Error::Encoding)
+        );
+
+        // Multi-valued RDN attribute count cap: MAX_NAME_ATTRIBUTES accepted, +1 rejected.
+        let build_single_rdn_attrs = |n: usize| {
+            let mut w = Writer::new();
+            w.sequence(|w| {
+                w.nested(tag::SET, |w| {
+                    for _ in 0..n {
+                        w.sequence(|w| {
+                            w.oid(attr::COMMON_NAME);
+                            w.tlv(tag::UTF8_STRING, b"a");
+                        });
+                    }
+                });
+            });
+            w.into_vec()
+        };
+        assert!(Name::from_der(&build_single_rdn_attrs(MAX_NAME_ATTRIBUTES)).is_ok());
+        assert_eq!(
+            Name::from_der(&build_single_rdn_attrs(MAX_NAME_ATTRIBUTES + 1)),
+            Err(Error::Encoding)
+        );
     }
 }

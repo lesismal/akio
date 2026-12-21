@@ -599,9 +599,8 @@ mod tests {
         versions
             .label(h, 1, crate::version::LabelOp::Add, "v 1,0")
             .unwrap();
-        versions
-            .new_working(h, 1, None, Some("fix 1".into()))
-            .unwrap();
+        // Register the workspace and activity before referencing them: `new_working`
+        // now validates that a requested activity exists (audit finding X-eb5ab2462f).
         versions.with(|m| {
             m.workspaces.insert(p("/sp ace"));
             m.activities.insert(
@@ -612,6 +611,9 @@ mod tests {
                 },
             );
         });
+        versions
+            .new_working(h, 1, None, Some("fix 1".into()))
+            .unwrap();
         versions.new_vcc(&p("/sp ace")).unwrap();
         let parts = Parts {
             props: &props,

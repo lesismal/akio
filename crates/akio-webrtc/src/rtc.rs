@@ -509,48 +509,72 @@ fn remote_codecs(cfg: &ConfigInner, m: &Media, kind: MediaKind) -> Vec<CodecPara
     out
 }
 
+/// Bitmask bit for an [`Extension`] variant (9 known variants fit in `u16`).
+fn ext_bit(e: Extension) -> u16 {
+    let idx = Extension::ALL
+        .iter()
+        .position(|&x| x == e)
+        .expect("all Extension variants are in Extension::ALL");
+    1u16 << idx
+}
+
+/// Parses one `a=extmap` value into `(id, ext, encrypted)`.
+fn parse_extmap_line(v: &str) -> Option<(u8, Extension, bool)> {
+    let mut f = v.split_whitespace();
+    let (id, mut uri) = (f.next()?, f.next()?);
+    let id = id.split('/').next().unwrap_or("").parse::<u8>().ok()?;
+    if id == 0 {
+        return None;
+    }
+    let encrypted = uri == ENCRYPT_URI;
+    if encrypted {
+        uri = f.next()?;
+    }
+    Some((id, Extension::from_uri(uri)?, encrypted))
+}
+
 /// The extensions of a remote media section and the ids among them that are RFC 6904
 /// encrypted: with `encrypt`, an extension offered both ways is taken encrypted (RFC 6904
 /// §4), else encrypted variants are ignored.
 fn remote_extmap(m: &Media, encrypt: bool) -> (ExtensionMap, Vec<u8>) {
-    let mut plain = Vec::new();
-    let mut enc = Vec::new();
-    for v in m.all("extmap") {
-        let mut f = v.split_whitespace();
-        let (Some(id), Some(mut uri)) = (f.next(), f.next()) else {
-            continue;
-        };
-        let Ok(id) = id.split('/').next().unwrap_or("").parse::<u8>() else {
-            continue;
-        };
-        let encrypted = uri == ENCRYPT_URI;
-        if encrypted {
-            match f.next() {
-                Some(u) => uri = u,
-                None => continue,
-            }
-        }
-        if let (Some(e), true) = (Extension::from_uri(uri), id > 0) {
-            if encrypted {
-                enc.push((id, e));
-            } else {
-                plain.push((id, e));
-            }
-        }
-    }
     let mut map = ExtensionMap::new();
     let mut ids = Vec::new();
-    for (id, e) in plain {
-        if !(encrypt && enc.iter().any(|x| x.1 == e)) {
-            map.insert(id, e);
+    if !encrypt {
+        for v in m.all("extmap") {
+            if let Some((id, e, false)) = parse_extmap_line(v) {
+                map.insert(id, e);
+            }
+        }
+        return (map, ids);
+    }
+    // Pass 1: collect encrypted extmap offerings deduplicated by `(id, ext)` so duplicates
+    // cannot cause quadratic scans or unbounded allocations.
+    let mut enc_mask: u16 = 0;
+    let mut enc_seen = [0u16; 256];
+    let mut enc = Vec::new();
+    for v in m.all("extmap") {
+        if let Some((id, e, true)) = parse_extmap_line(v) {
+            let bit = ext_bit(e);
+            enc_mask |= bit;
+            let slot = &mut enc_seen[usize::from(id)];
+            if *slot & bit == 0 {
+                *slot |= bit;
+                enc.push((id, e));
+            }
         }
     }
-    if encrypt {
-        for (id, e) in enc {
-            if map.get(id).is_none() && map.id_of(e).is_none() {
+    // Pass 2: insert plain entries unless the same extension was also offered encrypted.
+    for v in m.all("extmap") {
+        if let Some((id, e, false)) = parse_extmap_line(v) {
+            if enc_mask & ext_bit(e) == 0 {
                 map.insert(id, e);
-                ids.push(id);
             }
+        }
+    }
+    for (id, e) in enc {
+        if map.get(id).is_none() && map.id_of(e).is_none() {
+            map.insert(id, e);
+            ids.push(id);
         }
     }
     (map, ids)
@@ -4003,24 +4027,26 @@ impl Rtc {
     }
 
     fn resend(&mut self, now: Instant, media_ssrc: u32, lost: &[u16]) {
-        if !self.xt.tps.is_empty() {
-            // Retransmissions go out on their line's transport.
-            let mid = self
-                .media
-                .iter()
-                .find(|l| l.sends_ssrc(media_ssrc))
-                .map(|l| l.mid);
-            if let Some(k) = mid.and_then(|m| self.tp_redirect(m)) {
-                return self.with_tp(k, |s| s.resend(now, media_ssrc, lost));
-            }
-        }
-        let Some((line, enc)) = self
+        let Some((idx, enc)) = self
             .media
-            .iter_mut()
-            .find_map(|l| l.send_of(media_ssrc).map(|e| (l, e)))
+            .iter()
+            .enumerate()
+            .find_map(|(i, l)| l.send_of(media_ssrc).map(|e| (i, e)))
         else {
             return;
         };
+        let line = &self.media[idx];
+        if line.stopped || !(line.dir.sends() || !line.negotiated && line.want.sends()) {
+            return;
+        }
+        if !self.xt.tps.is_empty() {
+            // Retransmissions go out on their line's transport.
+            let mid = line.mid;
+            if let Some(k) = self.tp_redirect(mid) {
+                return self.with_tp(k, |s| s.resend(now, media_ssrc, lost));
+            }
+        }
+        let line = &mut self.media[idx];
         if self.srtp_tx.is_none() || self.ice.send_pair().is_none() {
             return;
         }

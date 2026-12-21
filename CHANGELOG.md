@@ -94,6 +94,31 @@ All notable changes to `akio` are documented here. The format follows
   callback panic guards, `akio-uring` dial error panic isolation, and pinned Docker/CI
   images (`rust:1`, `coturn`, `cargo-fuzz`) with `persist-credentials: false`.
 
+### Security: variant-expansion low-severity remediation (M14-T09)
+
+- **workspace**: triaged and remediated all 41 new low-severity findings from the
+  2026-12-20 variant-backlog expansion (32 fixed with regression tests, 8 already
+  covered on `main`, 1 infrastructure pin): bounded the BitTorrent web-seed URL list
+  (`MAX_WEB_SEEDS`), DTLS key-share groups, SOCKS UDP ASSOCIATE relay sockets and idle
+  touches, the HTTP/1 Content-Length pre-reserve, H2 client dial/WebSocket wait
+  retention and PUSH_PROMISE `:path` validation, the `/debug/akio` bearer-token rate
+  limit, ICE candidate hostname validation, WebRTC NACK retransmit gating and one-pass
+  extmap dedup, WebSocket proxy 1xx handling, WebDAV Basic-auth rate limit, collection
+  listing and version-tree REPORT caps, ACL-hidden checkout/binding/expand-property
+  filtering, activity-delete reference checks, and atomic workspace-clash binding;
+  bounded the H.264 AVCC/Annex-B NAL splitters, the AV1 start-code scan, AAC ADTS
+  frames, X.509 DER `Name` sizes, deflate Huffman table construction, Wasm
+  bulk-instruction fuel chunking, zstd Huffman stream validation, and the tracker
+  passkey hook; digest-pinned the Autobahn and h2spec CI images; pinned
+  `rust-toolchain.toml` to the exact release `1.98.0` and the Pages workflow's
+  `dtolnay/rust-toolchain` action to a commit SHA. Supporting fixes: updated the stale
+  `client_limits` interim-response expectation for the M14-T08 cap, reordered the
+  WebDAV `round_trip` fixture for the new activity validation, dropped two
+  now-useless `into_iter()` calls in `akio-rtp`, and added the missing `// SAFETY:`
+  comments (`clippy::undocumented_unsafe_blocks` deny) in `akio-sys/net.rs` and the
+  `conn-hook-bench` example. Regression tests were added throughout and `cargo test`
+  and clippy pass for the affected crates.
+
 ## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`

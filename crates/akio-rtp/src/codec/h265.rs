@@ -72,7 +72,7 @@ impl Packetizer for H265Packetizer {
         let mut out: Vec<Vec<u8>> = Vec::new();
         let mut pending: Vec<&[u8]> = Vec::new();
         let mut pending_len = 2; // payload header
-        for nal in annexb_nals(frame).into_iter().filter(|n| sendable(n)) {
+        for nal in annexb_nals(frame).filter(|n| sendable(n)) {
             if nal.len() <= mtu {
                 if !pending.is_empty() && pending_len + 2 + nal.len() > mtu {
                     flush_ap(&mut pending, &mut out);

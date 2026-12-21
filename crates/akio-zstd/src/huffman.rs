@@ -467,6 +467,62 @@ fn double_pays(size: usize, coded: usize) -> bool {
     double + (double >> 5) < single
 }
 
+/// Payload bit count of a backward Huffman bitstream (excluding the highest-bit sentinel).
+fn stream_bits(s: &[u8]) -> Result<usize, Error> {
+    let &last = s.last().ok_or(Error::BadHuffmanStream)?;
+    if last == 0 {
+        return Err(Error::BadHuffmanStream);
+    }
+    let top = 7 - last.leading_zeros() as usize;
+    Ok((s.len() - 1) * 8 + top)
+}
+
+/// Validates that `src` has valid stream framing/sentinels and holds enough bits to decode
+/// `out_len` symbols with `t` (at least `t.shortest` bits per symbol) before allocating the
+/// literals scratch buffer.
+pub(crate) fn validate_stream(
+    t: &DTable,
+    src: &[u8],
+    out_len: usize,
+    four: bool,
+) -> Result<(), Error> {
+    let shortest = usize::try_from(t.shortest).unwrap_or(1).max(1);
+    if !four {
+        let bits = stream_bits(src)?;
+        if out_len.saturating_mul(shortest) > bits {
+            return Err(Error::BadHuffmanStream);
+        }
+        return Ok(());
+    }
+    if src.len() < 10 {
+        return Err(Error::BadLiterals);
+    }
+    let l1 = usize::from(u16::from_le_bytes([src[0], src[1]]));
+    let l2 = usize::from(u16::from_le_bytes([src[2], src[3]]));
+    let l3 = usize::from(u16::from_le_bytes([src[4], src[5]]));
+    if 6 + l1 + l2 + l3 > src.len() {
+        return Err(Error::BadLiterals);
+    }
+    let (s1, rest) = src[6..].split_at(l1);
+    let (s2, rest) = rest.split_at(l2);
+    let (s3, s4) = rest.split_at(l3);
+    let seg = out_len.div_ceil(4);
+    let ends = [seg, 2 * seg, 3 * seg, out_len].map(|x| x.min(out_len));
+    let lens = [
+        ends[0],
+        ends[1] - ends[0],
+        ends[2] - ends[1],
+        ends[3] - ends[2],
+    ];
+    for (s, len) in [(s1, lens[0]), (s2, lens[1]), (s3, lens[2]), (s4, lens[3])] {
+        let bits = stream_bits(s)?;
+        if len.saturating_mul(shortest) > bits {
+            return Err(Error::BadHuffmanStream);
+        }
+    }
+    Ok(())
+}
+
 /// Decodes the literals of one stream (`four == false`) or of four streams behind a jump table.
 /// `coded` is the size of the literals section's Huffman data, tree description included.
 ///

@@ -198,8 +198,7 @@ impl Muxer {
                 } else {
                     &[0, 0, 0, 1, 0x09, 0xf0]
                 });
-                let nalus = h264::avcc_nalus(&pkt.data);
-                let has_params = nalus.iter().any(|n| {
+                let has_params = h264::avcc_nalus_iter(&pkt.data).any(|n| {
                     !n.is_empty()
                         && if h265 {
                             h265::nal_type(n[0]) == h265::NAL_SPS
@@ -211,9 +210,12 @@ impl Muxer {
                     payload.extend_from_slice(&e.params);
                 }
                 match &self.sample_key {
-                    Some(k) if !h265 => sample_aes_nalus(&mut payload, k, &nalus),
+                    Some(k) if !h265 => {
+                        let nalus = h264::avcc_nalus(&pkt.data);
+                        sample_aes_nalus(&mut payload, k, &nalus);
+                    }
                     _ => {
-                        for n in nalus {
+                        for n in h264::avcc_nalus_iter(&pkt.data) {
                             let aud = if h265 {
                                 h265::nal_type(n[0]) == h265::NAL_AUD
                             } else {

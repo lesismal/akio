@@ -37,6 +37,8 @@ pub(crate) const MAX_MESSAGE: usize = 1 << 16;
 pub(crate) const MAX_CLIENT_HELLO: usize = 8 << 10;
 /// Largest extension count accepted in one hello or other extension-bearing message.
 const MAX_EXTENSIONS: usize = 1024;
+/// Largest key_share entry count accepted in a ClientHello.
+const MAX_KEY_SHARES: usize = 32;
 
 pub(crate) const EXT_SUPPORTED_GROUPS: u16 = 10;
 pub(crate) const EXT_EC_POINT_FORMATS: u16 = 11;
@@ -415,9 +417,13 @@ impl Extensions {
                         Kind::ClientHello => {
                             let mut l = Reader::new(d.vec16()?);
                             let mut shares = Vec::new();
+                            let mut seen = HashSet::new();
                             while !l.is_empty() {
+                                if shares.len() >= MAX_KEY_SHARES {
+                                    return Err(Error::decode("too many key shares"));
+                                }
                                 let s = key_share_entry(&mut l)?;
-                                if shares.iter().any(|(g, _)| *g == s.0) {
+                                if !seen.insert(s.0) {
                                     return Err(Error::protocol(
                                         AlertDescription::IllegalParameter,
                                         "duplicate key share group",
@@ -1339,5 +1345,48 @@ mod tests {
             b"ck"
         );
         assert!(parse_hello_verify(&encode_hello_verify(b"")).is_err());
+    }
+
+    #[test]
+    fn client_hello_key_shares_capped_and_deduplicated() {
+        let build_ch_key_share = |groups: &[u16]| -> Vec<u8> {
+            let mut list = Vec::new();
+            for &g in groups {
+                put_u16(&mut list, g);
+                put_vec16(&mut list, &[1]);
+            }
+            let mut ext_body = Vec::new();
+            put_vec16(&mut ext_body, &list);
+            let mut exts = Vec::new();
+            put_u16(&mut exts, EXT_KEY_SHARE);
+            put_vec16(&mut exts, &ext_body);
+            let mut out = Vec::new();
+            put_vec16(&mut out, &exts);
+            out
+        };
+
+        // At the cap: accepted.
+        let at_cap: Vec<u16> = (1..=(MAX_KEY_SHARES as u16)).collect();
+        let buf = build_ch_key_share(&at_cap);
+        let parsed =
+            Extensions::parse_kind(&mut Reader::new(&buf), Kind::ClientHello, true).unwrap();
+        assert_eq!(parsed.key_shares.unwrap().len(), MAX_KEY_SHARES);
+
+        // One over the cap: rejected.
+        let over_cap: Vec<u16> = (1..=((MAX_KEY_SHARES + 1) as u16)).collect();
+        let buf = build_ch_key_share(&over_cap);
+        assert!(Extensions::parse_kind(&mut Reader::new(&buf), Kind::ClientHello, true).is_err());
+
+        // Duplicate group: rejected with IllegalParameter.
+        let dup = build_ch_key_share(&[29, 23, 29]);
+        let err =
+            Extensions::parse_kind(&mut Reader::new(&dup), Kind::ClientHello, true).unwrap_err();
+        assert!(matches!(
+            err,
+            Error::Protocol {
+                alert: AlertDescription::IllegalParameter,
+                ..
+            }
+        ));
     }
 }

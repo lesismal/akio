@@ -10,6 +10,11 @@ use crate::{
     trap::Trap,
 };
 
+/// Chunk size for bulk memory instructions (64 KiB = 1024 fuel units, well within `Budget::SLICE`).
+const MEM_BULK_CHUNK: usize = 64 << 10;
+/// Chunk size for bulk table instructions (8192 elements = 1024 fuel units, well within `Budget::SLICE`).
+const TABLE_BULK_CHUNK: usize = 8192;
+
 /// Descriptor of a pending host function call returned by [`Runtime::run`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HostCall {
@@ -576,13 +581,20 @@ impl Runtime {
                             .checked_add(u64::from(n))
                             .filter(|&tot| tot <= limits.max_total_table_elements);
                         r[s] = match total_new {
-                            Some(total_new) if new <= u64::from(t.max) => {
-                                meter.take(u64::from(n) >> 3, interrupt)?;
+                            Some(_) if new <= u64::from(t.max) => {
                                 if t.elems.try_reserve(n as usize).is_err() {
                                     u64::from(u32::MAX)
                                 } else {
-                                    *total_table_elements = total_new;
-                                    t.elems.resize(new as usize, init);
+                                    let mut cur = old;
+                                    let mut rem = n as usize;
+                                    while rem > 0 {
+                                        let c = rem.min(TABLE_BULK_CHUNK);
+                                        meter.take((c as u64) >> 3, interrupt)?;
+                                        cur += c;
+                                        t.elems.resize(cur, init);
+                                        *total_table_elements += c as u64;
+                                        rem -= c;
+                                    }
                                     old as u64
                                 }
                             }
@@ -594,8 +606,14 @@ impl Runtime {
                         let t = &mut tables[inst.tables[t as usize] as usize];
                         let (i, v, n) = (r[s] as u32, r[s + 1], r[s + 2] as u32);
                         let span = range(i, n, t.elems.len(), Trap::TableOutOfBounds)?;
-                        meter.take(u64::from(n) >> 3, interrupt)?;
-                        t.elems[span].fill(v);
+                        let total = n as usize;
+                        let mut off = 0usize;
+                        while off < total {
+                            let c = (total - off).min(TABLE_BULK_CHUNK);
+                            meter.take((c as u64) >> 3, interrupt)?;
+                            t.elems[span.start + off..span.start + off + c].fill(v);
+                            off += c;
+                        }
                     }
                     Instr::TableCopy { s, dst, src } => {
                         let s = s as usize;
@@ -604,15 +622,52 @@ impl Runtime {
                         let ts = inst.tables[src as usize] as usize;
                         let dr = range(d, n, tables[td].elems.len(), Trap::TableOutOfBounds)?;
                         let sr = range(from, n, tables[ts].elems.len(), Trap::TableOutOfBounds)?;
-                        meter.take(u64::from(n) >> 3, interrupt)?;
+                        let total = n as usize;
                         if td == ts {
-                            tables[td].elems.copy_within(sr, dr.start);
-                        } else if td < ts {
-                            let (lo, hi) = tables.split_at_mut(ts);
-                            lo[td].elems[dr].copy_from_slice(&hi[0].elems[sr]);
+                            if dr.start <= sr.start {
+                                let mut off = 0usize;
+                                while off < total {
+                                    let c = (total - off).min(TABLE_BULK_CHUNK);
+                                    meter.take((c as u64) >> 3, interrupt)?;
+                                    tables[td].elems.copy_within(
+                                        sr.start + off..sr.start + off + c,
+                                        dr.start + off,
+                                    );
+                                    off += c;
+                                }
+                            } else {
+                                let mut rem = total;
+                                while rem > 0 {
+                                    let c = rem.min(TABLE_BULK_CHUNK);
+                                    let off = rem - c;
+                                    meter.take((c as u64) >> 3, interrupt)?;
+                                    tables[td].elems.copy_within(
+                                        sr.start + off..sr.start + off + c,
+                                        dr.start + off,
+                                    );
+                                    rem = off;
+                                }
+                            }
                         } else {
-                            let (lo, hi) = tables.split_at_mut(td);
-                            hi[0].elems[dr].copy_from_slice(&lo[ts].elems[sr]);
+                            let mut off = 0usize;
+                            while off < total {
+                                let c = (total - off).min(TABLE_BULK_CHUNK);
+                                meter.take((c as u64) >> 3, interrupt)?;
+                                if td < ts {
+                                    let (lo, hi) = tables.split_at_mut(ts);
+                                    lo[td].elems[dr.start + off..dr.start + off + c]
+                                        .copy_from_slice(
+                                            &hi[0].elems[sr.start + off..sr.start + off + c],
+                                        );
+                                } else {
+                                    let (lo, hi) = tables.split_at_mut(td);
+                                    hi[0].elems[dr.start + off..dr.start + off + c]
+                                        .copy_from_slice(
+                                            &lo[ts].elems[sr.start + off..sr.start + off + c],
+                                        );
+                                }
+                                off += c;
+                            }
                         }
                     }
                     Instr::TableInit { s, elem, table } => {
@@ -622,8 +677,15 @@ impl Runtime {
                         let t = &mut tables[inst.tables[table as usize] as usize];
                         let sr = range(from, n, seg.len(), Trap::TableOutOfBounds)?;
                         let dr = range(d, n, t.elems.len(), Trap::TableOutOfBounds)?;
-                        meter.take(u64::from(n) >> 3, interrupt)?;
-                        t.elems[dr].copy_from_slice(&seg[sr]);
+                        let total = n as usize;
+                        let mut off = 0usize;
+                        while off < total {
+                            let c = (total - off).min(TABLE_BULK_CHUNK);
+                            meter.take((c as u64) >> 3, interrupt)?;
+                            t.elems[dr.start + off..dr.start + off + c]
+                                .copy_from_slice(&seg[sr.start + off..sr.start + off + c]);
+                            off += c;
+                        }
                     }
                     Instr::ElemDrop { e } => {
                         let dropped = segments[fr.inst as usize].elems[e as usize].len() as u64;
@@ -641,8 +703,15 @@ impl Runtime {
                         {
                             u64::from(u32::MAX)
                         } else {
-                            meter.take(bytes as u64 >> 6, interrupt)?;
-                            mem.data.resize(new as usize * PAGE, 0);
+                            let mut grown = old;
+                            let mut rem_pages = n as usize;
+                            while rem_pages > 0 {
+                                let step = rem_pages.min(MEM_BULK_CHUNK / PAGE);
+                                meter.take((step * PAGE) as u64 >> 6, interrupt)?;
+                                grown += step;
+                                mem.data.resize(grown * PAGE, 0);
+                                rem_pages -= step;
+                            }
                             old as u64
                         };
                     }
@@ -650,8 +719,14 @@ impl Runtime {
                         let s = s as usize;
                         let (d, v, n) = (r[s] as u32, r[s + 1] as u8, r[s + 2] as u32);
                         let dr = range(d, n, mem.data.len(), Trap::MemoryOutOfBounds)?;
-                        meter.take(u64::from(n) >> 6, interrupt)?;
-                        mem.data[dr].fill(v);
+                        let total = n as usize;
+                        let mut off = 0usize;
+                        while off < total {
+                            let c = (total - off).min(MEM_BULK_CHUNK);
+                            meter.take((c as u64) >> 6, interrupt)?;
+                            mem.data[dr.start + off..dr.start + off + c].fill(v);
+                            off += c;
+                        }
                     }
                     Instr::MemoryCopy { s } => {
                         let s = s as usize;
@@ -659,8 +734,31 @@ impl Runtime {
                         let len = mem.data.len();
                         let dr = range(d, n, len, Trap::MemoryOutOfBounds)?;
                         let sr = range(from, n, len, Trap::MemoryOutOfBounds)?;
-                        meter.take(u64::from(n) >> 6, interrupt)?;
-                        mem.data.copy_within(sr, dr.start);
+                        let total = n as usize;
+                        if dr.start <= sr.start {
+                            let mut off = 0usize;
+                            while off < total {
+                                let c = (total - off).min(MEM_BULK_CHUNK);
+                                meter.take((c as u64) >> 6, interrupt)?;
+                                mem.data.copy_within(
+                                    sr.start + off..sr.start + off + c,
+                                    dr.start + off,
+                                );
+                                off += c;
+                            }
+                        } else {
+                            let mut rem = total;
+                            while rem > 0 {
+                                let c = rem.min(MEM_BULK_CHUNK);
+                                let off = rem - c;
+                                meter.take((c as u64) >> 6, interrupt)?;
+                                mem.data.copy_within(
+                                    sr.start + off..sr.start + off + c,
+                                    dr.start + off,
+                                );
+                                rem = off;
+                            }
+                        }
                     }
                     Instr::MemoryInit { s, seg } => {
                         let s = s as usize;
@@ -673,8 +771,15 @@ impl Runtime {
                         };
                         let sr = range(from, n, bytes.len(), Trap::MemoryOutOfBounds)?;
                         let dr = range(d, n, mem.data.len(), Trap::MemoryOutOfBounds)?;
-                        meter.take(u64::from(n) >> 6, interrupt)?;
-                        mem.data[dr].copy_from_slice(&bytes[sr]);
+                        let total = n as usize;
+                        let mut off = 0usize;
+                        while off < total {
+                            let c = (total - off).min(MEM_BULK_CHUNK);
+                            meter.take((c as u64) >> 6, interrupt)?;
+                            mem.data[dr.start + off..dr.start + off + c]
+                                .copy_from_slice(&bytes[sr.start + off..sr.start + off + c]);
+                            off += c;
+                        }
                     }
                     Instr::DataDrop { seg } => {
                         segments[fr.inst as usize].data_dropped[seg as usize] = true;

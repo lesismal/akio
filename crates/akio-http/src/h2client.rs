@@ -177,6 +177,10 @@ impl WsOnce {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 
+    fn is_taken(&self) -> bool {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).is_none()
+    }
+
     fn fail(&self, e: ClientError) {
         if let Some(cb) = self.take() {
             cb(Err(e));
@@ -1082,11 +1086,25 @@ impl H2Client {
         tls: Option<(TlsClientConfig, &str)>,
         opts: H2Options,
     ) -> io::Result<H2Client> {
+        Self::dial_blocking_timeout(engine, addr, tls, opts, Duration::from_secs(10))
+    }
+
+    fn dial_blocking_timeout(
+        engine: &Engine,
+        addr: SocketAddr,
+        tls: Option<(TlsClientConfig, &str)>,
+        opts: H2Options,
+        timeout: Duration,
+    ) -> io::Result<H2Client> {
         let (tx, rx) = mpsc::channel();
         H2Client::dial(engine, addr, tls, opts, move |r| {
-            let _ = tx.send(r);
+            // If the blocking waiter already timed out and dropped `rx`, close the late
+            // connection immediately so it does not leak in the engine.
+            if let Err(mpsc::SendError(Ok(h2))) = tx.send(r) {
+                h2.close();
+            }
         });
-        akio_core::blocking(|| rx.recv_timeout(Duration::from_secs(10)))
+        akio_core::blocking(|| rx.recv_timeout(timeout))
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "h2 connect timed out"))?
     }
 
@@ -1260,9 +1278,18 @@ impl H2Client {
             crate::timer::after(opts.timeout, move || {
                 let Some(cb) = once.take() else { return };
                 let id = sid.load(Ordering::Acquire);
-                if id != 0 {
-                    let _ = conn.run_on_loop(move |h: &mut H2Conn, c| h.cancel(c, id));
-                }
+                let _ = conn.run_on_loop(move |h: &mut H2Conn, c| {
+                    let id = if id != 0 {
+                        id
+                    } else {
+                        sid.load(Ordering::Acquire)
+                    };
+                    if id != 0 {
+                        h.cancel(c, id);
+                    } else {
+                        h.prune_ws_wait();
+                    }
+                });
                 cb(Err(ClientError::Timeout));
             });
         }
@@ -1920,12 +1947,24 @@ impl H2Conn {
         self.arm_heads(c);
     }
 
+    /// Drops WebSocket openers queued in `ws_wait` whose timeout has already fired.
+    fn prune_ws_wait(&mut self) {
+        self.ws_wait.retain(|w| !w.done.is_taken());
+    }
+
     /// Starts a WebSocket's extended CONNECT, once the server's SETTINGS allow it.
     fn ws_start(&mut self, c: &Conn<Self>, w: Box<WsOpen>) {
         if self.dead || self.goaway {
             return w.done.fail(ClientError::Closed);
         }
+        if w.done.is_taken() {
+            return; // timed out before starting
+        }
         if !self.got_settings {
+            self.prune_ws_wait();
+            if self.ws_wait.len() >= self.opts.max_pending_streams {
+                return w.done.fail(ClientError::Busy);
+            }
             self.ws_wait.push(w);
             return;
         }
@@ -1933,9 +1972,6 @@ impl H2Conn {
             return w.done.fail(ClientError::Protocol(
                 "server does not allow extended CONNECT",
             ));
-        }
-        if w.done.0.lock().unwrap_or_else(|p| p.into_inner()).is_none() {
-            return; // timed out while waiting for the SETTINGS
         }
         let pu = match parse_url(&w.url) {
             Ok(p) => p,
@@ -2500,12 +2536,6 @@ impl H2Conn {
                         >= MAX_PUSHES_PER_STREAM as usize
                         || p.pushed_bytes >= max_body
                 });
-            // A pushed request: remember which path it is for.
-            let path = list
-                .iter()
-                .find(|(n, _, _)| n == b":path")
-                .map(|(_, v, _)| String::from_utf8_lossy(v).into_owned())
-                .unwrap_or_default();
             if refuse {
                 let mut out = Vec::new();
                 frame(
@@ -2518,6 +2548,12 @@ impl H2Conn {
                 let _ = c.send_owned(out);
                 return;
             }
+            // Validate the promised request fields and `:path` (RFC 9113 §8.2.1/§8.3.1/§8.4)
+            // before handing the pushed path to the application.
+            let path = match pushed_path(&list) {
+                Ok(p) => p,
+                Err(why) => return self.conn_error(c, err::PROTOCOL, why),
+            };
             let Some(parent) = self.streams.get_mut(&sid) else {
                 return;
             };
@@ -2997,6 +3033,51 @@ impl Handler for H2Conn {
     }
 }
 
+/// Validates a PUSH_PROMISE header block (RFC 9113 §8.2.1/§8.3.1/§8.4) and returns its
+/// origin-form `:path` (or `*` for `OPTIONS`). Rejects non-UTF-8, control bytes, missing or
+/// malformed pseudo-headers, and pseudo-headers after regular fields.
+fn pushed_path(list: &[(Vec<u8>, Vec<u8>, u8)]) -> Result<String, &'static str> {
+    let mut method: Option<&str> = None;
+    let mut path: Option<&str> = None;
+    let mut scheme: Option<&str> = None;
+    let mut authority: Option<&str> = None;
+    let mut regular = false;
+    for (n, v, cl) in list {
+        if n.first() == Some(&b':') {
+            if regular {
+                return Err("bad pushed pseudo-header order");
+            }
+            if *cl & class::BAD_VALUE != 0 || v.iter().any(|&b| b < 0x20 || b == 0x7f) {
+                return Err("bad pushed :path");
+            }
+            let val = std::str::from_utf8(v).map_err(|_| "bad pushed :path")?;
+            let slot = match n.as_slice() {
+                b":method" => &mut method,
+                b":path" => &mut path,
+                b":scheme" => &mut scheme,
+                b":authority" => &mut authority,
+                _ => return Err("unknown pushed pseudo-header"),
+            };
+            if slot.replace(val).is_some() {
+                return Err("duplicate pushed pseudo-header");
+            }
+            continue;
+        }
+        regular = true;
+        if *cl & (class::BAD_NAME | class::BAD_VALUE) != 0
+            || v.iter().any(|&b| (b < 0x20 && b != b'\t') || b == 0x7f)
+        {
+            return Err("malformed pushed header field");
+        }
+    }
+    let method = method.ok_or("missing pushed :method")?;
+    let path = path.ok_or("missing pushed :path")?;
+    if path.is_empty() || !(path.starts_with('/') || (path == "*" && method == "OPTIONS")) {
+        return Err("bad pushed :path");
+    }
+    Ok(path.to_owned())
+}
+
 /// Parses a response header block (HEADERS or trailers) into status and fields, rejecting
 /// names/values RFC 9113 §8.2.1 forbids and any pseudo-header other than a single leading
 /// `:status` in the response's own header block. Connection-specific fields are dropped.
@@ -3236,6 +3317,235 @@ mod tests {
         let cls = seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(cls, vec!["5".to_owned()]);
         client.close();
+        e.shutdown();
+        e.wait();
+        let _ = server.join();
+    }
+
+    #[test]
+    fn pushed_path_validates_pseudo_headers_and_origin_form() {
+        use super::pushed_path;
+
+        let ok = fields(&[
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":authority", b"a.example"),
+            (b":path", b"/assets/app.js?v=1"),
+            (b"accept", b"*/*"),
+        ]);
+        assert_eq!(pushed_path(&ok).unwrap(), "/assets/app.js?v=1");
+
+        let opts = fields(&[
+            (b":method", b"OPTIONS"),
+            (b":scheme", b"https"),
+            (b":authority", b"a.example"),
+            (b":path", b"*"),
+        ]);
+        assert_eq!(pushed_path(&opts).unwrap(), "*");
+
+        for bad in [
+            // Missing :path or :method.
+            vec![(b":method".as_slice(), b"GET".as_slice())],
+            vec![(b":path", b"/a")],
+            // Empty or non-origin-form :path.
+            vec![(b":method", b"GET"), (b":path", b"")],
+            vec![(b":method", b"GET"), (b":path", b"https://evil.example/a")],
+            vec![(b":method", b"GET"), (b":path", b"relative")],
+            vec![(b":method", b"GET"), (b":path", b"*")],
+            // Control bytes / CR / LF / NUL / invalid UTF-8 in :path.
+            vec![(b":method", b"GET"), (b":path", b"/a\r\nX-Injected: 1")],
+            vec![(b":method", b"GET"), (b":path", b"/a\nb")],
+            vec![(b":method", b"GET"), (b":path", b"/a\0b")],
+            vec![(b":method", b"GET"), (b":path", b"/a\x7fb")],
+            vec![(b":method", b"GET"), (b":path", b"/a\xffb")],
+            // Duplicate or misordered pseudo-headers.
+            vec![(b":method", b"GET"), (b":path", b"/a"), (b":path", b"/b")],
+            vec![(b"x-a", b"1"), (b":method", b"GET"), (b":path", b"/a")],
+        ] {
+            assert!(pushed_path(&fields(&bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn websocket_timeout_prunes_ws_wait_when_settings_withheld() {
+        use super::*;
+        use std::{
+            io::Read,
+            net::TcpListener,
+            sync::mpsc,
+            time::Duration,
+        };
+
+        struct NopWs;
+        impl WsHandler for NopWs {}
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop_tx, stop_rx) = mpsc::channel();
+        // Server accepts TCP and reads client preface, but withholds initial SETTINGS.
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
+            let mut buf = [0u8; 256];
+            let _ = sock.read(&mut buf);
+            let _ = stop_rx.recv_timeout(Duration::from_secs(5));
+        });
+
+        let e = Engine::builder().client_threads(1).build().unwrap();
+        e.start().unwrap();
+        let mut opts = H2Options::default();
+        opts.max_pending_streams = 4;
+        let (dial_tx, dial_rx) = mpsc::channel();
+        H2Client::dial(&e, addr, None, opts, move |r| {
+            let _ = dial_tx.send(r);
+        });
+        let client = dial_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+
+        let url = format!("ws://127.0.0.1:{}/ws", addr.port());
+        let mut ws_opts = H2WsOptions::default();
+        ws_opts.timeout = Duration::from_millis(30);
+
+        // Repeat more times than max_pending_streams: each timed-out opener must be pruned
+        // from `ws_wait` instead of accumulating until shutdown.
+        for _ in 0..6 {
+            let (tx, rx) = mpsc::channel();
+            client.websocket(&url, &ws_opts, NopWs, move |r| {
+                let _ = tx.send(r);
+            });
+            let err = rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap_err();
+            assert!(matches!(err, ClientError::Timeout), "got {err:?}");
+        }
+
+        // Verify `ws_wait` is drained back to 0 on the connection's I/O loop.
+        let (len_tx, len_rx) = mpsc::channel();
+        client
+            .conn
+            .run_on_loop(move |h: &mut H2Conn, _| {
+                let _ = len_tx.send(h.ws_wait.len());
+            })
+            .unwrap();
+        assert_eq!(len_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
+
+        let _ = stop_tx.send(());
+        client.close();
+        e.shutdown();
+        e.wait();
+        let _ = server.join();
+    }
+
+    #[test]
+    fn dial_blocking_closes_late_connection_after_timeout() {
+        use super::*;
+        use akio::tls::{Certificate, PrivateKey, RootCerts, ServerConfig, Tls};
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        let ck = akio_x509::generate_simple_self_signed(["localhost"]).unwrap();
+        let cert = ck.0.as_der().to_vec();
+        let scfg = ServerConfig::builder(
+            vec![Certificate::from_der(cert.clone())],
+            PrivateKey::from_pkcs8_der(ck.1.to_pkcs8_der()),
+        )
+        .alpn(["h2"])
+        .build()
+        .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (saw_close_tx, saw_close_rx) = mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = sock.set_write_timeout(Some(Duration::from_secs(5)));
+            let mut tls = Tls::server(scfg, akio_core::fn_acceptor(|_: &Conn<NopH>| NopH))
+                .transport()
+                .unwrap();
+            let (mut plain, mut out) = (Vec::new(), Vec::new());
+            let mut buf = [0u8; 4096];
+            // Complete the TLS handshake.
+            while tls.handshaking() {
+                let n = sock.read(&mut buf).unwrap();
+                assert!(n > 0);
+                tls.recv(&buf[..n], &mut plain, &mut out).unwrap();
+                if !out.is_empty() {
+                    sock.write_all(&out).unwrap();
+                    out.clear();
+                }
+            }
+            // Delay the server's first HTTP/2 frame past the client's blocking dial timeout.
+            std::thread::sleep(Duration::from_millis(120));
+            let mut settings = Vec::new();
+            frame(&mut settings, ty::SETTINGS, 0, 0, &[]);
+            tls.seal(&settings, &mut out).unwrap();
+            sock.write_all(&out).unwrap();
+            out.clear();
+            // The abandoned client must close the connection once the late ready callback runs.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut closed = false;
+            while Instant::now() < deadline {
+                match sock.read(&mut buf) {
+                    Ok(0) => {
+                        closed = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        plain.clear();
+                        if tls.recv(&buf[..n], &mut plain, &mut out).is_err() {
+                            closed = true;
+                            break;
+                        }
+                        if !out.is_empty() {
+                            let _ = sock.write_all(&out);
+                            out.clear();
+                        }
+                    }
+                    Err(_) => {
+                        closed = true;
+                        break;
+                    }
+                }
+            }
+            let _ = saw_close_tx.send(closed);
+        });
+
+        struct NopH;
+        impl Handler for NopH {
+            fn on_data(&mut self, _: &Conn<Self>, _: &[u8]) {}
+        }
+
+        let e = Engine::builder().client_threads(1).build().unwrap();
+        e.start().unwrap();
+        let mut roots = RootCerts::empty();
+        roots.add(&Certificate::from_der(cert)).unwrap();
+        let ccfg = TlsClientConfig::builder()
+            .roots(roots)
+            .alpn(["h2"])
+            .build()
+            .unwrap();
+        let err = H2Client::dial_blocking_timeout(
+            &e,
+            addr,
+            Some((ccfg, "localhost")),
+            H2Options::default(),
+            Duration::from_millis(40),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            saw_close_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "abandoned dial_blocking connection must be closed instead of leaking"
+        );
         e.shutdown();
         e.wait();
         let _ = server.join();

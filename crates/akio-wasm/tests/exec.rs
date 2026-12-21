@@ -1401,3 +1401,83 @@ fn elem_items_aggregate_limit_in_module_and_store() {
     let small = Arc::new(Module::new(&passive_elem_module(1, 6), &mod_limits).unwrap());
     s.instantiate(&small, &[], &Budget::unlimited()).unwrap();
 }
+
+#[test]
+fn bulk_memory_ops_are_chunked_and_preserve_overlap_semantics() {
+    let mut b = Builder::default();
+    // 4 pages = 256 KiB (> MEM_BULK_CHUNK of 64 KiB)
+    b.memory(4, Some(8));
+    b.export_memory("mem");
+    let t_fill = b.ty(&[I32, I32, I32], &[]);
+    let t_copy = b.ty(&[I32, I32, I32], &[]);
+    let fill = b.func(
+        t_fill,
+        &[],
+        Code::default()
+            .get(0)
+            .get(1)
+            .get(2)
+            .op(&[0xfc, 0x0b, 0x00]) // memory.fill 0
+            .end(),
+    );
+    let copy = b.func(
+        t_copy,
+        &[],
+        Code::default()
+            .get(0)
+            .get(1)
+            .get(2)
+            .op(&[0xfc, 0x0a, 0x00, 0x00]) // memory.copy 0 0
+            .end(),
+    );
+    b.export("fill", fill);
+    b.export("copy", copy);
+    let m = b.load();
+
+    // 1) Partial fuel stops memory.fill mid-operation (chunked metering), never completing
+    //    the full 256 KiB fill in one uninterruptible charge.
+    let mut s = store(&m, InstanceLimits::default());
+    s.s.set_trap_ends(false);
+    // 256 KiB = 4096 fuel units; give enough for entry + 2 chunks (~2100 units), not all 4.
+    assert_eq!(
+        s.call(
+            "fill",
+            &[Value::I32(0), Value::I32(0xAA), Value::I32(256 << 10)],
+            &Budget::fuel(2_200),
+        ),
+        Err(Trap::OutOfFuel)
+    );
+    let mem = s.s.export(s.inst, "mem").unwrap().memory().unwrap();
+    let data = s.s.memory_data(mem);
+    assert_eq!(data[0], 0xAA, "first chunk ran before fuel ran out");
+    assert_eq!(
+        data[(256 << 10) - 1],
+        0,
+        "tail chunk must not have run after trap"
+    );
+
+    // 2) Overlapping memory.copy across multiple chunks works in both directions.
+    let mut s = store(&m, InstanceLimits::default());
+    let mem = s.s.export(s.inst, "mem").unwrap().memory().unwrap();
+    let n = 150_000usize; // > 2 chunks
+    let pattern: Vec<u8> = (0..n).map(|i| ((i * 37) ^ (i >> 5)) as u8).collect();
+    s.s.memory_data_mut(mem)[0..n].copy_from_slice(&pattern);
+
+    // Forward-overlapping copy (dst > src: must copy chunks backward to preserve overlap).
+    s.call(
+        "copy",
+        &[Value::I32(1000), Value::I32(0), Value::I32(n as i32)],
+        &Budget::unlimited(),
+    )
+    .unwrap();
+    assert_eq!(&s.s.memory_data(mem)[1000..1000 + n], &pattern[..]);
+
+    // Backward-overlapping copy (dst < src: must copy chunks forward).
+    s.call(
+        "copy",
+        &[Value::I32(0), Value::I32(1000), Value::I32(n as i32)],
+        &Budget::unlimited(),
+    )
+    .unwrap();
+    assert_eq!(&s.s.memory_data(mem)[0..n], &pattern[..]);
+}

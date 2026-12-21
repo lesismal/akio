@@ -918,7 +918,7 @@ struct PlaySink {
 }
 
 fn has_sps(avcc: &[u8], (h265, sps): (bool, u8)) -> bool {
-    h264::avcc_nalus(avcc).iter().any(|n| {
+    h264::avcc_nalus_iter(avcc).any(|n| {
         n.first().is_some_and(|&b| {
             if h265 {
                 h265::nal_type(b) == sps

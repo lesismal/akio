@@ -13,6 +13,8 @@ set -eu
 PART=${1:-base}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${OUT:-/tmp/autobahn-$PART}
+# Pinned by digest (linux/amd64) to avoid running a mutable `latest` tag in CI.
+IMAGE=${AUTOBAHN_IMAGE:-crossbario/autobahn-testsuite@sha256:519915fb568b04c9383f70a1c405ae3ff44ab9e35835b085239c258b6fac3074}
 rm -rf "$OUT"; mkdir -p "$OUT/config" "$OUT/reports"
 
 if [ "$PART" = client ]; then
@@ -22,7 +24,7 @@ if [ "$PART" = client ]; then
 JSON
   NAME=akio-autobahn-fuzzingserver-$$
   docker run -d --rm --name "$NAME" -p "$PORT:$PORT" -v "$OUT/config:/config" -v "$OUT/reports:/reports" \
-    crossbario/autobahn-testsuite wstest -m fuzzingserver -s /config/fuzzingserver.json > /dev/null
+    "$IMAGE" wstest -m fuzzingserver -s /config/fuzzingserver.json > /dev/null
   trap 'docker logs "$NAME" > "$OUT/autobahn.log" 2>&1 || true; docker rm -f "$NAME" > /dev/null 2>&1 || true' EXIT
   # Wait for the server to answer HTTP.
   for _ in $(seq 1 120); do
@@ -47,5 +49,5 @@ trap 'kill $SERVER 2>/dev/null || true' EXIT
 sleep 1
 # shellcheck disable=SC2086
 docker run --rm $NET -v "$OUT/config:/config" -v "$OUT/reports:/reports" \
-  crossbario/autobahn-testsuite wstest -m fuzzingclient -s /config/fuzzingclient.json > "$OUT/autobahn.log" 2>&1
+  "$IMAGE" wstest -m fuzzingclient -s /config/fuzzingclient.json > "$OUT/autobahn.log" 2>&1
 python3 "$ROOT/tools/autobahn/check.py" "$OUT/reports"

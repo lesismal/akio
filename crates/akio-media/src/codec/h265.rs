@@ -30,9 +30,7 @@ pub fn is_irap(t: u8) -> bool {
 
 /// Whether an AVCC access unit holds an IRAP picture.
 pub fn is_keyframe(data: &[u8]) -> bool {
-    super::h264::avcc_nalus(data)
-        .iter()
-        .any(|n| !n.is_empty() && is_irap(nal_type(n[0])))
+    super::h264::avcc_nalus_iter(data).any(|n| !n.is_empty() && is_irap(nal_type(n[0])))
 }
 
 /// What the record needs from an SPS.

@@ -781,14 +781,19 @@ impl Decoder {
 }
 
 fn strip_aud(data: &[u8]) -> Vec<u8> {
-    let nalus = h264::avcc_nalus(data);
-    let total: usize = nalus.iter().map(|n| n.len() + 4).sum();
-    if total == data.len() {
-        let h264_aud = |n: &[u8]| h264::nal_type(n[0]) == h264::NAL_AUD;
-        if !nalus.iter().any(|n| !n.is_empty() && h264_aud(n)) {
-            return data.to_vec();
+    let h264_aud = |n: &[u8]| h264::nal_type(n[0]) == h264::NAL_AUD;
+    let mut total = 0usize;
+    let mut has_aud = false;
+    for n in h264::avcc_nalus_iter(data) {
+        total += n.len() + 4;
+        if !n.is_empty() && h264_aud(n) {
+            has_aud = true;
         }
-        return h264::to_avcc(nalus.into_iter().filter(|n| !n.is_empty() && !h264_aud(n)));
+    }
+    if total == data.len() && has_aud {
+        return h264::to_avcc(
+            h264::avcc_nalus_iter(data).filter(|n| !n.is_empty() && !h264_aud(n)),
+        );
     }
     data.to_vec()
 }

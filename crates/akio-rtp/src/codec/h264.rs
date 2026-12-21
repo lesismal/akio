@@ -27,29 +27,47 @@ fn trim_zeros(mut nal: &[u8]) -> &[u8] {
     nal
 }
 
-/// NAL units of an Annex-B byte stream (3- or 4-byte start codes). Bytes before the first
-/// start code are ignored; trailing zero bytes of each unit (`trailing_zero_8bits`, the extra
-/// zero of a 4-byte start code) are removed; empty units are skipped. Input without any start
-/// code is one NAL unit.
-pub(crate) fn annexb_nals(data: &[u8]) -> Vec<&[u8]> {
-    fn push<'a>(out: &mut Vec<&'a [u8]>, n: &'a [u8]) {
-        let n = trim_zeros(n);
-        if !n.is_empty() {
-            out.push(n);
+/// Lazy iterator over the NAL units of an Annex-B byte stream (3- or 4-byte start codes).
+/// Bytes before the first start code are ignored; trailing zero bytes of each unit
+/// (`trailing_zero_8bits`, the extra zero of a 4-byte start code) are removed; empty units are
+/// skipped. Input without any start code yields one NAL unit (if non-empty after trimming).
+pub(crate) struct AnnexBNals<'a> {
+    data: &'a [u8],
+    pos: Option<usize>,
+}
+
+impl<'a> Iterator for AnnexBNals<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let mut pos = self.pos?;
+        loop {
+            match find_start(self.data, pos) {
+                Some(s) => {
+                    let seg = trim_zeros(self.data.get(pos..s).unwrap_or_default());
+                    pos = s + 3;
+                    if !seg.is_empty() {
+                        self.pos = Some(pos);
+                        return Some(seg);
+                    }
+                }
+                None => {
+                    self.pos = None;
+                    let seg = trim_zeros(self.data.get(pos..).unwrap_or_default());
+                    return (!seg.is_empty()).then_some(seg);
+                }
+            }
         }
     }
-    let mut out = Vec::new();
-    let Some(first) = find_start(data, 0) else {
-        push(&mut out, data);
-        return out;
+}
+
+/// Iterates over the NAL units of an Annex-B byte stream without allocating a descriptor `Vec`.
+pub(crate) fn annexb_nals(data: &[u8]) -> AnnexBNals<'_> {
+    let pos = match find_start(data, 0) {
+        Some(first) => Some(first + 3),
+        None => Some(0),
     };
-    let mut pos = first + 3;
-    while let Some(s) = find_start(data, pos) {
-        push(&mut out, data.get(pos..s).unwrap_or_default());
-        pos = s + 3;
-    }
-    push(&mut out, data.get(pos..).unwrap_or_default());
-    out
+    AnnexBNals { data, pos }
 }
 
 /// Whether the packetizer sends this NAL unit: AUD and filler data are dropped like browsers
@@ -109,7 +127,7 @@ impl Packetizer for H264Packetizer {
         let mut out: Vec<Vec<u8>> = Vec::new();
         let mut pending: Vec<&[u8]> = Vec::new();
         let mut pending_len = 1; // STAP-A header
-        for nal in annexb_nals(frame).into_iter().filter(|n| sendable(n)) {
+        for nal in annexb_nals(frame).filter(|n| sendable(n)) {
             if nal.len() <= mtu {
                 if !pending.is_empty() && pending_len + 2 + nal.len() > mtu {
                     flush_stap(&mut pending, &mut out);
@@ -262,5 +280,35 @@ impl Depacketizer for H264Depacketizer {
 
     fn reset(&mut self) {
         self.in_fu = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn annexb_nals_iterates_lazily_over_edge_cases() {
+        assert_eq!(annexb_nals(&[]).collect::<Vec<_>>(), Vec::<&[u8]>::new());
+        assert_eq!(annexb_nals(&[0, 0]).collect::<Vec<_>>(), Vec::<&[u8]>::new());
+        assert_eq!(
+            annexb_nals(&[0x65, 1, 2, 0]).collect::<Vec<_>>(),
+            vec![&[0x65, 1, 2][..]]
+        );
+        // Leading garbage before first start code is ignored; 3- and 4-byte start codes and
+        // empty segments are handled identically to the eager splitter.
+        let buf = [
+            0xaa, 0xbb, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0, 0, 1, 0x68, 2, 0, 0, 1,
+        ];
+        assert_eq!(
+            annexb_nals(&buf).collect::<Vec<_>>(),
+            vec![&[0x67, 1][..], &[0x68, 2][..]]
+        );
+        // Many tiny start-coded units iterate lazily without materializing a descriptor Vec.
+        let mut many = Vec::with_capacity(20_000 * 4);
+        for _ in 0..20_000 {
+            many.extend_from_slice(&[0, 0, 1, 0x65]);
+        }
+        assert_eq!(annexb_nals(&many).count(), 20_000);
     }
 }

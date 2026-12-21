@@ -747,6 +747,7 @@ impl<A: Acceptor> Acceptor for Connect<A> {
             timeout: self.timeout,
             started: false,
             head: Vec::new(),
+            interim_seen: 0,
             open: false,
             held: Vec::new(),
             held_plain: 0,
@@ -893,6 +894,9 @@ impl Transport for Layered {
 /// Largest proxy response head accepted.
 const MAX_HEAD: usize = 16 << 10;
 
+/// Most interim (1xx) responses accepted from a CONNECT proxy before the final status.
+const MAX_INTERIM_RESPONSES: u16 = 16;
+
 /// Most early application bytes buffered while waiting for the proxy tunnel to open.
 const MAX_HELD: usize = 2 << 20;
 
@@ -910,6 +914,8 @@ struct Tunnel {
     started: bool,
     /// The proxy's answer so far.
     head: Vec<u8>,
+    /// Number of 1xx interim responses already consumed on this CONNECT handshake.
+    interim_seen: u16,
     open: bool,
     /// Bytes for the target (the inner transport's first flight, early application bytes),
     /// sent once the tunnel is open.
@@ -1101,16 +1107,28 @@ impl Tunnel {
             }
         }
         self.head.extend_from_slice(cipher);
+        let mut pos = 0usize;
         loop {
             let mut storage = [http1::Header::EMPTY; 64];
             let r = match http1::parse_response(
-                &self.head,
+                &self.head[pos..],
                 &mut storage,
                 &mut http1::Resume::default(),
             ) {
                 Ok(http1::Status::Complete(r)) => r,
-                Ok(http1::Status::Partial) if self.head.len() <= MAX_HEAD => return Ok(()),
-                _ => {
+                Ok(http1::Status::Partial) => {
+                    if pos > 0 {
+                        self.head.drain(..pos);
+                    }
+                    if self.head.len() <= MAX_HEAD {
+                        return Ok(());
+                    }
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "malformed proxy response to CONNECT",
+                    ));
+                }
+                Err(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "malformed proxy response to CONNECT",
@@ -1118,8 +1136,15 @@ impl Tunnel {
                 }
             };
             let (len, code) = (r.len, r.code);
+            pos += len;
             if (100..200).contains(&code) {
-                self.head.drain(..len);
+                self.interim_seen = self.interim_seen.saturating_add(1);
+                if self.interim_seen > MAX_INTERIM_RESPONSES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "too many interim proxy responses to CONNECT",
+                    ));
+                }
                 continue;
             }
             if !(200..300).contains(&code) {
@@ -1133,7 +1158,7 @@ impl Tunnel {
                 return Err(e);
             }
             self.opened();
-            let rest = self.head.split_off(len);
+            let rest = self.head.split_off(pos);
             self.head = Vec::new();
             out.append(&mut self.held);
             return if rest.is_empty() {
@@ -1563,5 +1588,42 @@ mod tests {
         out.clear();
         t.seal(&vec![b'c'; MAX_HELD + 1], &mut out).unwrap();
         assert_eq!(out.len(), MAX_HELD + 1);
+    }
+
+    #[test]
+    fn connect_proxy_bounds_interim_responses_without_per_head_drain() {
+        let s = ProxyServer::parse("http://proxy:3128").unwrap();
+        let make = || {
+            Connect::new(
+                "example.com",
+                443,
+                &s,
+                Refusal::default(),
+                akio::fn_acceptor(|_c: &Conn<Nop>| Nop),
+            )
+            .transport()
+            .unwrap()
+        };
+
+        // Up to MAX_INTERIM_RESPONSES 1xx responses followed by 200 OK succeeds.
+        let mut t = make();
+        let mut burst = Vec::new();
+        for _ in 0..MAX_INTERIM_RESPONSES {
+            burst.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+        }
+        burst.extend_from_slice(b"HTTP/1.1 200 OK\r\n\r\nhello");
+        let (mut plain, mut out) = (Vec::new(), Vec::new());
+        t.recv(&burst, &mut plain, &mut out).unwrap();
+        assert!(!t.handshaking());
+        assert_eq!(plain, b"hello");
+
+        // One more than MAX_INTERIM_RESPONSES in a single burst is rejected.
+        let mut t = make();
+        let mut too_many = Vec::new();
+        for _ in 0..=MAX_INTERIM_RESPONSES {
+            too_many.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+        }
+        let err = t.recv(&too_many, &mut plain, &mut out).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 }

@@ -111,10 +111,18 @@ pub struct AdtsFrame<'a> {
     pub payload: &'a [u8],
 }
 
-/// Splits an ADTS byte stream into frames. Returns the frames and the number of bytes used;
-/// a partial frame at the end is left for the next call.
-pub fn split_adts(data: &[u8]) -> Result<(Vec<AdtsFrame<'_>>, usize), CodecError> {
-    let mut out = Vec::new();
+/// Most ADTS frames parsed from one buffer or PES payload. At 1024 samples per frame this
+/// covers tens of seconds of audio while preventing a multi-megabyte buffer of 7-byte
+/// header-only frames from expanding into millions of descriptors.
+const MAX_ADTS_FRAMES: usize = 4096;
+
+/// Passes each complete ADTS frame in `data` to `f` without collecting descriptors, returning
+/// the number of bytes consumed. Rejects inputs exceeding `MAX_ADTS_FRAMES`.
+pub(crate) fn for_each_adts<'a>(
+    data: &'a [u8],
+    mut f: impl FnMut(AdtsFrame<'a>),
+) -> Result<usize, CodecError> {
+    let mut count = 0usize;
     let mut p = 0;
     while data.len() - p >= 7 {
         let h = &data[p..];
@@ -133,16 +141,29 @@ pub fn split_adts(data: &[u8]) -> Result<(Vec<AdtsFrame<'_>>, usize), CodecError
         if len > h.len() {
             break;
         }
+        if count >= MAX_ADTS_FRAMES {
+            return Err(CodecError::Invalid("too many ADTS frames"));
+        }
         let rate = *SAMPLE_RATES
             .get(idx)
             .ok_or(CodecError::Invalid("ADTS sampling index"))?;
-        out.push(AdtsFrame {
+        f(AdtsFrame {
             config: Config::new(profile, rate, ch),
             payload: &h[hlen..len],
         });
+        count += 1;
         p += len;
     }
-    Ok((out, p))
+    Ok(p)
+}
+
+/// Splits an ADTS byte stream into frames. Returns the frames and the number of bytes used;
+/// a partial frame at the end is left for the next call. Rejects inputs containing more than
+/// `MAX_ADTS_FRAMES` (4096) frames.
+pub fn split_adts(data: &[u8]) -> Result<(Vec<AdtsFrame<'_>>, usize), CodecError> {
+    let mut out = Vec::new();
+    let used = for_each_adts(data, |f| out.push(f))?;
+    Ok((out, used))
 }
 
 #[cfg(test)]
@@ -172,5 +193,21 @@ mod tests {
         assert_eq!(frames[0].config, c);
         assert_eq!(used, 7 + 10 + 7 + 300);
         assert!(split_adts(&[0, 1, 2, 3, 4, 5, 6, 7]).is_err());
+
+        // At MAX_ADTS_FRAMES header-only frames: accepted; one more is rejected.
+        let hdr = c.adts_header(0);
+        let ok_buf: Vec<u8> = hdr
+            .iter()
+            .copied()
+            .cycle()
+            .take(hdr.len() * MAX_ADTS_FRAMES)
+            .collect();
+        let (frames, used) = split_adts(&ok_buf).unwrap();
+        assert_eq!(frames.len(), MAX_ADTS_FRAMES);
+        assert_eq!(used, ok_buf.len());
+
+        let mut over_buf = ok_buf;
+        over_buf.extend_from_slice(&hdr);
+        assert!(split_adts(&over_buf).is_err());
     }
 }

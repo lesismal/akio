@@ -367,9 +367,14 @@ impl Candidate {
     /// The same candidate written in the SDP with the name `hostname` instead of its IP
     /// address: an mDNS name (`<uuid>.local`) that conceals a host address (the caller answers
     /// mDNS queries for it). The agent still uses [`Candidate::addr`].
+    ///
+    /// An invalid hostname (empty, over 253 bytes, or containing characters outside DNS label
+    /// rules such as whitespace or CR/LF) is ignored so SDP serialization falls back to the IP
+    /// address.
     #[must_use]
     pub fn with_hostname(mut self, hostname: impl Into<String>) -> Candidate {
-        self.hostname = Some(hostname.into());
+        let h = hostname.into();
+        self.hostname = is_valid_hostname(&h).then_some(h);
         self
     }
 
@@ -530,8 +535,8 @@ impl Candidate {
             Some(TcpType::Active) => 9,
             _ => self.addr.port(),
         };
-        let host = match &self.hostname {
-            Some(h) => h.clone(),
+        let host = match self.hostname.as_deref().filter(|h| is_valid_hostname(h)) {
+            Some(h) => h.to_owned(),
             None => self.addr.ip().to_string(),
         };
         let mut s = format!(
@@ -699,8 +704,8 @@ impl Candidate {
     }
 }
 
-fn host_error(host: &str) -> ParseError {
-    let valid = !host.is_empty()
+fn is_valid_hostname(host: &str) -> bool {
+    !host.is_empty()
         && host.len() <= 253
         && host.split('.').all(|label| {
             !label.is_empty()
@@ -708,8 +713,11 @@ fn host_error(host: &str) -> ParseError {
                 && label
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        });
-    if !valid {
+        })
+}
+
+fn host_error(host: &str) -> ParseError {
+    if !is_valid_hostname(host) {
         ParseError::Syntax("bad address")
     } else if host.to_ascii_lowercase().ends_with(".local") {
         ParseError::Mdns
@@ -996,5 +1004,33 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn with_hostname_rejects_sdp_injection_and_invalid_names() {
+        let base = Candidate::host(a("192.168.1.2:5000"));
+        for bad in [
+            "",
+            "bad.local\r\na=fingerprint:sha-256 00",
+            "bad.local\na=sendonly",
+            "bad host.local",
+            "bad..local",
+            ".leading.local",
+            "trailing.local.",
+            &format!("{}.local", "a".repeat(64)),
+            &format!("{}.local", "a.".repeat(130)),
+        ] {
+            let c = base.clone().with_hostname(bad);
+            assert_eq!(c.hostname(), None, "{bad:?}");
+            let sdp = c.to_sdp();
+            assert!(!sdp.contains('\r') && !sdp.contains('\n'), "{sdp:?}");
+            assert!(sdp.contains(" 192.168.1.2 5000 typ host"), "{sdp:?}");
+        }
+        // Defensively reject an invalid hostname in `to_sdp` even if stored directly.
+        let mut raw = base.clone();
+        raw.hostname = Some("evil.local\r\na=injected".into());
+        let sdp = raw.to_sdp();
+        assert!(!sdp.contains('\r') && !sdp.contains('\n'), "{sdp:?}");
+        assert!(sdp.contains(" 192.168.1.2 5000 typ host"), "{sdp:?}");
     }
 }

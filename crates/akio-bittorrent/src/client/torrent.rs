@@ -512,6 +512,7 @@ impl TorrentShared {
                 web_seeds.push(WebSeed::new(u.clone(), now));
             }
         }
+        let url_list: Vec<String> = web_seeds.iter().map(|w| w.url.clone()).collect();
         let ts = Arc::new_cyclic(|me| TorrentShared {
             info_hash: n.info_hash,
             client: Arc::downgrade(client),
@@ -558,7 +559,7 @@ impl TorrentShared {
                 known: HashMap::new(),
                 meta: None,
                 trackers,
-                url_list: n.url_list,
+                url_list,
                 downloaded: 0,
                 uploaded: 0,
                 hash_fails: 0,

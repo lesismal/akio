@@ -840,6 +840,11 @@ impl ResponseHandler for Cookies {
     }
 }
 
+/// Largest body buffer preallocated from a server-declared `Content-Length` before body
+/// bytes arrive. Larger responses still grow as chunks come in, preventing a forged
+/// `Content-Length` head from pinning megabytes before sending any body.
+const MAX_BODY_PREALLOC: usize = 16 << 10;
+
 /// A [`ResponseHandler`] that collects the response whole for a callback
 /// ([`Client::request_streamed`]).
 struct Collect {
@@ -879,7 +884,7 @@ impl ResponseHandler for Collect {
             status: head.status,
             reason: head.reason,
             headers: head.headers,
-            body: Vec::with_capacity(len.unwrap_or(0).min(1 << 20)),
+            body: Vec::with_capacity(len.unwrap_or(0).min(MAX_BODY_PREALLOC)),
             trailers: Headers::new(),
             pushed: Vec::new(),
             url: std::mem::take(&mut self.url),
@@ -2810,7 +2815,7 @@ impl ClientConn {
                         match &mut a.deliver {
                             Deliver::Whole(_) => {
                                 let reserve = match &next {
-                                    Some(RState::Body { left }) => (*left).min(1 << 20),
+                                    Some(RState::Body { left }) => (*left).min(MAX_BODY_PREALLOC),
                                     _ => 0,
                                 };
                                 a.resp = Some(ClientResponse {
@@ -3247,5 +3252,88 @@ mod tests {
         ] {
             assert!(parse_url(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn content_length_preallocation_is_capped_before_body_arrives() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::mpsc,
+            time::Duration,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
+            let mut req = [0u8; 512];
+            let _ = sock.read(&mut req);
+            // Send a small head claiming 1 MiB, then only 4 bytes and close (EOF).
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n");
+            let _ = done_rx.recv_timeout(Duration::from_secs(2));
+        });
+
+        let e = Arc::new(Engine::builder().client_threads(1).build().unwrap());
+        e.start().unwrap();
+        let client = Client::new(e.clone());
+        let (tx, rx) = mpsc::channel();
+        let url = format!("http://127.0.0.1:{}/", addr.port());
+        let cap = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let cap2 = cap.clone();
+        struct CapCheck {
+            inner: Collect,
+            cap: Arc<std::sync::atomic::AtomicUsize>,
+        }
+        impl ResponseHandler for CapCheck {
+            fn on_head(&mut self, head: ResponseHead, body: ResponseBody) {
+                self.inner.on_head(head, body);
+                if let Some(r) = &self.inner.resp {
+                    self.cap.store(r.body.capacity(), Ordering::Release);
+                }
+            }
+            fn on_data(&mut self, chunk: &[u8]) {
+                self.inner.on_data(chunk);
+            }
+            fn on_end(&mut self, trailers: &Headers) {
+                self.inner.on_end(trailers);
+            }
+            fn on_error(&mut self, e: ClientError) {
+                self.inner.on_error(e);
+            }
+        }
+        client.request_with(
+            ClientRequest::get(&url),
+            CapCheck {
+                inner: Collect {
+                    ready: None,
+                    resp: None,
+                    resp_body: None,
+                    max: 64 << 20,
+                    done: Some(Box::new(move |r| {
+                        let _ = tx.send(r);
+                    })),
+                    url: url.clone(),
+                },
+                cap: cap2,
+            },
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while cap.load(Ordering::Acquire) == usize::MAX {
+            assert!(Instant::now() < deadline, "on_head not reached");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let reserved = cap.load(Ordering::Acquire);
+        assert!(
+            reserved <= MAX_BODY_PREALLOC,
+            "reserved {reserved} > {MAX_BODY_PREALLOC}"
+        );
+        let _ = done_tx.send(());
+        let _ = rx.recv_timeout(Duration::from_secs(3));
+        e.shutdown();
+        e.wait();
+        let _ = server.join();
     }
 }

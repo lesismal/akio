@@ -24,7 +24,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -46,6 +46,8 @@ const MAX_CACHE: usize = 256;
 const OUT_CACHE_SIZE: usize = 8;
 /// Most concurrent in-flight DNS resolutions per UDP association.
 const MAX_INFLIGHT_LOOKUPS: usize = 32;
+/// Most concurrent UDP associations per [`Socks`](crate::Socks) server.
+const MAX_UDP_ASSOCIATIONS: usize = 1024;
 /// Per-lookup deadline for SOCKS5 UDP ASSOCIATE domain targets.
 const UDP_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -181,15 +183,41 @@ pub(crate) struct Sweeper {
     epoch: Instant,
     assocs: Mutex<Vec<Weak<Assoc>>>,
     started: AtomicBool,
+    active_count: Arc<AtomicUsize>,
+    max_assocs: usize,
 }
 
 impl Sweeper {
     pub(crate) fn new() -> Arc<Sweeper> {
+        Self::with_max(MAX_UDP_ASSOCIATIONS)
+    }
+
+    fn with_max(max_assocs: usize) -> Arc<Sweeper> {
         Arc::new(Sweeper {
             epoch: Instant::now(),
             assocs: Mutex::new(Vec::new()),
             started: AtomicBool::new(false),
+            active_count: Arc::new(AtomicUsize::new(0)),
+            max_assocs,
         })
+    }
+
+    fn try_acquire(&self) -> Option<Arc<AtomicUsize>> {
+        let mut cur = self.active_count.load(Ordering::Acquire);
+        loop {
+            if cur >= self.max_assocs {
+                return None;
+            }
+            match self.active_count.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(self.active_count.clone()),
+                Err(now) => cur = now,
+            }
+        }
     }
 
     fn now_ms(&self) -> u64 {
@@ -272,6 +300,14 @@ pub(crate) struct Assoc {
     frag_size: Option<usize>,
     /// GSS-API per-message protection of the client's datagrams.
     gss: Option<DatagramGss>,
+    /// Shared active-association counter decremented once on close/drop.
+    active_count: Option<Arc<AtomicUsize>>,
+}
+
+impl Drop for Assoc {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 impl Assoc {
@@ -290,6 +326,12 @@ impl Assoc {
         frag_size: Option<usize>,
         gss: Option<DatagramGss>,
     ) -> std::io::Result<(Arc<Assoc>, SocketAddr)> {
+        let Some(active_count) = sweeper.try_acquire() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "too many active UDP associations",
+            ));
+        };
         // The client's identity is the PROXY-protocol address the request hook saw, not the
         // front-end socket's peer.
         let client_tcp = canon(client);
@@ -322,6 +364,7 @@ impl Assoc {
             closed: AtomicBool::new(false),
             frag_size,
             gss,
+            active_count: Some(active_count),
         });
         let b = engine.bind_udp(local, RelayAcceptor(a.clone()))?;
         let bound = canon(b.local_addr());
@@ -335,6 +378,9 @@ impl Assoc {
         if !self.closed.swap(true, Ordering::AcqRel) {
             if let Some(b) = self.binding.get() {
                 b.close();
+            }
+            if let Some(c) = &self.active_count {
+                c.fetch_sub(1, Ordering::AcqRel);
             }
         }
     }
@@ -426,6 +472,7 @@ impl Assoc {
             self.sent_to_gen.load(Ordering::Relaxed)
         };
         let _ = b.send_to(payload, wire);
+        self.touch();
         Some((wire, epoch))
     }
 
@@ -556,7 +603,7 @@ impl RelayPeer {
     }
 
     #[inline]
-    fn relay_from_client(&mut self, c: &Conn<Self>, data: &[u8]) {
+    fn relay_from_client(&mut self, data: &[u8]) {
         let opened;
         let data = match &self.assoc.gss {
             Some(g) => match g.open(data) {
@@ -580,6 +627,7 @@ impl RelayPeer {
                     if let Some(wire) = self.out_cache_lookup(raw_to, cur_gen) {
                         if let Some(b) = self.assoc.binding.get() {
                             let _ = b.send_to(payload, wire);
+                            self.assoc.touch();
                         }
                         return;
                     }
@@ -597,7 +645,7 @@ impl RelayPeer {
                     return;
                 }
                 DestRef::Name(raw_host, port) => {
-                    self.relay_name_from_client(c, raw_host, port, payload);
+                    self.relay_name_from_client(raw_host, port, payload);
                     return;
                 }
             }
@@ -607,17 +655,11 @@ impl RelayPeer {
             return;
         }
         if let Frag::Complete(dest, whole) = self.reasm.push(Instant::now(), frag, &dest, payload) {
-            self.relay_to_owned(c, dest, &whole);
+            self.relay_to_owned(dest, &whole);
         }
     }
 
-    fn relay_name_from_client(
-        &mut self,
-        c: &Conn<Self>,
-        raw_host: &[u8],
-        port: u16,
-        payload: &[u8],
-    ) {
+    fn relay_name_from_client(&mut self, raw_host: &[u8], port: u16, payload: &[u8]) {
         if self.assoc.allow.is_none() {
             if let Ok(host_str) = std::str::from_utf8(raw_host) {
                 let cached = lock(&self.assoc.resolved).get(host_str, port);
@@ -626,6 +668,7 @@ impl RelayPeer {
                     if let Some(wire) = self.out_cache_lookup(addr, cur_gen) {
                         if let Some(b) = self.assoc.binding.get() {
                             let _ = b.send_to(payload, wire);
+                            self.assoc.touch();
                         }
                         return;
                     }
@@ -636,7 +679,7 @@ impl RelayPeer {
                     }
                     return;
                 }
-                self.resolve_and_send(c, host_str.to_owned(), port, payload);
+                self.resolve_and_send(host_str.to_owned(), port, payload);
                 return;
             }
         }
@@ -645,11 +688,11 @@ impl RelayPeer {
         if self.assoc.allowed_outcome(&dest) == AllowOutcome::Denied {
             return;
         }
-        self.relay_to_owned(c, dest, payload);
+        self.relay_to_owned(dest, payload);
     }
 
     /// Relays one (whole or reassembled) datagram from the client to `dest`.
-    fn relay_to_owned(&self, c: &Conn<Self>, dest: Dest, payload: &[u8]) {
+    fn relay_to_owned(&self, dest: Dest, payload: &[u8]) {
         match dest {
             Dest::Addr(a) => self.assoc.send_out(a, payload),
             Dest::Name(host, port) => {
@@ -657,7 +700,7 @@ impl RelayPeer {
                 if let Some(a) = cached {
                     return self.assoc.send_out(a, payload);
                 }
-                self.resolve_and_send(c, host, port, payload);
+                self.resolve_and_send(host, port, payload);
             }
         }
     }
@@ -725,8 +768,35 @@ impl Drop for InflightGuard {
 }
 
 impl RelayPeer {
-    fn resolve_and_send(&self, _c: &Conn<Self>, host: String, port: u16, payload: &[u8]) {
+    fn resolve_and_send(&self, host: String, port: u16, payload: &[u8]) {
         self.assoc.resolve_and_send_inner(host, port, payload);
+    }
+
+    fn on_datagram(&mut self, data: &[u8]) {
+        if self.assoc.closed.load(Ordering::Acquire) {
+            return;
+        }
+        match self.role {
+            PeerRole::Client => {
+                self.relay_from_client(data);
+            }
+            PeerRole::Remote => {
+                if self.relay_from_remote(data) {
+                    self.assoc.touch();
+                }
+            }
+            PeerRole::Unknown => {
+                if self.assoc.is_client(self.peer) {
+                    self.role = PeerRole::Client;
+                    self.relay_from_client(data);
+                } else {
+                    self.role = PeerRole::Remote;
+                    if self.relay_from_remote(data) {
+                        self.assoc.touch();
+                    }
+                }
+            }
+        }
     }
 
     /// Relays a datagram from a remote host to the client, if the client has sent to that
@@ -788,33 +858,8 @@ impl RelayPeer {
 }
 
 impl Handler for RelayPeer {
-    fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
-        if self.assoc.closed.load(Ordering::Acquire) {
-            return;
-        }
-        match self.role {
-            PeerRole::Client => {
-                self.assoc.touch();
-                self.relay_from_client(c, data);
-            }
-            PeerRole::Remote => {
-                if self.relay_from_remote(data) {
-                    self.assoc.touch();
-                }
-            }
-            PeerRole::Unknown => {
-                if self.assoc.is_client(self.peer) {
-                    self.role = PeerRole::Client;
-                    self.assoc.touch();
-                    self.relay_from_client(c, data);
-                } else {
-                    self.role = PeerRole::Remote;
-                    if self.relay_from_remote(data) {
-                        self.assoc.touch();
-                    }
-                }
-            }
-        }
+    fn on_data(&mut self, _c: &Conn<Self>, data: &[u8]) {
+        self.on_datagram(data);
     }
 }
 
@@ -922,6 +967,7 @@ mod tests {
             closed: AtomicBool::new(false),
             frag_size: None,
             gss: None,
+            active_count: None,
         });
         let mut peer = RelayPeer {
             assoc: a,
@@ -982,6 +1028,7 @@ mod tests {
             closed: AtomicBool::new(false),
             frag_size: None,
             gss: None,
+            active_count: None,
         });
 
         // Duplicate (host, port) is coalesced while in flight.
@@ -1002,5 +1049,133 @@ mod tests {
         // Closed associations never enqueue lookups.
         a.closed.store(true, Ordering::Release);
         assert!(a.try_begin_lookup("after-close.example".into(), 80).is_none());
+    }
+
+    #[test]
+    fn sweeper_caps_concurrent_udp_associations_and_releases_on_close() {
+        let sweeper = Sweeper::with_max(2);
+        let c1 = sweeper.try_acquire().expect("slot 1");
+        let c2 = sweeper.try_acquire().expect("slot 2");
+        assert!(sweeper.try_acquire().is_none(), "cap enforced at 2");
+        assert_eq!(sweeper.active_count.load(Ordering::Acquire), 2);
+
+        let a1 = Assoc {
+            control: akio_core::fuzzing::conn_inner(),
+            client_tcp: "127.0.0.1:1000".parse().unwrap(),
+            user: None,
+            allow: None,
+            destinations: Destinations::Any,
+            declared_port: 0,
+            client: OnceLock::new(),
+            binding: OnceLock::new(),
+            local_is_v6: false,
+            sent_to: Mutex::new(HashSet::new()),
+            sent_to_gen: AtomicU64::new(1),
+            decisions: Mutex::new(HashMap::new()),
+            resolved: Mutex::new(ResolvedCache::default()),
+            inflight: Mutex::new(HashSet::new()),
+            last: AtomicU64::new(0),
+            active: AtomicBool::new(false),
+            idle_ms: 1000,
+            closed: AtomicBool::new(false),
+            frag_size: None,
+            gss: None,
+            active_count: Some(c1),
+        };
+        // Closing twice is idempotent and frees exactly one slot.
+        a1.close();
+        a1.close();
+        assert_eq!(sweeper.active_count.load(Ordering::Acquire), 1);
+        let c3 = sweeper.try_acquire().expect("slot freed after close");
+        assert!(sweeper.try_acquire().is_none());
+
+        // Dropping an unclosed Assoc also releases its slot via Drop.
+        {
+            let _a2 = Assoc {
+                control: akio_core::fuzzing::conn_inner(),
+                client_tcp: "127.0.0.1:1001".parse().unwrap(),
+                user: None,
+                allow: None,
+                destinations: Destinations::Any,
+                declared_port: 0,
+                client: OnceLock::new(),
+                binding: OnceLock::new(),
+                local_is_v6: false,
+                sent_to: Mutex::new(HashSet::new()),
+                sent_to_gen: AtomicU64::new(1),
+                decisions: Mutex::new(HashMap::new()),
+                resolved: Mutex::new(ResolvedCache::default()),
+                inflight: Mutex::new(HashSet::new()),
+                last: AtomicU64::new(0),
+                active: AtomicBool::new(false),
+                idle_ms: 1000,
+                closed: AtomicBool::new(false),
+                frag_size: None,
+                gss: None,
+                active_count: Some(c2),
+            };
+        }
+        assert_eq!(sweeper.active_count.load(Ordering::Acquire), 1);
+        drop(a1);
+        assert_eq!(sweeper.active_count.load(Ordering::Acquire), 1);
+        c3.fetch_sub(1, Ordering::AcqRel);
+        assert_eq!(sweeper.active_count.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn refused_datagram_does_not_refresh_idle_timer() {
+        let deny_all: Allow = Arc::new(|_| false);
+        let a = Arc::new(Assoc {
+            control: akio_core::fuzzing::conn_inner(),
+            client_tcp: "127.0.0.1:1000".parse().unwrap(),
+            user: None,
+            allow: Some(deny_all),
+            destinations: Destinations::Any,
+            declared_port: 0,
+            client: OnceLock::new(),
+            binding: OnceLock::new(),
+            local_is_v6: false,
+            sent_to: Mutex::new(HashSet::new()),
+            sent_to_gen: AtomicU64::new(1),
+            decisions: Mutex::new(HashMap::new()),
+            resolved: Mutex::new(ResolvedCache::default()),
+            inflight: Mutex::new(HashSet::new()),
+            last: AtomicU64::new(0),
+            active: AtomicBool::new(false),
+            idle_ms: 100,
+            closed: AtomicBool::new(false),
+            frag_size: None,
+            gss: None,
+            active_count: None,
+        });
+        let mut peer = RelayPeer {
+            assoc: a.clone(),
+            peer: "127.0.0.1:2000".parse().unwrap(),
+            role: PeerRole::Client,
+            reasm: Reassembly::default(),
+            out_cache_gen: 0,
+            out_cache_len: 0,
+            out_cache_next: 0,
+            out_cache: [None; OUT_CACHE_SIZE],
+            remote_allowed_gen: 0,
+            remote_client: None,
+            hdr_len: 0,
+            tx_buf: Vec::new(),
+        };
+        let mut dgram = Vec::new();
+        push_header(&mut dgram, "10.0.0.1:53".parse().unwrap());
+        dgram.extend_from_slice(b"blocked");
+        // Refused by the allow hook: must not set `active` or keep the association alive.
+        peer.on_datagram(&dgram);
+        assert!(
+            !a.active.load(Ordering::Acquire),
+            "refused datagram must not touch idle timer"
+        );
+        // Malformed datagram also must not set `active`.
+        peer.on_datagram(&[0, 0]);
+        assert!(
+            !a.active.load(Ordering::Acquire),
+            "malformed datagram must not touch idle timer"
+        );
     }
 }

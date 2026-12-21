@@ -76,21 +76,48 @@ fn trim_zeros(mut b: &[u8]) -> &[u8] {
     b
 }
 
-/// The NAL units of an AVCC access unit (4-byte lengths); stops at the first malformed length.
-pub fn avcc_nalus(data: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut rest = data;
-    while rest.len() >= 4 {
-        let n = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-        if n > rest.len() - 4 {
-            break;
+/// Most NAL units collected by [`avcc_nalus`] from one access unit. Real access units hold a
+/// handful; capping avoids turning a multi-megabyte buffer of minimal 5-byte entries into
+/// millions of slice descriptors.
+const MAX_AVCC_NALUS: usize = 4096;
+
+/// Lazy iterator over the non-empty NAL units of an AVCC access unit (4-byte lengths); stops
+/// at the first malformed length.
+pub(crate) struct AvccNalus<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Iterator for AvccNalus<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        while self.rest.len() >= 4 {
+            let n = u32::from_be_bytes([self.rest[0], self.rest[1], self.rest[2], self.rest[3]])
+                as usize;
+            if n > self.rest.len() - 4 {
+                self.rest = &[];
+                return None;
+            }
+            let nal = &self.rest[4..4 + n];
+            self.rest = &self.rest[4 + n..];
+            if n > 0 {
+                return Some(nal);
+            }
         }
-        if n > 0 {
-            out.push(&rest[4..4 + n]);
-        }
-        rest = &rest[4 + n..];
+        self.rest = &[];
+        None
     }
-    out
+}
+
+/// Iterates over the NAL units of an AVCC access unit without allocating a descriptor `Vec`.
+pub(crate) fn avcc_nalus_iter(data: &[u8]) -> AvccNalus<'_> {
+    AvccNalus { rest: data }
+}
+
+/// The NAL units of an AVCC access unit (4-byte lengths); stops at the first malformed length
+/// or once `MAX_AVCC_NALUS` (4096) units have been collected.
+pub fn avcc_nalus(data: &[u8]) -> Vec<&[u8]> {
+    avcc_nalus_iter(data).take(MAX_AVCC_NALUS).collect()
 }
 
 /// Appends `nal` to `out` with a 4-byte length prefix.
@@ -110,7 +137,7 @@ pub fn to_avcc<'a>(nalus: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
 
 /// Appends the NAL units of an AVCC access unit to `out` as Annex B (4-byte start codes).
 pub fn avcc_to_annexb(data: &[u8], out: &mut Vec<u8>) {
-    for n in avcc_nalus(data) {
+    for n in avcc_nalus_iter(data) {
         out.extend_from_slice(&[0, 0, 0, 1]);
         out.extend_from_slice(n);
     }
@@ -118,9 +145,7 @@ pub fn avcc_to_annexb(data: &[u8], out: &mut Vec<u8>) {
 
 /// Whether an AVCC access unit holds an IDR slice.
 pub fn is_keyframe(data: &[u8]) -> bool {
-    avcc_nalus(data)
-        .iter()
-        .any(|n| !n.is_empty() && nal_type(n[0]) == NAL_IDR)
+    avcc_nalus_iter(data).any(|n| !n.is_empty() && nal_type(n[0]) == NAL_IDR)
 }
 
 /// An `AVCDecoderConfigurationRecord`.
@@ -664,5 +689,17 @@ mod tests {
         assert_eq!(split_annexb(&[0x41, 9]), vec![&[0x41, 9][..]]);
         assert!(avcc_nalus(&[0, 0, 0, 9, 1]).is_empty());
         assert!(!is_keyframe(&to_avcc([&[0x41u8, 1][..]])));
+
+        // A crafted access unit with thousands of minimal 5-byte AVCC NALUs is bounded in
+        // `avcc_nalus` while streaming helpers inspect the whole buffer without a Vec.
+        let count = MAX_AVCC_NALUS + 100;
+        let mut many = Vec::with_capacity(count * 5);
+        for _ in 0..count - 1 {
+            many.extend_from_slice(&[0, 0, 0, 1, 0x41]);
+        }
+        many.extend_from_slice(&[0, 0, 0, 1, 0x65]);
+        assert_eq!(avcc_nalus(&many).len(), MAX_AVCC_NALUS);
+        assert_eq!(avcc_nalus_iter(&many).count(), count);
+        assert!(is_keyframe(&many));
     }
 }

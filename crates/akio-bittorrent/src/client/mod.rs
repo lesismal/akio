@@ -38,7 +38,7 @@ mod rate;
 pub(crate) mod resume;
 pub mod storage;
 mod torrent;
-mod webseed;
+pub(crate) mod webseed;
 
 use std::collections::HashMap;
 use std::fmt;

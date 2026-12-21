@@ -698,3 +698,35 @@ fn block_layer_hash_request_respects_choke_and_upload_budget() {
     drop(sock);
     s.close();
 }
+
+#[test]
+fn torrent_state_caps_retained_web_seed_urls() {
+    let mi = Builder::new("ws.bin")
+        .piece_length(16 * 1024)
+        .build_bytes(&data(32 * 1024, 9))
+        .unwrap();
+    let c = Client::new(cfg()).unwrap();
+    let mut opts = AddOptions::default();
+    opts.paused = true;
+    opts.storage = Some(Arc::new(MemoryStorage::new(mi.info.total_length)));
+    // Supply many duplicate + distinct web seeds via AddOptions to verify TorrentState.url_list
+    // is bounded and deduplicated to the active slot cap (16).
+    opts.web_seeds.push("http://seed.example/0".into());
+    for i in 0..40 {
+        opts.web_seeds.push(format!("http://seed.example/{i}"));
+    }
+    let t = c.add_torrent(mi, opts).unwrap();
+    assert_eq!(t.web_seeds().len(), 16);
+    let exported = t.metainfo().unwrap();
+    assert_eq!(exported.url_list.len(), 16);
+    assert_eq!(exported.url_list[0], "http://seed.example/0");
+    assert_eq!(exported.url_list[1], "http://seed.example/1");
+    let resume = t.resume_data().unwrap();
+    let d = akio_bittorrent::bencode::decode(&resume).unwrap();
+    let list = d
+        .get("url-list")
+        .and_then(akio_bittorrent::bencode::Value::as_list)
+        .unwrap();
+    assert_eq!(list.len(), 16);
+    c.close();
+}
