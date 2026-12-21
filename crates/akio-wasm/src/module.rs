@@ -622,6 +622,7 @@ impl Load<'_> {
             return Err(limit(at, Limit::ElemSegments, "too many element segments"));
         }
         m.elems.reserve(n as usize);
+        let mut total_items: u64 = 0;
         for _ in 0..n {
             let at = r.offset();
             let flags = r.u32()?;
@@ -662,9 +663,13 @@ impl Load<'_> {
                 }
             }
             let count = r.count(1)?;
-            if count > self.limits.max_elem_items {
+            let Some(next_total) = total_items.checked_add(u64::from(count)) else {
+                return Err(limit(at, Limit::ElemItems, "too many element items"));
+            };
+            if next_total > u64::from(self.limits.max_elem_items) {
                 return Err(limit(at, Limit::ElemItems, "too many element items"));
             }
+            total_items = next_total;
             let mut items = Vec::new();
             items
                 .try_reserve_exact(count as usize)

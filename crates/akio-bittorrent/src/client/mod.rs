@@ -577,6 +577,9 @@ pub(crate) struct ClientInner {
     shared: Option<(ListenerId, UdpBinding)>,
     /// The maintenance and LSD threads, joined by [`Client::close`].
     maintenance: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// Connections still in their BitTorrent/MSE handshake, closed past their deadline.
+    next_handshake: std::sync::atomic::AtomicU64,
+    handshakes: Mutex<HashMap<u64, (Instant, torrent::Link)>>,
 }
 
 impl ClientInner {
@@ -617,6 +620,39 @@ impl ClientInner {
             .unwrap_or_else(|p| p.into_inner())
             .get(h)
             .copied()
+    }
+
+    pub(crate) fn track_handshake(&self, link: torrent::Link, timeout: Duration) -> u64 {
+        let id = self.next_handshake.fetch_add(1, Ordering::Relaxed);
+        let deadline = Instant::now() + timeout;
+        self.handshakes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id, (deadline, link));
+        id
+    }
+
+    pub(crate) fn untrack_handshake(&self, id: u64) {
+        self.handshakes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
+    }
+
+    pub(crate) fn expire_handshakes(&self, now: Instant) {
+        let expired: Vec<torrent::Link> = {
+            let mut m = self.handshakes.lock().unwrap_or_else(|p| p.into_inner());
+            let ids: Vec<u64> = m
+                .iter()
+                .filter_map(|(&id, (deadline, _))| (*deadline <= now).then_some(id))
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| m.remove(&id).map(|(_, link)| link))
+                .collect()
+        };
+        for link in expired {
+            link.abort();
+        }
     }
 
     pub(crate) fn dht_ping(&self, addr: SocketAddr) {
@@ -844,7 +880,7 @@ impl Client {
             Mutex::new(n)
         });
         let http = akio_http::client::Client::new(engine.clone())
-            .with_redirects(akio_http::client::RedirectPolicy::limit(5))
+            .with_redirects(akio_http::client::RedirectPolicy::none())
             .with_options({
                 let mut o = akio_http::client::ClientOptions::default();
                 o.max_body_bytes = webseed::MAX_RANGE as usize;
@@ -890,6 +926,8 @@ impl Client {
             closed: AtomicBool::new(false),
             shared,
             maintenance: Mutex::new(Vec::new()),
+            next_handshake: std::sync::atomic::AtomicU64::new(1),
+            handshakes: Mutex::new(HashMap::new()),
         });
         let _ = cell.set(Arc::downgrade(&inner));
         let w = Arc::downgrade(&inner);
@@ -1981,6 +2019,7 @@ fn maintenance(weak: &Weak<ClientInner>) {
             return;
         }
         let now = Instant::now();
+        client.expire_handshakes(now);
         for t in client.all() {
             t.with(|st, cx: &mut Cx| st.tick(now, cx));
             maybe_save(&client, &t, now);
@@ -2011,5 +2050,75 @@ fn maintenance(weak: &Weak<ClientInner>) {
                 dht_flush(&client, out, events);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metainfo::Builder;
+    use crate::mse::Policy;
+
+    #[test]
+    fn stalled_outgoing_dial_expires_and_releases_half_open_slot() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cfg = ClientConfig {
+            filter: Some(Arc::new(|_: &SocketAddr| true)),
+            listen: "127.0.0.1:0".parse().unwrap(),
+            utp: false,
+            encryption: Policy::Disabled,
+            dht: false,
+            lsd: false,
+            trackers: false,
+            max_half_open: 1,
+            ..Default::default()
+        };
+
+        let mi = Builder::new("stall.bin")
+            .piece_length(16 * 1024)
+            .build_bytes(&vec![1u8; 32 * 1024])
+            .unwrap();
+        let client = Client::new(cfg).unwrap();
+        let opts = AddOptions {
+            storage: Some(Arc::new(MemoryStorage::new(mi.info.total_length))),
+            peers: vec![addr],
+            ..Default::default()
+        };
+        let _t = client.add_torrent(mi, opts).unwrap();
+
+        // Accept TCP on the remote side and stay silent (never send BitTorrent handshake).
+        let _silent = listener.accept().unwrap();
+        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        while client.half_open() == 0 && Instant::now() < wait_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(client.half_open(), 1);
+        let hs_deadline = Instant::now() + Duration::from_secs(5);
+        while client
+            .inner
+            .handshakes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty()
+            && Instant::now() < hs_deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Advancing past HANDSHAKE_TIMEOUT aborts the stalled dial and frees the DialSlot.
+        client
+            .inner
+            .expire_handshakes(Instant::now() + Duration::from_secs(60));
+        let release_deadline = Instant::now() + Duration::from_secs(5);
+        while client.half_open() != 0 && Instant::now() < release_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            client.half_open(),
+            0,
+            "expired outgoing dial must release its DialSlot"
+        );
+        client.close();
     }
 }

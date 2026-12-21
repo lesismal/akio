@@ -694,3 +694,43 @@ fn icmp_from_the_server() {
     assert_eq!(n.client.handle_input(n.now, &ind), None);
     assert!(n.events().is_empty());
 }
+
+#[test]
+fn send_indication_rejects_oversized_payload_without_wrapping_length() {
+    let cfg = server_cfg()
+        .additional_relay_ip("2001:db8::1".parse().unwrap())
+        .allow_private_peers(true);
+    let mut n = Net::new(
+        cfg,
+        client_cfg()
+            .use_channels(false)
+            .stream(true)
+            .dual_allocation(true),
+    );
+    allocated(&mut n);
+    let peer4 = a(PEER);
+    let peer6 = a("[2001:db8:9::9]:7000");
+    // Establish permissions first.
+    assert!(n.client.send_to(n.now, peer4, b"ok"));
+    assert!(n.client.send_to(n.now, peer6, b"ok"));
+    n.pump();
+    n.env.to_peer.clear();
+
+    // Payloads that exceed a STUN Send indication body (65516 IPv4, 65504 IPv6) are rejected.
+    assert!(!n.client.send_to(n.now, peer4, &vec![0xab; 65517]));
+    assert!(!n.client.send_to(n.now, peer6, &vec![0xab; 65505]));
+    assert!(n.client.poll_transmit().is_none());
+
+    // Exact maximum payloads fit cleanly in valid STUN messages without length wrap.
+    let max4 = vec![0x44; 65516];
+    let max6 = vec![0x66; 65504];
+    assert!(n.client.send_to(n.now, peer4, &max4));
+    let wire4 = n.client.poll_transmit().expect("ipv4 send indication");
+    let m4 = Message::parse(&wire4).expect("valid ipv4 stun message");
+    assert_eq!(m4.get(attr::DATA), Some(max4.as_slice()));
+
+    assert!(n.client.send_to(n.now, peer6, &max6));
+    let wire6 = n.client.poll_transmit().expect("ipv6 send indication");
+    let m6 = Message::parse(&wire6).expect("valid ipv6 stun message");
+    assert_eq!(m6.get(attr::DATA), Some(max6.as_slice()));
+}

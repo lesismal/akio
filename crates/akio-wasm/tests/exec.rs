@@ -1320,3 +1320,84 @@ fn fallthrough_fuel_hoist_preserves_trap_order_and_large_blocks() {
         Err(Trap::OutOfFuel)
     );
 }
+
+fn passive_elem_module(segs: u32, per_seg: u32) -> Vec<u8> {
+    fn leb(mut v: u32, out: &mut Vec<u8>) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if v == 0 {
+                break;
+            }
+        }
+    }
+    fn section(id: u8, body: &[u8], out: &mut Vec<u8>) {
+        out.push(id);
+        leb(body.len() as u32, out);
+        out.extend_from_slice(body);
+    }
+    let mut wasm = b"\0asm\x01\x00\x00\x00".to_vec();
+    // Type 0: () -> ()
+    section(1, &[1, 0x60, 0, 0], &mut wasm);
+    // Function 0: type 0 (calls elem.drop 0)
+    section(3, &[1, 0], &mut wasm);
+    // Export "drop0" -> func 0
+    section(7, &[1, 5, b'd', b'r', b'o', b'p', b'0', 0, 0], &mut wasm);
+    // Element section: `segs` passive funcidx segments, each with `per_seg` copies of func 0.
+    let mut elem = Vec::new();
+    leb(segs, &mut elem);
+    for _ in 0..segs {
+        elem.push(1); // flags=1: passive, elemkind=0x00, vec(funcidx)
+        elem.push(0); // elemkind funcref
+        leb(per_seg, &mut elem);
+        elem.resize(elem.len() + per_seg as usize, 0);
+    }
+    section(9, &elem, &mut wasm);
+    // Code section: func 0 does `elem.drop 0; end` (0xfc 0x0d 0x00 0x0b)
+    section(10, &[1, 5, 0, 0xfc, 0x0d, 0x00, 0x0b], &mut wasm);
+    wasm
+}
+
+#[test]
+fn elem_items_aggregate_limit_in_module_and_store() {
+    // 2 passive segments x 6 items = 12 items total.
+    let bytes = passive_elem_module(2, 6);
+    let mut mod_limits = ModuleLimits::default();
+    mod_limits.max_elem_items = 10;
+    let err = Module::new(&bytes, &mod_limits).unwrap_err();
+    assert_eq!(
+        err.kind(),
+        akio_wasm::ErrorKind::Limit(akio_wasm::Limit::ElemItems)
+    );
+
+    // At the aggregate limit (12) it loads.
+    mod_limits.max_elem_items = 12;
+    let m = Arc::new(Module::new(&bytes, &mod_limits).unwrap());
+
+    // Store-wide limit: 12 items per instance, cap 24 -> 2 instances fit, 3rd is rejected.
+    let mut inst_limits = InstanceLimits::default();
+    inst_limits.max_total_elem_items = 24;
+    let mut s = Store::new((), inst_limits);
+    let i1 = s.instantiate(&m, &[], &Budget::unlimited()).unwrap();
+    let _i2 = s.instantiate(&m, &[], &Budget::unlimited()).unwrap();
+    assert_eq!(
+        s.instantiate(&m, &[], &Budget::unlimited()),
+        Err(InstantiateError::Limit("max_total_elem_items"))
+    );
+
+    // Dropping segment 0 of i1 frees 6 items (18 retained), still not enough for 12 more.
+    let drop0 = s.export(i1, "drop0").unwrap().func().unwrap();
+    s.call(drop0, &[], &mut [], &Budget::unlimited()).unwrap();
+    assert_eq!(
+        s.instantiate(&m, &[], &Budget::unlimited()),
+        Err(InstantiateError::Limit("max_total_elem_items"))
+    );
+
+    // A 1-segment x 6-item module now fits into the 6 freed slots.
+    let small = Arc::new(Module::new(&passive_elem_module(1, 6), &mod_limits).unwrap());
+    s.instantiate(&small, &[], &Budget::unlimited()).unwrap();
+}

@@ -132,6 +132,7 @@ pub(crate) struct Runtime {
     pub(crate) id: u64,
     pub(crate) limits: InstanceLimits,
     pub(crate) total_table_elements: u64,
+    pub(crate) total_elem_items: u64,
     pub(crate) types: Vec<FuncType>,
     type_ids: HashMap<FuncType, u32>,
     pub(crate) funcs: Vec<FuncEntity>,
@@ -535,6 +536,7 @@ impl<S> Store<S> {
                     id: NEXT_STORE.fetch_add(1, Ordering::Relaxed),
                     limits,
                     total_table_elements: 0,
+                    total_elem_items: 0,
                     types: Vec::new(),
                     type_ids: HashMap::new(),
                     funcs: Vec::new(),
@@ -967,6 +969,32 @@ impl<S> Store<S> {
                 return Err(InstantiateError::Limit("max_memory"));
             }
         }
+        let new_elem_items = m
+            .elems
+            .iter()
+            .try_fold(0u64, |n, e| n.checked_add(e.items.len() as u64))
+            .ok_or(InstantiateError::Limit("max_total_elem_items"))?;
+        if self
+            .inner
+            .rt
+            .total_elem_items
+            .checked_add(new_elem_items)
+            .is_none_or(|n| n > self.inner.rt.limits.max_total_elem_items)
+        {
+            return Err(InstantiateError::Limit("max_total_elem_items"));
+        }
+        // Pre-reserve segment storage before mutating store state so allocation failure returns
+        // an error rather than aborting.
+        let mut elem_bufs: Vec<Vec<u64>> = Vec::new();
+        elem_bufs
+            .try_reserve_exact(m.elems.len())
+            .map_err(|_| InstantiateError::Limit("max_total_elem_items"))?;
+        for e in &m.elems {
+            let mut buf = Vec::new();
+            buf.try_reserve_exact(e.items.len())
+                .map_err(|_| InstantiateError::Limit("max_total_elem_items"))?;
+            elem_bufs.push(buf);
+        }
         let inst = self.inner.rt.instances.len() as u32;
         let types: Box<[u32]> = m.types.iter().map(|t| self.inner.rt.intern(t)).collect();
         for (def, &ty) in m.funcs[m.imported_funcs as usize..].iter().enumerate() {
@@ -993,13 +1021,15 @@ impl<S> Store<S> {
         let elems = m
             .elems
             .iter()
-            .map(|e| {
-                e.items
-                    .iter()
-                    .map(|x| self.inner.rt.eval(x, &funcs, &globals))
-                    .collect()
+            .zip(elem_bufs)
+            .map(|(e, mut buf)| {
+                for x in &e.items {
+                    buf.push(self.inner.rt.eval(x, &funcs, &globals));
+                }
+                buf.into_boxed_slice()
             })
             .collect();
+        self.inner.rt.total_elem_items += new_elem_items;
         self.inner.rt.segments.push(Segments {
             elems,
             data_dropped: vec![false; m.datas.len()],
@@ -1044,7 +1074,10 @@ impl<S> Store<S> {
                     t.elems[off..end].copy_from_slice(items);
                 }
             }
+            let dropped = self.inner.rt.segments[inst as usize].elems[k].len() as u64;
             self.inner.rt.segments[inst as usize].elems[k] = Box::default();
+            self.inner.rt.total_elem_items =
+                self.inner.rt.total_elem_items.saturating_sub(dropped);
         }
         for (k, seg) in module.datas.iter().enumerate() {
             let SegmentMode::Active { offset, .. } = &seg.mode else {

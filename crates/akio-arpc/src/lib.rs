@@ -93,6 +93,13 @@ pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// ([`Routes::max_pending_calls`]).
 pub const DEFAULT_MAX_PENDING_CALLS: usize = 65_536;
 
+/// Default most peers a [`Server`] keeps open at once ([`Server::max_peers`]).
+pub const DEFAULT_MAX_PEERS: usize = 10_000;
+
+/// Default idle timeout applied to connections accepted by a [`Server`]
+/// ([`Server::idle_timeout`]).
+pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// The hash of the route tables: they are built once and peers only look names up in them
 /// (they cannot insert), so a fast unkeyed hash is safe here and cheaper than SipHash.
 #[derive(Default, Clone, Copy)]
@@ -1532,15 +1539,38 @@ fn start_dial(
 pub struct Server {
     routes: Arc<Routes>,
     peers: Arc<Mutex<HashMap<u64, Peer>>>,
+    max_peers: usize,
+    idle_timeout: Option<Duration>,
 }
 
 impl Server {
-    /// A server for `routes`.
+    /// A server for `routes`, capped at [`DEFAULT_MAX_PEERS`] concurrent connections and with
+    /// [`DEFAULT_IDLE_TIMEOUT`] on accepted connections.
     pub fn new(routes: Arc<Routes>) -> Server {
         Server {
             routes,
             peers: Arc::new(Mutex::new(HashMap::new())),
+            max_peers: DEFAULT_MAX_PEERS,
+            idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
         }
+    }
+
+    /// Limits how many accepted peers the server keeps open at once (`0` disables the limit;
+    /// default [`DEFAULT_MAX_PEERS`]). Connections past the cap are closed on accept without
+    /// registering them or firing `on_connected`.
+    #[must_use]
+    pub fn max_peers(mut self, max: usize) -> Server {
+        self.max_peers = max;
+        self
+    }
+
+    /// Sets the idle timeout applied to accepted connections (`None` leaves it to the engine's
+    /// `Config::idle_timeout`; default `Some(DEFAULT_IDLE_TIMEOUT)`). When the engine sets a
+    /// shorter idle timeout, the shorter one applies.
+    #[must_use]
+    pub fn idle_timeout(mut self, timeout: Option<Duration>) -> Server {
+        self.idle_timeout = timeout;
+        self
     }
 
     /// Sends a notify to every connected client. The frame is encoded once and shared.
@@ -1579,20 +1609,26 @@ pub struct ServerConn {
     conn: ArpcConn,
     id: u64,
     peers: Arc<Mutex<HashMap<u64, Peer>>>,
+    registered: bool,
 }
 
 impl Handler for ServerConn {
     fn on_data(&mut self, c: &Conn<Self>, data: &[u8]) {
+        if !self.registered {
+            return;
+        }
         if feed(&self.conn.peer, &mut self.conn.dec, c.inner(), data).is_err() {
             c.close();
         }
     }
 
     fn on_close(&mut self, _c: &Conn<Self>, _err: Option<akio::Error>) {
-        self.peers
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&self.id);
+        if self.registered {
+            self.peers
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&self.id);
+        }
         detach(&self.conn.peer);
     }
 }
@@ -1600,16 +1636,43 @@ impl Handler for ServerConn {
 impl Acceptor for Server {
     type Handler = ServerConn;
     fn on_open(&self, c: &Conn<ServerConn>) -> ServerConn {
+        let mut peers = self.peers.lock().unwrap_or_else(|p| p.into_inner());
+        if self.max_peers > 0 && peers.len() >= self.max_peers {
+            drop(peers);
+            c.close();
+            let peer = Peer(Arc::new(PeerInner::new(
+                self.routes.clone(),
+                None,
+                None,
+                None,
+            )));
+            return ServerConn {
+                conn: ArpcConn {
+                    dec: Decoder::new(self.routes.max_body.unwrap_or(proto::DEFAULT_MAX_BODY)),
+                    peer,
+                },
+                id: c.id(),
+                peers: self.peers.clone(),
+                registered: false,
+            };
+        }
         let peer = Peer(Arc::new(PeerInner::new(
             self.routes.clone(),
             Some(c.inner().clone()),
             None,
             None,
         )));
-        self.peers
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(c.id(), peer.clone());
+        peers.insert(c.id(), peer.clone());
+        drop(peers);
+        if let Some(d) = self.idle_timeout {
+            let effective = c
+                .inner()
+                .telemetry()
+                .live()
+                .idle_timeout()
+                .map_or(d, |e| e.min(d));
+            let _ = c.set_idle_timeout(Some(effective));
+        }
         if let Some(f) = &self.routes.on_connected {
             f(&peer);
         }
@@ -1620,6 +1683,7 @@ impl Acceptor for Server {
             },
             id: c.id(),
             peers: self.peers.clone(),
+            registered: true,
         }
     }
 
@@ -1826,5 +1890,60 @@ mod tests {
         }
         assert!(!r.handlers.contains_key("/abcdefgh2"));
         assert!(!r.handlers.contains_key(""));
+    }
+
+    #[test]
+    fn server_caps_peers_and_closes_silent_connections() {
+        use std::io::Read;
+        use std::net::TcpStream;
+
+        let default_srv = Server::new(Arc::new(Routes::new()));
+        assert_eq!(default_srv.max_peers, DEFAULT_MAX_PEERS);
+        assert_eq!(default_srv.idle_timeout, Some(DEFAULT_IDLE_TIMEOUT));
+
+        // Peer cap: at most 2 silent peers accepted; 3rd is closed at once and never registered.
+        let server = Server::new(Arc::new(Routes::new()))
+            .max_peers(2)
+            .idle_timeout(Some(Duration::from_secs(30)));
+        let e = engine(server.clone());
+        let addr = e.local_addrs()[0];
+
+        let s1 = TcpStream::connect(addr).expect("connect 1");
+        let s2 = TcpStream::connect(addr).expect("connect 2");
+        wait_until("two peers", || server.peers().len() == 2);
+
+        let mut s3 = TcpStream::connect(addr).expect("connect 3");
+        s3.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut buf = [0u8; 8];
+        // The server closes the excess connection immediately.
+        assert_eq!(s3.read(&mut buf).unwrap_or(0), 0);
+        assert_eq!(server.peers().len(), 2);
+
+        // Closing one frees its slot.
+        drop(s1);
+        wait_until("one peer left", || server.peers().len() == 1);
+        let _s4 = TcpStream::connect(addr).expect("connect 4");
+        wait_until("back to two peers", || server.peers().len() == 2);
+        drop(s2);
+        drop(_s4);
+        e.shutdown();
+        e.wait();
+
+        // Idle timeout: a silent TCP connection is closed and removed from `peers`.
+        let server = Server::new(Arc::new(Routes::new()))
+            .idle_timeout(Some(Duration::from_millis(80)));
+        let e = engine(server.clone());
+        let addr = e.local_addrs()[0];
+        let mut silent = TcpStream::connect(addr).expect("connect silent");
+        silent
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        wait_until("silent peer registered", || server.peers().len() == 1);
+        assert_eq!(silent.read(&mut buf).unwrap_or(0), 0);
+        wait_until("silent peer evicted on idle timeout", || {
+            server.peers().is_empty()
+        });
+        e.shutdown();
+        e.wait();
     }
 }

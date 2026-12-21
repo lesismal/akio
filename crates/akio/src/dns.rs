@@ -40,7 +40,11 @@ use std::{
     io,
     net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
     os::fd::AsRawFd,
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak},
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -48,6 +52,10 @@ use crate::{Acceptor, Conn, DialOptions, Engine};
 
 /// Most resolver threads running at once.
 pub const MAX_THREADS: usize = 4;
+/// Most blocking `getaddrinfo` helper threads running at once.
+const MAX_LOOKUP_THREADS: usize = 64;
+/// Per-lookup deadline before waiting callers fail with `TimedOut`.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most names waiting or being resolved at once (further callers get an error at once).
 const MAX_PENDING_LOOKUPS: usize = 1024;
 /// Most callers waiting on one name.
@@ -117,19 +125,53 @@ struct Entry {
     expires: Instant,
 }
 
-struct Job {
-    /// The cache key (the name, lower case).
-    host: String,
+struct Inflight {
+    id: u64,
+    deadline: Instant,
+    waiters: Vec<(u16, Done)>,
 }
 
+type LookupResult = Result<Arc<[IpAddr]>, (io::ErrorKind, String)>;
+
 struct State {
-    queue: VecDeque<Job>,
+    queue: VecDeque<(u64, String)>,
+    completed: VecDeque<(u64, String, LookupResult)>,
     threads: usize,
     idle: usize,
-    /// Callers waiting for a lookup in progress, with the port each wants.
-    inflight: HashMap<String, Vec<(u16, Done)>>,
+    next_id: u64,
+    /// Callers waiting for a lookup in progress, with its generation id and deadline.
+    inflight: HashMap<String, Inflight>,
     cache: HashMap<String, Entry>,
     cfg: CacheConfig,
+}
+
+/// One running blocking lookup helper thread; released when that thread ends.
+struct LookupPermit;
+
+impl Drop for LookupPermit {
+    fn drop(&mut self) {
+        LOOKING_UP.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+static LOOKING_UP: AtomicUsize = AtomicUsize::new(0);
+
+fn lookup_permit() -> Option<LookupPermit> {
+    let mut current = LOOKING_UP.load(Ordering::Acquire);
+    loop {
+        if current >= MAX_LOOKUP_THREADS {
+            return None;
+        }
+        match LOOKING_UP.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(LookupPermit),
+            Err(now) => current = now,
+        }
+    }
 }
 
 struct Pool {
@@ -142,8 +184,10 @@ fn pool() -> &'static Pool {
     POOL.get_or_init(|| Pool {
         state: Mutex::new(State {
             queue: VecDeque::new(),
+            completed: VecDeque::new(),
             threads: 0,
             idle: 0,
+            next_id: 1,
             inflight: HashMap::new(),
             cache: HashMap::new(),
             cfg: CacheConfig::default(),
@@ -224,15 +268,15 @@ pub fn resolve(
         }
         st.cache.remove(&key);
     }
-    if let Some(waiting) = st.inflight.get_mut(&key) {
-        if waiting.len() >= MAX_WAITERS_PER_LOOKUP {
+    if let Some(entry) = st.inflight.get_mut(&key) {
+        if entry.waiters.len() >= MAX_WAITERS_PER_LOOKUP {
             drop(st);
             return done(Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "too many callers waiting for this name",
             )));
         }
-        waiting.push((port, Box::new(done)));
+        entry.waiters.push((port, Box::new(done)));
         return;
     }
     if st.inflight.len().saturating_add(st.queue.len()) >= MAX_PENDING_LOOKUPS {
@@ -242,9 +286,17 @@ pub fn resolve(
             "too many pending name lookups",
         )));
     }
-    st.inflight
-        .insert(key.clone(), vec![(port, Box::new(done) as Done)]);
-    st.queue.push_back(Job { host: key });
+    let id = st.next_id;
+    st.next_id = st.next_id.wrapping_add(1).max(1);
+    st.inflight.insert(
+        key.clone(),
+        Inflight {
+            id,
+            deadline: Instant::now() + LOOKUP_TIMEOUT,
+            waiters: vec![(port, Box::new(done) as Done)],
+        },
+    );
+    st.queue.push_back((id, key));
     if st.idle > 0 {
         p.cv.notify_one();
         return;
@@ -259,13 +311,15 @@ pub fn resolve(
             // No thread: run what is queued here rather than never answering.
             let mut st = lock();
             st.threads -= 1;
-            let jobs: Vec<Job> = if st.threads == 0 {
+            let jobs: Vec<(u64, String)> = if st.threads == 0 {
                 st.queue.drain(..).collect()
             } else {
                 Vec::new()
             };
             drop(st);
-            jobs.into_iter().for_each(run);
+            for (id, host) in jobs {
+                run_inline(id, &host);
+            }
         }
     }
     // Otherwise every thread is busy; the first to finish takes the job.
@@ -314,55 +368,169 @@ fn evict(cache: &mut HashMap<String, Entry>, max: usize, now: Instant) {
     }
 }
 
-fn run(job: Job) {
-    let r = lookup(&job.host).map(Arc::<[IpAddr]>::from);
-    let now = Instant::now();
-    let waiting = {
-        let mut st = lock();
+fn finish_locked(
+    st: &mut State,
+    id: u64,
+    host: &str,
+    r: &LookupResult,
+    cache: bool,
+) -> Vec<(u16, Done)> {
+    if cache {
+        let now = Instant::now();
         let cfg = st.cfg;
         let ttl = if r.is_ok() { cfg.ttl } else { cfg.negative_ttl };
         if cfg.max_entries > 0 && !ttl.is_zero() {
             evict(&mut st.cache, cfg.max_entries, now);
-            let answer = match &r {
-                Ok(ips) => Ok(ips.clone()),
-                Err(e) => Err((e.kind(), e.to_string())),
-            };
             st.cache.insert(
-                job.host.clone(),
+                host.to_owned(),
                 Entry {
-                    answer,
+                    answer: r.clone(),
                     expires: now + ttl,
                 },
             );
         }
-        st.inflight.remove(&job.host).unwrap_or_default()
-    };
+    }
+    if st.inflight.get(host).is_some_and(|e| e.id == id) {
+        st.inflight
+            .remove(host)
+            .map_or_else(Vec::new, |e| e.waiters)
+    } else {
+        Vec::new()
+    }
+}
+
+fn deliver(waiting: Vec<(u16, Done)>, r: &LookupResult) {
     for (port, done) in waiting {
-        done(match &r {
+        let res = match r {
             Ok(ips) => Ok(ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect()),
-            Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
+            Err((kind, msg)) => Err(io::Error::new(*kind, msg.clone())),
+        };
+        let _ = catch_unwind(AssertUnwindSafe(move || done(res)));
+    }
+}
+
+fn run_inline(id: u64, host: &str) {
+    let r = lookup(host)
+        .map(Arc::<[IpAddr]>::from)
+        .map_err(|e| (e.kind(), e.to_string()));
+    let waiting = {
+        let mut st = lock();
+        finish_locked(&mut st, id, host, &r, true)
+    };
+    deliver(waiting, &r);
+}
+
+fn dispatch_lookup(id: u64, host: String) {
+    let Some(permit) = lookup_permit() else {
+        let err = Err((io::ErrorKind::WouldBlock, "resolver busy".into()));
+        let waiting = {
+            let mut st = lock();
+            finish_locked(&mut st, id, &host, &err, false)
+        };
+        deliver(waiting, &err);
+        return;
+    };
+    let h = host.clone();
+    let spawned = std::thread::Builder::new()
+        .name("akio-dns-lookup".into())
+        .spawn(move || {
+            let _permit = permit;
+            let r = lookup(&h)
+                .map(Arc::<[IpAddr]>::from)
+                .map_err(|e| (e.kind(), e.to_string()));
+            let p = pool();
+            let mut st = lock();
+            if st.inflight.get(&h).is_some_and(|e| e.id == id) {
+                st.completed.push_back((id, h, r));
+                p.cv.notify_one();
+            } else if r.is_ok() {
+                // Late answer after the inflight deadline already fired: cache the positive
+                // result without queuing stale work onto `completed`.
+                let _ = finish_locked(&mut st, id, &h, &r, true);
+            }
         });
+    if spawned.is_err() {
+        let err = Err((io::ErrorKind::Other, "cannot spawn resolver thread".into()));
+        let waiting = {
+            let mut st = lock();
+            finish_locked(&mut st, id, &host, &err, false)
+        };
+        deliver(waiting, &err);
     }
 }
 
 fn worker() {
+    struct WorkerGuard(bool);
+    impl Drop for WorkerGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                let mut st = lock();
+                st.threads = st.threads.saturating_sub(1);
+            }
+        }
+    }
+    let mut guard = WorkerGuard(true);
     let p = pool();
     let mut st = lock();
+    let mut last_active = Instant::now();
     loop {
-        if let Some(job) = st.queue.pop_front() {
+        if let Some((id, host, r)) = st.completed.pop_front() {
+            let waiting = finish_locked(&mut st, id, &host, &r, true);
             drop(st);
-            run(job);
+            deliver(waiting, &r);
+            last_active = Instant::now();
             st = lock();
             continue;
         }
+        let now = Instant::now();
+        let mut expired = Vec::new();
+        st.inflight.retain(|_host, entry| {
+            if entry.deadline <= now {
+                expired.push(std::mem::take(&mut entry.waiters));
+                false
+            } else {
+                true
+            }
+        });
+        if !expired.is_empty() {
+            drop(st);
+            let err = Err((io::ErrorKind::TimedOut, "name resolution timed out".into()));
+            for waiting in expired {
+                deliver(waiting, &err);
+            }
+            last_active = Instant::now();
+            st = lock();
+            continue;
+        }
+        if let Some((id, host)) = st.queue.pop_front() {
+            if !st.inflight.get(&host).is_some_and(|e| e.id == id) {
+                continue;
+            }
+            drop(st);
+            dispatch_lookup(id, host);
+            last_active = Instant::now();
+            st = lock();
+            continue;
+        }
+        let wait_for = st
+            .inflight
+            .values()
+            .map(|e| e.deadline.saturating_duration_since(now))
+            .min()
+            .map_or(IDLE, |d| d.min(IDLE));
         st.idle += 1;
-        let (g, t) =
-            p.cv.wait_timeout(st, IDLE)
+        let (g, _t) =
+            p.cv.wait_timeout(st, wait_for)
                 .unwrap_or_else(|e| e.into_inner());
         st = g;
         st.idle -= 1;
-        if t.timed_out() && st.queue.is_empty() {
+        if last_active.elapsed() >= IDLE
+            && st.queue.is_empty()
+            && st.completed.is_empty()
+            && (st.inflight.is_empty() || st.threads > 1)
+        {
             st.threads -= 1;
+            guard.0 = false;
             return;
         }
     }
@@ -618,7 +786,8 @@ const SLOTS: u64 = 32;
 
 fn busy(mut r: Race) {
     if let Some(f) = r.finish.take() {
-        f(Outcome::Busy(std::mem::take(&mut r.addrs)));
+        let addrs = std::mem::take(&mut r.addrs);
+        let _ = catch_unwind(AssertUnwindSafe(move || f(Outcome::Busy(addrs))));
     }
 }
 
@@ -744,6 +913,23 @@ impl Race {
 }
 
 fn racer(mut poller: akio_sys::Poller, waker: Arc<akio_sys::Waker>) {
+    struct RacerGuard {
+        armed: bool,
+        in_map: usize,
+    }
+    impl Drop for RacerGuard {
+        fn drop(&mut self) {
+            if self.armed {
+                let mut s = submissions();
+                s.waker = None;
+                s.races = s.races.saturating_sub(self.in_map);
+            }
+        }
+    }
+    let mut guard = RacerGuard {
+        armed: true,
+        in_map: 0,
+    };
     let mut races: HashMap<u64, Race> = HashMap::new();
     let mut next_id: u64 = 1;
     let mut events = Vec::new();
@@ -754,6 +940,7 @@ fn racer(mut poller: akio_sys::Poller, waker: Arc<akio_sys::Waker>) {
             let mut s = submissions();
             if s.queue.is_empty() && races.is_empty() && last_busy.elapsed() >= IDLE {
                 s.waker = None;
+                guard.armed = false;
                 return;
             }
             for r in s.queue.drain(..) {
@@ -764,6 +951,7 @@ fn racer(mut poller: akio_sys::Poller, waker: Arc<akio_sys::Waker>) {
                     next_id + 1
                 };
             }
+            guard.in_map = races.len();
         }
         let now = Instant::now();
         let mut ended = Vec::new();
@@ -793,10 +981,11 @@ fn racer(mut poller: akio_sys::Poller, waker: Arc<akio_sys::Waker>) {
                 }
             }
         }
+        guard.in_map = races.len();
         if !over.is_empty() {
             submissions().races -= over.len();
             for (f, o) in over {
-                f(o);
+                let _ = catch_unwind(AssertUnwindSafe(move || f(o)));
             }
         }
         let now = Instant::now();
@@ -977,5 +1166,109 @@ mod tests {
             };
             assert_eq!(*ip, expected, "mismatch at index {idx}");
         }
+    }
+
+    #[test]
+    fn resolver_survives_panicking_callbacks_and_serves_sibling_waiters() {
+        clear_cache();
+        // Trigger more panicking callbacks than MAX_THREADS (4) to prove thread slots never leak.
+        for i in 0..(MAX_THREADS + 2) {
+            let host = format!("panic-test-{i}.invalid");
+            let (tx, rx) = mpsc::channel();
+            // First waiter panics; second waiter on the same host must still run.
+            resolve(&host, 80, move |_| {
+                panic!("simulated caller panic");
+            });
+            resolve(&host, 80, move |r| {
+                let _ = tx.send(r.is_err());
+            });
+            assert!(
+                rx.recv_timeout(Duration::from_secs(15))
+                    .expect("sibling waiter must still be called")
+            );
+        }
+        // Pool must still be healthy and resolve subsequent lookups.
+        let (tx, rx) = mpsc::channel();
+        resolve("localhost", 8081, move |r| {
+            let _ = tx.send(r.is_ok());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(10)).expect("resolved"));
+    }
+
+    #[test]
+    fn racer_survives_panicking_finish_callback() {
+        let a1: SocketAddr = "198.51.100.201:1".parse().unwrap();
+        let a2: SocketAddr = "198.51.100.202:1".parse().unwrap();
+        black_hole(a1);
+        black_hole(a2);
+
+        // Race 1 fails and panics inside its finish callback.
+        submit(Race {
+            addrs: vec![a1, a2],
+            next: 0,
+            open: Vec::new(),
+            next_at: Instant::now(),
+            delay: Duration::from_millis(10),
+            timeout: Duration::from_millis(20),
+            err: None,
+            finish: Some(Box::new(|_| panic!("simulated racer on_error panic"))),
+        });
+
+        // Race 2 submitted right after must still complete on the surviving racer thread.
+        let (tx, rx) = mpsc::channel();
+        submit(Race {
+            addrs: vec![a1, a2],
+            next: 0,
+            open: Vec::new(),
+            next_at: Instant::now(),
+            delay: Duration::from_millis(10),
+            timeout: Duration::from_millis(20),
+            err: None,
+            finish: Some(Box::new(move |o| {
+                let _ = tx.send(matches!(o, Outcome::Failed(_)));
+            })),
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("racer thread survived panic")
+        );
+    }
+
+    #[test]
+    fn inflight_lookup_past_deadline_times_out() {
+        let (tx, rx) = mpsc::channel();
+        let p = pool();
+        {
+            let mut st = lock();
+            let id = st.next_id;
+            st.next_id = st.next_id.wrapping_add(1).max(1);
+            st.inflight.insert(
+                "hung-lookup-test.invalid".to_owned(),
+                Inflight {
+                    id,
+                    deadline: Instant::now() + Duration::from_millis(30),
+                    waiters: vec![(
+                        80,
+                        Box::new(move |r| {
+                            let _ = tx.send(r);
+                        }),
+                    )],
+                },
+            );
+            if st.idle > 0 {
+                p.cv.notify_one();
+            } else if st.threads < MAX_THREADS {
+                st.threads += 1;
+                drop(st);
+                let _ = std::thread::Builder::new()
+                    .name("akio-dns".into())
+                    .spawn(worker);
+            }
+        }
+        let err = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("deadline must fire")
+            .expect_err("timed out");
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     }
 }

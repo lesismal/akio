@@ -649,13 +649,19 @@ impl Conn13 {
                 }
             }
         }
-        if retransmit
-            && self
-                .flight
-                .as_ref()
-                .is_some_and(|f| f.kind == FlightKind::Handshake)
-        {
-            self.transmit_flight();
+        if retransmit {
+            let can_retransmit = self.flight.as_ref().is_some_and(|f| {
+                f.kind == FlightKind::Handshake
+                    && (self.state == State::Handshake || f.retransmits < MAX_POST_RETRANSMITS)
+            }) && self.retransmit_at.is_some_and(|t| now >= t);
+            if can_retransmit {
+                self.transmit_flight();
+                if let Some(f) = &mut self.flight {
+                    f.retransmits += 1;
+                }
+                self.rto = (self.rto * 2).min(self.config.max_retransmit);
+                self.retransmit_at = Some(now + self.rto);
+            }
         }
         if self.ack_now {
             self.send_ack();
@@ -1149,8 +1155,8 @@ impl Conn13 {
         fragment: &[u8],
         retransmit: &mut bool,
     ) -> Result<(), Error> {
-        if h.epoch != 0 {
-            // A DTLS 1.2 encrypted record, or garbage.
+        if h.epoch != 0 || fragment.len() > MAX_PLAINTEXT {
+            // A DTLS 1.2 encrypted record, oversized plaintext, or garbage.
             return Ok(());
         }
         self.last_record_seq = h.seq;
@@ -1158,24 +1164,24 @@ impl Conn13 {
             CT_HANDSHAKE if self.read.is_empty() => {
                 self.handle_handshake(now, 0, (0, h.seq), fragment, retransmit)
             }
-            CT_HANDSHAKE => {
+            CT_HANDSHAKE if self.state == State::Handshake => {
                 // Once keyed epochs exist, handshake messages are authenticated there. An
-                // epoch-0 record can only be an old retransmission: detect that without
-                // reassembling or processing the fragment.
+                // epoch-0 record can only be an old ClientHello/ServerHello retransmission:
+                // detect its leading fragment without reassembling or sending an unthrottled ACK.
                 if let Ok(frags) = hs::parse_fragments(fragment) {
                     for f in frags {
-                        if f.seq < self.recv_seq {
+                        if f.seq < self.recv_seq
+                            && f.offset == 0
+                            && matches!(f.msg_type, hs::CLIENT_HELLO | hs::SERVER_HELLO)
+                        {
                             *retransmit = true;
-                            self.ack_now = true;
                         }
                     }
                 }
                 Ok(())
             }
-            // Unauthenticated alerts are only believed before any keys exist.
-            CT_ALERT if self.read.is_empty() && self.state == State::Handshake => {
-                self.handle_alert(fragment)
-            }
+            // RFC 9147 §4.5.1: ignore unauthenticated epoch-0 alerts so a spoofed datagram
+            // cannot abort or close the handshake.
             _ => Ok(()),
         }
     }
@@ -1529,6 +1535,14 @@ impl Conn13 {
                 // Before a ClientHello only a plausibly sized one is reassembled.
                 continue;
             }
+            if self.expect == Expect::ServerHello
+                && epoch == 0
+                && !matches!(f.msg_type, hs::SERVER_HELLO | hs::HELLO_VERIFY_REQUEST)
+            {
+                // Unauthenticated epoch-0 handshake messages other than ServerHello /
+                // HelloVerifyRequest are dropped instead of failing a pending client handshake.
+                continue;
+            }
             if self.expect == Expect::ClientHello && f.seq != self.recv_seq {
                 // A new ClientHello (after a stateless HelloRetryRequest): restart.
                 if !self.partials.contains_key(&f.seq) {
@@ -1537,10 +1551,19 @@ impl Conn13 {
                 }
             }
             if f.seq < self.recv_seq {
-                // The peer repeats a message we processed: our answer was lost (resend it),
-                // or our ACK was (ACK again).
-                *retransmit = true;
-                self.ack_now = true;
+                // The peer repeats a message we processed: our answer was lost (resend it,
+                // bounded by the backoff timer), or our ACK was (ACK again for authenticated epochs).
+                if epoch > 0 {
+                    if f.offset == 0 {
+                        *retransmit = true;
+                    }
+                    self.ack_now = true;
+                } else if self.state == State::Handshake
+                    && f.offset == 0
+                    && matches!(f.msg_type, hs::CLIENT_HELLO | hs::SERVER_HELLO)
+                {
+                    *retransmit = true;
+                }
                 continue;
             }
             if f.seq >= self.recv_seq.saturating_add(REASSEMBLY_WINDOW) {
@@ -1576,6 +1599,12 @@ impl Conn13 {
             let keep =
                 matches!(self.expect, Expect::ClientHello | Expect::ServerHello).then(|| p.clone());
             let (msg_type, body) = p.into_message();
+            if epoch == 0
+                && self.expect == Expect::ServerHello
+                && !matches!(msg_type, hs::SERVER_HELLO | hs::HELLO_VERIFY_REQUEST)
+            {
+                continue;
+            }
             let seq = self.recv_seq;
             self.process_message(now, epoch, msg_type, seq, &body)?;
             if self.downgrade {
@@ -2430,7 +2459,9 @@ impl Conn13 {
     // ---- server ----
 
     fn server_client_hello(&mut self, now: Instant, seq: u16, body: &[u8]) -> Result<(), Error> {
-        let ch = ClientHello::parse(body)?;
+        let Ok(ch) = ClientHello::parse(body) else {
+            return Ok(());
+        };
         if !cookie::offers13(&ch) {
             if self.config.versions.contains(&Version::Dtls12) {
                 self.downgrade = true;
@@ -2927,6 +2958,7 @@ impl KeyShare {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Identity;
 
     #[test]
     fn out_msg_ranges() {
@@ -2956,5 +2988,98 @@ mod tests {
         assert_eq!(e.missing(), vec![(0, 0)]);
         e.ack(0, 0);
         assert!(e.is_acked());
+    }
+
+    fn epoch0_record(ct: u8, seq: u64, body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        Header {
+            content_type: ct,
+            version: DTLS12,
+            epoch: 0,
+            seq,
+        }
+        .encode(body.len(), &mut out);
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn epoch0_alert_and_unthrottled_retransmit_do_not_abort_or_amplify() {
+        let now = Instant::now();
+        let ci = Identity::generate_self_signed().unwrap();
+        let si = Identity::generate_self_signed().unwrap();
+        let mut c = Conn13::client(
+            Arc::new(Config::new(ci).with_versions(vec![Version::Dtls13])),
+            now,
+            None,
+        )
+        .unwrap();
+        let mut s = Conn13::new(
+            Arc::new(
+                Config::new(si)
+                    .with_versions(vec![Version::Dtls13])
+                    .with_hello_verify(false),
+            ),
+            Role::Server,
+            now,
+            b"10.0.0.4:1",
+        )
+        .unwrap();
+
+        // Spoofed epoch-0 alerts before keys exist do not abort or close client or server.
+        for (i, body) in [vec![2, 40], vec![1, 0], vec![2]].into_iter().enumerate() {
+            let d = epoch0_record(CT_ALERT, i as u64, &body);
+            assert!(c.handle_datagram(now, &d).is_ok());
+            assert!(s.handle_datagram(now, &d).is_ok());
+            assert_eq!(c.state, State::Handshake);
+            assert_eq!(s.state, State::Handshake);
+        }
+
+        // Deliver client's ClientHello to server -> server sends its flight and sets retransmit_at.
+        while let Some(d) = c.poll_transmit() {
+            s.handle_datagram(now, &d).unwrap();
+        }
+        assert!(s.flight.is_some());
+        let mut server_flight = Vec::new();
+        while let Some(d) = s.poll_transmit() {
+            server_flight.push(d);
+        }
+        assert!(!server_flight.is_empty());
+
+        // Spoofed epoch-0 repeated ClientHello before retransmit_at must NOT retransmit or ACK.
+        let spoof_repeat = epoch0_record(
+            CT_HANDSHAKE,
+            10,
+            &hs::encode_fragment(hs::CLIENT_HELLO, 0, 10, 0, &[0u8; 10]),
+        );
+        for _ in 0..5 {
+            assert!(s.handle_datagram(now, &spoof_repeat).is_ok());
+        }
+        assert!(s.poll_transmit().is_none());
+
+        // Even after retransmit_at expires, only ONE retransmit occurs and backoff advances.
+        let due = s.retransmit_at.unwrap();
+        assert!(s.handle_datagram(due, &spoof_repeat).is_ok());
+        assert!(s.poll_transmit().is_some());
+        while s.poll_transmit().is_some() {}
+        assert_eq!(s.flight.as_ref().unwrap().retransmits, 1);
+        assert!(s.handle_datagram(due, &spoof_repeat).is_ok());
+        assert!(s.poll_transmit().is_none());
+
+        // Complete client handshake -> client is Connected with an unacked final flight.
+        for d in server_flight {
+            c.handle_datagram(now, &d).unwrap();
+        }
+        assert!(c.is_connected());
+        while c.poll_transmit().is_some() {}
+        // Spoofed epoch-0 repeat once Connected must NEVER retransmit.
+        let later = now + Duration::from_secs(60);
+        let spoof_sh = epoch0_record(
+            CT_HANDSHAKE,
+            20,
+            &hs::encode_fragment(hs::SERVER_HELLO, 0, 10, 0, &[0u8; 10]),
+        );
+        assert!(c.handle_datagram(later, &spoof_sh).is_ok());
+        assert!(c.poll_transmit().is_none());
     }
 }

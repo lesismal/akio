@@ -225,6 +225,10 @@ struct Stream {
     // Response output.
     out: VecDeque<OutChunk>,
     out_bytes: usize,
+    /// Generation of `Core::batch_gen` that `batched_bytes` belongs to.
+    batched_gen: u64,
+    /// Payload bytes of this stream already framed into `Core::out` during the active read batch.
+    batched_bytes: usize,
     head_sent: bool,
     end_pending: bool,
     sent_end: bool,
@@ -278,6 +282,8 @@ impl Stream {
             parked: None,
             out: VecDeque::new(),
             out_bytes: 0,
+            batched_gen: 0,
+            batched_bytes: 0,
             head_sent: false,
             end_pending: false,
             sent_end: false,
@@ -287,6 +293,25 @@ impl Stream {
             held: false,
             drain: None,
             gone: None,
+        }
+    }
+
+    /// Bytes of this stream already framed into `Core::out` during the active read batch `gen`.
+    fn batched(&self, batch_gen: u64) -> usize {
+        if self.batched_gen == batch_gen {
+            self.batched_bytes
+        } else {
+            0
+        }
+    }
+
+    /// Charges `n` framed bytes of this stream to the active read batch `batch_gen`.
+    fn add_batched(&mut self, batch_gen: u64, n: usize) {
+        if self.batched_gen == batch_gen {
+            self.batched_bytes = self.batched_bytes.saturating_add(n);
+        } else {
+            self.batched_gen = batch_gen;
+            self.batched_bytes = n;
         }
     }
 
@@ -461,6 +486,9 @@ struct Core {
     /// While the I/O thread works through one read, frames are only appended to `out`; the
     /// whole batch is handed to the connection once at the end (one write, one TLS record).
     batching: bool,
+    /// Incremented whenever `flush_now` hands `out` to the connection, invalidating per-stream
+    /// `Stream::batched_bytes` counters in O(1).
+    batch_gen: u64,
     /// Handlers run on the logical pool (`H2Config::handlers_on_logical_pool`): their complete
     /// responses come back to be written by the I/O thread (see [`Deferred`]).
     deferring: bool,
@@ -623,6 +651,7 @@ impl Core {
     fn flush_now(&mut self) {
         self.queued_mem = self.queued_mem.saturating_sub(self.out_data);
         self.out_data = 0;
+        self.batch_gen = self.batch_gen.wrapping_add(1);
         if !self.out.is_empty() {
             let out = std::mem::take(&mut self.out);
             let _ = self.conn.send_owned(out);
@@ -866,6 +895,11 @@ impl Core {
             self.out.truncate(start);
             self.write_header_block(ty::HEADERS, sid, &[], &block, end_stream);
         }
+        // Charge HEADERS/CONTINUATION/trailer bytes held in `self.out` to `queued_mem` until
+        // `flush_now` hands the batch to the connection.
+        let added = self.out.len().saturating_sub(start);
+        self.queued_mem = self.queued_mem.saturating_add(added);
+        self.out_data = self.out_data.saturating_add(added);
     }
 
     /// Sends a complete response on `sid`.
@@ -878,9 +912,17 @@ impl Core {
         let len = resp.body_len();
         let content_length = (!bodyless && !resp.streaming).then_some(len);
         let no_body = head_only || bodyless || len == 0;
-        if !no_body
-            && resp.file.is_none()
-            && self.queued_mem + resp.body.len() > self.cfg.max_conn_pending_bytes
+        let body_mem = if !no_body && resp.file.is_none() {
+            resp.body.len()
+        } else {
+            0
+        };
+        let head_est = headers_wire_estimate(&resp.headers);
+        if self
+            .queued_mem
+            .saturating_add(body_mem)
+            .saturating_add(head_est)
+            > self.cfg.max_conn_pending_bytes
         {
             // The peer is not reading what it asked for: do not hold more of it in memory.
             self.rst(sid, err::ENHANCE);
@@ -964,6 +1006,14 @@ impl Core {
                 // Everything queued is written.
                 if st.end_pending {
                     if let Some(tr) = st.trailers.take() {
+                        if self
+                            .queued_mem
+                            .saturating_add(headers_wire_estimate(&tr))
+                            > self.cfg.max_conn_pending_bytes
+                        {
+                            over = true;
+                            break;
+                        }
                         self.write_headers(sid, None, &tr, false, None, true);
                     } else {
                         frame(&mut self.out, ty::DATA, flag::END_STREAM, sid, &[]);
@@ -977,6 +1027,8 @@ impl Core {
             if !worth_sending(allow, st.out_bytes, self.remote.initial_window) {
                 break;
             }
+            let batch_gen = self.batch_gen;
+            let batching = self.batching;
             if let OutChunk::Bytes(v, off) = chunk {
                 // Straight from the queued buffer into the output; END_STREAM is set below.
                 let n = (v.len() - *off).min(allow as usize);
@@ -988,6 +1040,9 @@ impl Core {
                     st.out.pop_front();
                 }
                 st.out_bytes = st.out_bytes.saturating_sub(n);
+                if batching {
+                    st.add_batched(batch_gen, n);
+                }
                 st.send_window -= n as i64;
                 self.conn_send -= n as i64;
                 // Kept in `queued_mem` (and counted in `out_data`) until the batch flushes.
@@ -1032,6 +1087,9 @@ impl Core {
                 st.out.pop_front();
             }
             st.out_bytes = st.out_bytes.saturating_sub(buf.len());
+            if batching {
+                st.add_batched(batch_gen, buf.len());
+            }
             st.send_window -= n;
             self.conn_send -= n;
             let last = st.out.is_empty() && st.end_pending && st.trailers.is_none();
@@ -2113,6 +2171,14 @@ impl H2Responder {
             if !c.streams.contains_key(&self.sid) {
                 return None;
             }
+            if c.queued_mem
+                .saturating_add(headers_wire_estimate(&resp.headers))
+                > c.cfg.max_conn_pending_bytes
+            {
+                c.rst(self.sid, err::ENHANCE);
+                c.flush();
+                return None;
+            }
             let end = self.head_only;
             let mut tunnel = false;
             let date = !resp.no_date;
@@ -2383,11 +2449,13 @@ impl H2Stream {
         let core = self.core.upgrade().ok_or(akio_core::Error::Closed)?;
         let mut c = lock(&core);
         let max = c.cfg.max_pending_bytes;
-        let conn_full = c.queued_mem + data.len() > c.cfg.max_conn_pending_bytes;
+        let batch_gen = c.batch_gen;
+        let conn_full = c.queued_mem.saturating_add(data.len()) > c.cfg.max_conn_pending_bytes;
         let Some(st) = c.streams.get_mut(&self.sid) else {
             return Err(akio_core::Error::Closed);
         };
-        if conn_full || st.out_bytes + data.len() > max {
+        let stream_pending = st.out_bytes.saturating_add(st.batched(batch_gen));
+        if conn_full || stream_pending.saturating_add(data.len()) > max {
             return Err(akio_core::Error::Overloaded);
         }
         st.out_bytes += data.len();
@@ -2470,7 +2538,8 @@ impl WsLink for H2WsLink {
         let core = self.core.upgrade().ok_or(akio_core::Error::Closed)?;
         let mut c = lock(&core);
         let max = c.cfg.max_pending_bytes;
-        let conn_full = c.queued_mem + data.len() > c.cfg.max_conn_pending_bytes;
+        let batch_gen = c.batch_gen;
+        let conn_full = c.queued_mem.saturating_add(data.len()) > c.cfg.max_conn_pending_bytes;
         let Some(st) = c.streams.get_mut(&self.sid) else {
             return Err(akio_core::Error::Closed);
         };
@@ -2478,8 +2547,10 @@ impl WsLink for H2WsLink {
             return Err(akio_core::Error::Closed);
         }
         // A message is taken whatever its size when nothing waits (it is the application's,
-        // not the peer's): the bound is on what piles up behind a closed window.
-        if conn_full || (st.out_bytes > 0 && st.out_bytes + data.len() > max) {
+        // not the peer's): the bound is on what piles up behind a closed window or in the
+        // unflushed read batch.
+        let stream_pending = st.out_bytes.saturating_add(st.batched(batch_gen));
+        if conn_full || (stream_pending > 0 && stream_pending.saturating_add(data.len()) > max) {
             return Err(akio_core::Error::Overloaded);
         }
         let n = data.len();
@@ -2663,6 +2734,7 @@ impl<S: Service> H2Session<S> {
                 dropped: Vec::new(),
                 waiters: Vec::new(),
                 batching: false,
+                batch_gen: 0,
                 deferring: deferred.is_some(),
                 fields: Fields::default(),
                 enc_fields: Fields::default(),
@@ -2970,6 +3042,15 @@ fn finalize(ctx: &mut Context) {
     }
 }
 
+/// Conservative pre-encode size estimate for a response or trailer header block (used to check
+/// `max_conn_pending_bytes` before HPACK encoding mutates dynamic table state).
+fn headers_wire_estimate(headers: &Headers) -> usize {
+    headers
+        .iter()
+        .map(|(n, v)| n.len().saturating_add(v.len()).saturating_add(2))
+        .fold(16usize, usize::saturating_add)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3207,5 +3288,127 @@ mod tests {
             f2.push(n, v, class::name(n) | class::value(v));
         }
         assert!(request_fields(&f2, false).is_err());
+    }
+
+    #[test]
+    fn batched_stream_writes_and_response_headers_respect_pending_byte_limits() {
+        use std::sync::{Arc, Mutex};
+
+        let cfg = H2Config {
+            max_pending_bytes: 2048,
+            max_conn_pending_bytes: 4096,
+            ..H2Config::default()
+        };
+
+        struct Nop;
+        impl akio_core::Handler for Nop {
+            fn on_data(&mut self, _c: &akio_core::Conn<Self>, _data: &[u8]) {}
+        }
+
+        let e = akio::Engine::builder()
+            .client_threads(1)
+            .build()
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _accept = std::thread::spawn(move || {
+            let (_s, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        e.start().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        e.dial(
+            addr,
+            akio_core::fn_acceptor(move |c: &akio_core::Conn<Nop>| {
+                let _ = tx.send(c.inner().clone());
+                Nop
+            }),
+            |_| {},
+        );
+        let conn = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let svc = Arc::new(|_ctx: &mut Context| {});
+        let sess = H2Session::new(conn, cfg, svc, addr, &[], None, false, None);
+
+        // 1) Response HEADERS written during a read batch are charged to queued_mem and reject
+        //    further responses once max_conn_pending_bytes is reached.
+        {
+            let mut c = lock(&sess.core);
+            c.batching = true;
+            c.streams.insert(1, Stream::new(SState::HalfClosedRemote, 65535, 65535));
+            c.streams.insert(3, Stream::new(SState::HalfClosedRemote, 65535, 65535));
+            let big_val = "x".repeat(3000);
+            let r1 = Response::new(200).header("x-big", &big_val);
+            c.send_response(1, r1);
+            assert!(
+                c.queued_mem > 2000 && c.out_data > 2000,
+                "HEADERS bytes in batch must be charged to queued_mem/out_data: queued_mem={}, out_data={}",
+                c.queued_mem,
+                c.out_data
+            );
+            // A second response whose headers would exceed max_conn_pending_bytes (4096) is reset.
+            let r2 = Response::new(200).header("x-big2", &big_val);
+            c.send_response(3, r2);
+            assert!(
+                !c.streams.contains_key(&3),
+                "stream 3 should have been reset past max_conn_pending_bytes"
+            );
+            c.batching = false;
+            c.flush_now();
+            assert_eq!(c.queued_mem, 0);
+            assert_eq!(c.out_data, 0);
+        }
+
+        // 2) Streamed response writes during a read batch cannot bypass max_pending_bytes (2048)
+        //    even when flow-control windows are wide open.
+        {
+            let mut c = lock(&sess.core);
+            c.batching = true;
+            let mut st = Stream::new(SState::Open, 65535, 65535);
+            st.head_sent = true;
+            c.streams.insert(5, st);
+        }
+        let hs = H2Stream {
+            core: Arc::downgrade(&sess.core),
+            sid: 5,
+            head_only: false,
+            done: true,
+        };
+        hs.write(&vec![b'a'; 1500]).unwrap();
+        let err = hs.write(&vec![b'b'; 1000]).unwrap_err();
+        assert!(
+            matches!(err, akio_core::Error::Overloaded),
+            "second write in same batch must fail with Overloaded, got {err:?}"
+        );
+
+        // 3) WebSocket H2WsLink::send during a read batch cannot bypass max_pending_bytes either.
+        {
+            let mut c = lock(&sess.core);
+            c.batching = false;
+            c.flush_now();
+            c.batching = true;
+            let mut st = Stream::new(SState::Open, 65535, 65535);
+            st.head_sent = true;
+            st.tunnel = true;
+            c.streams.insert(7, st);
+        }
+        let ws_link = H2WsLink {
+            core: Arc::downgrade(&sess.core),
+            sid: 7,
+        };
+        ws_link.send(vec![b'c'; 1500]).unwrap();
+        let err = ws_link.send(vec![b'd'; 1000]).unwrap_err();
+        assert!(
+            matches!(err, akio_core::Error::Overloaded),
+            "second H2WsLink::send in same batch must fail with Overloaded, got {err:?}"
+        );
+        {
+            let mut c = lock(&sess.core);
+            c.batching = false;
+            c.flush_now();
+        }
+        let _ = Mutex::new(());
+        e.shutdown();
+        e.wait();
     }
 }

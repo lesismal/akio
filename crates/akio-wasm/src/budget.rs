@@ -28,6 +28,10 @@ pub struct InstanceLimits {
     /// The most elements all tables in a store may hold together (10 M). Per-table limits
     /// alone let a module with many tables allocate multiples of this.
     pub max_total_table_elements: u64,
+    /// The most element-segment items all instances in a store may hold together (1 000 000).
+    /// Bounding the store total stops repeated instantiations or large passive element segments
+    /// from exhausting host memory.
+    pub max_total_elem_items: u64,
     /// The value stack, in 8-byte slots (1 Mi, 8 MiB): every frame's locals and operands. A call
     /// whose frame would pass it traps with [`Trap::ValueStackExhausted`].
     pub max_value_stack: u32,
@@ -41,6 +45,7 @@ impl Default for InstanceLimits {
             max_memory: 128 << 20,
             max_table_elements: 10_000_000,
             max_total_table_elements: 10_000_000,
+            max_total_elem_items: 1_000_000,
             max_value_stack: 1 << 20,
             max_call_depth: 10_000,
         }

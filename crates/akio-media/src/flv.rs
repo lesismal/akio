@@ -15,6 +15,7 @@
 //! * Files: [`write_header`] / [`write_tag`] frame tags into an FLV file and [`Demuxer`] splits
 //!   bytes fed in pieces of any size back into tags.
 
+use std::collections::VecDeque;
 use std::fmt;
 
 use crate::{
@@ -486,6 +487,8 @@ pub enum Event {
 
 /// Most packets a [`Decoder`] holds while it waits for the stream's tracks.
 const MAX_PENDING: usize = 512;
+/// Most payload bytes a [`Decoder`] holds while it waits for the stream's tracks.
+const MAX_PENDING_BYTES: usize = 8 << 20;
 
 /// Turns FLV tag bodies (from RTMP messages or an FLV file) back into tracks and packets.
 ///
@@ -502,7 +505,8 @@ pub struct Decoder {
     seen_video: bool,
     seen_audio: bool,
     tracks: Option<Tracks>,
-    pending: Vec<(bool, Packet)>,
+    pending: VecDeque<(bool, Packet)>,
+    pending_bytes: usize,
     last_ts: Option<u32>,
     wraps: i64,
 }
@@ -725,6 +729,7 @@ impl Decoder {
         let t = self.build();
         self.tracks = Some(t.clone());
         out.push(Event::Tracks(t));
+        self.pending_bytes = 0;
         for (video, p) in std::mem::take(&mut self.pending) {
             self.emit(video, p, out);
         }
@@ -748,21 +753,29 @@ impl Decoder {
             self.emit(video, p, out);
             return;
         }
-        self.pending.push((video, p));
+        self.pending_bytes += p.data.len();
+        self.pending.push_back((video, p));
         // A kind announced by metadata may never come: give up waiting after a while.
         let span = self
             .pending
-            .first()
-            .zip(self.pending.last())
+            .front()
+            .zip(self.pending.back())
             .map_or(0, |(a, b)| b.1.dts - a.1.dts);
-        if (self.pending.len() >= MAX_PENDING || span > 3 * crate::av::SECOND)
+        if (self.pending.len() >= MAX_PENDING
+            || self.pending_bytes > MAX_PENDING_BYTES
+            || span > 3 * crate::av::SECOND)
             && (self.video.is_some() || self.audio.is_some())
         {
             self.meta_video = Some(self.video.is_some());
             self.meta_audio = Some(self.audio.is_some());
             self.announce(out);
-        } else if self.pending.len() > MAX_PENDING {
-            self.pending.remove(0);
+        } else {
+            while self.pending.len() > MAX_PENDING || self.pending_bytes > MAX_PENDING_BYTES {
+                match self.pending.pop_front() {
+                    Some((_, old)) => self.pending_bytes -= old.data.len(),
+                    None => break,
+                }
+            }
         }
     }
 }
@@ -1059,5 +1072,20 @@ mod tests {
             let _ = dec.unwrap_ts(u32::MAX);
         }
         assert_eq!(dec.unwrap_ts(0), i64::MAX);
+    }
+
+    #[test]
+    fn pending_queue_is_byte_bounded() {
+        let mut dec = Decoder::new();
+        // Send coded H.264 video packets without any sequence header: each 1 MiB.
+        let mut body = vec![0x17, 0x01, 0x00, 0x00, 0x00];
+        body.resize(5 + (1 << 20), 0xaa);
+        for i in 0..20u32 {
+            assert!(dec.write(TAG_VIDEO, i * 10, &body).is_empty());
+            assert!(dec.pending_bytes <= MAX_PENDING_BYTES);
+            let actual: usize = dec.pending.iter().map(|(_, p)| p.data.len()).sum();
+            assert_eq!(dec.pending_bytes, actual);
+        }
+        assert!(dec.pending.len() <= MAX_PENDING_BYTES / (1 << 20));
     }
 }

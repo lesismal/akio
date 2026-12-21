@@ -637,6 +637,9 @@ pub struct Connection {
     one_rtt_read: bool,
     /// The datagram being processed was buffered until its keys arrived.
     rx_late: bool,
+    /// Defer stream/connection receive-window credit and peer stream retirement until the
+    /// handler actually consumes queued `Event::StreamData` events (`on_stream_data_consumed`).
+    defer_rx_credit: bool,
     replay: bool,
     events: VecDeque<Event>,
     ep_events: VecDeque<EndpointEvent>,
@@ -786,6 +789,7 @@ impl Connection {
             rx_early: false,
             one_rtt_read: false,
             rx_late: false,
+            defer_rx_credit: false,
             replay: false,
             events: VecDeque::new(),
             ep_events: VecDeque::new(),
@@ -796,6 +800,12 @@ impl Connection {
         c.stats.current_mtu = mtu;
         c.reset_idle(now);
         c
+    }
+
+    /// Defers receive-window and `MAX_STREAMS` credit until [`Self::on_stream_data_consumed`]
+    /// reports that the application handler has processed the queued `Event::StreamData`.
+    pub(crate) fn set_defer_rx_credit(&mut self, defer: bool) {
+        self.defer_rx_credit = defer;
     }
 
     /// Our transport parameters (without the connection IDs).

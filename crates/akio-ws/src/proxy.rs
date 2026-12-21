@@ -629,7 +629,7 @@ impl<A: Acceptor> Connect<A> {
                 )),
                 refusal,
                 hooks: Arc::default(),
-                timeout: None,
+                timeout: Some(DEFAULT_HANDSHAKE_TIMEOUT),
                 outer: None,
                 inner,
             };
@@ -656,7 +656,7 @@ impl<A: Acceptor> Connect<A> {
             mode: Mode::Http(r.into_bytes()),
             refusal,
             hooks: Arc::default(),
-            timeout: None,
+            timeout: Some(DEFAULT_HANDSHAKE_TIMEOUT),
             outer: None,
             inner,
         }
@@ -673,7 +673,7 @@ impl<A: Acceptor> Connect<A> {
             mode: Mode::Socks(hs.map_err(|e| (e.kind(), e.to_string()))),
             refusal,
             hooks: Arc::default(),
-            timeout: None,
+            timeout: Some(DEFAULT_HANDSHAKE_TIMEOUT),
             outer: None,
             inner,
         }
@@ -749,6 +749,7 @@ impl<A: Acceptor> Acceptor for Connect<A> {
             head: Vec::new(),
             open: false,
             held: Vec::new(),
+            held_plain: 0,
             inner,
             refusal: self.refusal.clone(),
             waker: None,
@@ -892,6 +893,12 @@ impl Transport for Layered {
 /// Largest proxy response head accepted.
 const MAX_HEAD: usize = 16 << 10;
 
+/// Most early application bytes buffered while waiting for the proxy tunnel to open.
+const MAX_HELD: usize = 2 << 20;
+
+/// Default handshake timeout for a proxy tunnel when the caller does not override it.
+const DEFAULT_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 struct Tunnel {
     /// The `CONNECT` request, until sent.
     request: Option<Vec<u8>>,
@@ -907,6 +914,9 @@ struct Tunnel {
     /// Bytes for the target (the inner transport's first flight, early application bytes),
     /// sent once the tunnel is open.
     held: Vec<u8>,
+    /// Application bytes accepted into `seal` while `!open` (including bytes held inside an
+    /// inner TLS transport's pre-handshake buffer).
+    held_plain: usize,
     inner: Option<Box<dyn Transport>>,
     refusal: Refusal,
     /// Resumes the tunnel when a GSS-API step finishes on its thread.
@@ -1179,6 +1189,16 @@ impl Transport for Tunnel {
     }
 
     fn seal(&mut self, plain: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
+        if !self.open {
+            let next_plain = self.held_plain.saturating_add(plain.len());
+            if next_plain > MAX_HELD || self.held.len().saturating_add(plain.len()) > MAX_HELD {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "proxy tunnel pre-open buffer limit exceeded",
+                ));
+            }
+            self.held_plain = next_plain;
+        }
         let out = if self.open { out } else { &mut self.held };
         match &mut self.inner {
             Some(t) => t.seal(plain, out),
@@ -1510,5 +1530,38 @@ mod tests {
         ] {
             assert!(!valid_proxy_host(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn tunnel_bounds_pre_open_seal_bytes_and_has_default_handshake_timeout() {
+        let s = ProxyServer::parse("http://proxy:3128").unwrap();
+        let c = Connect::new(
+            "example.com",
+            443,
+            &s,
+            Refusal::default(),
+            akio::fn_acceptor(|_c: &Conn<Nop>| Nop),
+        );
+        let mut t = c.transport().unwrap();
+        assert_eq!(t.handshake_timeout(), Some(DEFAULT_HANDSHAKE_TIMEOUT));
+        assert!(t.handshaking());
+
+        let mut out = Vec::new();
+        // Writing up to MAX_HELD while the proxy has not answered succeeds.
+        t.seal(&vec![b'a'; MAX_HELD], &mut out).unwrap();
+        assert!(out.is_empty());
+        // One byte over MAX_HELD is refused rather than buffering without bound.
+        let err = t.seal(b"b", &mut out).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WriteZero);
+
+        // Once the proxy answers 200, held bytes flush and subsequent writes go straight to `out`.
+        let mut plain = Vec::new();
+        t.recv(b"HTTP/1.1 200 OK\r\n\r\n", &mut plain, &mut out)
+            .unwrap();
+        assert!(!t.handshaking());
+        assert!(out.len() >= MAX_HELD);
+        out.clear();
+        t.seal(&vec![b'c'; MAX_HELD + 1], &mut out).unwrap();
+        assert_eq!(out.len(), MAX_HELD + 1);
     }
 }

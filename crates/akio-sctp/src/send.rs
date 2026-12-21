@@ -193,6 +193,8 @@ pub(crate) struct Sender {
     start_limit: usize,
     /// A chunk was reneged more than once: the peer violated RFC 9260 §6.2.1.
     renege_violation: bool,
+    /// True once any stream has a non-zero outgoing SSN or MID since the last full reset.
+    dirty_ssn: bool,
 }
 
 impl Sender {
@@ -234,6 +236,7 @@ impl Sender {
             started_bytes: 0,
             start_limit: usize::MAX,
             renege_violation: false,
+            dirty_ssn: false,
         }
     }
 
@@ -357,22 +360,22 @@ impl Sender {
 
     /// Resets the outgoing SSNs / MIDs of every stream (SSN/TSN reset, RFC 6525 §5.2.4 G5).
     pub(crate) fn reset_all_ssn(&mut self) {
+        if !self.dirty_ssn {
+            return;
+        }
         for st in self.streams.values_mut() {
             st.next_ssn = 0;
             st.next_mid = [0, 0];
         }
+        self.dirty_ssn = false;
     }
 
     /// Nothing in flight and no message partly given TSNs: an SSN/TSN reset can be
     /// performed without losing data.
     pub(crate) fn quiescent(&self) -> bool {
-        self.inflight.is_empty()
-            && self.current.is_none()
-            && self.started.is_empty()
-            && self
-                .streams
-                .values()
-                .all(|s| s.queue.front().is_none_or(|m| m.off == 0))
+        // Any partially fragmented message (`m.off > 0`) is tracked in `self.current`
+        // (DATA) or `self.started` (I-DATA), so this check is O(1).
+        self.inflight.is_empty() && self.current.is_none() && self.started.is_empty()
     }
 
     /// The TSN the next new DATA chunk gets.
@@ -767,12 +770,14 @@ impl Sender {
                     let n = &mut st.next_mid[usize::from(m.unordered)];
                     let mid = *n;
                     *n = n.wrapping_add(1);
+                    self.dirty_ssn = true;
                     mid
                 } else if m.unordered {
                     0
                 } else {
                     let ssn = st.next_ssn;
                     st.next_ssn = ssn.wrapping_add(1);
+                    self.dirty_ssn = true;
                     u32::from(ssn)
                 };
             }

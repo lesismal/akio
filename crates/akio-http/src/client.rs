@@ -1145,6 +1145,7 @@ fn redirect(
     hops: u32,
     req: &ClientRequest,
     resp: &ClientResponse,
+    has_client_cert: bool,
 ) -> Result<Option<ClientRequest>, ClientError> {
     let status = resp.status;
     if policy.max == 0 || !matches!(status, 301 | 302 | 303 | 307 | 308) {
@@ -1162,6 +1163,14 @@ fn redirect(
     if from.key.tls && !to.key.tls && !policy.downgrade {
         return Ok(None);
     }
+    let same_origin = from.key.tls == to.key.tls
+        && from.key.host.eq_ignore_ascii_case(&to.key.host)
+        && from.key.port == to.key.port;
+    if !same_origin && has_client_cert {
+        // A TLS client certificate is bound to the origin it was configured for: do not follow a
+        // cross-origin redirect that would present it to an origin the server chose.
+        return Ok(None);
+    }
     let mut next = req.clone();
     next.url = url;
     let drop_body = match status {
@@ -1176,9 +1185,6 @@ fn redirect(
             next.headers.remove(h);
         }
     }
-    let same_origin = from.key.tls == to.key.tls
-        && from.key.host.eq_ignore_ascii_case(&to.key.host)
-        && from.key.port == to.key.port;
     if !same_origin {
         for h in CROSS_ORIGIN_DROPPED {
             next.headers.remove(h);
@@ -1783,7 +1789,13 @@ impl Client {
                 }
                 if let Some(req) = saved {
                     let hops = ex2.hops.load(Ordering::Relaxed);
-                    match redirect(policy, hops, &req, &resp) {
+                    let has_client_cert = me
+                        .inner
+                        .settings
+                        .tls
+                        .as_ref()
+                        .is_some_and(|t| t.__parts().client_cert.is_some());
+                    match redirect(policy, hops, &req, &resp, has_client_cert) {
                         Ok(Some(next)) => {
                             ex2.hops.store(hops + 1, Ordering::Relaxed);
                             if ex2.gave_up().is_none() {
@@ -2215,6 +2227,8 @@ pub struct ClientConn {
     head: http1::Resume,
     /// Head bytes of interim (1xx) responses already received for the request in flight.
     head_seen: usize,
+    /// Number of interim (1xx) responses already received for the request in flight.
+    interim_seen: u16,
     /// The exchange of the request in flight (its timeout closes this connection).
     ex: Option<Arc<Exchange>>,
     /// Where the proxy tunnel (if any) records a refusal.
@@ -2251,6 +2265,7 @@ impl ClientConn {
             received_any: false,
             head: http1::Resume::default(),
             head_seen: 0,
+            interim_seen: 0,
             ex: None,
             refusal: None,
             relayed: false,
@@ -2341,6 +2356,7 @@ impl ClientConn {
         self.buf.clear();
         self.head = http1::Resume::default();
         self.head_seen = 0;
+        self.interim_seen = 0;
         self.received_any = false;
         self.client = Some(client);
         self.key = Some(key);
@@ -2612,50 +2628,98 @@ impl ClientConn {
                     return;
                 }
                 RState::Head => {
+                    /// Most interim (1xx) responses accepted for one HTTP/1 request.
+                    const MAX_INTERIM_RESPONSES: u16 = 16;
+
                     let max_head = self.opts().map_or(usize::MAX, |o| o.max_head_bytes);
-                    let mut storage = [http1::Header::EMPTY; 100];
-                    let r = match http1::parse_response(&self.buf, &mut storage, &mut self.head) {
-                        Ok(http1::Status::Complete(r)) => r,
-                        Ok(http1::Status::Partial) => {
-                            if self.head_seen + self.buf.len() > max_head {
-                                return self
-                                    .fail(c, ClientError::TooLarge("response head too large"));
+                    let mut pos = 0usize;
+                    let (status, version, reason, headers) = loop {
+                        let mut storage = [http1::Header::EMPTY; 100];
+                        let r =
+                            match http1::parse_response(&self.buf[pos..], &mut storage, &mut self.head) {
+                                Ok(http1::Status::Complete(r)) => r,
+                                Ok(http1::Status::Partial) => {
+                                    let left = self.buf.len() - pos;
+                                    if pos > 0 {
+                                        if pos >= self.buf.len() {
+                                            self.buf.clear();
+                                        } else {
+                                            self.buf.drain(..pos);
+                                        }
+                                    }
+                                    if self.head_seen + left > max_head {
+                                        return self.fail(
+                                            c,
+                                            ClientError::TooLarge("response head too large"),
+                                        );
+                                    }
+                                    return;
+                                }
+                                Err(_) => {
+                                    if pos > 0 {
+                                        self.buf.drain(..pos);
+                                    }
+                                    return self.fail(c, ClientError::Protocol("bad response head"));
+                                }
+                            };
+                        let (n, status) = (r.len, r.code);
+                        if self.head_seen + n > max_head {
+                            if pos > 0 {
+                                self.buf.drain(..pos);
                             }
-                            return;
+                            return self
+                                .fail(c, ClientError::TooLarge("response head too large"));
                         }
-                        Err(_) => return self.fail(c, ClientError::Protocol("bad response head")),
-                    };
-                    let (n, status) = (r.len, r.code);
-                    if self.head_seen + n > max_head {
-                        return self.fail(c, ClientError::TooLarge("response head too large"));
-                    }
-                    let mut headers = Headers::with_capacity(r.headers.len(), 0);
-                    for h in r.headers {
-                        let Ok(v) = std::str::from_utf8(h.value) else {
-                            return self.fail(c, ClientError::Protocol("non-UTF-8 header"));
+                        if (100..200).contains(&status) && status != 101 {
+                            for h in r.headers {
+                                if std::str::from_utf8(h.value).is_err() {
+                                    self.buf.drain(..pos + n);
+                                    return self
+                                        .fail(c, ClientError::Protocol("non-UTF-8 header"));
+                                }
+                            }
+                            pos += n;
+                            self.head_seen += n;
+                            self.head = http1::Resume::default();
+                            self.interim_seen = self.interim_seen.saturating_add(1);
+                            if self.interim_seen > MAX_INTERIM_RESPONSES {
+                                self.buf.drain(..pos);
+                                return self.fail(
+                                    c,
+                                    ClientError::Protocol("too many interim responses"),
+                                );
+                            }
+                            if status == 100 && self.held_body.is_some() {
+                                self.send_held(c);
+                                if self.active.is_none() {
+                                    self.buf.drain(..pos);
+                                    return; // the send failed
+                                }
+                            }
+                            continue;
+                        }
+                        let mut headers = Headers::with_capacity(r.headers.len(), 0);
+                        for h in r.headers {
+                            let Ok(v) = std::str::from_utf8(h.value) else {
+                                self.buf.drain(..pos + n);
+                                return self.fail(c, ClientError::Protocol("non-UTF-8 header"));
+                            };
+                            headers.append(h.name, v);
+                        }
+                        let version = if r.minor == 0 {
+                            Version::Http10
+                        } else {
+                            Version::Http11
                         };
-                        headers.append(h.name, v);
-                    }
-                    let version = if r.minor == 0 {
-                        Version::Http10
-                    } else {
-                        Version::Http11
-                    };
-                    let reason = r.reason.to_owned();
-                    self.buf.drain(..n);
-                    if (100..200).contains(&status) && status != 101 {
-                        // Interim response: the real one follows (all heads count toward the
-                        // head limit, so endless 1xx responses end too).
-                        self.head_seen += n;
-                        self.head = http1::Resume::default();
-                        if status == 100 && self.held_body.is_some() {
-                            self.send_held(c);
-                            if self.active.is_none() {
-                                return; // the send failed
-                            }
+                        let reason = r.reason.to_owned();
+                        pos += n;
+                        if pos >= self.buf.len() {
+                            self.buf.clear();
+                        } else {
+                            self.buf.drain(..pos);
                         }
-                        continue;
-                    }
+                        break (status, version, reason, headers);
+                    };
                     // A final answer before `100 Continue`: the held body is not sent, and the
                     // server may still wait for the body it was told of, so the connection is
                     // not reused (RFC 9110 §10.1.1).
@@ -3033,7 +3097,9 @@ mod tests {
             .header("Content-Type", "text/plain")
             .header("X-Keep", "1");
         // Relative, same origin: everything kept but the body (302 POST -> GET).
-        let n = redirect(p, 0, &req, &resp(302, "z")).unwrap().unwrap();
+        let n = redirect(p, 0, &req, &resp(302, "z"), false)
+            .unwrap()
+            .unwrap();
         assert_eq!(n.url, "https://a.example/x/z");
         assert_eq!((n.method, n.body.len()), (Method::Get, 0));
         assert_eq!(n.headers.get("authorization"), Some("t"));
@@ -3044,20 +3110,29 @@ mod tests {
             "https://a.example:444/",
             "//b.example/",
         ] {
-            let n = redirect(p, 0, &req, &resp(307, loc)).unwrap().unwrap();
+            let n = redirect(p, 0, &req, &resp(307, loc), false)
+                .unwrap()
+                .unwrap();
             assert_eq!(n.headers.get("authorization"), None, "{loc}");
             assert_eq!(n.headers.get("cookie"), None, "{loc}");
             assert_eq!(n.headers.get("x-keep"), Some("1"), "{loc}");
             assert_eq!((n.method, n.body.len()), (Method::Post, 1), "{loc}");
+            // With a TLS client certificate configured, cross-origin redirects are not followed.
+            assert!(
+                redirect(p, 0, &req, &resp(307, loc), true)
+                    .unwrap()
+                    .is_none(),
+                "cross-origin redirect must not reuse TLS client cert for {loc}"
+            );
         }
-        // Host names compare without case.
-        let n = redirect(p, 0, &req, &resp(308, "https://A.EXAMPLE/q"))
+        // Same-origin redirect still works even with a TLS client certificate.
+        let n = redirect(p, 0, &req, &resp(308, "https://A.EXAMPLE/q"), true)
             .unwrap()
             .unwrap();
         assert_eq!(n.headers.get("authorization"), Some("t"));
         // https -> http: returned as is unless allowed.
         assert!(
-            redirect(p, 0, &req, &resp(301, "http://a.example/"))
+            redirect(p, 0, &req, &resp(301, "http://a.example/"), false)
                 .unwrap()
                 .is_none()
         );
@@ -3066,23 +3141,73 @@ mod tests {
             0,
             &req,
             &resp(301, "http://a.example/"),
+            false,
         )
         .unwrap()
         .unwrap();
         assert_eq!(n.headers.get("authorization"), None);
         // Not followed: other codes, no policy; the limit.
         for code in [300, 304, 305, 306, 200] {
-            assert!(redirect(p, 0, &req, &resp(code, "/")).unwrap().is_none());
+            assert!(
+                redirect(p, 0, &req, &resp(code, "/"), false)
+                    .unwrap()
+                    .is_none()
+            );
         }
         assert!(
-            redirect(RedirectPolicy::none(), 0, &req, &resp(302, "/"))
+            redirect(RedirectPolicy::none(), 0, &req, &resp(302, "/"), false)
                 .unwrap()
                 .is_none()
         );
         assert!(matches!(
-            redirect(p, 2, &req, &resp(302, "/")),
+            redirect(p, 2, &req, &resp(302, "/"), false),
             Err(ClientError::TooManyRedirects)
         ));
+    }
+
+    #[test]
+    fn too_many_interim_1xx_responses_are_rejected_without_quadratic_draining() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
+            let mut req = [0u8; 512];
+            let _ = sock.read(&mut req);
+            // Send 100 minimal 1xx responses in one write, followed by a 200.
+            let mut resp = Vec::new();
+            for _ in 0..100 {
+                resp.extend_from_slice(b"HTTP/1.1 100\r\n\r\n");
+            }
+            resp.extend_from_slice(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            let _ = sock.write_all(&resp);
+        });
+
+        let e = Arc::new(Engine::builder().client_threads(1).build().unwrap());
+        e.start().unwrap();
+        let client = Client::new(e.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let url = format!("http://127.0.0.1:{}/", addr.port());
+        client.request(ClientRequest::get(&url), move |r| {
+            let _ = tx.send(r);
+        });
+        let err = rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            matches!(err, ClientError::Protocol(_)),
+            "expected protocol error for excessive 1xx responses, got {err:?}"
+        );
+        e.shutdown();
+        e.wait();
+        let _ = server.join();
     }
 
     #[test]

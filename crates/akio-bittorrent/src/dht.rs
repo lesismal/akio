@@ -250,6 +250,40 @@ struct Table {
     allow_loopback: bool,
 }
 
+/// Whether `ip` is a routable DHT candidate address (no loopback unless opted in, and no
+/// private, link-local, site-local, CGNAT, multicast, broadcast, unspecified or reserved range).
+fn is_routable_candidate(ip: IpAddr, allow_loopback: bool) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            if allow_loopback && a.is_loopback() {
+                return true;
+            }
+            let o = a.octets();
+            !(a.is_unspecified()
+                || a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || a.is_broadcast()
+                || a.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                || o[0] >= 240)
+        }
+        IpAddr::V6(a) => {
+            if allow_loopback && a.is_loopback() {
+                return true;
+            }
+            let s = a.segments();
+            !(a.is_unspecified()
+                || a.is_loopback()
+                || a.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfec0)
+        }
+    }
+}
+
 impl Table {
     fn new(own: NodeId) -> Table {
         Table {
@@ -270,21 +304,30 @@ impl Table {
         }
         let b = &mut self.buckets[self.own.common_prefix(&info.id).min(159)];
         if let Some(e) = b.iter_mut().find(|e| e.info.id == info.id) {
-            e.last_seen = now;
-            e.fails = 0;
-            let old_ip = e.info.addr.ip();
-            let new_ip = info.addr.ip();
-            if old_ip != new_ip {
-                // Keep the one-node-per-IP set in step with the entry, and refuse a move onto
-                // an address another entry already holds (loopback is exempt only when this
-                // node was explicitly configured for a local network).
-                if !(self.allow_loopback && new_ip.is_loopback()) && self.ips.contains(&new_ip) {
+            if e.info.addr != info.addr {
+                // Never let another address hijack a live node's routing-table entry. Only an
+                // entry that has already failed or gone questionable may rebind to a new address.
+                let stale = e.fails >= 2 || now.duration_since(e.last_seen) > QUESTIONABLE;
+                if !stale {
                     return;
                 }
-                self.ips.remove(&old_ip);
-                self.ips.insert(new_ip);
+                let old_ip = e.info.addr.ip();
+                let new_ip = info.addr.ip();
+                if old_ip != new_ip {
+                    // Keep the one-node-per-IP set in step with the entry, and refuse a move onto
+                    // an address another entry already holds (loopback is exempt only when this
+                    // node was explicitly configured for a local network).
+                    if !(self.allow_loopback && new_ip.is_loopback()) && self.ips.contains(&new_ip)
+                    {
+                        return;
+                    }
+                    self.ips.remove(&old_ip);
+                    self.ips.insert(new_ip);
+                }
+                e.info.addr = info.addr;
             }
-            e.info.addr = info.addr;
+            e.last_seen = now;
+            e.fails = 0;
             return;
         }
         // One node per IP (BEP 42's spirit). Loopback is no exception unless the node was
@@ -378,6 +421,7 @@ struct Pending {
     to: SocketAddr,
     sent: Instant,
     lookup: Option<u64>,
+    expected_id: Option<NodeId>,
 }
 
 /// What a [`Node`] reports.
@@ -563,7 +607,14 @@ impl Node {
         sha1(&b)[..8].to_vec()
     }
 
-    fn query(&mut self, to: SocketAddr, q: &str, mut a: Value, lookup: Option<u64>) {
+    fn query(
+        &mut self,
+        to: SocketAddr,
+        q: &str,
+        mut a: Value,
+        lookup: Option<u64>,
+        expected_id: Option<NodeId>,
+    ) {
         let t = self.next_tid.to_be_bytes().to_vec();
         self.next_tid = self.next_tid.wrapping_add(1);
         a.insert("id", self.id.0.to_vec());
@@ -581,13 +632,18 @@ impl Node {
                 to,
                 sent: now(),
                 lookup,
+                expected_id,
             },
         );
     }
 
     /// Pings `addr` (a node that answers enters the routing table).
     pub fn ping(&mut self, addr: SocketAddr) {
-        self.query(addr, "ping", Value::dict(), None);
+        self.query(addr, "ping", Value::dict(), None, None);
+    }
+
+    fn ping_expected(&mut self, addr: SocketAddr, expected: NodeId) {
+        self.query(addr, "ping", Value::dict(), None, Some(expected));
     }
 
     /// Starts filling the routing table from `routers` (well-known nodes, or the nodes of a
@@ -627,7 +683,7 @@ impl Node {
             peers_found: 0,
         };
         for n in self.closest_any(&target, K * 2) {
-            if !self.allow_loopback && n.addr.ip().is_loopback() {
+            if !is_routable_candidate(n.addr.ip(), self.allow_loopback) {
                 continue;
             }
             l.candidates.insert(
@@ -655,6 +711,7 @@ impl Node {
                 if get_peers { "get_peers" } else { "find_node" },
                 a,
                 Some(id),
+                None,
             );
             if let Some(l) = self.lookups.get_mut(&id) {
                 l.in_flight += 1;
@@ -679,7 +736,7 @@ impl Node {
                 CandState::Failed => continue,
                 CandState::New if l.in_flight + to_ask.len() < ALPHA => {
                     c.state = CandState::Asked;
-                    to_ask.push(c.info.addr);
+                    to_ask.push(c.info);
                 }
                 _ => {}
             }
@@ -688,17 +745,18 @@ impl Node {
         let (target, gp) = (l.target, l.get_peers);
         l.in_flight += to_ask.len();
         let done = l.in_flight == 0;
-        for addr in to_ask {
+        for info in to_ask {
             let a = self.want_both(if gp {
                 Value::dict().with("info_hash", target.to_vec())
             } else {
                 Value::dict().with("target", target.to_vec())
             });
             self.query(
-                addr,
+                info.addr,
                 if gp { "get_peers" } else { "find_node" },
                 a,
                 Some(id),
+                Some(info.id),
             );
         }
         if done {
@@ -713,20 +771,20 @@ impl Node {
         let mut announced = 0;
         if let Some(port) = l.announce_port {
             let ih = l.target.to_vec();
-            let targets: Vec<(SocketAddr, Vec<u8>)> = l
+            let targets: Vec<(NodeId, SocketAddr, Vec<u8>)> = l
                 .candidates
                 .values()
                 .filter(|c| c.state == CandState::Answered)
-                .filter_map(|c| c.token.clone().map(|t| (c.info.addr, t)))
+                .filter_map(|c| c.token.clone().map(|t| (c.info.id, c.info.addr, t)))
                 .take(K)
                 .collect();
-            for (addr, token) in targets {
+            for (node_id, addr, token) in targets {
                 let a = Value::dict()
                     .with("info_hash", ih.clone())
                     .with("port", i64::from(port))
                     .with("implied_port", i64::from(port == 0))
                     .with("token", token);
-                self.query(addr, "announce_peer", a, None);
+                self.query(addr, "announce_peer", a, None, Some(node_id));
                 announced += 1;
             }
         }
@@ -755,7 +813,7 @@ impl Node {
                             && self.table_for(&from).wants(&id)
                             && !self.pending.values().any(|p| p.to == from)
                         {
-                            self.ping(from);
+                            self.ping_expected(from, id);
                         }
                     }
                 }
@@ -911,8 +969,17 @@ impl Node {
             .and_then(|b| <[u8; 20]>::try_from(b).ok())
             .map(NodeId)
         else {
+            if let Some(lid) = p.lookup {
+                self.lookup_failed(lid, from);
+            }
             return;
         };
+        if p.expected_id.is_some_and(|exp| exp != id) {
+            if let Some(lid) = p.lookup {
+                self.lookup_failed(lid, from);
+            }
+            return;
+        }
         if from.is_ipv4() || self.ipv6 {
             self.table_for(&from)
                 .heard(NodeInfo { id, addr: from }, now());
@@ -952,7 +1019,7 @@ impl Node {
         for n in found {
             if n.id == self.id
                 || n.addr.port() == 0
-                || (!self.allow_loopback && n.addr.ip().is_loopback())
+                || !is_routable_candidate(n.addr.ip(), self.allow_loopback)
             {
                 continue;
             }
@@ -1300,8 +1367,8 @@ mod tests {
         assert!(!n.handle(from, b"not krpc"));
     }
 
-    /// An existing node moving to another IP updates the one-node-per-IP set and cannot take
-    /// an address another node already holds.
+    /// A stale node moving to another IP updates the one-node-per-IP set and cannot take
+    /// an address another node already holds; a live entry cannot be hijacked by another address.
     #[test]
     fn heard_keeps_the_ip_set_in_step() {
         let mut t = Table::new(NodeId([0; 20]));
@@ -1312,7 +1379,13 @@ mod tests {
         let a2: SocketAddr = "10.0.0.2:2".parse().unwrap();
         t.heard(NodeInfo { id, addr: a1 }, now);
         assert!(t.ips.contains(&a1.ip()));
+        // While live, another address claiming the same ID is refused.
         t.heard(NodeInfo { id, addr: a2 }, now);
+        assert!(t.ips.contains(&a1.ip()));
+        assert!(!t.ips.contains(&a2.ip()));
+        // Once questionable, a move updates the one-node-per-IP set cleanly.
+        let later = now + QUESTIONABLE + Duration::from_secs(1);
+        t.heard(NodeInfo { id, addr: a2 }, later);
         assert!(!t.ips.contains(&a1.ip()));
         assert!(t.ips.contains(&a2.ip()));
         // The freed address can now be held by another node, and is then refused to `id`.
@@ -1321,10 +1394,11 @@ mod tests {
                 id: other,
                 addr: a1,
             },
-            now,
+            later,
         );
         assert!(t.ips.contains(&a1.ip()));
-        t.heard(NodeInfo { id, addr: a1 }, now);
+        let much_later = later + QUESTIONABLE + Duration::from_secs(1);
+        t.heard(NodeInfo { id, addr: a1 }, much_later);
         assert!(t.ips.contains(&a1.ip()));
         assert!(t.ips.contains(&a2.ip()));
         let held = t
@@ -1334,6 +1408,114 @@ mod tests {
             .find(|e| e.info.id == id)
             .unwrap();
         assert_eq!(held.info.addr, a2);
+    }
+
+    #[test]
+    fn spoofed_id_response_cannot_hijack_existing_routing_entry() {
+        let mut n = Node::new(NodeId([0; 20]));
+        let victim_id = NodeId([0x80; 20]);
+        let victim_addr: SocketAddr = "192.0.2.10:6881".parse().unwrap();
+        let attacker_addr: SocketAddr = "192.0.2.99:6881".parse().unwrap();
+
+        // Populate victim via ping/response.
+        n.ping(victim_addr);
+        let (_, q) = n.take_outgoing().pop().unwrap();
+        let Some(Msg::Query { t, .. }) = Msg::parse(&q) else {
+            panic!()
+        };
+        n.handle(
+            victim_addr,
+            &Msg::Response {
+                t,
+                r: Value::dict().with("id", victim_id.0.to_vec()),
+            }
+            .encode(),
+        );
+
+        // Attacker queries with an unused ID to trigger a ping back, then answers with victim's ID.
+        let fake_id = NodeId([0x40; 20]);
+        let q = Msg::Query {
+            t: b"q1".to_vec(),
+            q: "ping".into(),
+            a: Value::dict().with("id", fake_id.0.to_vec()),
+            ro: false,
+        };
+        n.handle(attacker_addr, &q.encode());
+        let ping = n
+            .take_outgoing()
+            .into_iter()
+            .find_map(|(to, b)| {
+                if to == attacker_addr {
+                    if let Some(Msg::Query { t, .. }) = Msg::parse(&b) {
+                        return Some(t);
+                    }
+                }
+                None
+            })
+            .expect("node pings unknown querier");
+        n.handle(
+            attacker_addr,
+            &Msg::Response {
+                t: ping,
+                r: Value::dict().with("id", victim_id.0.to_vec()),
+            }
+            .encode(),
+        );
+        let closest = n.table.closest(&victim_id.0, K);
+        let entry = closest.iter().find(|e| e.id == victim_id).unwrap();
+        assert_eq!(
+            entry.addr, victim_addr,
+            "attacker hijacked victim's routing-table entry"
+        );
+    }
+
+    #[test]
+    fn lookup_ignores_private_loopback_and_link_local_candidates() {
+        let mut n = Node::new(NodeId([0; 20]));
+        let router: SocketAddr = "192.0.2.1:6881".parse().unwrap();
+        n.bootstrap(&[router]);
+        let (_, q) = n.take_outgoing().pop().unwrap();
+        let Some(Msg::Query { t, .. }) = Msg::parse(&q) else {
+            panic!()
+        };
+        let bad = vec![
+            NodeInfo {
+                id: NodeId([1; 20]),
+                addr: "127.0.0.1:8080".parse().unwrap(),
+            },
+            NodeInfo {
+                id: NodeId([2; 20]),
+                addr: "10.0.0.1:8080".parse().unwrap(),
+            },
+            NodeInfo {
+                id: NodeId([3; 20]),
+                addr: "192.168.1.1:8080".parse().unwrap(),
+            },
+            NodeInfo {
+                id: NodeId([4; 20]),
+                addr: "169.254.169.254:80".parse().unwrap(),
+            },
+            NodeInfo {
+                id: NodeId([5; 20]),
+                addr: "172.16.0.1:8080".parse().unwrap(),
+            },
+            NodeInfo {
+                id: NodeId([6; 20]),
+                addr: "100.64.0.1:8080".parse().unwrap(),
+            },
+        ];
+        let resp = Msg::Response {
+            t,
+            r: Value::dict()
+                .with("id", vec![0xAA; 20])
+                .with("nodes", compact_nodes(&bad)),
+        };
+        n.handle(router, &resp.encode());
+        let out = n.take_outgoing();
+        assert!(
+            out.is_empty(),
+            "private/loopback/link-local DHT candidates must not be queried: {out:?}"
+        );
     }
 
     /// An error from any source could cancel a pending query before this check; only the

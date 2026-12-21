@@ -18,6 +18,9 @@ const CHUNK_OVERHEAD: usize = 64;
 /// TSNs further than this ahead of the cumulative TSN are dropped.
 const MAX_TSN_AHEAD: u64 = 1 << 16;
 const MAX_DUPS: usize = 32;
+/// Most per-stream receive states kept at once (caps memory against peer DATA/FORWARD-TSN
+/// spraying arbitrary 16-bit stream IDs without opening channels).
+const MAX_RECV_STREAMS: usize = 2048;
 
 /// A complete message handed up.
 #[derive(Debug, PartialEq, Eq)]
@@ -393,6 +396,11 @@ impl Receiver {
     /// the stream's next, else held until it is.
     fn in_order(&mut self, seq: u32, msg: Message, out: &mut Vec<Message>) {
         let stream = msg.stream;
+        if !self.streams.contains_key(&stream) && self.streams.len() >= MAX_RECV_STREAMS {
+            self.held -= msg.data.len();
+            self.charged -= msg.data.len() + CHUNK_OVERHEAD;
+            return;
+        }
         let next = self.streams.entry(stream).or_default().next;
         if seq == next {
             let n = self.seq_next(seq);
@@ -588,10 +596,14 @@ impl Receiver {
             }
         };
         let after = self.seq_next(seq);
-        let st = self.streams.entry(stream).or_default();
-        if !le(st.next, seq) {
+        let cur_next = self.streams.get(&stream).map_or(0, |s| s.next);
+        if !le(cur_next, seq) {
             return;
         }
+        if !self.streams.contains_key(&stream) && self.streams.len() >= MAX_RECV_STREAMS {
+            return;
+        }
+        let st = self.streams.entry(stream).or_default();
         let base = st.next;
         let ready: Vec<u32> = st
             .ready
@@ -913,5 +925,25 @@ mod tests {
         r.on_idata(&idata(3, 0, 0, 0, BE, b"x"), &mut out).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!((r.held(), r.charged()), (0, 0));
+    }
+
+    /// Arbitrary stream IDs from DATA or FORWARD-TSN cannot grow `Receiver.streams` past
+    /// `MAX_RECV_STREAMS`, and dropped messages release their buffer accounting.
+    #[test]
+    fn recv_stream_table_is_capped_for_data_and_forward_tsn() {
+        let mut r = Receiver::new(1, 1 << 20, 1 << 20, 1200, false);
+        let mut out = Vec::new();
+        for i in 0..(MAX_RECV_STREAMS + 50) {
+            r.on_data(&data(1 + i as u32, i as u16, 0, BE, b"a"), &mut out)
+                .unwrap();
+        }
+        assert_eq!(r.streams.len(), MAX_RECV_STREAMS);
+        assert_eq!(out.len(), MAX_RECV_STREAMS);
+        assert_eq!((r.held(), r.charged()), (0, 0));
+
+        // FORWARD-TSN targeting new stream IDs beyond the cap does not grow the table.
+        let extra: Vec<(u16, u16)> = (0..100).map(|i| (40_000 + i, 5)).collect();
+        r.on_forward_tsn(10_000, &extra, &mut out);
+        assert_eq!(r.streams.len(), MAX_RECV_STREAMS);
     }
 }

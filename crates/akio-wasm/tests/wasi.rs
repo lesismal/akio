@@ -571,3 +571,129 @@ fn poll_oneoff_sleep_spends_fuel() {
     assert_eq!(poll(&mut w, 1, &Budget::fuel(1000)), Err(Trap::OutOfFuel));
     assert!(start.elapsed() < Duration::from_secs(1));
 }
+
+#[test]
+fn fd_write_streams_iovecs_and_checks_interrupt_every_slice() {
+    let stop = InterruptHandle::new();
+    let stop_sink = stop.clone();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_sink = calls.clone();
+    let cfg = WasiConfig::new().output(move |_, _| {
+        calls_sink.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        stop_sink.interrupt();
+    });
+    // 4 pages (256 KiB): enough for 25,000 8-byte iovecs + 1 byte of data.
+    let mut b = Builder::default();
+    let t = b.ty(&[I32, I32, I32, I32], &[I32]);
+    let imp = b.import_func(wasi::MODULE, "fd_write", t);
+    b.memory(4, None);
+    b.export_memory("memory");
+    let f = b.func(
+        t,
+        &[],
+        Code::default().get(0).get(1).get(2).get(3).call(imp).end(),
+    );
+    b.export("run", f);
+    let m = b.load();
+    let mut l = Linker::new();
+    l.wasi_preview1(cfg).unwrap();
+    let mut s = Store::new((), InstanceLimits::default());
+    let inst = l.instantiate(&mut s, &m, &Budget::unlimited()).unwrap();
+    let mem = s.export(inst, "memory").unwrap().memory().unwrap();
+    let mut w = Wasi { s, inst, mem };
+    let iovs = 64usize;
+    {
+        let mem = w.s.memory_data_mut(w.mem);
+        mem[0] = b'x';
+        // Iovec 0 writes 1 byte (raising the interrupt); iovecs 1..25_000 are empty.
+        mem[iovs..iovs + 4].copy_from_slice(&0u32.to_le_bytes());
+        mem[iovs + 4..iovs + 8].copy_from_slice(&1u32.to_le_bytes());
+    }
+    let n = 25_000u32;
+    let r = w.call(
+        &[
+            Value::I32(1),
+            Value::I32(iovs as i32),
+            Value::I32(n as i32),
+            Value::I32(16),
+        ],
+        &Budget::unlimited().with_interrupt(&stop),
+    );
+    assert_eq!(r, Err(Trap::Interrupted));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[test]
+fn poll_oneoff_rejects_excessive_subscription_count() {
+    // 6 pages (384 KiB) so 4097 * 48 + 4097 * 32 bytes fit in memory.
+    let mut b = Builder::default();
+    let t = b.ty(&[I32, I32, I32, I32], &[I32]);
+    let imp = b.import_func(wasi::MODULE, "poll_oneoff", t);
+    b.memory(6, None);
+    b.export_memory("memory");
+    let f = b.func(
+        t,
+        &[],
+        Code::default().get(0).get(1).get(2).get(3).call(imp).end(),
+    );
+    b.export("run", f);
+    let m = b.load();
+    let mut l = Linker::new();
+    l.wasi_preview1(WasiConfig::new()).unwrap();
+    let mut s = Store::new((), InstanceLimits::default());
+    let inst = l.instantiate(&mut s, &m, &Budget::unlimited()).unwrap();
+    let mem = s.export(inst, "memory").unwrap().memory().unwrap();
+    let mut w = Wasi { s, inst, mem };
+    let r = w.call(
+        &[
+            Value::I32(0),
+            Value::I32(200_000),
+            Value::I32(4097),
+            Value::I32(390_000),
+        ],
+        &Budget::fuel(100),
+    );
+    // Rejected with EINVAL (28) before allocating or charging 4097 fuel.
+    assert_eq!(r, Ok(vec![Value::I32(28)]));
+}
+
+#[test]
+fn random_get_fills_in_bounded_chunks_and_honors_fuel() {
+    let mut b = Builder::default();
+    let t = b.ty(&[I32, I32], &[I32]);
+    let imp = b.import_func(wasi::MODULE, "random_get", t);
+    b.memory(4, None);
+    b.export_memory("memory");
+    let f = b.func(t, &[], Code::default().get(0).get(1).call(imp).end());
+    b.export("run", f);
+    let m = b.load();
+    let mut l = Linker::new();
+    l.wasi_preview1(WasiConfig::new()).unwrap();
+    let mut s = Store::new((), InstanceLimits::default());
+    let inst = l.instantiate(&mut s, &m, &Budget::unlimited()).unwrap();
+    let mem = s.export(inst, "memory").unwrap().memory().unwrap();
+    let mut w = Wasi { s, inst, mem };
+    let len = 192 * 1024; // 3 x 64 KiB chunks => 3072 fuel units.
+    // Fuel for 2 chunks + function entry (~2100) runs out on the 3rd chunk.
+    assert_eq!(
+        w.call(&[Value::I32(0), Value::I32(len)], &Budget::fuel(2100)),
+        Err(Trap::OutOfFuel)
+    );
+    // With a fresh store and enough fuel, all 3 chunks succeed and are non-zero.
+    let mut s2 = Store::new((), InstanceLimits::default());
+    let inst2 = l.instantiate(&mut s2, &m, &Budget::unlimited()).unwrap();
+    let mem2 = s2.export(inst2, "memory").unwrap().memory().unwrap();
+    let mut w2 = Wasi {
+        s: s2,
+        inst: inst2,
+        mem: mem2,
+    };
+    assert_eq!(
+        w2.call(&[Value::I32(0), Value::I32(len)], &Budget::unlimited()),
+        Ok(vec![Value::I32(0)])
+    );
+    let bytes = w2.s.memory_data(w2.mem);
+    assert!(bytes[..65_536].iter().any(|&b| b != 0));
+    assert!(bytes[65_536..131_072].iter().any(|&b| b != 0));
+    assert!(bytes[131_072..196_608].iter().any(|&b| b != 0));
+}

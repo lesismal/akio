@@ -10,9 +10,10 @@
 //! Timer callbacks run on that one thread, so they must be short and never block: a callback
 //! that waits for a call to end would wait for a deadline only this thread can fire, and every
 //! deadline in the process would stall. Callbacks the crate does not control (a call's `done`)
-//! are passed on with [`hand_off`] to a second thread, the callbacks thread, so they may make a
+//! are passed on with [`hand_off`] to the fixed callbacks thread, so they may make a
 //! blocking call; only the crate's own waiters (a condition variable to signal) are signalled
-//! on the deadline thread itself.
+//! on the deadline thread itself. A blocked callback occupies that thread and further callbacks
+//! wait in its queue; no thread is spawned per callback.
 //!
 //! The same module is in `akio-grpc` and `akio-arpc` (`src/deadline.rs`); keep them identical.
 
@@ -53,9 +54,13 @@ impl Timer {
     }
 }
 
-/// Most callbacks waiting for the callbacks thread; past it each further one gets a thread of
-/// its own (the callbacks thread is stuck in a callback that blocks, or far behind).
-const MAX_HANDED_OFF: usize = 4096;
+/// The fixed number of callbacks threads. A blocked callback occupies at most one of them;
+/// further callbacks wait in the queue, so blocked callbacks cannot grow the thread count.
+const CALLBACK_THREADS: usize = 1;
+
+/// How many callbacks worker threads were started (checked by the regression test).
+#[cfg(test)]
+static CALLBACK_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
 /// Runs `f` on the callbacks thread, after the callbacks handed off before it: for a callback
 /// the crate does not control (a call's `done` at its deadline), which may block without
@@ -64,35 +69,12 @@ pub(crate) fn hand_off(f: impl FnOnce() + Send + 'static) {
     let f: TimerFn = Box::new(f);
     let cb = callbacks();
     let mut q = cb.q.lock().unwrap_or_else(|p| p.into_inner());
-    if q.len() < MAX_HANDED_OFF {
-        q.push_back(f);
-        drop(q);
-        cb.cv.notify_one();
-        return;
-    }
+    q.push_back(f);
     drop(q);
-    // A full queue: a thread of its own rather than an unbounded queue. Should even that fail
-    // (no threads left), it waits in the queue after all.
-    let slot = std::sync::Arc::new(Mutex::new(Some(f)));
-    let s2 = slot.clone();
-    let spawned = std::thread::Builder::new()
-        .name(concat!(env!("CARGO_PKG_NAME"), "-callback").into())
-        .spawn(move || {
-            let f = s2.lock().unwrap_or_else(|p| p.into_inner()).take();
-            if let Some(f) = f {
-                f();
-            }
-        });
-    if spawned.is_err() {
-        let f = slot.lock().unwrap_or_else(|p| p.into_inner()).take();
-        if let Some(f) = f {
-            cb.q.lock().unwrap_or_else(|p| p.into_inner()).push_back(f);
-            cb.cv.notify_one();
-        }
-    }
+    cb.cv.notify_one();
 }
 
-/// The callbacks thread's queue ([`hand_off`]).
+/// The callbacks threads' queue ([`hand_off`]).
 struct Callbacks {
     q: Mutex<VecDeque<TimerFn>>,
     cv: Condvar,
@@ -105,25 +87,29 @@ fn callbacks() -> &'static Callbacks {
             q: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
         }));
-        std::thread::Builder::new()
-            .name(concat!(env!("CARGO_PKG_NAME"), "-callbacks").into())
-            .spawn(move || {
-                loop {
-                    let f = {
-                        let mut q = c.q.lock().unwrap_or_else(|p| p.into_inner());
-                        loop {
-                            if let Some(f) = q.pop_front() {
-                                break f;
+        for _ in 0..CALLBACK_THREADS {
+            std::thread::Builder::new()
+                .name(concat!(env!("CARGO_PKG_NAME"), "-callbacks").into())
+                .spawn(move || {
+                    #[cfg(test)]
+                    CALLBACK_WORKERS.fetch_add(1, Ordering::Relaxed);
+                    loop {
+                        let f = {
+                            let mut q = c.q.lock().unwrap_or_else(|p| p.into_inner());
+                            loop {
+                                if let Some(f) = q.pop_front() {
+                                    break f;
+                                }
+                                q = c.cv.wait(q).unwrap_or_else(|p| p.into_inner());
                             }
-                            q = c.cv.wait(q).unwrap_or_else(|p| p.into_inner());
-                        }
-                    };
-                    // A panicking callback must not take the thread (and every later
-                    // callback) with it.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-                }
-            })
-            .expect("callbacks thread");
+                        };
+                        // A panicking callback must not take the thread (and every later
+                        // callback) with it.
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+                    }
+                })
+                .expect("callbacks thread");
+        }
         c
     })
 }
@@ -346,6 +332,70 @@ mod tests {
             });
         });
         assert!(rx.recv_timeout(Duration::from_secs(10)).expect("ran"));
+    }
+
+    /// Blocking callbacks do not make hand_off spawn more threads: the extra callbacks wait
+    /// for a worker instead.
+    #[test]
+    fn blocked_callbacks_do_not_grow_the_worker_set() {
+        // Make sure the fixed worker set exists and works.
+        let (tx, rx) = mpsc::channel();
+        hand_off(move || {
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while CALLBACK_WORKERS.load(Ordering::Relaxed) < CALLBACK_THREADS {
+            assert!(Instant::now() < deadline, "workers did not start");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let workers_before = CALLBACK_WORKERS.load(Ordering::Relaxed);
+        assert_eq!(workers_before, CALLBACK_THREADS);
+        // Occupy every worker with a callback that blocks until released.
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let started = Arc::new(AtomicUsize::new(0));
+        for _ in 0..CALLBACK_THREADS {
+            let gate = gate.clone();
+            let started = started.clone();
+            hand_off(move || {
+                started.fetch_add(1, Ordering::Relaxed);
+                let (lock, cv) = &*gate;
+                let mut open = lock.lock().unwrap_or_else(|p| p.into_inner());
+                while !*open {
+                    open = cv.wait(open).unwrap_or_else(|p| p.into_inner());
+                }
+            });
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while started.load(Ordering::Relaxed) < CALLBACK_THREADS {
+            assert!(Instant::now() < deadline, "workers did not start");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Further callbacks must queue, not spawn.
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..100 {
+            let tx = tx.clone();
+            hand_off(move || {
+                let _ = tx.send(());
+            });
+        }
+        drop(tx);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            CALLBACK_WORKERS.load(Ordering::Relaxed),
+            workers_before,
+            "hand_off spawned extra threads while workers were blocked"
+        );
+        {
+            let (lock, cv) = &*gate;
+            *lock.lock().unwrap_or_else(|p| p.into_inner()) = true;
+            cv.notify_all();
+        }
+        for _ in 0..100 {
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("queued callback ran");
+        }
+        assert_eq!(CALLBACK_WORKERS.load(Ordering::Relaxed), workers_before);
     }
 
     /// A flood of long deadlines that are all cancelled leaves nothing behind (the callbacks,

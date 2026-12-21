@@ -1178,3 +1178,95 @@ fn version_selected_get_serves_active_content_with_safe_headers() {
     assert_safe(&r, 200, "version GET /pic.svg?version=1");
     assert_eq!(r.body, svg_v1);
 }
+
+#[test]
+fn lock_refresh_rechecks_write_acl() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("test", users)
+        .default_acl(vec![
+            Ace::grant(Principal::User("admin".into()), &[Privilege::All]).protected(),
+            Ace::grant(
+                Principal::User("ann".into()),
+                &[Privilege::Read, Privilege::WriteContent, Privilege::Bind],
+            ),
+        ]);
+    let s = Server::start(dav.clone());
+    let ann = basic("ann", "pw");
+    assert_eq!(
+        s.req("PUT", "/doc", &[("Authorization", &ann)], b"v1")
+            .status,
+        201
+    );
+    let lock_body = br#"<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
+    let r = s.req(
+        "LOCK",
+        "/doc",
+        &[("Authorization", &ann), ("Timeout", "Second-60")],
+        lock_body,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let token = r.header("lock-token").unwrap().to_owned();
+
+    // Revoke ann's write privilege on /doc; lock refresh must now be rejected.
+    dav.set_acl(
+        "/doc",
+        vec![Ace::deny(
+            Principal::User("ann".into()),
+            &[Privilege::WriteContent],
+        )],
+    )
+    .unwrap();
+    let if_hdr = format!("({token})");
+    let r = s.req(
+        "LOCK",
+        "/doc",
+        &[
+            ("Authorization", &ann),
+            ("If", &if_hdr),
+            ("Timeout", "Second-3600"),
+        ],
+        b"",
+    );
+    assert_eq!(r.status, 403, "{}", r.text());
+}
+
+#[test]
+fn root_acl_preserves_protected_default_aces() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("test", users)
+        .default_acl(vec![
+            Ace::deny(Principal::User("bob".into()), &[Privilege::Read]).protected(),
+            Ace::grant(Principal::User("bob".into()), &[Privilege::WriteAcl]),
+            Ace::grant(Principal::User("admin".into()), &[Privilege::All]),
+        ]);
+    let s = Server::start(dav);
+    let admin = basic("admin", "pw");
+    let bob = basic("bob", "pw");
+    assert_eq!(
+        s.req("PUT", "/secret", &[("Authorization", &admin)], b"top")
+            .status,
+        201
+    );
+    assert_eq!(
+        s.req("GET", "/secret", &[("Authorization", &bob)], b"")
+            .status,
+        403
+    );
+
+    // bob attempts to replace /'s ACL omitting the protected deny ACE from default_acl.
+    let acl = br#"<D:acl xmlns:D="DAV:">
+  <D:ace><D:principal><D:href>/principals/bob</D:href></D:principal><D:grant><D:privilege><D:all/></D:privilege></D:grant></D:ace>
+</D:acl>"#;
+    let r = s.req("ACL", "/", &[("Authorization", &bob)], acl);
+    assert_eq!(r.status, 403, "{}", r.text());
+    assert!(
+        r.text().contains("no-protected-ace-conflict"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(
+        s.req("GET", "/secret", &[("Authorization", &bob)], b"")
+            .status,
+        403
+    );
+}

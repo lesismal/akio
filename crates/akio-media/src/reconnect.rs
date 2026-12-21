@@ -1,6 +1,7 @@
 //! The reconnect policy of the RTMP and RTSP clients ([`Reconnect`]).
 
 use std::{
+    collections::HashSet,
     fmt,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::{Arc, Weak},
@@ -105,22 +106,35 @@ impl fmt::Debug for Reconnect {
     }
 }
 
+/// Most distinct addresses kept per name lookup, bounding memory and sequential dial attempts.
+const MAX_ADDRS_PER_HOST: usize = 32;
+
+fn collect_addrs(addrs: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for a in addrs {
+        if seen.insert(a) {
+            out.push(a);
+            if out.len() == MAX_ADDRS_PER_HOST {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// The addresses of `host` (an IP literal as it is, a name looked up with the system resolver,
-/// which blocks), in the resolver's order, duplicates left out.
+/// which blocks), in the resolver's order, duplicates left out and capped at
+/// [`MAX_ADDRS_PER_HOST`].
 pub(crate) fn lookup(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
     #[cfg(test)]
     if let Some(a) = names::resolved(host, port) {
-        return a;
+        return a.map(collect_addrs);
     }
-    let mut out: Vec<SocketAddr> = Vec::new();
-    for a in (host, port).to_socket_addrs().map_err(|e| e.to_string())? {
-        if !out.contains(&a) {
-            out.push(a);
-        }
-    }
+    let out = collect_addrs((host, port).to_socket_addrs().map_err(|e| e.to_string())?);
     if out.is_empty() {
         return Err(format!("{host}: no address"));
     }
@@ -196,5 +210,26 @@ mod tests {
         drop(e);
         assert!(r.engine().is_none());
         assert!(format!("{r:?}").contains("max_attempts: Some(3)"));
+    }
+
+    #[test]
+    fn collect_addrs_deduplicates_preserves_order_and_caps() {
+        assert!(collect_addrs(std::iter::empty()).is_empty());
+        let a = SocketAddr::from(([10, 0, 0, 1], 554));
+        let b = SocketAddr::from(([10, 0, 0, 2], 554));
+        let c = SocketAddr::from(([10, 0, 0, 3], 554));
+        assert_eq!(collect_addrs([a, b, a, c, b, a]), vec![a, b, c]);
+
+        // Many duplicates of a few addresses do not hit the cap prematurely.
+        let repeated = (0..2_000).map(|i| if i % 2 == 0 { a } else { b });
+        assert_eq!(collect_addrs(repeated), vec![a, b]);
+
+        // Thousands of distinct addresses are capped in O(n) while keeping resolver order.
+        let many: Vec<SocketAddr> = (0..2_000u32)
+            .map(|i| SocketAddr::from(([10, (i >> 8) as u8, (i & 0xff) as u8, 1], 554)))
+            .collect();
+        let kept = collect_addrs(many.iter().copied());
+        assert_eq!(kept.len(), MAX_ADDRS_PER_HOST);
+        assert_eq!(kept, many[..MAX_ADDRS_PER_HOST]);
     }
 }

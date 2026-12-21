@@ -14,6 +14,7 @@
 //! given in all whose copied chunk has it.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::{
@@ -111,7 +112,7 @@ struct Chunk {
     content: Range<usize>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct DictRef {
     /// 0: a resource by pointer, 1: one chunk's content by pointer, 2: by hash.
     source: u8,
@@ -325,7 +326,7 @@ fn parse_chunk(r: &mut Reader<'_>) -> Result<Chunk, Error> {
 /// lower-case fields not defined for the type, a field code that is not two letters of one
 /// case, a repeated `id` or `mt`, an `mt` that is not 8 bytes and content past the last field
 /// are errors.
-fn parse_metadata(b: &[u8], kind: u8) -> Result<Vec<Field>, Error> {
+fn parse_metadata(b: &[u8], kind: u8, left: &mut usize) -> Result<Vec<Field>, Error> {
     let mut r = Reader {
         b,
         pos: 0,
@@ -333,6 +334,7 @@ fn parse_metadata(b: &[u8], kind: u8) -> Result<Vec<Field>, Error> {
     };
     let (mut name, mut modified) = (false, false);
     let mut fields = Vec::new();
+    let field_overhead = size_of::<Field>();
     while r.pos < r.end {
         let code = r.take(2)?;
         let (a, z) = (code[0], code[1]);
@@ -350,6 +352,10 @@ fn parse_metadata(b: &[u8], kind: u8) -> Result<Vec<Field>, Error> {
                 _ => return bad(),
             }
         }
+        if *left < field_overhead {
+            return Err(Error::TooLarge);
+        }
+        *left -= field_overhead;
         fields.push(([a, z], v.to_vec()));
     }
     Ok(fields)
@@ -375,7 +381,8 @@ fn split_metadata(fields: Vec<Field>, res: &mut Resource) {
 /// same order and of the same type, each field one of the copied chunk's (code and value), and
 /// a code given in any repeat chunk given in every one whose copied chunk has it.
 fn check_repeats(
-    originals: &[(u8, Vec<Field>)],
+    out: &[Building],
+    originals: &[(u8, usize)],
     repeats: &[(u8, Vec<Field>)],
 ) -> Result<(), Error> {
     if repeats.is_empty() {
@@ -390,21 +397,38 @@ fn check_repeats(
         .collect();
     given.sort_unstable();
     given.dedup();
-    for ((ok, of), (rk, rf)) in originals.iter().zip(repeats) {
-        if ok != rk {
+    for (&(ok, res_idx), (rk, rf)) in originals.iter().zip(repeats) {
+        if ok != *rk {
             return bad();
         }
+        let res = &out[res_idx].res;
+        let mt_bytes = res.modified.map(i64::to_le_bytes);
+        let mut a: Vec<([u8; 2], &[u8])> = Vec::new();
+        if ok == METADATA {
+            if let Some(n) = &res.name {
+                a.push((*b"id", n.as_slice()));
+            }
+            if let Some(m) = &mt_bytes {
+                a.push((*b"mt", m.as_slice()));
+            }
+            for (c, v) in &res.fields {
+                a.push((*c, v.as_slice()));
+            }
+        } else {
+            for (c, v) in &res.footer {
+                a.push((*c, v.as_slice()));
+            }
+        }
         // A selection of the copied fields: a sub-multiset, by sorting both.
-        let mut a: Vec<&Field> = of.iter().collect();
-        let mut b: Vec<&Field> = rf.iter().collect();
+        let mut b: Vec<([u8; 2], &[u8])> = rf.iter().map(|(c, v)| (*c, v.as_slice())).collect();
         a.sort_unstable();
         b.sort_unstable();
         let mut i = 0;
-        for f in b {
-            while i < a.len() && a[i] < f {
+        for f in &b {
+            while i < a.len() && a[i] < *f {
                 i += 1;
             }
-            if i == a.len() || a[i] != f {
+            if i == a.len() || a[i] != *f {
                 return bad();
             }
             i += 1;
@@ -412,7 +436,7 @@ fn check_repeats(
         // Every code given somewhere and present in the copied chunk is here.
         let mut here: Vec<[u8; 2]> = rf.iter().map(|(c, _)| *c).collect();
         here.sort_unstable();
-        for (c, _) in of {
+        for (c, _) in &a {
             if given.binary_search(c).is_ok() && here.binary_search(c).is_err() {
                 return bad();
             }
@@ -526,14 +550,24 @@ fn read(
     check_order(&chunks, multi)?;
     check_repeat_codecs(&chunks)?;
     let mut left = limit;
+    let mut dict_budget = limit.saturating_mul(2).max(1 << 16);
     let mut out: Vec<Building> = Vec::new();
-    // Decoded content of each chunk with content (for references to one chunk).
+    // Only retain raw chunk contents for chunks that a later chunk actually references (source 1).
+    let chunk_refs: HashSet<usize> = chunks
+        .iter()
+        .flat_map(|c| c.refs.iter())
+        .filter(|d| d.source == 1)
+        .map(|d| d.pointer)
+        .collect();
+    // Decoded content of referenced chunks (for references to one chunk).
     let mut contents: Vec<(usize, Vec<u8>)> = Vec::new();
+    // Memoized shared dictionaries keyed by their reference list.
+    let mut dict_cache: HashMap<Vec<DictRef>, SharedDictionary> = HashMap::new();
     let mut stream: Option<Decompressor> = None;
     let mut meta: Vec<Field> = Vec::new();
     let mut global: Vec<Field> = Vec::new();
-    // Metadata and footer metadata chunks, and repeat metadata chunks: (type, fields).
-    let mut originals: Vec<(u8, Vec<Field>)> = Vec::new();
+    // Metadata and footer metadata chunks as (type, resource index), and repeat metadata chunks.
+    let mut originals: Vec<(u8, usize)> = Vec::new();
     let mut repeats: Vec<(u8, Vec<Field>)> = Vec::new();
     for (i, c) in chunks.iter().enumerate() {
         let Some(codec) = c.codec else {
@@ -548,7 +582,7 @@ fn read(
             return Err(Error::TooLarge);
         }
         let raw = &data[c.content.clone()];
-        let content = match codec {
+        let mut content = match codec {
             UNCOMPRESSED => {
                 if stream.is_some() {
                     return bad(); // the previous chunk's stream did not end
@@ -568,7 +602,21 @@ fn read(
                 let mut d = if codec == BROTLI {
                     Decompressor::new()
                 } else {
-                    let dict = resolve(&c.refs, c.pos, &chunks, &out, &contents, dictionary)?;
+                    let dict = if let Some(cached) = dict_cache.get(&c.refs) {
+                        cached.clone()
+                    } else {
+                        let resolved = resolve(
+                            &c.refs,
+                            c.pos,
+                            &chunks,
+                            &out,
+                            &contents,
+                            dictionary,
+                            &mut dict_budget,
+                        )?;
+                        dict_cache.insert(c.refs.clone(), resolved.clone());
+                        resolved
+                    };
                     Decompressor::with_shared_dictionary(&dict)
                         .large_window(true)
                         .max_window_bits(30)
@@ -586,22 +634,34 @@ fn read(
                 return bad();
             }
         }
+        let keep_content = chunk_refs.contains(&c.pos);
         match c.kind {
             METADATA => {
-                meta = parse_metadata(&content, METADATA)?;
-                originals.push((METADATA, meta.clone()));
+                meta = parse_metadata(&content, METADATA, &mut left)?;
+                originals.push((METADATA, out.len()));
             }
             FOOTER_METADATA => {
-                let f = parse_metadata(&content, FOOTER_METADATA)?;
-                originals.push((FOOTER_METADATA, f.clone()));
+                let f = parse_metadata(&content, FOOTER_METADATA, &mut left)?;
                 // Right after a resource's data (check_order).
-                out.last_mut().ok_or(Error::BadContainer)?.res.footer = f;
+                let idx = out.len().checked_sub(1).ok_or(Error::BadContainer)?;
+                originals.push((FOOTER_METADATA, idx));
+                out[idx].res.footer = f;
             }
-            GLOBAL_METADATA => global.extend(parse_metadata(&content, GLOBAL_METADATA)?),
-            REPEAT_METADATA => repeats.push((c.repeats, parse_metadata(&content, c.repeats)?)),
+            GLOBAL_METADATA => {
+                global.extend(parse_metadata(&content, GLOBAL_METADATA, &mut left)?);
+            }
+            REPEAT_METADATA => repeats.push((
+                c.repeats,
+                parse_metadata(&content, c.repeats, &mut left)?,
+            )),
             DATA | FIRST_PART => {
+                let res_data = if keep_content {
+                    content.clone()
+                } else {
+                    std::mem::take(&mut content)
+                };
                 let mut res = Resource {
-                    data: content.clone(),
+                    data: res_data,
                     hash: c.hash,
                     hidden: c.flags & 1 != 0,
                     ..Resource::default()
@@ -625,12 +685,14 @@ fn read(
                 }
             }
         }
-        contents.push((c.pos, content));
+        if keep_content {
+            contents.push((c.pos, content));
+        }
     }
     if stream.is_some() {
         return bad();
     }
-    check_repeats(&originals, &repeats)?;
+    check_repeats(&out, &originals, &repeats)?;
     Ok(Container {
         resources: out.into_iter().map(|b| b.res).collect(),
         global,
@@ -666,15 +728,20 @@ fn resolve(
     out: &[Building],
     contents: &[(usize, Vec<u8>)],
     lookup: &mut dyn FnMut(&[u8; 32]) -> Option<Vec<u8>>,
+    copy_budget: &mut usize,
 ) -> Result<SharedDictionary, Error> {
-    let mut prefix = Vec::new();
-    let mut serialized: Option<SharedDictionary> = None;
-    let mut prefixes = 0;
-    for d in refs {
-        if prefixes >= MAX_PREFIXES {
-            return bad();
+    fn charge(budget: &mut usize, n: usize) -> Result<(), Error> {
+        if *budget < n {
+            return Err(Error::TooLarge);
         }
-        let bytes: Cow<'_, [u8]> = match d.source {
+        *budget -= n;
+        Ok(())
+    }
+
+    let lookup_ref = |d: &DictRef,
+                      lookup: &mut dyn FnMut(&[u8; 32]) -> Option<Vec<u8>>|
+     -> Result<Cow<'_, [u8]>, Error> {
+        match d.source {
             0 => {
                 // A whole resource: its first data chunk, earlier, complete.
                 if d.pointer >= pos {
@@ -687,7 +754,7 @@ fn resolve(
                 if !b.complete {
                     return bad();
                 }
-                Cow::Borrowed(&b.res.data)
+                Ok(Cow::Borrowed(&b.res.data))
             }
             1 => {
                 if d.pointer >= pos {
@@ -699,14 +766,44 @@ fn resolve(
                 contents
                     .binary_search_by_key(&d.pointer, |(p, _)| *p)
                     .map(|i| Cow::Borrowed(contents[i].1.as_slice()))
-                    .or_else(|_| bad())?
+                    .or_else(|_| bad())
             }
-            _ => Cow::Owned(lookup(&d.hash).ok_or(Error::MissingDictionary)?),
-        };
+            _ => Ok(Cow::Owned(lookup(&d.hash).ok_or(Error::MissingDictionary)?)),
+        }
+    };
+
+    // Fast path for a single reference: avoids redundant prefix concatenation and re-copying.
+    if let [d] = refs {
+        let bytes = lookup_ref(d, lookup)?;
+        if d.source != 2 {
+            charge(copy_budget, bytes.len())?;
+        }
+        if d.serialized {
+            let s = SharedDictionary::new(&bytes)?;
+            if s.prefix().len() > MAX_PREFIX_BYTES {
+                return bad();
+            }
+            return Ok(s);
+        }
+        if bytes.len() > MAX_PREFIX_BYTES {
+            return bad();
+        }
+        return Ok(SharedDictionary::raw(&bytes));
+    }
+
+    let mut prefix = Vec::new();
+    let mut serialized: Option<(SharedDictionary, usize)> = None;
+    let mut prefixes = 0;
+    for d in refs {
+        if prefixes >= MAX_PREFIXES {
+            return bad();
+        }
+        let bytes = lookup_ref(d, lookup)?;
         if d.serialized {
             if serialized.is_some() {
                 return bad();
             }
+            charge(copy_budget, bytes.len())?;
             let s = SharedDictionary::new(&bytes)?;
             if !s.prefix().is_empty() {
                 prefixes += 1;
@@ -718,8 +815,9 @@ fn resolve(
             {
                 return bad();
             }
+            charge(copy_budget, s.prefix().len())?;
             prefix.extend_from_slice(s.prefix());
-            serialized = Some(s);
+            serialized = Some((s, bytes.len()));
         } else {
             prefixes += 1;
             if prefix
@@ -729,6 +827,7 @@ fn resolve(
             {
                 return bad();
             }
+            charge(copy_budget, bytes.len())?;
             prefix.extend_from_slice(&bytes);
         }
     }
@@ -737,7 +836,10 @@ fn resolve(
         return bad();
     }
     Ok(match serialized {
-        Some(s) => s.with_prefix(&prefix),
+        Some((s, ser_len)) => {
+            charge(copy_budget, ser_len.saturating_add(prefix.len()))?;
+            s.with_prefix(&prefix)
+        }
         None => SharedDictionary::raw(&prefix),
     })
 }
@@ -1368,12 +1470,107 @@ mod tests {
             })
             .collect();
         let mut calls = 0;
-        let r = resolve(&refs, 0, &[], &[], &[], &mut |_| {
-            calls += 1;
-            Some(Vec::new())
-        });
+        let mut budget = usize::MAX;
+        let r = resolve(
+            &refs,
+            0,
+            &[],
+            &[],
+            &[],
+            &mut |_| {
+                calls += 1;
+                Some(Vec::new())
+            },
+            &mut budget,
+        );
         assert!(matches!(r, Err(Error::BadContainer)));
         assert_eq!(calls, MAX_PREFIXES);
+    }
+
+    #[test]
+    fn metadata_fields_charged_against_limit() {
+        // 300 minimal 3-byte custom fields ("AA\0") = 900 bytes of raw metadata content,
+        // but 300 * size_of::<Field>() (~9600 bytes) of Vec<Field> storage.
+        let mut fields = Vec::new();
+        for _ in 0..300 {
+            fields.extend_from_slice(b"AA\x00");
+        }
+        let mut cw = ContainerWriter::new(Level::new(4));
+        cw.metadata_chunk(GLOBAL_METADATA, &fields);
+        let packed = cw.finish();
+        // A limit of 2000 bytes is larger than raw content (900 bytes) but smaller than
+        // 300 * size_of::<Field>(), so it must be rejected with TooLarge.
+        assert_eq!(
+            Container::read(&packed, 2000, &mut |_| None),
+            Err(Error::TooLarge)
+        );
+        // A generous limit succeeds and parses all 300 fields.
+        let ok = Container::read(&packed, 64 << 10, &mut |_| None).unwrap();
+        assert_eq!(ok.global.len(), 300);
+    }
+
+    #[test]
+    fn repeated_shared_dictionary_is_memoized_and_compound_copies_bounded() {
+        // Build a valid prefix-only serialized dictionary (magic 0x91 0x00, prefix len varint).
+        let prefix = vec![b'a'; 16_384];
+        let mut ser = vec![0x91, 0x00];
+        put_varint(&mut ser, prefix.len() as u64);
+        ser.extend_from_slice(&prefix);
+        ser.extend_from_slice(&[0, 0]);
+        let shared = SharedDictionary::new(&ser).unwrap();
+
+        // 1) Identical refs across many chunks hit the memo cache: lookup is called only once.
+        let hash = [0x77u8; 32];
+        let mut cw = ContainerWriter::new(Level::new(1));
+        for _ in 0..50 {
+            cw.add_with_shared_dictionary("", &prefix[..128], &shared, &hash);
+        }
+        let packed = cw.finish();
+        let mut lookups = 0;
+        let res = read_container(&packed, 64 << 10, &mut |h| {
+            lookups += 1;
+            (h == &hash).then(|| ser.clone())
+        })
+        .unwrap();
+        assert_eq!(res.len(), 50);
+        assert_eq!(lookups, 1);
+
+        // 2) Distinct compound ref lists referencing the same large resource are bounded by budget.
+        let mut budget = 32_768;
+        let b = Building {
+            res: Resource {
+                data: ser.clone(),
+                ..Resource::default()
+            },
+            first: 5,
+            complete: true,
+        };
+        let b2 = Building {
+            res: Resource {
+                data: b"x".to_vec(),
+                ..Resource::default()
+            },
+            first: 100,
+            complete: true,
+        };
+        let out = vec![b, b2];
+        let refs = vec![
+            DictRef {
+                source: 0,
+                serialized: true,
+                pointer: 5,
+                hash: [0; 32],
+            },
+            DictRef {
+                source: 0,
+                serialized: false,
+                pointer: 100,
+                hash: [0; 32],
+            },
+        ];
+        // Compound resolve copies ser + prefix (~48 KiB), exceeding the 32 KiB budget.
+        let err = resolve(&refs, 200, &[], &out, &[], &mut |_| None, &mut budget);
+        assert!(matches!(err, Err(Error::TooLarge)));
     }
 
     #[test]

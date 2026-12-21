@@ -2606,8 +2606,8 @@ impl Inner {
             })
             .collect();
         results.dedup();
-        if !fails {
-            self.props.patch(path, ops);
+        if !fails && self.props.patch(path, ops).is_err() {
+            return status(507);
         }
         let mut s = xml_head();
         let _ = write!(
@@ -2658,7 +2658,13 @@ impl Inner {
         );
         if req.body.iter().all(u8::is_ascii_whitespace) {
             // A refresh: the lock's token comes in the `If` header.
+            tri!(self.need(call, path, Privilege::WriteContent));
             for t in &call.tokens {
+                if let Ok(Some(l)) = self.locks.sys.get(t) {
+                    if l.covers(path) {
+                        tri!(self.need(call, &l.root, Privilege::WriteContent));
+                    }
+                }
                 match self.locks.sys.refresh(t, path, Some(timeout)) {
                     Ok(Some(l)) => return xml_response(200, self.lock_body(&l)),
                     Ok(None) => {}
@@ -2826,7 +2832,11 @@ impl Inner {
         }
         // Protected ACEs set on the resource must come back unchanged and no new ACE may be
         // placed ahead of one (the prefix through the last protected ACE is fixed).
-        let own = self.acls.own(path);
+        // When the root has no own ACL yet, the server's default ACL applies to it directly.
+        let own = self
+            .acls
+            .own(path)
+            .or_else(|| path.is_root().then(|| self.acls.default.clone()));
         if let Some(own) = &own {
             if let Some(last) = own.iter().rposition(|a| a.protected) {
                 if aces.len() <= last || aces[..=last] != own[..=last] {
@@ -2835,9 +2845,8 @@ impl Inner {
             }
         }
         if aces.iter().any(|a| a.protected)
-            && !self
-                .acls
-                .own(path)
+            && !own
+                .as_ref()
                 .is_some_and(|own| aces.iter().filter(|a| a.protected).all(|a| own.contains(a)))
         {
             return dav_error(403, "<D:no-protected-ace-conflict/>");

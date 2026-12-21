@@ -254,7 +254,7 @@ impl Deframer {
             }
             let total = 5 + self.len(&self.buf)?;
             let take = (total - self.buf.len()).min(data.len());
-            self.buf.reserve_exact(total - self.buf.len());
+            // Grow only for the bytes actually arriving, never for the untrusted declared length.
             self.buf.extend_from_slice(&data[..take]);
             data = &data[take..];
             if self.buf.len() < total {
@@ -1820,6 +1820,24 @@ mod tests {
             d.feed(&wire[8..12], &mut Vec::new()).unwrap_err().code,
             Code::ResourceExhausted,
             "refused once the prefix is complete"
+        );
+    }
+
+    #[test]
+    fn deframer_does_not_eagerly_reserve_declared_length() {
+        let mut d = Deframer::new(DEFAULT_MAX_MESSAGE, false);
+        let mut out = Vec::new();
+        // 5-byte prefix declaring a 4 MiB message, followed by a single body byte.
+        let mut prefix = vec![0u8];
+        prefix.extend_from_slice(&(DEFAULT_MAX_MESSAGE as u32).to_be_bytes());
+        d.feed(&prefix, &mut out).unwrap();
+        d.feed(&[0x42], &mut out).unwrap();
+        assert!(out.is_empty());
+        assert_eq!(d.buf.len(), 6);
+        assert!(
+            d.buf.capacity() < 1024,
+            "deframer eagerly reserved {} bytes for an incomplete message",
+            d.buf.capacity()
         );
     }
 

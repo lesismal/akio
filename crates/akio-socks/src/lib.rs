@@ -41,7 +41,7 @@
 
 use std::{
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -138,6 +138,7 @@ impl std::fmt::Debug for Destinations {
 impl Destinations {
     /// Whether a proxy may dial `addr`.
     pub fn allows(&self, addr: SocketAddr) -> bool {
+        let addr = udp::canon(addr);
         match self {
             Destinations::PublicOnly => is_public(addr.ip()),
             Destinations::Any => true,
@@ -1416,29 +1417,46 @@ impl SocksSession {
             Dest::Addr(a) => dial_one(&engine, a, ctx, pending),
             Dest::Name(host, port) => {
                 let p = pending.clone();
-                // Name resolution blocks: do it on the logical pool.
-                let r = c.spawn_blocking(
-                    move || {
-                        (host.as_str(), port)
-                            .to_socket_addrs()
-                            .map(|a| a.collect::<Vec<_>>())
-                    },
-                    move |me: &mut SocksSession, _c, res| match res {
-                        Ok(addrs) if !addrs.is_empty() => {
-                            let allowed: Vec<SocketAddr> = addrs
-                                .into_iter()
-                                .filter(|a| me.cfg.destinations.allows(*a))
-                                .collect();
-                            if allowed.is_empty() {
-                                me.st = St::Relaying; // ignore anything else
-                                return p.fail(Failure::Refused);
-                            }
-                            dial(&engine, allowed, ctx, p);
+                let cfg = self.cfg.clone();
+                let alive = ctx.client.clone();
+                let cancelled: guard::Cancelled = Arc::new(move || !alive.is_open());
+                let deadline = cfg
+                    .connect_timeout
+                    .or(cfg.handshake_timeout)
+                    .map(|d| Instant::now() + d);
+                // Name resolution may block: run it on the proxy's bounded, deadline-aware
+                // resolver threads rather than the engine's shared logical pool.
+                let queued = guard::resolve(
+                    host,
+                    port,
+                    deadline,
+                    cancelled,
+                    Box::new(move |res| {
+                        if !ctx.client.is_open() {
+                            return;
                         }
-                        _ => p.fail(Failure::Unresolved),
-                    },
+                        match res {
+                            Ok(addrs) if !addrs.is_empty() => {
+                                let allowed: Vec<SocketAddr> = addrs
+                                    .into_iter()
+                                    .filter(|a| cfg.destinations.allows(*a))
+                                    .collect();
+                                if allowed.is_empty() {
+                                    return p.fail(Failure::Refused);
+                                }
+                                dial(&engine, allowed, ctx, p);
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                p.fail(Failure::Busy);
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                                p.fail(Failure::TimedOut);
+                            }
+                            _ => p.fail(Failure::Unresolved),
+                        }
+                    }),
                 );
-                if r.is_err() {
+                if queued.is_err() {
                     pending.fail(Failure::Busy);
                 }
             }
@@ -2943,5 +2961,14 @@ mod tests {
             t.failed(ip, later);
         }
         assert!(!t.allow(ip, later));
+    }
+
+    #[test]
+    fn custom_destinations_sees_canonicalized_ipv4_mapped_addresses() {
+        let policy = Destinations::Custom(Arc::new(|a| !a.ip().is_loopback()));
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:80".parse().unwrap();
+        assert!(!policy.allows(mapped));
+        let public_mapped: SocketAddr = "[::ffff:198.51.100.1]:443".parse().unwrap();
+        assert!(policy.allows(public_mapped));
     }
 }

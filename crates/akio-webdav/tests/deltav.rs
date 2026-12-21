@@ -1179,3 +1179,238 @@ fn versioning_state_outlives_the_server() {
     drop(s);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn checkout_set_hides_unreadable_vcrs() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![
+            Ace::grant(Principal::User("ann".into()), &[Privilege::All]),
+            Ace::grant(Principal::User("bob".into()), &[Privilege::Read]),
+        ]);
+    let s = Server::start(dav.clone());
+    let ann = basic("ann");
+    let bob = basic("bob");
+    assert_eq!(
+        s.req("MKCOL", "/pub", &[("Authorization", &ann)], "").status,
+        201
+    );
+    assert_eq!(
+        s.req("MKWORKSPACE", "/priv", &[("Authorization", &ann)], "")
+            .status,
+        201
+    );
+    assert_eq!(
+        s.req("PUT", "/pub/f", &[("Authorization", &ann)], "v1")
+            .status,
+        201
+    );
+    assert_eq!(
+        s.req("VERSION-CONTROL", "/pub/f", &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    // Bind a second VCR in workspace /priv to the same history (version 1) and check it out.
+    let vc_body = r#"<D:version-control xmlns:D="DAV:"><D:version><D:href>/.webdav/history/1/1</D:href></D:version></D:version-control>"#;
+    assert_eq!(
+        s.req(
+            "VERSION-CONTROL",
+            "/priv/f",
+            &[("Authorization", &ann)],
+            vc_body
+        )
+        .status,
+        201
+    );
+    assert_eq!(
+        s.req("CHECKOUT", "/priv/f", &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    dav.set_acl(
+        "/priv",
+        vec![Ace::deny(Principal::User("bob".into()), &[Privilege::Read])],
+    )
+    .unwrap();
+
+    let vt = r#"<D:version-tree xmlns:D="DAV:"><D:prop><D:checkout-set/></D:prop></D:version-tree>"#;
+    let r = s.req("REPORT", "/pub/f", &[("Authorization", &bob)], vt);
+    assert_eq!(r.status, 207, "{}", r.body);
+    assert!(
+        !r.body.contains("/priv/f"),
+        "checkout-set disclosed unreadable VCR: {}",
+        r.body
+    );
+    // ann can still see /priv/f in checkout-set.
+    let r_ann = s.req("REPORT", "/pub/f", &[("Authorization", &ann)], vt);
+    assert_eq!(r_ann.status, 207, "{}", r_ann.body);
+    assert!(r_ann.body.contains("/priv/f"), "{}", r_ann.body);
+}
+
+#[test]
+fn principal_property_search_requires_supported_report_and_root_read() {
+    let dir = Directory::new()
+        .user("ann", Some("Ann Lee"))
+        .user("bob", Some("Bob Ray"));
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .directory(dir)
+        .default_acl(vec![
+            Ace::grant(Principal::User("ann".into()), &[Privilege::All]),
+            Ace::deny(Principal::User("bob".into()), &[Privilege::Read]),
+        ]);
+    let s = Server::start(dav.clone());
+    let ann = basic("ann");
+    let bob = basic("bob");
+    assert_eq!(
+        s.req("MKCOL", "/mine", &[("Authorization", &ann)], "")
+            .status,
+        201
+    );
+    assert_eq!(
+        s.req("PUT", "/mine/f", &[("Authorization", &ann)], "ok")
+            .status,
+        201
+    );
+    dav.set_acl(
+        "/mine",
+        vec![Ace::grant(Principal::User("bob".into()), &[Privilege::Read])],
+    )
+    .unwrap();
+    let search = r#"<D:principal-property-search xmlns:D="DAV:">
+        <D:property-search><D:prop><D:displayname/></D:prop><D:match>ann</D:match></D:property-search>
+        <D:prop><D:displayname/></D:prop>
+    </D:principal-property-search>"#;
+    // File resource does not support principal-property-search, and bob lacks root read.
+    let r = s.req("REPORT", "/mine/f", &[("Authorization", &bob)], search);
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(!r.body.contains("Ann Lee"), "{}", r.body);
+    // Direct REPORT on /principals/ is also denied without root read.
+    let r = s.req("REPORT", "/principals/", &[("Authorization", &bob)], search);
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(!r.body.contains("Ann Lee"), "{}", r.body);
+}
+
+#[test]
+fn update_baseline_and_collection_require_read_on_member_histories() {
+    let dav = WebDav::new(MemFs::new())
+        .basic_auth("t", users)
+        .default_acl(vec![
+            Ace::grant(Principal::User("ann".into()), &[Privilege::All]),
+            Ace::grant(
+                Principal::User("bob".into()),
+                &[
+                    Privilege::Read,
+                    Privilege::WriteContent,
+                    Privilege::Bind,
+                    Privilege::Unbind,
+                ],
+            ),
+        ]);
+    let s = Server::start(dav.clone());
+    let ann = basic("ann");
+    let bob = basic("bob");
+    assert_eq!(
+        s.req("MKCOL", "/c", &[("Authorization", &ann)], "").status,
+        201
+    );
+    assert_eq!(
+        s.req("PUT", "/c/secret", &[("Authorization", &ann)], "classified")
+            .status,
+        201
+    );
+    assert_eq!(
+        s.req(
+            "VERSION-CONTROL",
+            "/c/secret",
+            &[("Authorization", &ann)],
+            ""
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        s.req("VERSION-CONTROL", "/c", &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    let r = s.req("BASELINE-CONTROL", "/c", &[("Authorization", &ann)], "");
+    assert_eq!(r.status, 200);
+    let vcc = r.header("location").unwrap().to_owned();
+    assert_eq!(
+        s.req("CHECKOUT", &vcc, &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    let r = s.req("CHECKIN", &vcc, &[("Authorization", &ann)], "");
+    assert_eq!(r.status, 201);
+    let baseline = r.header("location").unwrap().to_owned();
+
+    // Deny bob read on /c/secret.
+    dav.set_acl(
+        "/c/secret",
+        vec![Ace::deny(Principal::User("bob".into()), &[Privilege::Read])],
+    )
+    .unwrap();
+
+    // Baseline UPDATE must refuse when bob cannot read /c/secret.
+    let r = s.req(
+        "UPDATE",
+        "/c",
+        &[("Authorization", &bob)],
+        &update_to(&baseline),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+
+    // Collection UPDATE to version 1 after removing /c/secret while another VCR holds its history
+    // (unreadable to bob) must also refuse.
+    let vc_body = r#"<D:version-control xmlns:D="DAV:"><D:version><D:href>/.webdav/history/1/1</D:href></D:version></D:version-control>"#;
+    assert_eq!(
+        s.req("MKWORKSPACE", "/vault", &[("Authorization", &ann)], "")
+            .status,
+        201
+    );
+    assert_eq!(
+        s.req(
+            "VERSION-CONTROL",
+            "/vault/s",
+            &[("Authorization", &ann)],
+            vc_body
+        )
+        .status,
+        201
+    );
+    dav.set_acl(
+        "/vault",
+        vec![Ace::deny(Principal::User("bob".into()), &[Privilege::Read])],
+    )
+    .unwrap();
+    // Create version 2 of /c without /c/secret, then let bob try to UPDATE /c back to v1.
+    assert_eq!(
+        s.req("CHECKOUT", "/c", &[("Authorization", &ann)], "")
+            .status,
+        200
+    );
+    assert_eq!(
+        s.req("DELETE", "/c/secret", &[("Authorization", &ann)], "")
+            .status,
+        204
+    );
+    assert_eq!(
+        s.req("CHECKIN", "/c", &[("Authorization", &ann)], "")
+            .status,
+        201
+    );
+    let r = s.req(
+        "UPDATE",
+        "/c",
+        &[("Authorization", &bob)],
+        &update_to("/.webdav/history/2/1"),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(
+        s.req("GET", "/c/secret", &[("Authorization", &bob)], "")
+            .status,
+        404
+    );
+}

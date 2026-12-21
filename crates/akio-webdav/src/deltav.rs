@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use akio_http::Response;
 
@@ -21,7 +21,7 @@ use crate::fs::Content;
 use crate::path::DavPath;
 use crate::props::Patch;
 use crate::res::{MetaPath, Res, parse_meta};
-use crate::version::{Activity, Key, LabelOp, NewVersion, Vcr, bytes_of};
+use crate::version::{ActivityCreate, Key, LabelError, LabelOp, NewVersion, Vcr, bytes_of};
 use crate::xml::{self, DAV, Element, Name, escape};
 
 fn body_xml(call: &Call<'_>) -> Result<Option<Element>, Refusal> {
@@ -178,6 +178,25 @@ impl Inner {
         Ok(())
     }
 
+    /// Reading a version's content to materialize it at `target` requires `DAV:read` on
+    /// `target` before any owner change, plus read access to the source history (through an
+    /// owning VCR, or the versioning namespace root when the history has no VCR left).
+    fn need_version_read(
+        &self,
+        call: &Call<'_>,
+        h: u64,
+        n: u32,
+        target: &DavPath,
+    ) -> Result<(), Refusal> {
+        self.need(call, target, Privilege::Read)?;
+        if self.versions.vcr_paths(h).is_empty() {
+            self.need_meta(call, false)?;
+        } else {
+            self.need_meta_target(call, &Res::Version(h, n), false)?;
+        }
+        Ok(())
+    }
+
     /// Selects version `n` in the VCR at `path` (UPDATE): a file's content is replaced; a
     /// collection's version-controlled members follow the version's bindings.
     fn select_version(
@@ -204,6 +223,8 @@ impl Inner {
                     continue;
                 }
                 let latest = self.versions.history(*mh).map_or(1, |x| x.latest());
+                self.need_version_read(call, *mh, latest, &child)
+                    .map_err(|r| *r)?;
                 self.materialize(call, &child, *mh, latest)?;
                 updated.push(self.href(&child, false));
             }
@@ -458,8 +479,8 @@ impl Inner {
                     return pre(409, "must-be-checked-out");
                 }
                 match self.versions.add_baseline(*v) {
-                    Some(n) => status(201).header("location", self.res_href(&Res::Baseline(*v, n))),
-                    None => status(404),
+                    Ok(n) => status(201).header("location", self.res_href(&Res::Baseline(*v, n))),
+                    Err(e) => status(io_status(&e)),
                 }
             }
             ("CHECKIN", Res::Working(w)) => self.checkin_working(call, *w),
@@ -523,7 +544,7 @@ impl Inner {
             .find(|e| e.name == name)
             .map(|e| e.text_deep());
         if c.is_some() {
-            self.props.patch(key, vec![Patch::Remove(name)]);
+            let _ = self.props.patch(key, vec![Patch::Remove(name)]);
         }
         c
     }
@@ -545,20 +566,11 @@ impl Inner {
         if !call.req.body.is_empty() {
             return status(415);
         }
-        let created = self.versions.with(|m| {
-            if m.activities.contains_key(&name) {
-                return false;
-            }
-            m.activities.insert(
-                name.clone(),
-                Activity {
-                    created: SystemTime::now(),
-                    creator: call.user.clone(),
-                },
-            );
-            true
-        });
-        if created { status(201) } else { status(405) }
+        match self.versions.add_activity(name, call.user.clone()) {
+            ActivityCreate::Created => status(201),
+            ActivityCreate::Exists => status(405),
+            ActivityCreate::StorageFull => status(507),
+        }
     }
 
     fn res_proppatch(&self, call: &Call<'_>, r: &Res) -> Response {
@@ -599,8 +611,8 @@ impl Inner {
             })
             .collect();
         let fails = !protected.is_empty();
-        if !fails {
-            self.props.patch(&key, ops);
+        if !fails && self.props.patch(&key, ops).is_err() {
+            return status(507);
         }
         let mut s = xml_head();
         let _ = write!(
@@ -973,7 +985,7 @@ impl Inner {
             }
             "acl-principal-prop-set" => self.acl_principal_prop_set(call, r, &body),
             "principal-match" => self.principal_match(call, r, &body),
-            "principal-property-search" => self.principal_property_search(call, &body),
+            "principal-property-search" => self.principal_property_search(call, r, &body),
             "principal-search-property-set" => Self::principal_search_property_set(),
             _ => pre(403, "supported-report"),
         }
@@ -1226,10 +1238,16 @@ impl Inner {
             let Some(b) = vcc.get(n) else {
                 return status(404);
             };
+            if let Err(r) = self.need_meta_target(call, &Res::Baseline(id, n), false) {
+                return *r;
+            }
             for (rel, h, x) in b.entries.clone() {
                 let target = DavPath::root()
                     .rebase(&rel, path)
                     .unwrap_or_else(|| path.clone());
+                if let Err(r) = self.need_version_read(call, h, x, &target) {
+                    return *r;
+                }
                 let mut tmp = Vec::new();
                 let res = if self.versions.vcr(&target).is_some_and(|v| v.history == h) {
                     self.select_version(call, &target, h, x, &mut tmp)
@@ -1282,8 +1300,10 @@ impl Inner {
             let Some(name) = op.child(DAV, "label-name").map(|l| l.text_deep()) else {
                 return status(400);
             };
-            if let Err(p) = self.versions.label(h, n, kind, name.trim()) {
-                return pre(409, p);
+            match self.versions.label(h, n, kind, name.trim()) {
+                Ok(()) => {}
+                Err(LabelError::Precondition(p)) => return pre(409, p),
+                Err(LabelError::StorageFull) => return status(507),
             }
         }
         status(200)
@@ -1477,7 +1497,9 @@ impl Inner {
                 }
             }
         }
-        let id = self.versions.new_vcc(path);
-        status(200).header("location", self.res_href(&Res::Vcc(id)))
+        match self.versions.new_vcc(path) {
+            Ok(id) => status(200).header("location", self.res_href(&Res::Vcc(id))),
+            Err(e) => status(io_status(&e)),
+        }
     }
 }

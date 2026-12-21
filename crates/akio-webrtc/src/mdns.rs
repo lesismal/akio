@@ -844,7 +844,10 @@ impl Mdns {
         {
             let mut st = lock(&self.state);
             let mut by_name: HashMap<&str, (Vec<IpAddr>, u32)> = HashMap::new();
-            for r in records.iter().filter(|r| r.ttl > 0) {
+            for r in records
+                .iter()
+                .filter(|r| r.ttl > 0 && resolved_ip_usable(r.addr))
+            {
                 let e = by_name.entry(&r.name).or_insert((Vec::new(), r.ttl));
                 if !e.0.contains(&r.addr) && e.0.len() < 4 {
                     e.0.push(r.addr);
@@ -1055,16 +1058,57 @@ fn own_record(name: &str, ip: IpAddr, ttl: u32, cache_flush: bool) -> Record {
     }
 }
 
+/// Whether an mDNS-resolved IP address may be cached and delivered as a remote ICE
+/// candidate: rejects unspecified, multicast, broadcast and IPv4-mapped IPv6 addresses
+/// (loopback and link-local checks are additionally enforced per peer in
+/// `Rtc::add_resolved_candidate`).
+fn resolved_ip_usable(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !(v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast()),
+        IpAddr::V6(v6) => {
+            !(v6.is_unspecified() || v6.is_multicast() || v6.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
 /// Gives each waiting peer its candidate line with the addresses `ips`.
 fn deliver(hub: &Hub, ips: &[IpAddr], waiters: Vec<(String, Waiter)>) {
     for (name, w) in waiters {
         let Some(p) = hub.peer(w.peer) else { continue };
         for &ip in ips {
+            if !resolved_ip_usable(ip) {
+                continue;
+            }
             let c = akio_ice::Candidate::parse_resolved(&w.line, |n| (n == name).then_some(ip));
             if let Ok(c) = c {
                 let ufrag = w.ufrag.clone();
                 let _ = p.with_rtc_inner(|rtc| rtc.add_resolved_candidate(c, &ufrag));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolved_ip_usable_rejects_non_unicast_and_v4_mapped() {
+        for bad in [
+            "0.0.0.0",
+            "::",
+            "224.0.0.251",
+            "255.255.255.255",
+            "ff02::fb",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+        ] {
+            let ip: IpAddr = bad.parse().unwrap();
+            assert!(!resolved_ip_usable(ip), "{bad} must be rejected");
+        }
+        for ok in ["192.0.2.5", "2001:db8::5", "127.0.0.1", "fe80::1"] {
+            let ip: IpAddr = ok.parse().unwrap();
+            assert!(resolved_ip_usable(ip), "{ok} should pass pre-filter");
         }
     }
 }

@@ -152,7 +152,7 @@ fn frame<'a>(src: &'a [u8], out: &mut Out, limit: usize) -> Result<&'a [u8], Err
     let hint = content_size
         .map_or_else(
             || src.len().min(room),
-            |n| n.min(src.len().saturating_mul(4).max(4096)),
+            |n| n.min(src.len().saturating_mul(4).max(512)),
         )
         .min(room)
         .min(block::INITIAL_RESERVE_CAP);

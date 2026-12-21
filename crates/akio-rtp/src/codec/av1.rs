@@ -10,6 +10,11 @@ const OBU_SEQUENCE_HEADER: u8 = 1;
 const OBU_TEMPORAL_DELIMITER: u8 = 2;
 const OBU_TILE_LIST: u8 = 8;
 
+/// Most OBUs parsed from one temporal unit. Real units carry a handful; a crafted unit of
+/// two-byte empty OBUs would otherwise amplify memory by allocating one 32-byte descriptor
+/// (and per-OBU buffer) per two input bytes.
+const MAX_OBUS: usize = 4096;
+
 /// Reads a leb128 value (at most 8 bytes); returns `(value, bytes read)`.
 pub(crate) fn read_leb128(b: &[u8]) -> Option<(u64, usize)> {
     let mut v = 0u64;
@@ -63,11 +68,15 @@ impl Obu<'_> {
 }
 
 /// Parses OBUs (`obu_has_size_field` may be 0 only on the last one) until the end of `data` or
-/// the first malformed OBU (forbidden bit set, truncated header or size).
+/// the first malformed OBU (forbidden bit set, truncated header or size). A unit with more than
+/// `MAX_OBUS` OBUs yields none instead of an unbounded descriptor list.
 pub(crate) fn parse_obus(data: &[u8]) -> Vec<Obu<'_>> {
     let mut out = Vec::new();
     let mut pos = 0;
     while let Some(&h) = data.get(pos) {
+        if out.len() >= MAX_OBUS {
+            return Vec::new();
+        }
         if h & 0x80 != 0 {
             break;
         }
@@ -413,5 +422,25 @@ impl Depacketizer for Av1Depacketizer {
     fn reset(&mut self) {
         self.partial.clear();
         self.has_partial = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_obus_rejects_excessive_obu_count() {
+        // 2-byte sized empty OBUs: header 0x02 (obu_has_size_field=1), size 0x00.
+        let mut frame = Vec::with_capacity((MAX_OBUS + 1) * 2);
+        for _ in 0..=MAX_OBUS {
+            frame.extend_from_slice(&[0x02, 0x00]);
+        }
+        assert!(parse_obus(&frame).is_empty());
+        assert!(Av1Packetizer::new().packetize(1200, &frame).is_empty());
+
+        // Exactly MAX_OBUS OBUs still parses cleanly.
+        let exact = &frame[..MAX_OBUS * 2];
+        assert_eq!(parse_obus(exact).len(), MAX_OBUS);
     }
 }

@@ -436,3 +436,69 @@ fn shared_nonce_secret() {
     assert!(exp.abs_diff(unix + 600) <= 2, "{exp} {unix}");
     assert!(!format!("{:?}", cfg(Some(b"s3cret"))).contains("s3cret"));
 }
+
+#[test]
+fn denied_by_default_blocks_ipv4_embedding_ipv6_prefixes() {
+    for addr in [
+        "64:ff9b::127.0.0.1",
+        "64:ff9b:1::127.0.0.1",
+        "::ffff:0:127.0.0.1",
+        "2001::1",
+        "::127.0.0.1",
+        "::ffff:127.0.0.1",
+    ] {
+        let ip: IpAddr = addr.parse().unwrap();
+        assert!(denied_by_default(ip), "{addr} should be denied");
+    }
+    // Documentation and normal global unicast IPv6 addresses stay allowed.
+    for addr in ["2001:db8::1", "2606:4700:4700::1111"] {
+        let ip: IpAddr = addr.parse().unwrap();
+        assert!(!denied_by_default(ip), "{addr} should be allowed");
+    }
+}
+
+#[test]
+fn peer_allowed_receives_canonical_ip_for_ipv4_mapped_peer() {
+    let now = Instant::now();
+    let seen_ips: Arc<Mutex<Vec<IpAddr>>> = Arc::default();
+    let s = seen_ips.clone();
+    let cfg = TurnConfig::new(
+        REALM,
+        crate::static_auth(REALM, [USER]),
+        "192.0.2.1".parse().unwrap(),
+    )
+    .additional_relay_ip("2001:db8::1".parse().unwrap())
+    .peer_allowed(move |p| {
+        lock(&s).push(p.ip());
+        !p.ip().is_loopback()
+    });
+    let mut core = TurnCore::new(cfg);
+    core.fuzz_reset(now);
+    let mut env = Env::default();
+    // Dual allocation (IPv4 + IPv6).
+    let alloc = authed(
+        &core,
+        now,
+        CLIENT,
+        req(Method::ALLOCATE)
+            .u32(attr::REQUESTED_TRANSPORT, 17 << 24)
+            .u32(attr::ADDITIONAL_ADDRESS_FAMILY, 2 << 24),
+    );
+    core.handle_client(now, CLIENT, &alloc, &mut env);
+    assert_eq!(env.code(), None);
+
+    // CreatePermission with IPv4-mapped ::ffff:127.0.0.1 must be canonicalized to 127.0.0.1
+    // before peer_allowed runs, so `!p.ip().is_loopback()` denies it with 403 Forbidden.
+    let mapped_loopback: SocketAddr = "[::ffff:127.0.0.1]:9000".parse().unwrap();
+    let perm = authed(
+        &core,
+        now,
+        CLIENT,
+        req(Method::CREATE_PERMISSION).xor_addr(attr::XOR_PEER_ADDRESS, mapped_loopback),
+    );
+    core.handle_client(now, CLIENT, &perm, &mut env);
+    assert_eq!(env.code(), Some(403));
+    assert!(lock(&seen_ips)
+        .iter()
+        .all(|ip| *ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
+}

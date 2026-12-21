@@ -71,6 +71,29 @@ All notable changes to `akio` are documented here. The format follows
   untrusted-header preallocation to 64 KiB; `akio-sys` documents `IcmpReport::dest` trust
   boundaries. Regression tests added throughout.
 
+### Security: variant-expansion medium-severity remediation (M14-T08)
+
+- **workspace**: triaged and remediated all 128 new medium-severity findings from the
+  2026-12-20 variant-backlog expansion (107 fixed with regression tests, 21 already
+  covered on `main`): hardened WebDAV ACL/lock refresh, `checkout-set`,
+  `principal-property-search`, dead-property/history/label/baseline/activity caps, and
+  O(1) XML attribute/namespace parsing; bounded BitTorrent DHT candidate routing/ID
+  binding, half-open handshakes, block-layer hash-request upload budgets, uTP fast
+  retransmits, and web-seed same-origin redirects; bounded HTTP/3 connection pending
+  bytes, HTTP/2 client pushed-stream retention and O(n) frame parsing, HTTP/1 interim 1xx
+  responses, client-cert cross-origin redirects, pipelined upgrades, `FileServer::hide`
+  canonicalization, and `/debug/akio/conns` concurrency; hardened WebRTC SDP FEC/RED
+  negotiation, plain/TCP/mDNS destination filtering, tentative DTLS latch cleanup, DTLS
+  1.2/1.3 epoch-0 records, TURN IPv4-embedded IPv6 prefixes and Send indication bounds,
+  SCTP recv streams/reconfig state, and RTP AV1/FEC limits; bounded HLS LL-HLS parts,
+  FLV pending queue, H.265 `hvcC` NALUs, SRT payload size, RTSP Basic opt-in and
+  Content-Length/header validation, SDP line injection, WHIP lock scope, brotli metadata
+  and shared-dictionary memoization, protobuf reflection indexes and decode budget, X.509
+  `certificatePolicies`, TLS pending handshake writes, Wasm aggregate element items and
+  WASI fuel/subscriptions, deflate/LZ4 lazy buffers, SOCKS/DNS resolver deadlines/caps and
+  callback panic guards, `akio-uring` dial error panic isolation, and pinned Docker/CI
+  images (`rust:1`, `coturn`, `cargo-fuzz`) with `persist-credentials: false`.
+
 ## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`

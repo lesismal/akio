@@ -16,6 +16,7 @@
 use std::{
     io,
     net::{SocketAddr, ToSocketAddrs},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Condvar, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -85,9 +86,10 @@ fn spawn_watchdog(tick: u64) -> &'static Watchdog {
                             }
                             // Activity since the last tick happened before now.
                             if let Some(p) = watch.probe.get() {
-                                let v = p();
-                                if watch.probe_last.swap(v, Ordering::Relaxed) != v {
-                                    watch.active.store(true, Ordering::Relaxed);
+                                if let Ok(v) = catch_unwind(AssertUnwindSafe(p)) {
+                                    if watch.probe_last.swap(v, Ordering::Relaxed) != v {
+                                        watch.active.store(true, Ordering::Relaxed);
+                                    }
                                 }
                             }
                             if watch.active.swap(false, Ordering::Relaxed) {
@@ -332,21 +334,17 @@ impl Watch {
             .unwrap_or_else(|p| p.into_inner())
             .take();
         match f {
-            Some(f) => f(),
+            Some(f) => {
+                if catch_unwind(AssertUnwindSafe(f)).is_err() {
+                    self.client.close();
+                }
+            }
             None => self.client.close(),
         }
     }
 
     fn fire(&self) {
         self.client.close();
-        let f = self
-            .on_fire
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take();
-        if let Some(f) = f {
-            f();
-        }
         let up = self
             .upstream
             .lock()
@@ -354,6 +352,14 @@ impl Watch {
             .clone();
         if let Some(up) = up {
             up.close();
+        }
+        let f = self
+            .on_fire
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some(f) = f {
+            let _ = catch_unwind(AssertUnwindSafe(f));
         }
     }
 }
@@ -365,6 +371,23 @@ impl Watch {
 const RESOLVERS: usize = 4;
 const RESOLVE_QUEUE: usize = 1024;
 const MAX_LOOKUP_THREADS: usize = 128;
+/// Most distinct canonicalized addresses kept from a single DNS lookup.
+pub(crate) const MAX_RESOLVED_ADDRS: usize = 16;
+
+/// Canonicalizes, deduplicates, and caps a resolver answer list to [`MAX_RESOLVED_ADDRS`].
+pub(crate) fn cap_addrs(addrs: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    for a in addrs {
+        let a = crate::udp::canon(a);
+        if !out.contains(&a) {
+            out.push(a);
+            if out.len() >= MAX_RESOLVED_ADDRS {
+                break;
+            }
+        }
+    }
+    out
+}
 
 pub(crate) type Resolved = Box<dyn FnOnce(io::Result<Vec<SocketAddr>>) + Send>;
 /// Whether the session that asked for a lookup has closed or timed out.
@@ -431,18 +454,24 @@ pub(crate) fn resolve(
                         let Ok((host, port, deadline, cancelled, done)) = job else {
                             return;
                         };
-                        if cancelled() || deadline.is_some_and(|d| Instant::now() >= d) {
-                            done(Err(io::Error::new(
-                                io::ErrorKind::TimedOut,
-                                "name resolution timed out",
-                            )));
+                        let is_cancelled =
+                            catch_unwind(AssertUnwindSafe(|| cancelled())).unwrap_or(true);
+                        if is_cancelled || deadline.is_some_and(|d| Instant::now() >= d) {
+                            let _ = catch_unwind(AssertUnwindSafe(move || {
+                                done(Err(io::Error::new(
+                                    io::ErrorKind::TimedOut,
+                                    "name resolution timed out",
+                                )));
+                            }));
                             continue;
                         }
                         let Some(permit) = lookup_permit() else {
-                            done(Err(io::Error::new(
-                                io::ErrorKind::WouldBlock,
-                                "resolver busy",
-                            )));
+                            let _ = catch_unwind(AssertUnwindSafe(move || {
+                                done(Err(io::Error::new(
+                                    io::ErrorKind::WouldBlock,
+                                    "resolver busy",
+                                )));
+                            }));
                             continue;
                         };
                         let done = Arc::new(Mutex::new(Some(done)));
@@ -451,18 +480,18 @@ pub(crate) fn resolve(
                             .name("akio-socks-dns-lookup".into())
                             .spawn(move || {
                                 let _permit = permit;
-                                let r = (host.as_str(), port)
-                                    .to_socket_addrs()
-                                    .map(|a| a.collect::<Vec<_>>());
+                                let r = (host.as_str(), port).to_socket_addrs().map(cap_addrs);
                                 let done = finish.lock().unwrap_or_else(|p| p.into_inner()).take();
                                 if let Some(done) = done {
-                                    done(r);
+                                    let _ = catch_unwind(AssertUnwindSafe(move || done(r)));
                                 }
                             });
                         if spawned.is_err() {
                             let done = done.lock().unwrap_or_else(|p| p.into_inner()).take();
                             if let Some(done) = done {
-                                done(Err(io::Error::other("cannot spawn resolver thread")));
+                                let _ = catch_unwind(AssertUnwindSafe(move || {
+                                    done(Err(io::Error::other("cannot spawn resolver thread")));
+                                }));
                             }
                         }
                     }
@@ -563,7 +592,10 @@ mod tests {
     #[test]
     fn expired_and_cancelled_lookups_are_discarded() {
         for (deadline, cancelled) in [
-            (Some(Instant::now() - Duration::from_millis(1)), false),
+            (
+                Some(Instant::now().checked_sub(Duration::from_millis(1)).unwrap()),
+                false,
+            ),
             (None, true),
         ] {
             let (tx, rx) = mpsc::channel();
@@ -584,5 +616,47 @@ mod tests {
                 .expect("discard reported");
             assert!(r.is_err());
         }
+    }
+
+    #[test]
+    fn cap_addrs_bounds_deduplicates_and_canonicalizes() {
+        let mut raw = Vec::new();
+        // IPv4-mapped loopback followed by plain IPv4 loopback deduplicates to one IPv4 entry.
+        raw.push("[::ffff:127.0.0.1]:80".parse().unwrap());
+        raw.push("127.0.0.1:80".parse().unwrap());
+        for i in 1..=100u8 {
+            raw.push(format!("198.51.100.{i}:80").parse().unwrap());
+        }
+        let capped = cap_addrs(raw);
+        assert_eq!(capped.len(), MAX_RESOLVED_ADDRS);
+        assert_eq!(capped[0], "127.0.0.1:80".parse().unwrap());
+        assert_eq!(capped[1], "198.51.100.1:80".parse().unwrap());
+    }
+
+    #[test]
+    fn watchdog_survives_panicking_timeout_callbacks_and_closes_upstream() {
+        let dog = spawn_watchdog(20);
+        // 1. on_fire panics: client and upstream are still closed, watchdog keeps running.
+        let slot1 = UpstreamSlot::default();
+        let up1 = akio_core::fuzzing::conn_inner();
+        *slot1.lock().unwrap() = Some(up1.clone());
+        let c1 = akio_core::fuzzing::conn_inner();
+        let w1 = Watch::start_on(dog, 20, c1.clone(), &slot1, [50, 0, 0]);
+        w1.on_fire(Box::new(|| panic!("boom on_fire")));
+        closed_after(&c1, Duration::from_secs(3)).expect("c1 closed");
+        assert!(!up1.is_open(), "upstream must be closed even when on_fire panics");
+
+        // 2. on_connect_timeout panics: client is still closed, watchdog keeps running.
+        let slot2 = UpstreamSlot::default();
+        let c2 = akio_core::fuzzing::conn_inner();
+        let w2 = Watch::start_on(dog, 20, c2.clone(), &slot2, [0, 0, 50]);
+        w2.connecting(Box::new(|| panic!("boom on_connect_timeout")));
+        closed_after(&c2, Duration::from_secs(3)).expect("c2 closed");
+
+        // 3. A later session on the same watchdog still times out normally.
+        let slot3 = UpstreamSlot::default();
+        let c3 = akio_core::fuzzing::conn_inner();
+        let _w3 = Watch::start_on(dog, 20, c3.clone(), &slot3, [50, 0, 0]);
+        closed_after(&c3, Duration::from_secs(3)).expect("watchdog survived and closed c3");
     }
 }

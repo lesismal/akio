@@ -269,7 +269,7 @@ fn methods_of(r: &Res) -> &'static [&'static str] {
     }
 }
 
-fn reports_of(r: &Res) -> &'static [&'static str] {
+pub(crate) fn reports_of(r: &Res) -> &'static [&'static str] {
     match r {
         Res::Version(..) | Res::History(_) => &["version-tree", "expand-property"],
         Res::Baseline(..) => &["compare-baseline", "expand-property"],
@@ -511,13 +511,16 @@ impl Inner {
             "checkout-set" => {
                 let mut s = String::new();
                 for (p, x) in &model.vcrs {
-                    if x.history == h && x.checked_out == Some(n) {
+                    if x.history == h && x.checked_out == Some(n) && self.can_read(call, p) {
                         let dir = self.fs.metadata(p).is_ok_and(|m| m.is_dir);
                         s.push_str(&self.href_xml(&self.href(p, dir)));
                     }
                 }
                 for w in model.working.values() {
-                    if w.history == h && w.base == n {
+                    if w.history == h
+                        && w.base == n
+                        && self.meta_owner_readable(call, &Res::Working(w.id))
+                    {
                         s.push_str(&self.href_xml(&self.res_href(&Res::Working(w.id))));
                     }
                 }
@@ -693,14 +696,18 @@ impl Inner {
                     "activity-checkout-set" => {
                         let mut s = String::new();
                         for (p, x) in &model.vcrs {
-                            if x.checked_out.is_some() && x.activity.as_deref() == Some(a.as_str())
+                            if x.checked_out.is_some()
+                                && x.activity.as_deref() == Some(a.as_str())
+                                && self.can_read(call, p)
                             {
                                 let dir = self.fs.metadata(p).is_ok_and(|m| m.is_dir);
                                 s.push_str(&self.href_xml(&self.href(p, dir)));
                             }
                         }
                         for w in model.working.values() {
-                            if w.activity.as_deref() == Some(a.as_str()) {
+                            if w.activity.as_deref() == Some(a.as_str())
+                                && self.meta_owner_readable(call, &Res::Working(w.id))
+                            {
                                 s.push_str(&self.href_xml(&self.res_href(&Res::Working(w.id))));
                             }
                         }

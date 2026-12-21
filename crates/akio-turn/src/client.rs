@@ -654,6 +654,15 @@ impl Client {
 
     // ---- data ----
 
+    /// Maximum payload length that fits in one STUN Send indication (20-byte header,
+    /// `XOR-PEER-ADDRESS` attribute of 24 bytes for IPv6 or 12 bytes for IPv4, 4-byte `DATA`
+    /// attribute header, and 4-byte padding).
+    fn max_send_indication_data(peer: SocketAddr) -> usize {
+        let peer_attr = if peer.is_ipv6() { 24 } else { 12 };
+        let room = usize::from(u16::MAX) - peer_attr - 4;
+        room & !3
+    }
+
     /// Sends `data` to `peer` through the relay. `false`: dropped (not allocated, too many
     /// peers, too much waiting, or the peer was refused recently). The first datagrams to a
     /// peer wait for its binding.
@@ -661,6 +670,7 @@ impl Client {
         if self.state != ClientState::Allocated || data.len() > 0xffff || self.cfg.tcp_allocation {
             return false;
         }
+        let max_ind = Self::max_send_indication_data(peer);
         if !self.peers.contains_key(&peer) && self.peers.len() >= self.cfg.max_peers {
             self.forget_idle(now);
             if self.peers.len() >= self.cfg.max_peers {
@@ -675,13 +685,21 @@ impl Client {
         if p.ready {
             let out = match p.channel.filter(|_| !p.no_channel) {
                 Some(ch) => channel_data(ch, data, self.cfg.stream),
-                None => MessageBuilder::new(Method::SEND, Class::Indication, transaction_id())
-                    .xor_addr(attr::XOR_PEER_ADDRESS, peer)
-                    .attr(attr::DATA, data)
-                    .build(),
+                None => {
+                    if data.len() > max_ind {
+                        return false;
+                    }
+                    MessageBuilder::new(Method::SEND, Class::Indication, transaction_id())
+                        .xor_addr(attr::XOR_PEER_ADDRESS, peer)
+                        .attr(attr::DATA, data)
+                        .build()
+                }
             };
             self.transmits.push_back(out);
             return true;
+        }
+        if (!self.cfg.use_channels || p.no_channel) && data.len() > max_ind {
+            return false;
         }
         if p.pending.len() >= PENDING_PER_PEER
             || self.pending_bytes + data.len() > self.cfg.max_pending
@@ -756,15 +774,21 @@ impl Client {
             return;
         };
         let ch = p.channel.filter(|_| !p.no_channel);
+        let max_ind = Self::max_send_indication_data(peer);
         let pending = std::mem::take(&mut p.pending);
         for d in pending {
             self.pending_bytes -= d.len();
             let out = match ch {
                 Some(ch) => channel_data(ch, &d, self.cfg.stream),
-                None => MessageBuilder::new(Method::SEND, Class::Indication, transaction_id())
-                    .xor_addr(attr::XOR_PEER_ADDRESS, peer)
-                    .attr(attr::DATA, &d)
-                    .build(),
+                None => {
+                    if d.len() > max_ind {
+                        continue;
+                    }
+                    MessageBuilder::new(Method::SEND, Class::Indication, transaction_id())
+                        .xor_addr(attr::XOR_PEER_ADDRESS, peer)
+                        .attr(attr::DATA, &d)
+                        .build()
+                }
             };
             self.transmits.push_back(out);
         }

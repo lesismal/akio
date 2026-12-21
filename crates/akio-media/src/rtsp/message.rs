@@ -219,19 +219,30 @@ impl Parser {
         let mut lines = head.split("\r\n").flat_map(|l| l.split('\n'));
         let start = lines.next().ok_or(RtspError::Malformed)?;
         let mut headers = Vec::new();
+        let mut content_length: Option<usize> = None;
         for l in lines {
             if l.is_empty() {
                 continue;
             }
             let (n, v) = l.split_once(':').ok_or(RtspError::Malformed)?;
-            headers.push((n.trim().to_owned(), v.trim().to_owned()));
+            let name = n.trim();
+            let value = v.trim();
+            if name.eq_ignore_ascii_case("content-length") {
+                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(RtspError::Malformed);
+                }
+                let parsed = value.parse::<usize>().map_err(|_| RtspError::Malformed)?;
+                if let Some(prev) = content_length {
+                    if prev != parsed {
+                        return Err(RtspError::Malformed);
+                    }
+                    continue;
+                }
+                content_length = Some(parsed);
+            }
+            headers.push((name.to_owned(), value.to_owned()));
         }
-        let len = headers
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case("content-length"))
-            .map(|(_, v)| v.parse::<usize>().map_err(|_| RtspError::Malformed))
-            .transpose()?
-            .unwrap_or(0);
+        let len = content_length.unwrap_or(0);
         if len > self.max_body {
             return Err(RtspError::BodyTooLarge);
         }
@@ -339,6 +350,9 @@ impl Response {
             let _ = write!(s, "CSeq: {}\r\n", c.replace(['\r', '\n'], ""));
         }
         for (n, v) in &self.headers {
+            if !is_header_name(n) {
+                continue;
+            }
             let _ = write!(s, "{n}: {}\r\n", v.replace(['\r', '\n'], ""));
         }
         s.push_str("Server: akio-media\r\n");
@@ -350,6 +364,11 @@ impl Response {
         out.extend_from_slice(&self.body);
         out
     }
+}
+
+/// Whether `name` is a valid RTSP header token (non-empty visible ASCII without `:`).
+fn is_header_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b > 0x20 && b < 0x7f && b != b':')
 }
 
 /// The reason phrase of an RTSP status code.
@@ -770,5 +789,61 @@ mod tests {
         let mut p = Parser::default();
         p.feed(b"RTSP/1.0 404 Not Found\r\n\r\n", &mut out).unwrap();
         assert_eq!(out.last(), Some(&Frame::Response(404)));
+    }
+
+    #[test]
+    fn duplicate_content_length_and_response_header_injection() {
+        // Conflicting duplicate Content-Length headers are rejected on both requests and replies.
+        for wire in [
+            b"ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 4\r\nContent-Length: 8\r\n\r\n12345678".as_slice(),
+            b"ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 4\r\nContent-Length: bad\r\n\r\n1234".as_slice(),
+            b"ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nContent-Length: +4\r\n\r\n1234".as_slice(),
+        ] {
+            let mut p = Parser::default();
+            let mut out = Vec::new();
+            assert_eq!(p.feed(wire, &mut out), Err(RtspError::Malformed));
+        }
+        let mut cp = Parser::client(MAX_HEAD, MAX_BODY);
+        let mut out = Vec::new();
+        assert_eq!(
+            cp.feed(
+                b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\nabcd",
+                &mut out,
+            ),
+            Err(RtspError::Malformed)
+        );
+
+        // Identical duplicate Content-Length headers are normalized to a single header.
+        let mut p = Parser::default();
+        let mut out = Vec::new();
+        p.feed(
+            b"ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nabcd",
+            &mut out,
+        )
+        .unwrap();
+        let Frame::Request(req) = &out[0] else {
+            panic!("expected request");
+        };
+        assert_eq!(req.body, b"abcd");
+        let cl_count = req
+            .headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("content-length"))
+            .count();
+        assert_eq!(cl_count, 1);
+
+        // Response::encode skips non-token header names (CRLF, colon, space, empty).
+        let encoded = Response::new(200)
+            .header("X-Good", "ok")
+            .header("Bad\r\nInjected: yes", "v")
+            .header("Bad:Name", "v")
+            .header("Bad Name", "v")
+            .header("", "v")
+            .encode(Some("1"));
+        let text = String::from_utf8(encoded).unwrap();
+        assert!(text.contains("X-Good: ok\r\n"));
+        assert!(!text.contains("Injected"));
+        assert!(!text.contains("Bad"));
+        assert!(!text.contains("\r\n: v"));
     }
 }

@@ -37,6 +37,11 @@ const PEER_REQUESTS: usize = 16;
 const MAX_PEER_CHANNELS: usize = 1024;
 /// Most label and protocol bytes kept across all channels of one association.
 const MAX_CHANNEL_LABEL_BYTES: usize = 256 * 1024;
+/// Most non-channel streams queued for an outgoing reset at once.
+const MAX_FORCED_OUT: usize = 4096;
+/// Most RE-CONFIG parameters processed per chunk (RFC 6525 §3.1 allows at most 2; keep
+/// small headroom for tests/peers bundling a few).
+const MAX_RECONFIG_PARAMS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -177,6 +182,9 @@ pub struct Association {
     incoming_req: Option<u32>,
     /// Streams without a channel whose outgoing side the peer asked us to reset.
     forced_out: BTreeSet<u16>,
+    /// Open channels whose `out_reset` is `OutReset::Queued` (avoids scanning `channels` on
+    /// every packet in `maybe_send_reset`).
+    reset_queued: BTreeSet<u16>,
     // HEARTBEAT (RFC 9260 §8.3).
     hb_timer: Option<Instant>,
     hb_deadline: Option<Instant>,
@@ -271,6 +279,7 @@ impl Association {
             peer_reqs: VecDeque::new(),
             incoming_req: None,
             forced_out: BTreeSet::new(),
+            reset_queued: BTreeSet::new(),
             hb_timer: None,
             hb_deadline: None,
             hb_outstanding: None,
@@ -691,6 +700,8 @@ impl Association {
             }
         }
         self.channels.clear();
+        self.reset_queued.clear();
+        self.forced_out.clear();
         self.channel_label_bytes = 0;
         self.partial_bytes = 0;
         self.ctrl.clear();
@@ -711,6 +722,7 @@ impl Association {
         self.peer_reqs.clear();
         self.incoming_req = None;
         self.forced_out.clear();
+        self.reset_queued.clear();
         self.t2 = None;
         self.t2_count = 0;
         self.peer = Some(ck.peer);
@@ -781,6 +793,8 @@ impl Association {
             }
         }
         self.channels.clear();
+        self.reset_queued.clear();
+        self.forced_out.clear();
         self.channel_label_bytes = 0;
         self.partial_bytes = 0;
         self.events.push_back(Event::Closed);
@@ -1048,7 +1062,10 @@ impl Association {
                 }
             }
             CT_RECONFIG if connected => {
-                for p in ReconfigParam::parse_all(c.value) {
+                for p in ReconfigParam::parse_all(c.value)
+                    .into_iter()
+                    .take(MAX_RECONFIG_PARAMS)
+                {
                     self.on_reconfig_param(now, p);
                 }
             }
@@ -1144,7 +1161,9 @@ impl Association {
     /// peer to reset it, without retaining label/protocol data or queueing a DCEP ACK.
     fn refuse_peer_channel(&mut self, stream: u16) {
         self.rx.reset_stream(stream);
-        self.forced_out.insert(stream);
+        if self.forced_out.len() < MAX_FORCED_OUT {
+            self.forced_out.insert(stream);
+        }
     }
 
     fn on_dcep(&mut self, stream: u16, msg: &[u8]) {
@@ -1438,6 +1457,7 @@ impl Association {
         ch.closing = true;
         if self.state.connected() {
             ch.out_reset = OutReset::Queued;
+            self.reset_queued.insert(stream);
             self.after(now);
         } else {
             let Some(ch) = self.channels.remove(&stream) else {
@@ -1614,11 +1634,14 @@ impl Association {
                     }
                     ch.closing = true;
                     ch.out_reset = OutReset::Queued;
+                    self.reset_queued.insert(s);
                     any = true;
                 }
                 None => {
-                    self.forced_out.insert(s);
-                    any = true;
+                    if self.forced_out.contains(&s) || self.forced_out.len() < MAX_FORCED_OUT {
+                        self.forced_out.insert(s);
+                        any = true;
+                    }
                 }
             }
         }
@@ -1686,10 +1709,12 @@ impl Association {
             self.tx.idata,
         );
         self.tx.reset_all_ssn();
-        for ch in self.channels.values_mut() {
-            ch.partial.clear();
+        if self.partial_bytes > 0 {
+            for ch in self.channels.values_mut() {
+                ch.partial.clear();
+            }
+            self.partial_bytes = 0;
         }
-        self.partial_bytes = 0;
         let tsns = Some((sender_next, receiver_next));
         self.record_request(PeerRequest {
             req_seq,
@@ -1749,6 +1774,7 @@ impl Association {
                 if !ch.closing {
                     ch.closing = true;
                     ch.out_reset = OutReset::Queued;
+                    self.reset_queued.insert(s);
                 }
             }
             self.maybe_finish_close(s);
@@ -1762,6 +1788,7 @@ impl Association {
             .get(&stream)
             .is_some_and(|c| c.in_reset && c.out_reset == OutReset::Done);
         if done {
+            self.reset_queued.remove(&stream);
             if let Some(ch) = self.channels.remove(&stream) {
                 self.channel_label_bytes = self
                     .channel_label_bytes
@@ -1777,7 +1804,10 @@ impl Association {
 
     /// Starts an Outgoing SSN Reset Request for closing channels whose data all has TSNs.
     fn maybe_send_reset(&mut self, now: Instant) {
-        if self.out_request.is_some() || !self.state.connected() {
+        if self.out_request.is_some()
+            || !self.state.connected()
+            || (self.forced_out.is_empty() && self.reset_queued.is_empty())
+        {
             return;
         }
         let max = (self.cfg.mtu.saturating_sub(12 + 4 + 16)) / 2;
@@ -1788,18 +1818,28 @@ impl Association {
                 None => break,
             }
         }
-        for (&s, ch) in &self.channels {
+        let mut stale = Vec::new();
+        for &s in &self.reset_queued {
             if streams.len() >= max {
                 break;
             }
-            if ch.out_reset == OutReset::Queued && self.tx.pending_on(s) == 0 {
-                streams.push(s);
+            match self.channels.get(&s) {
+                Some(ch) if ch.out_reset == OutReset::Queued => {
+                    if self.tx.pending_on(s) == 0 {
+                        streams.push(s);
+                    }
+                }
+                _ => stale.push(s),
             }
+        }
+        for s in stale {
+            self.reset_queued.remove(&s);
         }
         if streams.is_empty() {
             return;
         }
         for s in &streams {
+            self.reset_queued.remove(s);
             if let Some(ch) = self.channels.get_mut(s) {
                 ch.out_reset = OutReset::InFlight;
             }
@@ -2006,5 +2046,43 @@ mod tests {
         });
         assert_eq!(a.partial_bytes, 0);
         assert!(a.channels[&0].partial.is_empty());
+    }
+
+    /// `forced_out` is capped and deduplicated in O(log n), `reset_queued` tracks only
+    /// closing channels, and SSN/TSN reset clears partial buffers cleanly.
+    #[test]
+    fn reconfig_forced_out_cap_and_reset_queued_tracking() {
+        let now = Instant::now();
+        let mut a = assoc(Config::new(true));
+        a.state = State::Established;
+        let many: Vec<u16> = (0..(MAX_FORCED_OUT as u16 + 200)).collect();
+        a.on_incoming_reset(0, &many);
+        assert_eq!(a.forced_out.len(), MAX_FORCED_OUT);
+
+        // Open two channels and close one: only the closing stream enters `reset_queued`
+        // while its DCEP ACK is still queued in `tx`.
+        a.forced_out.clear();
+        a.incoming_req = None;
+        a.on_dcep(10, &open("ch", ""));
+        a.on_dcep(11, &open("ch2", ""));
+        assert!(a.reset_queued.is_empty());
+        a.close_channel(now, 10);
+        assert!(a.reset_queued.contains(&10) && a.reset_queued.len() == 1);
+        // Once the queued DCEP ACK is assigned a TSN, `maybe_send_reset` pops stream 10
+        // from `reset_queued` and starts the outgoing reset request.
+        a.peer = Some(Peer {
+            tag: 1,
+            initial_tsn: 1,
+            a_rwnd: 65536,
+            forward_tsn: true,
+            i_data: false,
+            zero_checksum: false,
+        });
+        while a.poll_transmit(now).is_some() {}
+        assert!(a.reset_queued.is_empty());
+        assert_eq!(
+            a.out_request.as_ref().map(|r| &r.streams[..]),
+            Some(&[10][..])
+        );
     }
 }

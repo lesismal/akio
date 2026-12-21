@@ -37,6 +37,8 @@ const INITIAL_RTO_US: u64 = 1_000_000;
 const MAX_RTO_US: u64 = 30_000_000;
 const CONNECT_TIMEOUTS: u32 = 2;
 const DATA_TIMEOUTS: u32 = 7;
+/// Most fast retransmissions (SACK-hole or duplicate-ACK) allowed for one packet.
+const MAX_FAST_RTX: u8 = 3;
 const TARGET_DELAY_US: f64 = 100_000.0;
 const MAX_CWND_INCREASE: f64 = 3000.0;
 const MIN_WINDOW: f64 = (2 * PAYLOAD_SIZE) as f64;
@@ -178,6 +180,7 @@ struct Out {
     transmissions: u32,
     acked: bool,
     need_resend: bool,
+    fast_rtx: u8,
 }
 
 /// One uTP connection without I/O.
@@ -285,6 +288,7 @@ impl Connection {
             transmissions: 0,
             acked: false,
             need_resend: true,
+            fast_rtx: 0,
         });
         c.try_send(now, send);
         c
@@ -489,6 +493,7 @@ impl Connection {
                 transmissions: 0,
                 acked: false,
                 need_resend: false,
+                fast_rtx: 0,
             });
             let i = self.out.len() - 1;
             self.transmit(i, now, send);
@@ -505,6 +510,7 @@ impl Connection {
                 transmissions: 0,
                 acked: false,
                 need_resend: false,
+                fast_rtx: 0,
             });
             let i = self.out.len() - 1;
             self.transmit(i, now, send);
@@ -617,10 +623,12 @@ impl Connection {
         let srtt = self.srtt.max(1_000);
         if (self.dup_acks == 3 || sack_hole)
             && self.out.front().is_some_and(|o| {
+                let min_gap = srtt.saturating_mul(1u64 << o.fast_rtx.min(4));
                 !o.acked
                     && o.transmissions > 0
                     && !o.need_resend
-                    && now.saturating_sub(o.sent_at) >= srtt
+                    && o.fast_rtx < MAX_FAST_RTX
+                    && now.saturating_sub(o.sent_at) >= min_gap
             })
         {
             self.dup_acks = 0;
@@ -628,6 +636,7 @@ impl Connection {
             self.on_loss(seq);
             let n = self.out[0].payload.len();
             self.in_flight = self.in_flight.saturating_sub(n);
+            self.out[0].fast_rtx += 1;
             self.out[0].need_resend = true;
         }
         // Drop acknowledged packets at the front.
@@ -1015,5 +1024,47 @@ mod tests {
         assert!(Header::parse(&with_sack).is_none());
         assert!(!is_utp(b"d1:ad"));
         assert!(!is_utp(&[0u8; 20]));
+    }
+
+    #[test]
+    fn fast_retransmit_is_one_shot_per_packet() {
+        let mut p = Pair::new();
+        p.step(0, false);
+        assert!(p.a.is_connected());
+
+        // Queue 5 full packets from a.
+        let mut out = Vec::new();
+        p.a.write(&vec![0xAB; PAYLOAD_SIZE * 5], p.now, &mut out)
+            .unwrap();
+        assert!(out.len() >= 4);
+        let front_seq = p.a.out.front().unwrap().seq;
+        let ack_before_front = front_seq.wrapping_sub(1);
+
+        // Repeatedly send STATE packets with a SACK hole at front+3 (bit 2 -> ack+4 = front+3).
+        let state_hdr = Header {
+            typ: ST_STATE,
+            ext: EXT_SACK,
+            conn_id: p.a.recv_id(),
+            ts: 0,
+            ts_diff: 0,
+            wnd: RECV_WINDOW as u32,
+            seq: 10,
+            ack: ack_before_front,
+        };
+        let sack = [0b0000_0100u8, 0, 0, 0];
+        let mut retransmits = 0usize;
+        let mut now = p.now;
+        for _ in 0..20 {
+            now += 500_000;
+            let mut sent = Vec::new();
+            let mut ev = Vec::new();
+            p.a.on_packet(&state_hdr, Some(&sack), &[], now, &mut sent, &mut ev);
+            retransmits += sent.len();
+        }
+        assert_eq!(
+            retransmits,
+            usize::from(MAX_FAST_RTX),
+            "packet fast retransmissions must be bounded"
+        );
     }
 }

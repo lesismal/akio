@@ -78,11 +78,72 @@ impl Endpoint {
     }
 }
 
+/// A `TcpStream` that enforces one wall-clock deadline across every `read` and `write` by
+/// setting `SO_RCVTIMEO`/`SO_SNDTIMEO` to the remaining budget and failing with `TimedOut` once
+/// it runs out.
+#[derive(Debug)]
+struct DeadlineTcp {
+    inner: TcpStream,
+    deadline: Option<Instant>,
+}
+
+impl DeadlineTcp {
+    fn new(inner: TcpStream, deadline: Option<Instant>) -> DeadlineTcp {
+        DeadlineTcp { inner, deadline }
+    }
+
+    fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
+    }
+
+    fn remaining(&self) -> io::Result<Option<Duration>> {
+        let Some(d) = self.deadline else {
+            return Ok(None);
+        };
+        let left = d.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for DeadlineTcp {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(left) = self.remaining()? {
+            self.inner.set_read_timeout(Some(left))?;
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl Write for DeadlineTcp {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(left) = self.remaining()? {
+            self.inner.set_write_timeout(Some(left))?;
+        }
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// A connection: plain TCP or TLS over it.
 #[derive(Debug)]
 enum Conn {
-    Plain(TcpStream),
-    Tls(Box<Stream<TcpStream>>),
+    Plain(DeadlineTcp),
+    Tls(Box<Stream<DeadlineTcp>>),
+}
+
+impl Conn {
+    fn set_deadline(&mut self, deadline: Option<Instant>) {
+        match self {
+            Conn::Plain(s) => s.set_deadline(deadline),
+            Conn::Tls(s) => s.get_mut().set_deadline(deadline),
+        }
+    }
 }
 
 impl Read for Conn {
@@ -101,17 +162,14 @@ pub(crate) trait TimedRead: Read {
 
 impl TimedRead for Conn {
     fn arm_deadline(&mut self, deadline: Option<Instant>) -> io::Result<()> {
+        self.set_deadline(deadline);
         let Some(deadline) = deadline else {
             return Ok(());
         };
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if deadline.saturating_duration_since(Instant::now()).is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        match self {
-            Conn::Plain(s) => s.set_read_timeout(Some(left)),
-            Conn::Tls(s) => s.get_ref().set_read_timeout(Some(left)),
-        }
+        Ok(())
     }
 }
 
@@ -206,11 +264,15 @@ impl Client {
 
     fn connect(&self) -> io::Result<Conn> {
         let tcp = connect_tcp(&self.ep, self.timeout)?;
+        let handshake_deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout too large"))?;
         match &self.tls {
-            None => Ok(Conn::Plain(tcp)),
+            None => Ok(Conn::Plain(DeadlineTcp::new(tcp, None))),
             Some((cfg, name)) => {
-                let mut s = Stream::client(cfg, name, tcp)?;
+                let mut s = Stream::client(cfg, name, DeadlineTcp::new(tcp, Some(handshake_deadline)))?;
                 s.handshake()?;
+                s.get_mut().set_deadline(None);
                 Ok(Conn::Tls(Box::new(s)))
             }
         }
@@ -236,9 +298,6 @@ impl Client {
     }
 
     fn try_post(&mut self, path: &str, content_type: &str, body: &[u8]) -> io::Result<Response> {
-        let deadline = Instant::now()
-            .checked_add(self.timeout)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout too large"))?;
         if self.conn.is_none() {
             self.conn = Some(self.connect()?);
         }
@@ -260,10 +319,17 @@ impl Client {
                 head.push_str("\r\n");
             }
             head.push_str("\r\n");
+            let write_deadline = Instant::now()
+                .checked_add(self.timeout)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout too large"))?;
+            s.set_deadline(Some(write_deadline));
             s.write_all(head.as_bytes())?;
             s.write_all(body)?;
             s.flush()?;
-            read_response(s, Some(deadline))
+            let read_deadline = Instant::now()
+                .checked_add(self.timeout)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout too large"))?;
+            read_response(s, Some(read_deadline))
         })();
         match res {
             Ok(r) => {
@@ -538,5 +604,106 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn slow_tls_handshake_is_cut_at_one_overall_deadline() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 512];
+            let _ = sock.read(&mut buf);
+            // Trickle a TLS handshake record header + body 1 byte at a time so each per-syscall
+            // read succeeds before the per-call timeout, testing the overall deadline.
+            let record = [0x16u8, 0x03, 0x03, 0x04, 0x00];
+            for &b in &record {
+                if sock.write_all(&[b]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            for _ in 0..1024 {
+                if sock.write_all(&[0u8]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+
+        let ep = Endpoint::parse(&format!("https://127.0.0.1:{}", addr.port())).unwrap();
+        let cfg = ClientConfig::builder()
+            .insecure_skip_verify()
+            .build()
+            .unwrap();
+        let mut client = Client::new(
+            ep,
+            Duration::from_millis(120),
+            Vec::new(),
+            Some((cfg, "localhost".to_owned())),
+        );
+        let start = Instant::now();
+        let err = client.post("/v1/traces", "application/x-protobuf", b"x").unwrap_err();
+        assert!(
+            matches!(
+                err.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+            "unexpected error kind: {err}"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "handshake took {:?}",
+            start.elapsed()
+        );
+        let _ = server.join();
+    }
+
+    #[test]
+    fn slow_request_write_is_cut_at_one_overall_deadline() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done2 = done.clone();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 64];
+            // Drain slowly so the sender blocks after filling the kernel send buffer, yet makes
+            // partial progress if it only used a per-syscall timeout.
+            while !done2.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(20));
+                if sock.read(&mut buf).unwrap_or(0) == 0 {
+                    break;
+                }
+            }
+        });
+
+        let ep = Endpoint::parse(&format!("http://127.0.0.1:{}", addr.port())).unwrap();
+        let mut client = Client::new(ep, Duration::from_millis(120), Vec::new(), None);
+        // 8 MiB exceeds the loopback socket buffer so write_all cannot complete in one syscall.
+        let body = vec![b'a'; 8 << 20];
+        let start = Instant::now();
+        let err = client
+            .post("/v1/traces", "application/x-protobuf", &body)
+            .unwrap_err();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            matches!(
+                err.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+            "unexpected error kind: {err}"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "write took {:?}",
+            start.elapsed()
+        );
+        let _ = server.join();
     }
 }

@@ -27,7 +27,7 @@ use std::{
     collections::HashMap,
     fmt,
     sync::{
-        Arc, Mutex, MutexGuard, Weak,
+        Arc, Mutex, MutexGuard, TryLockError, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -218,7 +218,7 @@ impl Default for WhipConfig {
 }
 
 struct Entry {
-    session: Box<dyn WebRtcSession>,
+    session: Mutex<Box<dyn WebRtcSession>>,
     /// The effective query token the offer was authorized with (the URL query, or
     /// `token=<Bearer>`), if it carried one. DELETE and PATCH must present it again.
     auth: Option<String>,
@@ -228,7 +228,7 @@ struct Inner {
     hub: Hub,
     engine: Arc<dyn WebRtcEngine>,
     cfg: WhipConfig,
-    sessions: Mutex<HashMap<String, Entry>>,
+    sessions: Mutex<HashMap<String, Arc<Entry>>>,
     /// WHEP offers waiting for a publisher, bounded by [`WhipConfig::max_play_waiters`].
     waiters: Mutex<HashMap<u64, Arc<Waiter>>>,
     next_waiter: AtomicU64,
@@ -334,16 +334,37 @@ impl WhipServer {
         lock(&self.0.waiters).len()
     }
 
+    /// Probes sessions outside the map lock and collects those that have closed on their own.
+    /// A session whose per-session mutex is busy (e.g. running `trickle`) is treated as active
+    /// so slow callbacks never stall other clients.
+    fn collect_closed(&self) -> Vec<(String, Arc<Entry>)> {
+        let snapshot: Vec<(String, Arc<Entry>)> = {
+            let map = lock(&self.0.sessions);
+            map.iter().map(|(k, e)| (k.clone(), e.clone())).collect()
+        };
+        snapshot
+            .into_iter()
+            .filter(|(_, e)| match e.session.try_lock() {
+                Ok(g) => g.is_closed(),
+                Err(TryLockError::Poisoned(p)) => p.into_inner().is_closed(),
+                Err(TryLockError::WouldBlock) => false,
+            })
+            .collect()
+    }
+
     /// The number of live sessions (sessions that ended on their own are dropped first).
     pub fn sessions(&self) -> usize {
+        let closed = self.collect_closed();
         let (n, ended) = {
             let mut map = lock(&self.0.sessions);
-            let ended: Vec<String> = map
-                .iter()
-                .filter(|(_, e)| e.session.is_closed())
-                .map(|(k, _)| k.clone())
-                .collect();
-            let ended: Vec<Entry> = ended.iter().filter_map(|k| map.remove(k)).collect();
+            let mut ended = Vec::new();
+            for (k, entry) in closed {
+                if map.get(&k).is_some_and(|cur| Arc::ptr_eq(cur, &entry)) {
+                    if let Some(removed) = map.remove(&k) {
+                        ended.push(removed);
+                    }
+                }
+            }
             (map.len(), ended)
         };
         drop(ended); // outside the lock: dropping a session may unpublish
@@ -359,9 +380,9 @@ impl WhipServer {
                 d.respond(self.error_response(&WhipError::Hub(HubError::Closed)));
             }
         }
-        let all: Vec<Entry> = lock(&self.0.sessions).drain().map(|(_, e)| e).collect();
-        for mut e in all {
-            e.session.close();
+        let all: Vec<Arc<Entry>> = lock(&self.0.sessions).drain().map(|(_, e)| e).collect();
+        for e in all {
+            lock(&e.session).close();
         }
     }
 
@@ -435,14 +456,17 @@ impl WhipServer {
         let Answer { sdp, session } = answer;
         let mut session = Some(session);
         let max = self.0.cfg.max_sessions;
+        let closed = self.collect_closed();
         let (ended, rejected, made) = {
             let mut map = lock(&self.0.sessions);
-            let ended_ids: Vec<String> = map
-                .iter()
-                .filter(|(_, e)| e.session.is_closed())
-                .map(|(k, _)| k.clone())
-                .collect();
-            let ended: Vec<Entry> = ended_ids.iter().filter_map(|k| map.remove(k)).collect();
+            let mut ended = Vec::new();
+            for (k, entry) in closed {
+                if map.get(&k).is_some_and(|cur| Arc::ptr_eq(cur, &entry)) {
+                    if let Some(removed) = map.remove(&k) {
+                        ended.push(removed);
+                    }
+                }
+            }
             let rejected = if self.0.closed.load(Ordering::Acquire) {
                 Some(HubError::Closed)
             } else if max > 0 && map.len() >= max {
@@ -455,10 +479,10 @@ impl WhipServer {
                 let location = format!("{}/{id}", self.0.cfg.resource_prefix.trim_end_matches('/'));
                 map.insert(
                     id.clone(),
-                    Entry {
-                        session: session.take().expect("session"),
+                    Arc::new(Entry {
+                        session: Mutex::new(session.take().expect("session")),
                         auth,
-                    },
+                    }),
                 );
                 Some((id, location))
             } else {
@@ -666,14 +690,22 @@ impl WhipServer {
 
     fn delete(&self, ctx: &mut Context) {
         let id = ctx.param("id").unwrap_or("").to_owned();
-        if session_forbidden(ctx, &self.0.sessions, &id) {
-            let resp = self.cors(Response::text(403, "forbidden"));
-            return ctx.respond(resp);
-        }
-        let entry = lock(&self.0.sessions).remove(&id);
+        let entry = {
+            let mut map = lock(&self.0.sessions);
+            if let Some(e) = map.get(&id) {
+                if entry_forbidden(ctx, e) {
+                    drop(map);
+                    let resp = self.cors(Response::text(403, "forbidden"));
+                    return ctx.respond(resp);
+                }
+                map.remove(&id)
+            } else {
+                None
+            }
+        };
         let resp = match entry {
-            Some(mut e) => {
-                e.session.close();
+            Some(e) => {
+                lock(&e.session).close();
                 Response::new(200)
             }
             None => Response::text(404, "no such session"),
@@ -696,14 +728,15 @@ impl WhipServer {
             return ctx.respond(resp);
         }
         let frag = String::from_utf8_lossy(ctx.body()).into_owned();
-        if session_forbidden(ctx, &self.0.sessions, &id) {
+        let entry = lock(&self.0.sessions).get(&id).cloned();
+        let Some(entry) = entry else {
+            return self.error(ctx, &WhipError::Hub(HubError::NotFound));
+        };
+        if entry_forbidden(ctx, &entry) {
             let resp = self.cors(Response::text(403, "forbidden"));
             return ctx.respond(resp);
         }
-        let r = match lock(&self.0.sessions).get_mut(&id) {
-            Some(e) => e.session.trickle(&frag),
-            None => Err(WhipError::Hub(HubError::NotFound)),
-        };
+        let r = lock(&entry.session).trickle(&frag);
         match r {
             Ok(()) => {
                 let resp = self.cors(Response::new(204));
@@ -729,12 +762,8 @@ fn credential(ctx: &Context) -> Option<String> {
     (!query.is_empty()).then_some(query)
 }
 
-/// Whether a session operation names a session whose offer credential is not presented.
-fn session_forbidden(ctx: &Context, sessions: &Mutex<HashMap<String, Entry>>, id: &str) -> bool {
-    let map = lock(sessions);
-    let Some(e) = map.get(id) else {
-        return false;
-    };
+/// Whether a session operation fails to present the session's offer credential.
+fn entry_forbidden(ctx: &Context, e: &Entry) -> bool {
     match &e.auth {
         None => false,
         Some(a) => credential(ctx).as_deref() != Some(a.as_str()),
@@ -1316,6 +1345,137 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(hub.stream_info("live/g").is_none_or(|s| s.subscribers == 0));
+        engine.shutdown();
+        engine.wait();
+    }
+
+    /// A slow `WebRtcSession::trickle` callback must not hold the server-wide session table lock
+    /// or block `sessions()`, new offers, or operations on other sessions.
+    #[test]
+    fn trickle_does_not_hold_session_table_lock() {
+        use std::sync::mpsc;
+
+        struct BlockingSession {
+            entered: Option<mpsc::Sender<()>>,
+            release: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        }
+        impl WebRtcSession for BlockingSession {
+            fn trickle(&mut self, _frag: &str) -> Result<(), WhipError> {
+                if let Some(tx) = self.entered.take() {
+                    let _ = tx.send(());
+                }
+                let (m, cv) = &*self.release;
+                let mut g = m.lock().unwrap();
+                while !*g {
+                    g = cv.wait(g).unwrap();
+                }
+                Ok(())
+            }
+            fn close(&mut self) {}
+        }
+
+        struct BlockingEngine {
+            entered: Mutex<Option<mpsc::Sender<()>>>,
+            release: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        }
+        impl WebRtcEngine for BlockingEngine {
+            fn publish(&self, info: &OfferInfo, p: Publisher) -> Result<Answer, WhipError> {
+                p.set_tracks(Arc::from(vec![Track::new(Codec::Opus, vec![])]));
+                let session: Box<dyn WebRtcSession> = if info.path == "live/slow" {
+                    Box::new(BlockingSession {
+                        entered: self.entered.lock().unwrap().take(),
+                        release: self.release.clone(),
+                    })
+                } else {
+                    Box::new(EchoSession {
+                        closed: Arc::new(AtomicUsize::new(0)),
+                        _publisher: Some(p),
+                    })
+                };
+                Ok(Answer::new("v=0\r\ns=ok\r\n", session))
+            }
+            fn play(&self, _info: &OfferInfo, _hub: &Hub) -> Result<Answer, WhipError> {
+                Err(WhipError::Unsupported)
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let hub = Hub::default();
+        let srv = WhipServer::new(
+            hub,
+            Arc::new(BlockingEngine {
+                entered: Mutex::new(Some(tx)),
+                release: release.clone(),
+            }),
+            WhipConfig::default(),
+        );
+        let engine = Engine::builder()
+            .io_threads(4)
+            .listen(
+                Listener::tcp("127.0.0.1:0".parse().unwrap())
+                    .serve(serve(srv.routes(Router::new()))),
+            )
+            .build()
+            .unwrap();
+        engine.start().unwrap();
+        let addr = engine.local_addrs()[0];
+
+        let r1 = post(addr, "/whip/live/slow", "application/sdp", OFFER);
+        assert!(r1.starts_with("HTTP/1.1 201"), "{r1}");
+        let loc1 = r1
+            .lines()
+            .find_map(|l| l.strip_prefix("Location: "))
+            .unwrap()
+            .trim()
+            .to_owned();
+
+        // Start a PATCH on session 1 that blocks inside trickle().
+        let patch_thread = std::thread::spawn(move || {
+            http(
+                addr,
+                &format!(
+                    "PATCH {loc1} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer abc\r\nContent-Type: application/trickle-ice-sdpfrag\r\nContent-Length: 9\r\n\r\ncandidate"
+                ),
+            )
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("trickle entered");
+
+        // While session 1 is blocked inside trickle(), sessions(), creating session 2, patching
+        // session 2 and deleting session 2 must all proceed without blocking.
+        assert_eq!(srv.sessions(), 1);
+        let r2 = post(addr, "/whip/live/fast", "application/sdp", OFFER);
+        assert!(r2.starts_with("HTTP/1.1 201"), "{r2}");
+        let loc2 = r2
+            .lines()
+            .find_map(|l| l.strip_prefix("Location: "))
+            .unwrap()
+            .trim()
+            .to_owned();
+        let p2 = http(
+            addr,
+            &format!(
+                "PATCH {loc2} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer abc\r\nContent-Type: application/trickle-ice-sdpfrag\r\nContent-Length: 9\r\n\r\ncandidate"
+            ),
+        );
+        assert!(p2.starts_with("HTTP/1.1 204"), "{p2}");
+        let d2 = http(
+            addr,
+            &format!(
+                "DELETE {loc2} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer abc\r\n\r\n"
+            ),
+        );
+        assert!(d2.starts_with("HTTP/1.1 200"), "{d2}");
+
+        // Unblock session 1's trickle and finish cleanly.
+        {
+            let (m, cv) = &*release;
+            *m.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        let p1 = patch_thread.join().unwrap();
+        assert!(p1.starts_with("HTTP/1.1 204"), "{p1}");
         engine.shutdown();
         engine.wait();
     }

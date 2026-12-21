@@ -34,6 +34,11 @@ pub(crate) struct RecvSide {
     pub done: bool,
     /// The application holds reads: data stays here and the window is not extended.
     pub held: bool,
+    /// Bytes pushed as `Event::StreamData` not yet consumed by the application handler
+    /// (used when `Connection::defer_rx_credit` is enabled).
+    pub unconsumed: u64,
+    /// Whether a `StreamData(..., fin = true)` event is still unconsumed by the handler.
+    pub fin_unconsumed: bool,
 }
 
 #[derive(Debug, Default)]
@@ -376,9 +381,19 @@ impl Connection {
             while self.peer_opened[d] <= id.index() {
                 let nid = StreamId::new(id.initiator(), id.dir(), self.peer_opened[d]);
                 self.peer_opened[d] += 1;
-                let s = self.new_stream(nid);
+                let mut s = self.new_stream(nid);
+                if self.rx_early {
+                    s.early = true;
+                    self.early_streams.insert(u64::from(nid));
+                }
                 self.streams.insert(u64::from(nid), s);
                 self.events.push_back(Event::StreamOpened(nid));
+            }
+        }
+        if self.rx_early {
+            self.early_streams.insert(raw);
+            if let Some(s) = self.streams.get_mut(&raw) {
+                s.early = true;
             }
         }
         Ok(self.streams.get_mut(&raw))
@@ -450,19 +465,25 @@ impl Connection {
         }
         // Chunks go straight into the event queue (two temporary vectors per delivery showed up
         // in HTTP/3 profiles); the last one gets the FIN once the stream is known to be done.
-        let mut delivered = 0u64;
+        let mut delivered_queued = 0u64;
+        let mut delivered_dropped = 0u64;
         let mut n = 0;
         while let Some(c) = r.buf.pop() {
-            delivered += c.len() as u64;
+            let len = c.len() as u64;
             if r.stop_sent.is_none() {
+                delivered_queued += len;
                 self.events.push_back(Event::StreamData(id, c, false));
                 n += 1;
+            } else {
+                delivered_dropped += len;
             }
         }
         let finished = r.buf.finished();
+        let mut fin_queued = false;
         if finished && n > 0 {
             if let Some(Event::StreamData(_, _, fin)) = self.events.back_mut() {
                 *fin = true;
+                fin_queued = true;
             }
         }
         if finished && !r.fin_delivered {
@@ -470,20 +491,66 @@ impl Connection {
             if n == 0 && r.stop_sent.is_none() {
                 self.events
                     .push_back(Event::StreamData(id, Bytes::new(), true));
+                fin_queued = true;
             }
         }
-        let read = r.buf.read_offset();
-        if !finished && r.buf.final_size.is_none() && r.max_data - read < window / 2 {
-            r.max_data = read + window;
+        if self.defer_rx_credit {
+            r.unconsumed += delivered_queued;
+            if fin_queued {
+                r.fin_unconsumed = true;
+            }
+        }
+        let consumed = r.buf.read_offset().saturating_sub(r.unconsumed);
+        if !finished
+            && r.buf.final_size.is_none()
+            && r.max_data.saturating_sub(consumed) < window / 2
+        {
+            r.max_data = consumed + window;
             self.pending.max_stream_data.insert(raw);
         }
         if finished {
             r.done = true;
         }
-        self.credit_conn(delivered);
+        let credit_now = if self.defer_rx_credit {
+            delivered_dropped
+        } else {
+            delivered_queued + delivered_dropped
+        };
+        if credit_now > 0 {
+            self.credit_conn(credit_now);
+        }
         if finished {
             self.maybe_free(raw);
         }
+    }
+
+    /// Accounts for `Event::StreamData(id, len, fin)` after the handler has processed it:
+    /// extends stream and connection flow-control windows and retires finished peer streams.
+    pub(crate) fn on_stream_data_consumed(&mut self, id: StreamId, len: usize, fin: bool) {
+        if !self.defer_rx_credit {
+            return;
+        }
+        let raw = u64::from(id);
+        let window = self.cfg.transport.stream_receive_window;
+        if let Some(r) = self.streams.get_mut(&raw).and_then(|s| s.recv.as_mut()) {
+            r.unconsumed = r.unconsumed.saturating_sub(len as u64);
+            if fin {
+                r.fin_unconsumed = false;
+            }
+            let consumed = r.buf.read_offset().saturating_sub(r.unconsumed);
+            if !r.held
+                && !r.done
+                && r.buf.final_size.is_none()
+                && r.max_data.saturating_sub(consumed) < window / 2
+            {
+                r.max_data = consumed + window;
+                self.pending.max_stream_data.insert(raw);
+            }
+        }
+        if len > 0 {
+            self.credit_conn(len as u64);
+        }
+        self.maybe_free(raw);
     }
 
     /// `n` bytes were consumed: extend the connection window when half of it is used.
@@ -669,7 +736,10 @@ impl Connection {
             .send
             .as_ref()
             .is_none_or(|x| x.buf.all_acked() || x.reset.is_some_and(|r| r.2));
-        let recv_done = s.recv.as_ref().is_none_or(|x| x.done);
+        let recv_done = s
+            .recv
+            .as_ref()
+            .is_none_or(|x| x.done && x.unconsumed == 0 && !x.fin_unconsumed);
         if !(send_done && recv_done) {
             return;
         }
@@ -777,5 +847,82 @@ mod tests {
         }
         let r = &c.streams.get(&0).unwrap().recv.as_ref().unwrap().buf;
         assert!(r.fragments() < max, "{} >= {max}", r.fragments());
+    }
+
+    #[test]
+    fn zero_rtt_reset_and_stop_sending_mark_stream_early() {
+        let (mut sim, _) = server();
+        let c = sim.sconn();
+        // Implicitly open stream 0 via 0-RTT RESET_STREAM.
+        c.rx_early = true;
+        c.on_reset_stream(0, 42, 0).unwrap();
+        c.rx_early = false;
+        assert!(
+            c.is_early(StreamId::from_raw(0)),
+            "0-RTT RESET_STREAM must mark stream as early"
+        );
+        // Implicitly open stream 4 via 0-RTT STOP_SENDING.
+        c.rx_early = true;
+        c.on_stop_sending(4, 7).unwrap();
+        c.rx_early = false;
+        assert!(
+            c.is_early(StreamId::from_raw(4)),
+            "0-RTT STOP_SENDING must mark stream as early"
+        );
+        // Stream 8 opened in 1-RTT must NOT be marked early.
+        c.on_reset_stream(8, 1, 0).unwrap();
+        assert!(!c.is_early(StreamId::from_raw(8)));
+    }
+
+    #[test]
+    fn deferred_rx_credit_holds_windows_and_stream_retirement_until_consumed() {
+        let (mut sim, _) = server();
+        let c = sim.sconn();
+        c.set_defer_rx_credit(true);
+        let stream_win = c.cfg.transport.stream_receive_window;
+        let conn_win = c.cfg.transport.receive_window.unwrap();
+        let init_max_streams = c.local_max_streams[0];
+
+        // Fill more than half of the stream window: with deferred credit, neither stream nor
+        // connection window advances until the handler consumes the queued StreamData.
+        let chunk = (stream_win / 2 + 1024) as usize;
+        c.on_stream_frame(0, 0, Bytes::from(vec![b'a'; chunk]), false)
+            .unwrap();
+        assert_eq!(
+            c.streams.get(&0).unwrap().recv.as_ref().unwrap().max_data,
+            stream_win
+        );
+        assert_eq!(c.rx_max_data, conn_win);
+        assert!(!c.pending.max_stream_data.contains(&0));
+        assert!(!c.pending.max_data);
+
+        // Sending past the initial stream window while unconsumed fails with FLOW_CONTROL_ERROR.
+        let rest = (stream_win as usize) - chunk;
+        c.on_stream_frame(0, chunk as u64, Bytes::from(vec![b'b'; rest]), false)
+            .unwrap();
+        let err = c
+            .on_stream_frame(0, stream_win, Bytes::from_static(b"x"), false)
+            .unwrap_err();
+        assert_eq!(err.code, code::FLOW_CONTROL_ERROR);
+
+        // Once the handler consumes the queued chunks, stream credit extends.
+        c.on_stream_data_consumed(StreamId::from_raw(0), chunk, false);
+        assert_eq!(
+            c.streams.get(&0).unwrap().recv.as_ref().unwrap().max_data,
+            chunk as u64 + stream_win
+        );
+        assert!(c.pending.max_stream_data.contains(&0));
+
+        // Finishing a uni stream does not retire it (nor grant MAX_STREAMS) until FIN is consumed.
+        let uni = StreamId::new(Side::Client, Dir::Uni, 0);
+        let init_uni_max = c.local_max_streams[1];
+        c.on_stream_frame(u64::from(uni), 0, Bytes::from_static(b"hi"), true)
+            .unwrap();
+        assert!(c.streams.contains_key(&u64::from(uni)));
+        assert_eq!(c.local_max_streams[1], init_uni_max);
+        assert_eq!(c.local_max_streams[0], init_max_streams);
+        c.on_stream_data_consumed(uni, 2, true);
+        assert!(!c.streams.contains_key(&u64::from(uni)));
+        assert_eq!(c.local_max_streams[1], init_uni_max + 1);
     }
 }

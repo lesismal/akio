@@ -548,8 +548,12 @@ mod tests {
         );
         let mut el = Element::new(Name::new("urn:x", "a"));
         el.children.push(xml::Node::Text("v w\n%".into()));
-        props.patch(&p("/sp ace/f"), vec![Patch::Set(el.clone())]);
-        props.patch(&p("/gone"), vec![Patch::Set(el.clone())]);
+        props
+            .patch(&p("/sp ace/f"), vec![Patch::Set(el.clone())])
+            .unwrap();
+        props
+            .patch(&p("/gone"), vec![Patch::Set(el.clone())])
+            .unwrap();
         let l = locks
             .lock(crate::lock::NewLock {
                 root: p("/sp ace/f"),
@@ -608,7 +612,7 @@ mod tests {
                 },
             );
         });
-        versions.new_vcc(&p("/sp ace"));
+        versions.new_vcc(&p("/sp ace")).unwrap();
         let parts = Parts {
             props: &props,
             locks: Some(&locks),

@@ -145,6 +145,11 @@ pub struct H3Config {
     /// it unless the service sets one, as hyper's `auto_date_header(false)` and fasthttp's
     /// `NoDefaultDate` do (ADR-238).
     pub date_header: bool,
+    /// Most response bytes queued across all streams of one connection waiting for QUIC
+    /// send-buffer room (`0` disables the limit; default 16 MiB, matching QUIC's default
+    /// `send_buffer`). A response that would pass the limit is not queued and its stream is
+    /// reset with `H3_EXCESSIVE_LOAD`.
+    pub max_conn_pending_bytes: usize,
 }
 
 impl Default for H3Config {
@@ -157,6 +162,7 @@ impl Default for H3Config {
             handlers_on_logical_pool: false,
             qpack_encoder_capacity: 4096,
             date_header: true,
+            max_conn_pending_bytes: 16 << 20,
         }
     }
 }
@@ -206,7 +212,7 @@ fn serve_inner<S: Service>(
     QuicServer::new(quic, move |c: &Connection| {
         let out = H3Out {
             c: c.clone(),
-            outs: Arc::default(),
+            outs: Arc::new(Outs::new(cfg.max_conn_pending_bytes)),
             drains: Arc::default(),
             gones: Arc::default(),
             enc: None,
@@ -1520,7 +1526,7 @@ impl<S: Service> QuicHandler for ServerConn<S> {
 
     fn on_stream_stopped(&mut self, _c: &Connection, id: StreamId, _code: u64) {
         // The response is not wanted any more: what waits for it is dropped.
-        lock(&self.out.outs).remove(&id);
+        self.out.outs.remove(&id);
         run_drain(&self.out.drains, id);
         self.out.gones.run(id);
     }
@@ -1564,7 +1570,7 @@ impl<S: Service> QuicHandler for ServerConn<S> {
             r.finish_sink(None);
         }
         self.uni.clear();
-        lock(&self.out.outs).clear();
+        self.out.outs.clear();
         let drains: Vec<_> = lock(&self.out.drains).drain().map(|(_, f)| f).collect();
         for f in drains {
             f();
@@ -1755,6 +1761,7 @@ fn with_lower<R>(n: &str, f: impl FnOnce(&[u8]) -> R) -> R {
 /// `host` dropped, CR and LF removed from values), then `date` when `add_date` and the headers
 /// have none, then `content-length` when given and the headers have none. With `enc` (the
 /// connection's QPACK encoder and the stream), fields may be dynamic table references.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn put_head(
     out: &mut Vec<u8>,
     status: Option<u16>,
@@ -1762,6 +1769,7 @@ pub(crate) fn put_head(
     headers: &Headers,
     add_date: bool,
     content_length: Option<u64>,
+    strip_content_length: bool,
     enc: Option<(&EncShared, StreamId)>,
 ) {
     let at = frame::begin_frame(out, frame::HEADERS);
@@ -1775,6 +1783,7 @@ pub(crate) fn put_head(
                 headers,
                 add_date,
                 content_length,
+                strip_content_length,
                 false,
                 &mut |o, n, v| qpack::encode_line(o, n, v),
             );
@@ -1787,6 +1796,7 @@ pub(crate) fn put_head(
                 headers,
                 add_date,
                 content_length,
+                strip_content_length,
                 true,
                 &mut |o, n, v| e.line(o, sec, n, v),
             );
@@ -1805,6 +1815,7 @@ fn head_lines<F: FnMut(&mut Vec<u8>, &[u8], &[u8])>(
     headers: &Headers,
     add_date: bool,
     content_length: Option<u64>,
+    strip_content_length: bool,
     dynamic: bool,
     line: &mut F,
 ) {
@@ -1821,7 +1832,12 @@ fn head_lines<F: FnMut(&mut Vec<u8>, &[u8], &[u8])>(
                 b"connection" | b"keep-alive" | b"proxy-connection" | b"transfer-encoding"
                 | b"upgrade" | b"host" => return,
                 b"date" => has_date = true,
-                b"content-length" => has_len = true,
+                b"content-length" => {
+                    if strip_content_length {
+                        return;
+                    }
+                    has_len = true;
+                }
                 _ => {}
             }
             if v.bytes().any(|b| b == b'\r' || b == b'\n') {
@@ -1870,8 +1886,63 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What waits to be sent on response streams of a connection, by stream.
-type Outs = Mutex<StreamMap<Out>>;
+/// What waits to be sent on response streams of a connection, by stream, together with the
+/// connection-wide pending byte total and limit.
+#[derive(Default)]
+struct OutsState {
+    map: StreamMap<Out>,
+    /// Total bytes held across all `Out::chunks` and `Out::tail` in `map`.
+    total_bytes: usize,
+}
+
+impl OutsState {
+    fn remove_stream(&mut self, id: &StreamId) {
+        if let Some(o) = self.map.remove(id) {
+            let held = o.held_bytes();
+            self.total_bytes = self.total_bytes.saturating_sub(held);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.total_bytes = 0;
+    }
+}
+
+struct Outs {
+    inner: Mutex<OutsState>,
+    max_bytes: usize,
+}
+
+impl Outs {
+    fn new(max_bytes: usize) -> Outs {
+        Outs {
+            inner: Mutex::new(OutsState::default()),
+            max_bytes,
+        }
+    }
+
+    fn remove(&self, id: &StreamId) {
+        lock(&self.inner).remove_stream(id);
+    }
+
+    fn clear(&self) {
+        lock(&self.inner).clear();
+    }
+
+    fn contains_key(&self, id: &StreamId) -> bool {
+        lock(&self.inner).map.contains_key(id)
+    }
+
+    fn stream_bytes(&self, id: &StreamId) -> usize {
+        lock(&self.inner).map.get(id).map_or(0, |o| o.bytes)
+    }
+
+    #[cfg(test)]
+    fn total_bytes(&self) -> usize {
+        lock(&self.inner).total_bytes
+    }
+}
 
 /// Drain waiters per stream (`BodySink::on_drain`), run once the stream's send buffer has room.
 type Drains = Mutex<StreamMap<Box<dyn FnOnce() + Send>>>;
@@ -1940,6 +2011,10 @@ impl Out {
             self.chunks.push_back(b);
         }
     }
+
+    fn held_bytes(&self) -> usize {
+        self.bytes.saturating_add(self.tail.as_ref().map_or(0, Bytes::len))
+    }
 }
 
 /// The next thing a pump does.
@@ -1955,8 +2030,8 @@ enum Step {
 /// run from inside `send` and pump again).
 fn pump(c: &Connection, outs: &Arc<Outs>, id: StreamId) {
     {
-        let mut m = lock(outs);
-        let Some(o) = m.get_mut(&id) else { return };
+        let mut st = lock(&outs.inner);
+        let Some(o) = st.map.get_mut(&id) else { return };
         if o.busy {
             o.again = true;
             return;
@@ -1970,21 +2045,25 @@ fn pump(c: &Connection, outs: &Arc<Outs>, id: StreamId) {
 fn run(c: &Connection, outs: &Arc<Outs>, id: StreamId) {
     loop {
         let step = {
-            let mut m = lock(outs);
-            match m.get_mut(&id) {
+            let mut st = lock(&outs.inner);
+            match st.map.get_mut(&id) {
                 None => Step::Gone,
                 Some(o) => {
                     if let Some(b) = o.chunks.pop_front() {
-                        o.bytes -= b.len();
+                        let n = b.len();
+                        o.bytes -= n;
+                        st.total_bytes = st.total_bytes.saturating_sub(n);
                         Step::Send(b)
                     } else if let Some(f) = o.file.as_ref().filter(|f| f.off < f.end) {
                         let n = ((f.end - f.off) as usize).min(FILE_CHUNK);
                         Step::Read(f.file.clone(), f.off, n)
                     } else if let Some(t) = o.tail.take() {
+                        let n = t.len();
+                        st.total_bytes = st.total_bytes.saturating_sub(n);
                         Step::Send(t)
                     } else {
                         let fin = o.finish;
-                        m.remove(&id);
+                        st.remove_stream(&id);
                         Step::End(fin)
                     }
                 }
@@ -2001,16 +2080,20 @@ fn run(c: &Connection, outs: &Arc<Outs>, id: StreamId) {
             Step::Send(b) => match c.send(id, b.clone()) {
                 Ok(()) => {}
                 Err(akio_quic::Error::Overloaded) => {
-                    if let Some(o) = lock(outs).get_mut(&id) {
-                        o.bytes += b.len();
+                    let mut st = lock(&outs.inner);
+                    if let Some(o) = st.map.get_mut(&id) {
+                        let n = b.len();
+                        o.bytes += n;
                         o.chunks.push_front(b);
+                        st.total_bytes = st.total_bytes.saturating_add(n);
                     }
+                    drop(st);
                     if park(outs, id) {
                         return;
                     }
                 }
                 Err(_) => {
-                    lock(outs).remove(&id);
+                    outs.remove(&id);
                     return;
                 }
             },
@@ -2024,7 +2107,7 @@ fn run(c: &Connection, outs: &Arc<Outs>, id: StreamId) {
                     }
                     Ok(_) => {}
                     Err(_) => {
-                        lock(outs).remove(&id);
+                        outs.remove(&id);
                         return;
                     }
                 }
@@ -2067,7 +2150,7 @@ fn read_on_pool(r: FileRead) {
     });
     if c.resume(job).is_err() {
         // The connection's socket or the pool is gone: the response cannot go on.
-        lock(&outs).remove(&id);
+        outs.remove(&id);
         let _ = c.reset(id, code::INTERNAL_ERROR);
     }
 }
@@ -2102,19 +2185,22 @@ fn read_chunk(file: &std::fs::File, off: u64, n: usize) -> std::io::Result<Vec<u
 /// read failed (the file shrank or broke: the response cannot be completed), or the stream is
 /// gone.
 fn read_done(c: &Connection, outs: &Outs, id: StreamId, r: std::io::Result<Vec<u8>>) -> bool {
-    let mut m = lock(outs);
-    let Some(o) = m.get_mut(&id) else {
+    let mut st = lock(&outs.inner);
+    let Some(o) = st.map.get_mut(&id) else {
         return false;
     };
     match (r, o.file.as_mut()) {
         (Ok(buf), Some(f)) => {
             f.off += buf.len() as u64;
-            o.push(Bytes::from(data_frame(&buf)));
+            let frame = Bytes::from(data_frame(&buf));
+            let n = frame.len();
+            o.push(frame);
+            st.total_bytes = st.total_bytes.saturating_add(n);
             true
         }
         _ => {
-            m.remove(&id);
-            drop(m);
+            st.remove_stream(&id);
+            drop(st);
             let _ = c.reset(id, code::INTERNAL_ERROR);
             false
         }
@@ -2123,8 +2209,8 @@ fn read_done(c: &Connection, outs: &Outs, id: StreamId, r: std::io::Result<Vec<u
 
 /// The pump stops until the stream is writable; `false` if it already became so (go on).
 fn park(outs: &Outs, id: StreamId) -> bool {
-    let mut m = lock(outs);
-    let Some(o) = m.get_mut(&id) else {
+    let mut st = lock(&outs.inner);
+    let Some(o) = st.map.get_mut(&id) else {
         return true;
     };
     if std::mem::take(&mut o.again) {
@@ -2242,6 +2328,7 @@ impl<'a> Sink<'a> {
             &resp.headers,
             self.o.date && resp.date_header(),
             len,
+            false,
             enc,
         );
         !(bodyless || self.head_only)
@@ -2256,7 +2343,7 @@ impl<'a> Sink<'a> {
     fn put_trailers(&self, out: &mut Vec<u8>, trailers: Option<&Headers>) {
         if let Some(t) = trailers.filter(|t| !t.is_empty() && !self.head_only) {
             let enc = self.o.enc.as_deref().map(|e| (e, self.id));
-            put_head(out, None, &[], t, false, None, enc);
+            put_head(out, None, &[], t, false, None, false, enc);
         }
     }
 
@@ -2273,7 +2360,8 @@ impl<'a> Sink<'a> {
                         ..Out::default()
                     };
                     o.push(out);
-                    return self.queue(o);
+                    let _ = self.queue(o);
+                    return;
                 }
                 Err(_) => return,
             }
@@ -2281,29 +2369,54 @@ impl<'a> Sink<'a> {
         let _ = self.o.c.finish(self.id);
     }
 
-    /// Hands `o` to the stream's pump (after what already waits there).
-    fn queue(&self, o: Out) {
-        queue(&self.o.c, &self.o.outs, self.id, o);
+    /// Hands `o` to the stream's pump (after what already waits there). Returns `false` if the
+    /// connection's pending-byte limit would be exceeded (the stream is reset).
+    fn queue(&self, o: Out) -> bool {
+        queue(&self.o.c, &self.o.outs, self.id, o)
     }
 }
 
-/// Adds `o` to what waits on stream `id` and pumps.
-fn queue(c: &Connection, outs: &Arc<Outs>, id: StreamId, o: Out) {
-    {
-        let mut m = lock(outs);
-        let e = m.entry(id).or_default();
-        for b in o.chunks {
-            e.push(b);
-        }
-        if o.file.is_some() {
-            e.file = o.file;
-        }
-        if o.tail.is_some() {
-            e.tail = o.tail;
-        }
-        e.finish |= o.finish;
+/// Adds `o` to what waits on stream `id` and pumps. Refuses and resets `id` with
+/// `H3_EXCESSIVE_LOAD` when the connection's queued response bytes would exceed
+/// `outs.max_bytes`.
+fn queue(c: &Connection, outs: &Arc<Outs>, id: StreamId, o: Out) -> bool {
+    if !enqueue(outs, id, o) {
+        let _ = c.reset(id, code::EXCESSIVE_LOAD);
+        return false;
     }
     pump(c, outs, id);
+    true
+}
+
+/// Inserts `o` into `outs` if within `outs.max_bytes`; returns `false` (removing any existing
+/// partial state for `id`) when the limit would be exceeded.
+fn enqueue(outs: &Outs, id: StreamId, o: Out) -> bool {
+    let add = o.held_bytes();
+    let mut st = lock(&outs.inner);
+    if outs.max_bytes > 0 && add > 0 && st.total_bytes.saturating_add(add) > outs.max_bytes {
+        st.remove_stream(&id);
+        return false;
+    }
+    let OutsState { map, total_bytes } = &mut *st;
+    let e = map.entry(id).or_default();
+    for b in o.chunks {
+        let n = b.len();
+        e.push(b);
+        *total_bytes = total_bytes.saturating_add(n);
+    }
+    if o.file.is_some() {
+        e.file = o.file;
+    }
+    if let Some(tail) = o.tail {
+        if let Some(prev) = e.tail.replace(tail) {
+            *total_bytes = total_bytes.saturating_sub(prev.len());
+        }
+        if let Some(cur) = &e.tail {
+            *total_bytes = total_bytes.saturating_add(cur.len());
+        }
+    }
+    e.finish |= o.finish;
+    true
 }
 
 /// Bytes to reserve for encoding `headers`.
@@ -2349,7 +2462,8 @@ impl Sink<'_> {
                     ..Out::default()
                 };
                 o.push(Bytes::from(out));
-                return self.queue(o);
+                let _ = self.queue(o);
+                return;
             } else if small {
                 if !resp.body.is_empty() {
                     frame::put_frame(&mut out, frame::DATA, &resp.body);
@@ -2369,7 +2483,8 @@ impl Sink<'_> {
                 let mut tail = Vec::new();
                 self.put_trailers(&mut tail, trailers.as_ref());
                 o.push(Bytes::from(tail));
-                return self.queue(o);
+                let _ = self.queue(o);
+                return;
             }
         }
         self.put_trailers(&mut out, trailers.as_ref());
@@ -2388,7 +2503,9 @@ impl Sink<'_> {
             Err(akio_quic::Error::Overloaded) => {
                 let mut o = Out::default();
                 o.push(out);
-                self.queue(o);
+                if !self.queue(o) {
+                    return None;
+                }
                 true
             }
             Err(_) => return None,
@@ -2426,7 +2543,7 @@ impl StreamBody {
         if !self.queued.load(Ordering::Acquire) {
             return false;
         }
-        if lock(&self.o.outs).contains_key(&self.id) {
+        if self.o.outs.contains_key(&self.id) {
             return true;
         }
         self.queued.store(false, Ordering::Release);
@@ -2457,7 +2574,7 @@ impl BodySink for StreamBody {
 
     fn queued_bytes(&self) -> usize {
         let waiting = if self.queued.load(Ordering::Acquire) {
-            lock(&self.o.outs).get(&self.id).map_or(0, |o| o.bytes)
+            self.o.outs.stream_bytes(&self.id)
         } else {
             0
         };
@@ -2496,7 +2613,8 @@ impl BodySink for StreamBody {
                 ..Out::default()
             };
             o.push(Bytes::from(out));
-            return self.sink().queue(o);
+            let _ = self.sink().queue(o);
+            return;
         }
         self.sink().send_and_finish(out);
     }
@@ -2558,6 +2676,7 @@ mod tests {
                 &Headers::new(),
                 false,
                 None,
+                false,
                 None,
             );
             c.send(id, req).expect("request");
@@ -2741,7 +2860,7 @@ mod tests {
         h.append("X-Split", "a\r\nb");
         h.append(format!("X-{}", "L".repeat(80)), "long name");
         let mut out = vec![7];
-        put_head(&mut out, Some(200), &[], &h, true, Some(1234), None);
+        put_head(&mut out, Some(200), &[], &h, true, Some(1234), false, None);
         let got = decoded(&out[1..]);
         let long = format!("x-{}", "l".repeat(80));
         let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
@@ -2764,7 +2883,7 @@ mod tests {
         h.append("content-length", "5");
         h.append("x-pad", "p".repeat(100));
         let mut out = Vec::new();
-        put_head(&mut out, None, &[], &h, true, Some(9), None);
+        put_head(&mut out, None, &[], &h, true, Some(9), false, None);
         let got = decoded(&out);
         assert_eq!(got.iter().filter(|(n, _)| n == "date").count(), 1);
         assert_eq!(
@@ -2775,7 +2894,7 @@ mod tests {
         let mut h = Headers::new();
         h.append("content-type", "text/plain");
         let mut out = Vec::new();
-        put_head(&mut out, Some(200), &[], &h, false, None, None);
+        put_head(&mut out, Some(200), &[], &h, false, None, false, None);
         assert_eq!(out, [0x01, 0x04, 0, 0, 0xc0 | 25, 0xc0 | 53]);
         assert_eq!(digits(&mut [0; 20], 0), b"0");
         assert_eq!(
@@ -2914,5 +3033,43 @@ mod tests {
         ] {
             assert!(head(&bad).is_none(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn outs_enforces_connection_pending_byte_limit() {
+        assert_eq!(H3Config::default().max_conn_pending_bytes, 16 << 20);
+        let outs = Outs::new(1024);
+        let s0 = StreamId::new(akio_quic::Side::Client, Dir::Bi, 0);
+        let s1 = StreamId::new(akio_quic::Side::Client, Dir::Bi, 1);
+        let s2 = StreamId::new(akio_quic::Side::Client, Dir::Bi, 2);
+
+        let mut o0 = Out::default();
+        o0.push(Bytes::from(vec![b'a'; 600]));
+        assert!(enqueue(&outs, s0, o0));
+        assert_eq!(outs.total_bytes(), 600);
+
+        let mut o1 = Out::default();
+        o1.push(Bytes::from(vec![b'b'; 400]));
+        o1.tail = Some(Bytes::from(vec![b't'; 24]));
+        assert!(enqueue(&outs, s1, o1));
+        assert_eq!(outs.total_bytes(), 1024);
+
+        // One more byte across any stream exceeds the connection pending-byte limit.
+        let mut o2 = Out::default();
+        o2.push(Bytes::from(vec![b'c'; 1]));
+        assert!(!enqueue(&outs, s2, o2));
+        assert_eq!(outs.total_bytes(), 1024);
+        assert!(!outs.contains_key(&s2));
+
+        // Removing a stream releases its chunks and tail bytes for subsequent responses.
+        outs.remove(&s1);
+        assert_eq!(outs.total_bytes(), 600);
+        let mut o2_retry = Out::default();
+        o2_retry.push(Bytes::from(vec![b'c'; 424]));
+        assert!(enqueue(&outs, s2, o2_retry));
+        assert_eq!(outs.total_bytes(), 1024);
+
+        outs.clear();
+        assert_eq!(outs.total_bytes(), 0);
     }
 }

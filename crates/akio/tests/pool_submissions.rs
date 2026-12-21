@@ -135,6 +135,8 @@ const SITES: &[Site] = &[
         "the job runs here with REFUSED set: the request is answered 503 (call_on_pool, detach_to_pool, suspend_to_pool)"),
     site("crates/akio-http/src/pool.rs", "queue_suspended", "s.resume", NotPool,
         "Suspended::resume: hands a suspended request back to its connection"),
+    site("crates/akio-http/src/observe.rs", "debug_handler", "ctx.detach_to_pool", New,
+        "pool::queue runs with REFUSED set and answers 503 (Retry-After: 1); semaphore guard drops"),
     site("crates/akio-http/src/transport.rs", "ConnSink::resume", "self.execute", User,
         "the trait's default, for a transport with no lane for resumed work: what its execute does (H3Out overrides it with Pool::resume)"),
     site("crates/akio-http/src/context.rs", "FilePump::submit", "crate::files::disk_pool().resume", Resume,
@@ -190,15 +192,11 @@ const SITES: &[Site] = &[
         "the next step of an upload or a multistatus admitted already, on a pool given with WebDav::pool; refused only when the pool is shut down: Err to the caller"),
     site("crates/akio-webdav/src/upload.rs", "Upload::event", "self.run.resume", Resume,
         "the next chunks of an upload admitted already, one drain job at a time (`running`); refused only when the pool or connection is gone: answered 503, the temporary file dropped"),
-    // akio-socks: name resolution and GSS-API steps, which may block.
+    // akio-socks: GSS-API steps, which may block.
     site("crates/akio-socks/src/client.rs", "Control::advance", "c.spawn_blocking", New,
         "the GSS-API step fails the client handshake (the connection closes)"),
-    site("crates/akio-socks/src/lib.rs", "SocksSession::connect", "c.spawn_blocking", New,
-        "the CONNECT is answered with a general failure (Failure::Busy)"),
     site("crates/akio-socks/src/lib.rs", "SocksSession::gss_step", "c.spawn_blocking", New,
         "the session closes"),
-    site("crates/akio-socks/src/udp.rs", "RelayPeer::resolve_and_send", "c.spawn_blocking", New,
-        "the datagram is dropped, as UDP may"),
     // Named `resume`, no pool: handshakes and encoders going on.
     site("crates/akio-tls/src/proto/conn.rs", "Machine::resume", "s.resume", NotPool,
         "the TLS server handshake going on after an asynchronous step"),

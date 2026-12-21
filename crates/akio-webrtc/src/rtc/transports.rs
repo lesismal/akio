@@ -188,15 +188,50 @@ fn rtcp_sender(p: &Rtcp) -> Option<u32> {
     }
 }
 
+/// Whether a remote address is usable for plain (no-ICE) or mDNS-resolved destinations:
+/// rejects port 0, unspecified, multicast, broadcast, and (unless locally enabled) loopback
+/// and link-local addresses, including IPv4-mapped IPv6 forms.
+pub(super) fn plain_addr_allowed(
+    addr: SocketAddr,
+    allow_loopback: bool,
+    allow_link_local: bool,
+) -> bool {
+    if addr.port() == 0 {
+        return false;
+    }
+    let ip = match addr.ip() {
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map_or(std::net::IpAddr::V6(v6), std::net::IpAddr::V4),
+        std::net::IpAddr::V4(v4) => std::net::IpAddr::V4(v4),
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !(v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || (v4.is_link_local() && !allow_link_local)
+                || (v4.is_loopback() && !allow_loopback))
+        }
+        std::net::IpAddr::V6(v6) => {
+            let link_local = (v6.segments()[0] & 0xffc0) == 0xfe80;
+            !(v6.is_unspecified()
+                || v6.is_multicast()
+                || (link_local && !allow_link_local)
+                || (v6.is_loopback() && !allow_loopback))
+        }
+    }
+}
+
 /// The address and port of a section without ICE: its `c=` (else the session's) and `m=`
 /// port, and RTCP's (`a=rtcp`, else the next port; the same one with `a=rtcp-mux`).
 pub(super) fn plain_addrs(sdp: &Sdp, i: usize) -> Option<(SocketAddr, SocketAddr)> {
     let m = sdp.media.get(i)?;
     let ip = sdp.media_conn.get(i).copied().flatten().or(sdp.conn)?;
-    if ip.is_unspecified() || m.port == 0 {
+    let rtp = SocketAddr::new(ip, m.port);
+    if !plain_addr_allowed(rtp, true, true) {
         return None;
     }
-    let rtp = SocketAddr::new(ip, m.port);
     let rtcp = if m.has("rtcp-mux") {
         rtp
     } else if let Some(v) = m.get("rtcp") {
@@ -211,6 +246,9 @@ pub(super) fn plain_addrs(sdp: &Sdp, i: usize) -> Option<(SocketAddr, SocketAddr
     } else {
         SocketAddr::new(ip, m.port.checked_add(1)?)
     };
+    if !plain_addr_allowed(rtcp, true, true) {
+        return None;
+    }
     Some((rtp, rtcp))
 }
 
@@ -560,6 +598,11 @@ impl Rtc {
 
     /// Closes the current transport's DTLS associations and agent.
     pub(super) fn tp_close(&mut self, now: Instant) {
+        // Cancel any pending tentative DTLS latch so its unauthenticated source is removed
+        // from the hub's address table when this transport goes away.
+        for comp in 1..=2 {
+            self.latch_dtls_failed(comp);
+        }
         if let Some(d) = self.dtls.as_mut() {
             d.close();
         }
@@ -836,6 +879,13 @@ impl Rtc {
     pub(super) fn apply_plain(&mut self, sdp: &Sdp) -> Result<(), RtcErr> {
         let (rtp, rtcp) = plain_addrs(sdp, 0)
             .ok_or_else(|| err("no c= address and port for media without ICE"))?;
+        let allow_lo = self.ice.allow_loopback_remote();
+        let allow_ll = self.ice.allow_link_local_remote();
+        if !plain_addr_allowed(rtp, allow_lo, allow_ll)
+            || !plain_addr_allowed(rtcp, allow_lo, allow_ll)
+        {
+            return Err(err("disallowed remote address for media without ICE"));
+        }
         let local = |comp: u16, v6: bool| {
             let cands: Vec<IceCandidate> = if comp == 1 {
                 self.ice.local_candidates().to_vec()
@@ -1032,5 +1082,38 @@ mod tests {
         let s = sdp(&format!("{base}m=audio 4000 RTP/SAVP 0\r\na=rtcp:x\r\n"));
         assert_eq!(plain_addrs(&s, 0), None);
         assert!(!has_ice(&s) && !bundles(&s));
+
+        // Disallowed c= / a=rtcp addresses: port 0, multicast, broadcast, unspecified, v4-mapped.
+        for bad in [
+            "v=0\r\nc=IN IP4 224.0.0.1\r\nm=audio 4000 RTP/SAVP 0\r\n",
+            "v=0\r\nc=IN IP4 255.255.255.255\r\nm=audio 4000 RTP/SAVP 0\r\n",
+            "v=0\r\nc=IN IP6 ff02::1\r\nm=audio 4000 RTP/SAVP 0\r\n",
+            "v=0\r\nc=IN IP6 ::ffff:0.0.0.0\r\nm=audio 4000 RTP/SAVP 0\r\n",
+            "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 4000 RTP/SAVP 0\r\na=rtcp:0 IN IP4 192.0.2.2\r\n",
+            "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 4000 RTP/SAVP 0\r\na=rtcp:4001 IN IP4 0.0.0.0\r\n",
+            "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 4000 RTP/SAVP 0\r\na=rtcp:4001 IN IP4 224.0.0.5\r\n",
+        ] {
+            assert_eq!(plain_addrs(&sdp(bad), 0), None, "{bad}");
+        }
+        assert!(!plain_addr_allowed(
+            "127.0.0.1:4000".parse().unwrap(),
+            false,
+            false
+        ));
+        assert!(!plain_addr_allowed(
+            "[::ffff:127.0.0.1]:4000".parse().unwrap(),
+            false,
+            false
+        ));
+        assert!(!plain_addr_allowed(
+            "169.254.169.254:4000".parse().unwrap(),
+            false,
+            false
+        ));
+        assert!(plain_addr_allowed(
+            "127.0.0.1:4000".parse().unwrap(),
+            true,
+            false
+        ));
     }
 }

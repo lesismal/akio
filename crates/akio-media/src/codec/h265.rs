@@ -147,6 +147,11 @@ pub struct Config {
     pub pps: Vec<Vec<u8>>,
 }
 
+/// Most parameter-set arrays accepted in an `HEVCDecoderConfigurationRecord`.
+const MAX_CONFIG_ARRAYS: u8 = 32;
+/// Most total NAL units accepted across all arrays in an `HEVCDecoderConfigurationRecord`.
+const MAX_CONFIG_NALUS: usize = 256;
+
 impl Config {
     /// A record from one VPS, SPS and PPS; `None` when the SPS does not parse.
     pub fn from_sets(vps: &[u8], sps: &[u8], pps: &[u8]) -> Option<Config> {
@@ -184,14 +189,25 @@ impl Config {
             ..Config::default()
         };
         let n = b[22];
+        if n > MAX_CONFIG_ARRAYS {
+            return Err(CodecError::Invalid("too many HEVC parameter arrays"));
+        }
         let mut p = 23;
+        let mut total_nalus = 0usize;
         for _ in 0..n {
             let hdr = b.get(p..p + 3).ok_or(CodecError::Short)?;
             let typ = hdr[0] & 0x3f;
             let count = u16::from_be_bytes([hdr[1], hdr[2]]);
+            total_nalus = total_nalus.saturating_add(usize::from(count));
+            if total_nalus > MAX_CONFIG_NALUS {
+                return Err(CodecError::Invalid("too many HEVC parameter sets"));
+            }
             p += 3;
             for _ in 0..count {
                 let (set, np) = read_set(b, p)?;
+                if set.is_empty() {
+                    return Err(CodecError::Invalid("empty HEVC NAL unit"));
+                }
                 p = np;
                 match typ {
                     NAL_VPS => c.vps.push(set),
@@ -982,5 +998,37 @@ mod tests {
         assert_eq!(got.neg, [(-1, true), (-2, true), (-4, true)]);
         assert_eq!(got.pos, [(1, true)]);
         assert_eq!(got.used(), 4);
+    }
+
+    #[test]
+    fn config_parse_rejects_empty_and_excessive_nalus() {
+        let mut base = vec![0u8; 23];
+        base[0] = 1;
+        base[21] = 3;
+
+        // Zero-length NAL entry is rejected.
+        let mut empty_nal = base.clone();
+        empty_nal[22] = 1;
+        empty_nal.extend_from_slice(&[0x80 | NAL_SPS, 0, 1, 0, 0]);
+        assert!(matches!(Config::parse(&empty_nal), Err(CodecError::Invalid(_))));
+
+        // Exceeding MAX_CONFIG_NALUS is rejected before allocating.
+        let mut too_many = base.clone();
+        too_many[22] = 1;
+        let over = (MAX_CONFIG_NALUS + 1) as u16;
+        too_many.push(0x80 | NAL_PPS);
+        too_many.extend_from_slice(&over.to_be_bytes());
+        for _ in 0..over {
+            too_many.extend_from_slice(&[0, 1, 0x44]);
+        }
+        assert!(matches!(Config::parse(&too_many), Err(CodecError::Invalid(_))));
+
+        // Exceeding MAX_CONFIG_ARRAYS is rejected.
+        let mut too_many_arrays = base;
+        too_many_arrays[22] = MAX_CONFIG_ARRAYS + 1;
+        assert!(matches!(
+            Config::parse(&too_many_arrays),
+            Err(CodecError::Invalid(_))
+        ));
     }
 }

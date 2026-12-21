@@ -701,22 +701,42 @@ impl Conn12 {
         let payload: &[u8] = match h.epoch {
             0 => {
                 // Epoch-0 records are unauthenticated (RFC 6347 §4.1.2.1 / §4.1.2.7):
-                // oversized plaintext records are silently discarded instead of failing
-                // the association with RecordOverflow.
+                // oversized plaintext records and ChangeCipherSpec/application-data records
+                // are silently discarded so a spoofed datagram cannot abort or close the session.
                 if fragment.len() > MAX_PLAINTEXT {
                     return Ok(());
                 }
                 // After the handshake only retransmitted handshake records are meaningful in
-                // epoch 0; unauthenticated alerts and any errors from epoch-0 records are
-                // ignored so a spoofed or malformed packet cannot tear down a connected session.
+                // epoch 0; any errors from epoch-0 records are ignored.
                 if self.state == State::Connected {
                     if h.content_type == CT_HANDSHAKE {
                         let _ = self.handle_handshake(now, 0, fragment);
                     }
                     return Ok(());
                 }
-                if matches!(h.content_type, CT_APPLICATION_DATA | CT_TLS12_CID) {
-                    return Ok(());
+                match h.content_type {
+                    CT_HANDSHAKE => {}
+                    CT_ALERT => {
+                        // Drop malformed alerts, CloseNotify, warning alerts, pre-ClientHello
+                        // alerts, and (on the server) any epoch-0 alert once read keys exist.
+                        // A valid 2-byte fatal handshake alert (e.g. BadCertificate or
+                        // HandshakeFailure) before keys are verified on the peer is honored
+                        // per RFC 6347 (the peer has no epoch-1 keys yet to send it encrypted).
+                        let [level, desc] = fragment else {
+                            return Ok(());
+                        };
+                        let desc = AlertDescription::from_u8(*desc);
+                        let server_keyed =
+                            self.role == Role::Server && self.read_keys.is_some();
+                        if *level != 2
+                            || desc == AlertDescription::CloseNotify
+                            || self.expect == Expect::ClientHello
+                            || server_keyed
+                        {
+                            return Ok(());
+                        }
+                    }
+                    _ => return Ok(()),
                 }
                 self.last_record_seq = h.seq;
                 fragment
@@ -903,10 +923,21 @@ impl Conn12 {
             if f.seq >= self.recv_seq.saturating_add(REASSEMBLY_WINDOW) {
                 continue;
             }
+            if epoch == 0
+                && (f.msg_type == hs::FINISHED
+                    || (self.read_keys.is_some() && !self.epoch0_expected(f.msg_type)))
+            {
+                continue;
+            }
             let entry = self
                 .partials
                 .entry(f.seq)
                 .or_insert_with(|| (epoch, Partial::new(&f)));
+            if entry.0 == 0 && epoch > 0 {
+                // An authenticated epoch-1 fragment supersedes any unauthenticated epoch-0
+                // partial occupying the same sequence slot.
+                *entry = (epoch, Partial::new(&f));
+            }
             if entry.0 == epoch {
                 entry.1.add(&f);
             }
@@ -1756,16 +1787,16 @@ impl Conn12 {
         body: &[u8],
         raw: &[u8],
     ) -> Result<(), Error> {
-        let ch = ClientHello::parse(body)?;
-        if ch.version > DTLS12 {
-            // Numerically larger is older: the client does not support DTLS 1.2.
-            return Err(Error::protocol(
-                AlertDescription::ProtocolVersion,
-                "DTLS 1.2 required",
-            ));
-        }
+        let Ok(ch) = ClientHello::parse(body) else {
+            // An unauthenticated initial ClientHello that fails to parse is dropped rather
+            // than failing the server handshake (matching stateless HelloVerifier::check).
+            return Ok(());
+        };
         if let Some(v) = &self.hello_verifier {
             if !v.valid(now, &self.peer_addr, &ch) {
+                if ch.version > DTLS12 {
+                    return Ok(());
+                }
                 let cookie = v.make(now, &self.peer_addr, &ch);
                 // Stateless: the HelloVerifyRequest mirrors the ClientHello's numbers and the
                 // next ClientHello starts the handshake afresh.
@@ -1776,6 +1807,16 @@ impl Conn12 {
                 self.cur_peer_flight_start = self.recv_seq;
                 return Ok(());
             }
+        }
+        if ch.version > DTLS12 {
+            // Numerically larger is older: the client does not support DTLS 1.2.
+            if self.hello_verifier.is_none() {
+                return Ok(());
+            }
+            return Err(Error::protocol(
+                AlertDescription::ProtocolVersion,
+                "DTLS 1.2 required",
+            ));
         }
         if !ch.compression.contains(&0) {
             return Err(illegal("null compression not offered"));
@@ -2255,5 +2296,103 @@ mod tests {
             c.poll_event(),
             Some(Event::ApplicationData(ref m)) if m == b"hello client"
         ));
+    }
+
+    #[test]
+    fn epoch0_alerts_bad_ccs_and_malformed_pre_cookie_client_hello_do_not_abort_handshake() {
+        let now = Instant::now();
+        let si = Identity::generate_self_signed().unwrap();
+        let mut s = Conn12::new(
+            Arc::new(
+                Config::new(si)
+                    .with_versions(vec![Version::Dtls12])
+                    .with_hello_verify(true),
+            ),
+            Role::Server,
+            now,
+            b"10.0.0.2:1",
+        )
+        .unwrap();
+        // Spoofed epoch-0 alerts (fatal, close_notify, malformed) and malformed CCS are dropped.
+        for (i, (ct, body)) in [
+            (CT_ALERT, vec![2, 40]),
+            (CT_ALERT, vec![1, 0]),
+            (CT_ALERT, vec![2]),
+            (CT_CHANGE_CIPHER_SPEC, vec![99]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let d = record(ct, i as u64, &body);
+            assert!(s.handle_datagram(now, &d).is_ok());
+            assert_eq!(s.state, State::Handshake);
+            assert!(s.poll_transmit().is_none());
+            assert!(s.poll_event().is_none());
+        }
+        // Malformed pre-cookie ClientHello (empty body) and unsupported DTLS 1.0 ClientHello
+        // are dropped without failing the server handshake or sending a fatal alert.
+        let empty_ch = hs::encode_fragment(hs::CLIENT_HELLO, 0, 0, 0, &[]);
+        assert!(s.handle_datagram(now, &record(CT_HANDSHAKE, 10, &empty_ch)).is_ok());
+        assert_eq!(s.state, State::Handshake);
+        assert!(s.poll_transmit().is_none());
+
+        let mut dtls10_body = vec![0xfe, 0xff]; // DTLS 1.0 (> DTLS12)
+        dtls10_body.extend_from_slice(&[0u8; 32]); // random
+        dtls10_body.extend_from_slice(&[0, 0, 0, 2, 0xc0, 0x2b, 1, 0]); // sid, cookie, cs, comp
+        let old_ch = hs::encode_fragment(hs::CLIENT_HELLO, 1, dtls10_body.len(), 0, &dtls10_body);
+        assert!(s.handle_datagram(now, &record(CT_HANDSHAKE, 11, &old_ch)).is_ok());
+        assert_eq!(s.state, State::Handshake);
+        assert!(s.poll_transmit().is_none());
+    }
+
+    #[test]
+    fn spoofed_epoch0_partial_does_not_block_keyed_finished() {
+        let now = Instant::now();
+        let ci = Identity::generate_self_signed().unwrap();
+        let si = Identity::generate_self_signed().unwrap();
+        let mut c = Conn12::client(
+            Arc::new(Config::new(ci).with_versions(vec![Version::Dtls12])),
+            now,
+            None,
+        )
+        .unwrap();
+        let mut s = Conn12::new(
+            Arc::new(
+                Config::new(si)
+                    .with_versions(vec![Version::Dtls12])
+                    .with_hello_verify(false),
+            ),
+            Role::Server,
+            now,
+            b"10.0.0.3:1",
+        )
+        .unwrap();
+        // Drive ClientHello and server's flight.
+        while let Some(d) = c.poll_transmit() {
+            s.handle_datagram(now, &d).unwrap();
+        }
+        while let Some(d) = s.poll_transmit() {
+            c.handle_datagram(now, &d).unwrap();
+        }
+        // Before client's Flight 5 arrives, attacker squats on upcoming sequence numbers
+        // (including Finished's seq) with incomplete epoch-0 fragments.
+        for seq in s.recv_seq..s.recv_seq + 8 {
+            let spoof = hs::encode_fragment(hs::FINISHED, seq, 100, 0, &[0xaa]);
+            s.handle_datagram(now, &record(CT_HANDSHAKE, 50 + u64::from(seq), &spoof))
+                .unwrap();
+        }
+        // Legitimate handshake still completes cleanly!
+        for _ in 0..16 {
+            while let Some(d) = c.poll_transmit() {
+                s.handle_datagram(now, &d).unwrap();
+            }
+            while let Some(d) = s.poll_transmit() {
+                c.handle_datagram(now, &d).unwrap();
+            }
+            if c.is_connected() && s.is_connected() {
+                break;
+            }
+        }
+        assert!(c.is_connected() && s.is_connected());
     }
 }

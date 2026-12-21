@@ -138,6 +138,8 @@ struct Inner {
     tries: Vec<String>,
     /// [`Files::hide`]'s test.
     hide: Option<Hide>,
+    /// Canonicalized `root` for evaluating `hide` on resolved symlink/on-disk paths.
+    canon_root: OnceLock<Option<PathBuf>>,
     /// What the candidates resolved request paths to (see [`Tried`]).
     tried: RwLock<HashMap<String, Tried>>,
     /// [`Files::compress`]' codings, as indexes into [`TWINS`] in order of preference among
@@ -596,6 +598,7 @@ impl Files {
                 twins: vec![0, 1, 2],
                 tries: Vec::new(),
                 hide: None,
+                canon_root: OnceLock::new(),
                 tried: RwLock::default(),
                 compress: Vec::new(),
                 list_max: 0,
@@ -1074,15 +1077,8 @@ impl Inner {
         }
     }
 
-    /// Whether a resolved path is hidden, tested with its slash-prefixed path below the root
-    /// (the same form `hide` receives for the path asked for).
-    fn hidden(&self, path: &Path) -> bool {
-        let Some(h) = self.hide.as_ref() else {
-            return false;
-        };
-        let Ok(rel) = path.strip_prefix(&self.root) else {
-            return true;
-        };
+    /// Formats `rel` (a path below the root) as the slash-prefixed string `hide` expects.
+    fn slash_path(rel: &Path) -> String {
         let mut s = String::with_capacity(rel.as_os_str().len() + 1);
         s.push('/');
         for (i, c) in rel.components().enumerate() {
@@ -1091,7 +1087,51 @@ impl Inner {
             }
             s.push_str(&c.as_os_str().to_string_lossy());
         }
-        h(&s)
+        s
+    }
+
+    /// Whether a resolved path is hidden, tested with its slash-prefixed path below the root
+    /// (the same form `hide` receives for the path asked for), both lexically and after
+    /// canonicalization on disk so symlinks and case-/Unicode-folded names cannot bypass `hide`.
+    fn hidden(&self, path: &Path) -> bool {
+        let Some(h) = self.hide.as_ref() else {
+            return false;
+        };
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return true;
+        };
+        if h(&Self::slash_path(rel)) {
+            return true;
+        }
+        let Ok(canon) = fs::canonicalize(path) else {
+            return false;
+        };
+        let canon_root = self
+            .canon_root
+            .get_or_init(|| fs::canonicalize(&self.root).ok());
+        if let Some(root) = canon_root {
+            if let Ok(crel) = canon.strip_prefix(root) {
+                let s = Self::slash_path(crel);
+                if h(&s) {
+                    return true;
+                }
+                if canon.is_dir() && !s.ends_with('/') && h(&format!("{s}/")) {
+                    return true;
+                }
+                return false;
+            }
+        }
+        // A symlink pointing outside the root: still test the resolved target path and its
+        // basename so hidden targets (e.g. `.env`) cannot be served through an alias.
+        if h(&canon.to_string_lossy()) {
+            return true;
+        }
+        if let Some(name) = canon.file_name() {
+            if h(&format!("/{}", name.to_string_lossy())) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Answers a request from the disk (on the disk pool): `stat`, directory index, (re)loading
@@ -1107,6 +1147,9 @@ impl Inner {
                 return self.error(status_of(&e));
             }
         };
+        if self.hidden(&path) {
+            return self.error(404);
+        }
         let mut dirs_ok = ticket.as_ref().is_some_and(|t| t.dirs);
         if md.is_dir() {
             if !at.dir && self.redirect_dirs {
@@ -1244,6 +1287,9 @@ impl Inner {
             let Ok(md) = fs::metadata(&full) else {
                 continue;
             };
+            if self.hidden(&full) {
+                continue;
+            }
             let (file, md) = if md.is_dir() {
                 if !dir {
                     continue;
@@ -3550,6 +3596,51 @@ mod tests {
             .hide(|p| p == "/secret.txt");
         let req = Request::new(Method::Get, "/secret.txt");
         assert_eq!(f2.inner.serve_tries(&req, "/secret.txt").status, 404);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hide_blocks_symlink_to_hidden_target_and_case_folded_spelling() {
+        let dir = scratch("hide-symlink-case");
+        let secret = dir.join(".env");
+        fs::write(&secret, b"SECRET=1").unwrap();
+        let hidden_dir = dir.join(".git");
+        fs::create_dir_all(&hidden_dir).unwrap();
+        fs::write(hidden_dir.join("config"), b"[core]").unwrap();
+        std::os::unix::fs::symlink(&secret, dir.join("public-alias")).unwrap();
+        std::os::unix::fs::symlink(&hidden_dir, dir.join("repo-alias")).unwrap();
+
+        let hide_dotfiles = |p: &str| p.split('/').any(|seg| seg.starts_with('.'));
+        let f = Files::new(&dir).hide(hide_dotfiles);
+        // Symlink to hidden file is denied.
+        assert_eq!(get(&f, &dir.join("public-alias")).status, 404);
+        // Path through symlink to hidden directory is denied.
+        assert_eq!(get(&f, &dir.join("repo-alias/config")).status, 404);
+        // try_paths also denies symlinks to hidden targets.
+        let f_tries = Files::new(&dir).try_paths(&["{path}"]).hide(hide_dotfiles);
+        assert_eq!(
+            f_tries
+                .inner
+                .serve_tries(&Request::new(Method::Get, "/public-alias"), "/public-alias")
+                .status,
+            404
+        );
+
+        // Case-folded spelling on case-insensitive filesystems (e.g. macOS APFS) is denied even
+        // when the predicate checks exact lowercase spelling.
+        let f_exact = Files::new(&dir).hide(|p| p == "/.env");
+        assert_eq!(get(&f_exact, &dir.join(".ENV")).status, 404);
+        let f_exact_tries = Files::new(&dir)
+            .try_paths(&["{path}"])
+            .hide(|p| p == "/.env");
+        assert_eq!(
+            f_exact_tries
+                .inner
+                .serve_tries(&Request::new(Method::Get, "/.ENV"), "/.ENV")
+                .status,
+            404
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

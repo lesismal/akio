@@ -207,6 +207,26 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The most versions one history may keep.
 const MAX_VERSIONS_PER_HISTORY: usize = 1024;
+/// The most version histories kept at once.
+pub(crate) const MAX_HISTORIES: usize = 4096;
+/// The most working resources kept at once.
+pub(crate) const MAX_WORKING: usize = 1024;
+/// The most labels on one version.
+pub(crate) const MAX_LABELS_PER_VERSION: usize = 64;
+/// The most labels across all versions of one history.
+pub(crate) const MAX_LABELS_PER_HISTORY: usize = 256;
+/// The longest label string accepted (bytes).
+pub(crate) const MAX_LABEL_LEN: usize = 256;
+/// The most version-controlled configurations kept at once.
+pub(crate) const MAX_VCCS: usize = 256;
+/// The most baselines kept per version-controlled configuration.
+pub(crate) const MAX_BASELINES_PER_VCC: usize = 256;
+/// The most baseline entries kept across all configurations.
+pub(crate) const MAX_BASELINE_ENTRIES_TOTAL: usize = 65_536;
+/// The most activities kept at once.
+pub(crate) const MAX_ACTIVITIES: usize = 1024;
+/// The longest activity name accepted (bytes).
+pub(crate) const MAX_ACTIVITY_NAME_LEN: usize = 256;
 /// The most bytes all retained version and working contents may take.
 const MAX_RETAINED_BYTES: u64 = 64 << 20;
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -256,6 +276,21 @@ pub(crate) enum LabelOp {
     Add,
     Set,
     Remove,
+}
+
+/// Why a LABEL change failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LabelError {
+    Precondition(&'static str),
+    StorageFull,
+}
+
+/// Outcome of creating an activity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActivityCreate {
+    Created,
+    Exists,
+    StorageFull,
 }
 
 impl VersionStore {
@@ -459,6 +494,9 @@ impl VersionStore {
         creator: Option<&str>,
     ) -> io::Result<u64> {
         let mut m = lock(&self.model);
+        if m.histories.len() >= MAX_HISTORIES {
+            return Err(storage_full());
+        }
         let id = m.id();
         let new_bytes = match (&content, &members) {
             (Some(c), _) => content_len(c),
@@ -587,25 +625,58 @@ impl VersionStore {
         Some(was_new)
     }
 
-    /// Adds, sets or removes `label` on version `n` of `h`. `Err` names the precondition that
-    /// failed.
+    /// Adds, sets or removes `label` on version `n` of `h`.
     pub(crate) fn label(
         &self,
         h: u64,
         n: u32,
         op: LabelOp,
         label: &str,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), LabelError> {
         let mut m = lock(&self.model);
-        let hist = m.histories.get_mut(&h).ok_or("label-must-exist")?;
+        let hist = m
+            .histories
+            .get_mut(&h)
+            .ok_or(LabelError::Precondition("label-must-exist"))?;
         if hist.get(n).is_none() {
-            return Err("label-must-exist");
+            return Err(LabelError::Precondition("label-must-exist"));
         }
         let holder = hist.by_label(label);
         match op {
-            LabelOp::Add if holder.is_some() => return Err("must-be-new-label"),
-            LabelOp::Add => {}
+            LabelOp::Add if holder.is_some() => {
+                return Err(LabelError::Precondition("must-be-new-label"));
+            }
+            LabelOp::Add => {
+                if label.len() > MAX_LABEL_LEN {
+                    return Err(LabelError::StorageFull);
+                }
+                let total: usize = hist.versions.iter().map(|v| v.labels.len()).sum();
+                if total >= MAX_LABELS_PER_HISTORY
+                    || hist
+                        .get(n)
+                        .is_some_and(|v| v.labels.len() >= MAX_LABELS_PER_VERSION)
+                {
+                    return Err(LabelError::StorageFull);
+                }
+            }
             LabelOp::Set => {
+                if label.len() > MAX_LABEL_LEN {
+                    return Err(LabelError::StorageFull);
+                }
+                if holder != Some(n) {
+                    if holder.is_none() {
+                        let total: usize = hist.versions.iter().map(|v| v.labels.len()).sum();
+                        if total >= MAX_LABELS_PER_HISTORY {
+                            return Err(LabelError::StorageFull);
+                        }
+                    }
+                    if hist
+                        .get(n)
+                        .is_some_and(|v| v.labels.len() >= MAX_LABELS_PER_VERSION)
+                    {
+                        return Err(LabelError::StorageFull);
+                    }
+                }
                 if let Some(o) = holder {
                     if let Some(v) = hist.get_mut(o) {
                         v.labels.retain(|l| l != label);
@@ -614,7 +685,7 @@ impl VersionStore {
             }
             LabelOp::Remove => {
                 if holder != Some(n) {
-                    return Err("label-must-exist");
+                    return Err(LabelError::Precondition("label-must-exist"));
                 }
                 if let Some(v) = hist.get_mut(n) {
                     v.labels.retain(|l| l != label);
@@ -628,6 +699,25 @@ impl VersionStore {
         Ok(())
     }
 
+    /// Creates a new activity under the count and name-length bounds.
+    pub(crate) fn add_activity(&self, name: String, creator: Option<String>) -> ActivityCreate {
+        let mut m = lock(&self.model);
+        if m.activities.contains_key(&name) {
+            return ActivityCreate::Exists;
+        }
+        if name.len() > MAX_ACTIVITY_NAME_LEN || m.activities.len() >= MAX_ACTIVITIES {
+            return ActivityCreate::StorageFull;
+        }
+        m.activities.insert(
+            name,
+            Activity {
+                created: SystemTime::now(),
+                creator,
+            },
+        );
+        ActivityCreate::Created
+    }
+
     /// A working resource from version `n` of `h`, holding `content`.
     pub(crate) fn new_working(
         &self,
@@ -639,6 +729,9 @@ impl VersionStore {
         let mut m = lock(&self.model);
         if m.histories.get(&h).and_then(|hist| hist.get(n)).is_none() {
             return Err(nf());
+        }
+        if m.working.len() >= MAX_WORKING {
+            return Err(storage_full());
         }
         let new_bytes = content.as_ref().map_or(0, content_len);
         if !self.has_room(&m, new_bytes) {
@@ -797,11 +890,26 @@ impl VersionStore {
         lock(&self.model).vccs.get(&id).cloned()
     }
 
+    fn baseline_entries_total(m: &Model) -> usize {
+        m.vccs
+            .values()
+            .flat_map(|v| &v.baselines)
+            .fold(0usize, |acc, b| acc.saturating_add(b.entries.len()))
+    }
+
     /// A configuration for the tree at `root`, with baseline 1 recorded now.
-    pub(crate) fn new_vcc(&self, root: &DavPath) -> u64 {
+    pub(crate) fn new_vcc(&self, root: &DavPath) -> io::Result<u64> {
         let mut m = lock(&self.model);
-        let id = m.id();
+        if m.vccs.len() >= MAX_VCCS {
+            return Err(storage_full());
+        }
         let entries = Self::select(&m, root);
+        if Self::baseline_entries_total(&m).saturating_add(entries.len())
+            > MAX_BASELINE_ENTRIES_TOTAL
+        {
+            return Err(storage_full());
+        }
+        let id = m.id();
         m.vccs.insert(
             id,
             Vcc {
@@ -815,7 +923,7 @@ impl VersionStore {
                 }],
             },
         );
-        id
+        Ok(id)
     }
 
     /// The versions selected under `root` now: each VCR's checked-in version.
@@ -831,19 +939,30 @@ impl VersionStore {
     }
 
     /// Records a new baseline of configuration `id`; its number.
-    pub(crate) fn add_baseline(&self, id: u64) -> Option<u32> {
+    pub(crate) fn add_baseline(&self, id: u64) -> io::Result<u32> {
         let mut m = lock(&self.model);
-        let root = m.vccs.get(&id)?.root.clone();
+        let root = {
+            let vcc = m.vccs.get(&id).ok_or_else(nf)?;
+            if vcc.baselines.len() >= MAX_BASELINES_PER_VCC {
+                return Err(storage_full());
+            }
+            vcc.root.clone()
+        };
         let entries = Self::select(&m, &root);
-        let vcc = m.vccs.get_mut(&id)?;
-        let n = vcc.latest() + 1;
+        if Self::baseline_entries_total(&m).saturating_add(entries.len())
+            > MAX_BASELINE_ENTRIES_TOTAL
+        {
+            return Err(storage_full());
+        }
+        let vcc = m.vccs.get_mut(&id).ok_or_else(nf)?;
+        let n = vcc.latest().checked_add(1).ok_or_else(storage_full)?;
         vcc.baselines.push(Baseline {
             n,
             created: SystemTime::now(),
             entries,
         });
         vcc.checked_out = false;
-        Some(n)
+        Ok(n)
     }
 
     pub(crate) fn set_vcc_checked_out(&self, id: u64, on: bool) -> bool {
@@ -891,13 +1010,13 @@ mod tests {
         s.label(h, 2, LabelOp::Add, "stable").unwrap();
         assert_eq!(
             s.label(h, 3, LabelOp::Add, "stable"),
-            Err("must-be-new-label")
+            Err(LabelError::Precondition("must-be-new-label"))
         );
         s.label(h, 3, LabelOp::Set, "stable").unwrap();
         assert_eq!(s.history(h).unwrap().by_label("stable"), Some(3));
         assert_eq!(
             s.label(h, 2, LabelOp::Remove, "stable"),
-            Err("label-must-exist")
+            Err(LabelError::Precondition("label-must-exist"))
         );
         s.label(h, 3, LabelOp::Remove, "stable").unwrap();
         // Working resources.
@@ -933,13 +1052,13 @@ mod tests {
         let h1 = s.start(&p("/proj/a"), b(b"a"), None, None).unwrap();
         let h2 = s.start(&p("/proj/d/b"), b(b"b"), None, None).unwrap();
         s.start(&p("/other"), b(b"o"), None, None).unwrap();
-        let id = s.new_vcc(&p("/proj"));
+        let id = s.new_vcc(&p("/proj")).unwrap();
         let vcc = s.vcc(id).unwrap();
         let mut e = vcc.get(1).unwrap().entries.clone();
         e.sort();
         assert_eq!(e, vec![(p("/a"), h1, 1), (p("/d/b"), h2, 1)]);
         s.update_vcr(&p("/proj/a"), |v| v.checked_in = 5);
-        assert_eq!(s.add_baseline(id), Some(2));
+        assert_eq!(s.add_baseline(id).unwrap(), 2);
         assert!(
             s.vcc(id)
                 .unwrap()
@@ -1047,5 +1166,64 @@ mod tests {
         let mut ns: Vec<u32> = hist.versions.iter().map(|v| v.n).collect();
         ns.sort();
         assert_eq!(ns, (1..=threads as u32 + 1).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn histories_labels_baselines_and_activities_are_bounded() {
+        let s = VersionStore::default();
+        let h = s.start(&p("/f"), b(b""), None, None).unwrap();
+
+        // Label length and per-version count caps.
+        let long_label = "a".repeat(MAX_LABEL_LEN + 1);
+        assert_eq!(
+            s.label(h, 1, LabelOp::Add, &long_label),
+            Err(LabelError::StorageFull)
+        );
+        for i in 0..MAX_LABELS_PER_VERSION {
+            s.label(h, 1, LabelOp::Add, &format!("l{i}")).unwrap();
+        }
+        assert_eq!(
+            s.label(h, 1, LabelOp::Add, "overflow"),
+            Err(LabelError::StorageFull)
+        );
+
+        // Baseline count cap per VCC.
+        let vcc_id = s.new_vcc(&p("/")).unwrap();
+        for _ in 1..MAX_BASELINES_PER_VCC {
+            s.add_baseline(vcc_id).unwrap();
+        }
+        assert_eq!(
+            s.add_baseline(vcc_id).unwrap_err().kind(),
+            io::ErrorKind::StorageFull
+        );
+
+        // Activity name length and count caps.
+        assert_eq!(
+            s.add_activity("x".repeat(MAX_ACTIVITY_NAME_LEN + 1), None),
+            ActivityCreate::StorageFull
+        );
+        for i in 0..MAX_ACTIVITIES {
+            assert_eq!(
+                s.add_activity(format!("a{i}"), None),
+                ActivityCreate::Created
+            );
+        }
+        assert_eq!(
+            s.add_activity("overflow".into(), None),
+            ActivityCreate::StorageFull
+        );
+        assert_eq!(s.add_activity("a0".into(), None), ActivityCreate::Exists);
+
+        // Zero-byte history count cap.
+        let s2 = VersionStore::default();
+        for i in 0..MAX_HISTORIES {
+            s2.start(&p(&format!("/z{i}")), b(b""), None, None).unwrap();
+        }
+        assert_eq!(
+            s2.start(&p("/overflow"), b(b""), None, None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull
+        );
     }
 }

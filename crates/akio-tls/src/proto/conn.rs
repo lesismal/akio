@@ -31,6 +31,8 @@ const MAX_EMPTY_RECORDS: u32 = 32;
 const MAX_KEY_UPDATES: u32 = 32;
 /// Rejected 0-RTT bytes the server skips.
 const EARLY_DATA_SKIP: usize = 1 << 16;
+/// Most application-data bytes buffered while the handshake is still in progress.
+pub(crate) const MAX_PENDING_WRITE: usize = 1 << 20;
 /// TLS 1.3 records written under one key before a KeyUpdate (well under the AES-GCM limit of
 /// RFC 8446 section 5.5).
 const KEY_UPDATE_AFTER: u64 = 1 << 23;
@@ -506,7 +508,16 @@ impl Connection {
                 self.early_budget -= n;
                 self.early_len += n as u64;
             }
-            self.pending.extend_from_slice(&plain[n..]);
+            let rest = &plain[n..];
+            if self.pending.len().saturating_add(rest.len()) > MAX_PENDING_WRITE {
+                let e = Fatal::new(
+                    Alert::InternalError,
+                    "pending handshake write buffer exceeded",
+                );
+                self.fail(&e, out);
+                return Err(e);
+            }
+            self.pending.extend_from_slice(rest);
             return Ok(());
         }
         if self.m.version() == TLS13
@@ -978,6 +989,12 @@ impl Connection {
                     self.rec.clear_write();
                     self.early_writing = false;
                     let mut again = std::mem::take(&mut self.early_sent);
+                    if again.len().saturating_add(self.pending.len()) > MAX_PENDING_WRITE {
+                        return fatal(
+                            Alert::InternalError,
+                            "pending handshake write buffer exceeded",
+                        );
+                    }
                     again.append(&mut self.pending);
                     self.pending = again;
                 }

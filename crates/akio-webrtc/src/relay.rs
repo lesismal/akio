@@ -30,6 +30,12 @@ use akio_turn::stun;
 
 use crate::{Hub, lock, timer};
 
+/// Whether `data` starts with an unauthenticated DTLS epoch-0 plaintext record header
+/// (content type 20..=23, epoch == 0).
+fn is_unauthenticated_dtls_epoch0(data: &[u8]) -> bool {
+    data.len() >= 13 && matches!(data[0], 20..=23) && u16::from_be_bytes([data[3], data[4]]) == 0
+}
+
 /// What the waiter of an allocation gets: (relayed addresses, mapped) or why it failed. One
 /// relayed address, or an IPv4 and an IPv6 one for a dual allocation
 /// ([`RelayServer::dual_allocation`]).
@@ -341,11 +347,19 @@ impl Relay {
                 Self::client_input(st, now, data, &mut out);
                 return out;
             }
-            let ok = st
+            if st
+                .dtls
+                .as_ref()
+                .is_some_and(akio_dtls::Connection::is_connected)
+                && is_unauthenticated_dtls_epoch0(data)
+            {
+                return out;
+            }
+            let failed = st
                 .dtls
                 .as_mut()
-                .is_some_and(|d| d.handle_datagram(now, data).is_ok());
-            if !ok {
+                .is_some_and(|d| d.handle_datagram(now, data).is_err() && d.is_closed());
+            if failed {
                 me.dtls_down(st, now, "dtls: fatal error");
                 return out;
             }
@@ -1237,5 +1251,75 @@ mod tests {
             .build()
             .unwrap();
         assert!(handshake(&empty_soft));
+    }
+
+    #[test]
+    fn unauthenticated_epoch0_dtls_records_do_not_break_connected_relay_dtls() {
+        let mut oversized = vec![22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0x01];
+        oversized.resize(13 + 16385, 0);
+        assert!(is_unauthenticated_dtls_epoch0(&oversized));
+        // Epoch-1 encrypted DTLS 1.2 record and DTLS 1.3 unified ciphertext are not epoch 0.
+        assert!(!is_unauthenticated_dtls_epoch0(&[
+            23, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4
+        ]));
+        assert!(!is_unauthenticated_dtls_epoch0(&[
+            0x2f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+        ]));
+
+        // Verify both DTLS 1.2 and DTLS 1.3 relay client associations survive oversized and
+        // spoofed epoch-0 records without closing.
+        let now = Instant::now();
+        for ver in [akio_dtls::Version::Dtls12, akio_dtls::Version::Dtls13] {
+            let ci = akio_dtls::Identity::generate_self_signed().unwrap();
+            let si = akio_dtls::Identity::generate_self_signed().unwrap();
+            let mut client = akio_dtls::Connection::client(
+                Arc::new(akio_dtls::Config::new(ci).with_versions(vec![ver])),
+                now,
+            )
+            .unwrap();
+            let mut server = akio_dtls::Connection::server(
+                Arc::new(
+                    akio_dtls::Config::new(si)
+                        .with_versions(vec![ver])
+                        .with_hello_verify(false),
+                ),
+                now,
+                b"turn",
+            )
+            .unwrap();
+            // Spoofed epoch-0 close_notify, malformed alert and unexpected Finished while
+            // handshake is pending (and fatal alert on DTLS 1.3).
+            let fatal_alert = [21, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 40];
+            let close_alert = [21, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0];
+            let bad_alert = [21, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2];
+            let unexp_hs = [
+                22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 20, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+                2, 1, 2,
+            ];
+            assert!(client.handle_datagram(now, &close_alert).is_ok());
+            assert!(client.handle_datagram(now, &bad_alert).is_ok());
+            assert!(client.handle_datagram(now, &unexp_hs).is_ok());
+            if ver == akio_dtls::Version::Dtls13 {
+                assert!(client.handle_datagram(now, &fatal_alert).is_ok());
+            }
+            assert!(!client.is_closed(), "{ver:?} closed during pending handshake");
+
+            for _ in 0..16 {
+                while let Some(d) = client.poll_transmit() {
+                    server.handle_datagram(now, &d).unwrap();
+                }
+                while let Some(d) = server.poll_transmit() {
+                    client.handle_datagram(now, &d).unwrap();
+                }
+                if client.is_connected() && server.is_connected() {
+                    break;
+                }
+            }
+            assert!(client.is_connected(), "{ver:?} did not connect");
+            assert!(client.handle_datagram(now, &oversized).is_ok());
+            assert!(client.handle_datagram(now, &fatal_alert).is_ok());
+            assert!(client.handle_datagram(now, &unexp_hs).is_ok());
+            assert!(!client.is_closed(), "{ver:?} closed after connected");
+        }
     }
 }

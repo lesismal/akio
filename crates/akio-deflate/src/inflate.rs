@@ -680,15 +680,31 @@ impl Inflater {
         1 << self.wbits
     }
 
-    /// Makes room for at least `need` bytes at `wpos` by dropping history older than the window
-    /// (only delivered bytes are dropped). False when there is no room yet.
+    fn max_win(&self) -> usize {
+        let h = self.hist();
+        h + h.max(16 << 10) + SLACK
+    }
+
+    /// Makes room for at least `need` bytes at `wpos`, growing the window lazily up to
+    /// [`Self::max_win`] and dropping history older than the window once full (only delivered
+    /// bytes are dropped). False when there is no room yet.
     fn make_room(&mut self, need: usize) -> bool {
-        if self.win.is_empty() {
-            let h = self.hist();
-            self.win = vec![0; h + h.max(16 << 10) + SLACK];
-        }
         if self.wpos + need <= self.win.len() {
             return true;
+        }
+        let max_len = self.max_win();
+        if self.win.len() < max_len {
+            let min_init = 512 + SLACK;
+            let want = self.wpos.saturating_add(need);
+            let next = if self.win.is_empty() {
+                want.max(min_init).min(max_len)
+            } else {
+                self.win.len().saturating_mul(2).max(want).min(max_len)
+            };
+            self.win.resize(next, 0);
+            if self.wpos + need <= self.win.len() {
+                return true;
+            }
         }
         let start = self.flushed.min(self.wpos.saturating_sub(self.hist()));
         if start == 0 {
@@ -697,7 +713,7 @@ impl Inflater {
         self.win.copy_within(start..self.wpos, 0);
         self.wpos -= start;
         self.flushed -= start;
-        true
+        self.wpos + need <= self.win.len()
     }
 
     /// Takes one byte at a byte boundary.
@@ -1057,8 +1073,9 @@ impl Inflater {
         let h = self.hist();
         let data = &data[data.len().saturating_sub(h)..];
         if data.len() == h {
-            if self.win.is_empty() {
-                self.make_room(0);
+            if self.win.len() < h {
+                let max_len = self.max_win();
+                self.win.resize((h + SLACK).min(max_len), 0);
             }
             self.win[..h].copy_from_slice(data);
             self.wpos = h;
@@ -1081,6 +1098,9 @@ impl Inflater {
         let mut progressed = false;
         loop {
             if self.wpos - self.flushed >= budget {
+                return Ok(progressed);
+            }
+            if self.bitcnt == 0 && *ip >= input.len() {
                 return Ok(progressed);
             }
             if !self.make_room(SLACK) {
@@ -1330,5 +1350,30 @@ mod tests {
         assert_eq!(inf.decompress(&[0x01], &mut o), Err(Error::BadBlockType));
         inf.reset();
         assert!(inf.decompress(&[0x03, 0x00], &mut o).unwrap().done);
+    }
+
+    #[test]
+    fn window_grows_lazily_on_tiny_and_truncated_streams() {
+        // A 3-byte truncated zlib stream (valid header + final fixed block header, no body)
+        // must not eagerly allocate a 64 KiB window.
+        let mut inf = Inflater::new(Format::Zlib);
+        let mut out = Vec::new();
+        let p = inf.decompress_vec(&[0x78, 0x9c, 0x03], &mut out, 1 << 20).unwrap();
+        assert!(!p.done);
+        assert!(inf.win.len() <= 1024, "win grew to {}", inf.win.len());
+
+        // A small valid fixed block stays well below the full 64 KiB window.
+        let mut inf = Inflater::new(Format::Raw);
+        let mut out = [0u8; 8];
+        let p = inf.decompress(&[0x4b, 0x04, 0x00], &mut out).unwrap();
+        assert!(p.done);
+        assert_eq!(&out[..p.produced], b"a");
+        assert!(inf.win.len() <= 1024, "win grew to {}", inf.win.len());
+
+        // A large stream (> 64 KiB) grows the window on demand and round-trips cleanly.
+        let big: Vec<u8> = (0..100_000).map(|i| ((i * 31) ^ (i >> 3)) as u8).collect();
+        let compressed = crate::compress(Format::Zlib, crate::Level::DEFAULT, &big);
+        let round = decompress(Format::Zlib, &compressed, big.len()).unwrap();
+        assert_eq!(round, big);
     }
 }

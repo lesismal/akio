@@ -542,8 +542,12 @@ impl Out {
                 .min(self.limit);
             self.buf.reserve_exact(cap - self.buf.len());
         }
+        // Zero ahead proportionally to output already produced (at least 512 B, at most 64 KiB)
+        // so a tiny malformed frame with a large declared content_size cannot force 64 KiB of
+        // zero-fill on its first literal.
+        let ahead = end.clamp(512, 64 << 10);
         let zero_to = end
-            .saturating_add(64 << 10)
+            .saturating_add(ahead)
             .min(self.buf.capacity())
             .min(self.limit);
         self.buf.resize(zero_to.max(end), 0);
@@ -832,5 +836,18 @@ mod tests {
         let mut out2 = Out::new(huge);
         out2.reserve_hint(huge);
         assert!(out2.buf.capacity() <= INITIAL_RESERVE_CAP);
+    }
+
+    #[test]
+    fn grow_does_not_zero_64k_on_first_small_write() {
+        let mut out = Out::new(1 << 20);
+        out.reserve_hint(64 << 10);
+        out.write_slice(b"x");
+        assert!(
+            out.buf.len() <= 1024,
+            "first 1-byte write zeroed {} bytes",
+            out.buf.len()
+        );
+        assert_eq!(out.finish(), b"x");
     }
 }

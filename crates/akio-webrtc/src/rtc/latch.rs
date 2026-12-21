@@ -445,7 +445,7 @@ impl Rtc {
     }
 
     /// Moves component `comp`'s pair to `source` tentatively.
-    fn latch_tentative(
+    pub(super) fn latch_tentative(
         &mut self,
         now: Instant,
         comp: u16,
@@ -523,7 +523,10 @@ impl Rtc {
             self.remote_addr = None;
             self.remote_local = None;
         }
-        if self.xt.gone_remotes.len() < 16 {
+        if !self.xt.sdp_remotes.contains(&t.source)
+            && !self.xt.gone_remotes.contains(&t.source)
+            && self.xt.gone_remotes.len() < 16
+        {
             self.xt.gone_remotes.push(t.source);
         }
         self.xt.new_remotes.retain(|a| *a != t.source);

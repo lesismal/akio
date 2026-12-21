@@ -5,10 +5,15 @@
 //! It refuses document type declarations (so no entity can expand), undeclared prefixes,
 //! mismatched tags, duplicate attributes and nesting deeper than [`MAX_DEPTH`].
 
-use std::fmt;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::fmt::{self, Write as _};
 
 /// The deepest element nesting [`parse`] accepts.
 pub(crate) const MAX_DEPTH: usize = 64;
+
+/// The most attributes (including namespace declarations) one element may carry.
+pub(crate) const MAX_ATTRS: usize = 128;
 
 /// The namespace of WebDAV's own elements.
 pub(crate) const DAV: &str = "DAV:";
@@ -151,7 +156,8 @@ pub(crate) fn parse(input: &[u8]) -> Result<Element, XmlError> {
     let mut p = Parser {
         s,
         i: 0,
-        scopes: Vec::new(),
+        scopes: HashMap::new(),
+        scope_undo: Vec::new(),
     };
     p.misc()?;
     if !p.rest().starts_with('<') {
@@ -168,8 +174,10 @@ pub(crate) fn parse(input: &[u8]) -> Result<Element, XmlError> {
 struct Parser<'a> {
     s: &'a str,
     i: usize,
-    /// In-scope namespace declarations, innermost last: (prefix, URI); `""` is the default.
-    scopes: Vec<(String, String)>,
+    /// In-scope namespace declarations, keyed by prefix (`""` is the default), innermost last.
+    scopes: HashMap<String, Vec<String>>,
+    /// Prefixes pushed onto `scopes`, truncated back to a mark when leaving an element.
+    scope_undo: Vec<String>,
 }
 
 fn is_name_stop(c: char) -> bool {
@@ -246,10 +254,27 @@ impl Parser<'_> {
             return Some(XML_NS);
         }
         self.scopes
-            .iter()
-            .rev()
-            .find(|(p, _)| p == prefix)
-            .map(|(_, u)| u.as_str())
+            .get(prefix)
+            .and_then(|stack| stack.last())
+            .map(String::as_str)
+    }
+
+    fn push_scope(&mut self, prefix: String, uri: String) {
+        self.scopes.entry(prefix.clone()).or_default().push(uri);
+        self.scope_undo.push(prefix);
+    }
+
+    fn pop_scopes(&mut self, mark: usize) {
+        while self.scope_undo.len() > mark {
+            if let Some(p) = self.scope_undo.pop() {
+                if let Some(stack) = self.scopes.get_mut(&p) {
+                    stack.pop();
+                    if stack.is_empty() {
+                        self.scopes.remove(&p);
+                    }
+                }
+            }
+        }
     }
 
     fn element(&mut self, depth: usize) -> Result<Element, XmlError> {
@@ -275,6 +300,9 @@ impl Parser<'_> {
             if self.i == before {
                 return Err(self.err("expected whitespace before an attribute"));
             }
+            if raw.len() >= MAX_ATTRS {
+                return Err(self.err("too many attributes"));
+            }
             let an = self.name()?.to_owned();
             self.skip_ws();
             if !self.eat("=") {
@@ -297,26 +325,26 @@ impl Parser<'_> {
             self.i += end + 1;
             raw.push((an, v));
         }
-        let mark = self.scopes.len();
+        let mark = self.scope_undo.len();
         let mut attrs_raw = Vec::new();
         for (n, v) in raw {
             if n == "xmlns" {
-                self.scopes.push((String::new(), v));
+                self.push_scope(String::new(), v);
             } else if let Some(p) = n.strip_prefix("xmlns:") {
                 if v.is_empty() || p.is_empty() {
-                    self.scopes.truncate(mark);
+                    self.pop_scopes(mark);
                     return Err(XmlError {
                         offset: start,
                         msg: "bad namespace declaration",
                     });
                 }
-                self.scopes.push((p.to_owned(), v));
+                self.push_scope(p.to_owned(), v);
             } else {
                 attrs_raw.push((n, v));
             }
         }
         let result = self.finish_element(start, &qname, attrs_raw, empty, depth);
-        self.scopes.truncate(mark);
+        self.pop_scopes(mark);
         result
     }
 
@@ -345,9 +373,10 @@ impl Parser<'_> {
     ) -> Result<Element, XmlError> {
         let name = self.expand(qname, false, start)?;
         let mut attrs: Vec<(Name, String)> = Vec::with_capacity(attrs_raw.len());
+        let mut seen: HashSet<Name> = HashSet::with_capacity(attrs_raw.len());
         for (n, v) in attrs_raw {
             let an = self.expand(&n, true, start)?;
-            if attrs.iter().any(|(a, _)| *a == an) {
+            if !seen.insert(an.clone()) {
                 return Err(XmlError {
                     offset: start,
                     msg: "duplicate attribute",
@@ -478,20 +507,20 @@ pub(crate) fn write_element(out: &mut String, el: &Element, default_ns: &str) {
         out.push_str(&escape(&el.name.ns));
         out.push('"');
     }
-    let mut prefixes: Vec<&str> = Vec::new();
+    let mut prefixes: HashMap<&str, usize> = HashMap::new();
     for (n, v) in &el.attrs {
         out.push(' ');
         if !n.ns.is_empty() {
-            let i = match prefixes.iter().position(|p| *p == n.ns) {
-                Some(i) => i,
-                None => {
-                    prefixes.push(&n.ns);
-                    let i = prefixes.len() - 1;
-                    out.push_str(&format!("xmlns:a{i}=\"{}\" ", escape(&n.ns)));
-                    i
+            let next = prefixes.len();
+            let i = match prefixes.entry(n.ns.as_str()) {
+                Entry::Occupied(e) => *e.get(),
+                Entry::Vacant(e) => {
+                    e.insert(next);
+                    let _ = write!(out, "xmlns:a{next}=\"{}\" ", escape(&n.ns));
+                    next
                 }
             };
-            out.push_str(&format!("a{i}:"));
+            let _ = write!(out, "a{i}:");
         }
         out.push_str(&n.local);
         out.push_str("=\"");
@@ -604,5 +633,66 @@ mod tests {
     fn high_unicode_round_trips() {
         let el = parse("<a xmlns=\"urn:u\">\u{10348}\u{4e2d}</a>".as_bytes()).unwrap();
         assert_eq!(parse(el.to_xml().as_bytes()).unwrap(), el);
+    }
+
+    #[test]
+    fn attrs_and_namespaces_are_bounded() {
+        let mut ok = String::from("<a");
+        for i in 0..MAX_ATTRS {
+            let _ = write!(ok, " a{i}=\"v\"");
+        }
+        ok.push_str("/>");
+        assert_eq!(parse(ok.as_bytes()).unwrap().attrs.len(), MAX_ATTRS);
+
+        let mut too_many = String::from("<a");
+        for i in 0..=MAX_ATTRS {
+            let _ = write!(too_many, " a{i}=\"v\"");
+        }
+        too_many.push_str("/>");
+        assert_eq!(
+            parse(too_many.as_bytes()).unwrap_err().msg,
+            "too many attributes"
+        );
+
+        let mut too_many_ns = String::from("<a");
+        for i in 0..=MAX_ATTRS {
+            let _ = write!(too_many_ns, " xmlns:p{i}=\"urn:{i}\"");
+        }
+        too_many_ns.push_str("/>");
+        assert_eq!(
+            parse(too_many_ns.as_bytes()).unwrap_err().msg,
+            "too many attributes"
+        );
+    }
+
+    #[test]
+    fn namespace_scope_shadowing_unwinds() {
+        let doc = br#"<p:root xmlns:p="urn:1" xmlns="urn:d1">
+            <p:inner xmlns:p="urn:2" xmlns="urn:d2"><leaf/><p:leaf/></p:inner>
+            <after/><p:after/>
+        </p:root>"#;
+        let root = parse(doc).unwrap();
+        let elems: Vec<&Element> = root.elements().collect();
+        assert_eq!(elems[0].name, Name::new("urn:2", "inner"));
+        let inner: Vec<&Element> = elems[0].elements().collect();
+        assert_eq!(inner[0].name, Name::new("urn:d2", "leaf"));
+        assert_eq!(inner[1].name, Name::new("urn:2", "leaf"));
+        assert_eq!(elems[1].name, Name::new("urn:d1", "after"));
+        assert_eq!(elems[2].name, Name::new("urn:1", "after"));
+    }
+
+    #[test]
+    fn write_element_deduplicates_attribute_namespaces() {
+        let mut el = Element::new(Name::new("urn:root", "x"));
+        for i in 0..500 {
+            el.attrs
+                .push((Name::new(format!("urn:ns{i}"), format!("k{i}")), "v".into()));
+        }
+        el.attrs
+            .push((Name::new("urn:ns0", "again"), "v2".into()));
+        let out = el.to_xml();
+        assert!(out.contains("xmlns:a0=\"urn:ns0\" a0:k0=\"v\""));
+        assert!(out.contains("a0:again=\"v2\""));
+        assert!(out.contains("xmlns:a499=\"urn:ns499\" a499:k499=\"v\""));
     }
 }

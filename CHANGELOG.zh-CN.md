@@ -58,6 +58,23 @@ akio 的所有重要变更都记录在这里。格式遵循
   上限 `64` 条地址并以 O(n) 去重；`akio-lz4` 与 `akio-snappy` 将非受信头初始预分配限制在
   64 KiB；`akio-sys` 补充 `IcmpReport::dest` 信任边界文档。均补充回归测试。
 
+### 安全：变体扩展中危漏洞修复（M14-T08）
+
+- **workspace**：分拣并修复 2026-12-20 变体扩展新增的全部 128 条中危漏洞（107 条新修复并
+  补回归测试，21 条已在 `main` 覆盖）：加固 WebDAV ACL/锁续期、`checkout-set`、
+  `principal-property-search`、死属性/版本历史/标签/基线/活动上限及 O(1) XML 属性与命名
+  空间解析；限制 BitTorrent DHT 路由候选/ID 绑定、半开握手、块层 hash 请求上传配额、uTP
+  快重传上限与 web-seed 同源重定向；限制 HTTP/3 连接待发字节、HTTP/2 客户端推送流保留与
+  O(n) 帧解析、HTTP/1 1xx 中间响应、带客户端证书的跨域重定向、流水线升级、`FileServer::hide`
+  规范化及 `/debug/akio/conns` 并发；加固 WebRTC SDP FEC/RED 协商、plain/TCP/mDNS 目标地址
+  过滤、暂定 DTLS 锁存清理、DTLS 1.2/1.3 epoch-0 记录、TURN IPv4 嵌入 IPv6 前缀与 Send
+  indication 长度、SCTP 接收流与重配置状态及 RTP AV1/FEC 上限；限制 HLS LL-HLS 分片、FLV
+  待处理队列、H.265 `hvcC` NALU、SRT 载荷长度、RTSP Basic 显式开启与 Content-Length/头校验、
+  SDP 行注入、WHIP 锁粒度、brotli 元数据与共享字典缓存、protobuf 反射索引与解码预算、X.509
+  `certificatePolicies`、TLS 待写缓冲、Wasm 总元素上限与 WASI fuel/订阅数、deflate/LZ4 懒分配、
+  SOCKS/DNS 解析超时上限与回调 panic 隔离、`akio-uring` 拨号回调隔离，并固定 Docker/CI 镜像
+  （`rust:1`、`coturn`、`cargo-fuzz`）及 `persist-credentials: false`。
+
 ## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布

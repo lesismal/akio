@@ -275,46 +275,83 @@ impl Session {
     }
 }
 
+/// Whether `s` contains no control characters (CR, LF, NUL, DEL, etc.) that could split an SDP line.
+fn is_clean_value(s: &str) -> bool {
+    !s.chars().any(char::is_control)
+}
+
+/// Whether `name` is a valid SDP attribute name (non-empty, no whitespace, `:` or control chars).
+fn is_attr_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == ':')
+}
+
+/// Writes `s` with control characters (CR, LF, NUL, etc.) stripped so no field can inject SDP lines.
+fn write_clean(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
+    for chunk in s.split(char::is_control) {
+        f.write_str(chunk)?;
+    }
+    Ok(())
+}
+
 impl fmt::Display for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fn attr(f: &mut fmt::Formatter<'_>, a: &Attribute) -> fmt::Result {
-            match &a.value {
-                Some(v) => write!(f, "a={}:{}\r\n", a.name, v),
-                None => write!(f, "a={}\r\n", a.name),
+            if !is_attr_name(&a.name) {
+                return Ok(());
             }
+            f.write_str("a=")?;
+            f.write_str(&a.name)?;
+            if let Some(v) = &a.value {
+                f.write_char(':')?;
+                write_clean(f, v)?;
+            }
+            f.write_str("\r\n")
         }
-        f.write_str("v=0\r\n")?;
-        write!(
-            f,
-            "o={}\r\ns={}\r\n",
-            self.origin,
-            if self.name.is_empty() {
-                "-"
-            } else {
-                &self.name
-            }
-        )?;
+        f.write_str("v=0\r\no=")?;
+        write_clean(f, &self.origin)?;
+        f.write_str("\r\ns=")?;
+        if self.name.chars().all(char::is_control) {
+            f.write_str("-")?;
+        } else {
+            write_clean(f, &self.name)?;
+        }
+        f.write_str("\r\n")?;
         if let Some(c) = &self.connection {
-            write!(f, "c={c}\r\n")?;
+            f.write_str("c=")?;
+            write_clean(f, c)?;
+            f.write_str("\r\n")?;
         }
-        write!(f, "t={}\r\n", self.timing)?;
+        f.write_str("t=")?;
+        write_clean(f, &self.timing)?;
+        f.write_str("\r\n")?;
         for a in &self.attributes {
             attr(f, a)?;
         }
         for m in &self.media {
-            write!(
-                f,
-                "m={} {} {} {}\r\n",
-                m.kind,
-                m.port,
-                m.proto,
-                m.formats.join(" ")
-            )?;
+            f.write_str("m=")?;
+            write_clean(f, &m.kind)?;
+            write!(f, " {} ", m.port)?;
+            write_clean(f, &m.proto)?;
+            f.write_char(' ')?;
+            for (i, fmt_tok) in m.formats.iter().enumerate() {
+                if i > 0 {
+                    f.write_char(' ')?;
+                }
+                write_clean(f, fmt_tok)?;
+            }
+            f.write_str("\r\n")?;
             if let Some(c) = &m.connection {
-                write!(f, "c={c}\r\n")?;
+                f.write_str("c=")?;
+                write_clean(f, c)?;
+                f.write_str("\r\n")?;
             }
             for b in &m.bandwidth {
-                write!(f, "b={b}\r\n")?;
+                f.write_str("b=")?;
+                write_clean(f, b)?;
+                f.write_str("\r\n")?;
             }
             for a in &m.attributes {
                 attr(f, a)?;
@@ -325,8 +362,12 @@ impl fmt::Display for Session {
 }
 
 /// The RTSP media description of `track` with payload type `pt` and control `control`;
-/// `None` for a codec RTP does not carry here.
+/// `None` for a codec RTP does not carry here or when `control` contains control characters
+/// (such as CR or LF).
 pub fn track_media(track: &Track, pt: u8, control: &str) -> Option<Media> {
+    if !is_clean_value(control) {
+        return None;
+    }
     let kind = if track.is_video() { "video" } else { "audio" };
     let (pt, rtpmap, fmtp) = match track.codec {
         Codec::H264 => {
@@ -567,5 +608,43 @@ mod tests {
             }
         }
         assert!(track_media(&Track::new(Codec::Mp3, vec![]), 96, "x").is_none());
+    }
+
+    #[test]
+    fn sdp_writer_prevents_line_injection() {
+        let track = Track::audio(Codec::Opus, vec![], 48000, 2);
+        // track_media rejects control strings containing CR, LF, NUL, or other control characters.
+        assert!(track_media(&track, 96, "trackID=0\r\na=injected:1").is_none());
+        assert!(track_media(&track, 96, "trackID=0\na=injected:1").is_none());
+        assert!(track_media(&track, 96, "trackID=0\0").is_none());
+        assert!(track_media(&track, 96, "trackID=0").is_some());
+
+        // Session Display strips control characters from all fields and skips invalid attr names.
+        let mut s = Session::new("live\r\na=evil:1");
+        s.origin = "- 0 0 IN IP4 127.0.0.1\r\nc=IN IP4 198.51.100.1".to_owned();
+        s.connection = Some("IN IP4 127.0.0.1\nb=AS:999".to_owned());
+        s.timing = "0 0\r\na=bad:2".to_owned();
+        s.attributes.push(Attribute::new("good", "val\r\na=injected:3"));
+        s.attributes.push(Attribute::new("bad\r\nname", "v"));
+        s.attributes.push(Attribute::new("bad:name", "v"));
+        let mut m = Media::new("video\r\na=m1:1", 0, "RTP/AVP\n", vec!["96\r\na=m2:2".into()]);
+        m.connection = Some("IN IP4 127.0.0.1\r\na=m3:3".to_owned());
+        m.bandwidth.push("AS:200\r\na=m4:4".to_owned());
+        m.attributes.push(Attribute::new("control", "t0\r\na=m5:5"));
+        s.media.push(m);
+
+        let wire = s.to_string();
+        let parsed = Session::parse(&wire).unwrap();
+        assert!(parsed.attr("evil").is_none());
+        assert!(parsed.attr("bad").is_none());
+        assert!(parsed.attr("injected").is_none());
+        assert_eq!(parsed.attr("good"), Some("vala=injected:3"));
+        assert_eq!(parsed.media.len(), 1);
+        assert!(parsed.media[0].attr("m1").is_none());
+        assert!(parsed.media[0].attr("m5").is_none());
+        assert!(!wire.contains("\r\na=evil:"));
+        assert!(!wire.contains("\r\na=injected:"));
+        assert!(!wire.contains("\r\na=m5:"));
+        assert!(!wire.contains("bad:name"));
     }
 }

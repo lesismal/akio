@@ -98,14 +98,16 @@ fi
 
 if [ "${COTURN:-0}" = 1 ]; then
   echo "== coturn turnutils_uclient against akio-turn (Docker)"
+  RUST_IMAGE="rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
+  COTURN_IMAGE="coturn/coturn:4.6@sha256:71c3c990283385567f11794ee692e3a47b66fd9b0bb39e42afbe776e331dd888"
   docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
-    -v akio-webrtc-target:/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1 \
+    -v akio-webrtc-target:/tmp/t -e CARGO_TARGET_DIR=/tmp/t "$RUST_IMAGE" \
     cargo build -q --release -p akio-webrtc --example webrtc-interop
   docker rm -f akio-turn-it >/dev/null 2>&1 || true
-  docker run -d --name akio-turn-it -v akio-webrtc-target:/tmp/t rust:1 \
+  docker run -d --name akio-turn-it -v akio-webrtc-target:/tmp/t "$RUST_IMAGE" \
     /tmp/t/release/examples/webrtc-interop turn 127.0.0.1:3478 127.0.0.1 alice wonderland >/dev/null
   sleep 2
-  docker run --rm --network container:akio-turn-it coturn/coturn:4.6 turnutils_uclient -y -n 20 \
+  docker run --rm --network container:akio-turn-it "$COTURN_IMAGE" turnutils_uclient -y -n 20 \
     -m 2 -l 100 -u alice -w wonderland -r akio -p 3478 127.0.0.1 2>&1 | tee /tmp/uclient.log | tail -4
   docker rm -f akio-turn-it >/dev/null
   awk -F'tot_send_msgs=|, tot_recv_msgs=' '/start_mclient: tot_send_msgs=/ { s = $2; r = $3 }

@@ -78,13 +78,17 @@ impl Client {
     fn connect(&mut self) -> io::Result<GrpcClient> {
         if self.engine.is_none() {
             let mut cfg = akio::Config::default();
-            // Closing the exporter closes its connection at once.
+            // Closing the exporter closes its connection at once, and idle connections (such
+            // as a stalled peer that never answers SETTINGS) do not linger indefinitely.
             cfg.shutdown_timeout = Duration::from_millis(200);
+            cfg.idle_timeout = Some(self.timeout.saturating_mul(2).max(Duration::from_secs(30)));
             let e = Engine::builder().config(cfg).client_threads(1).build()?;
             e.start()?;
             self.engine = Some(e);
         }
         let engine = self.engine.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        let mut opts = H2Options::default();
+        opts.happy_eyeballs.connect_timeout = self.timeout;
         let mut last = io::Error::new(io::ErrorKind::NotFound, "no address");
         for addr in self.ep.addrs()? {
             let (tx, rx) = mpsc::channel();
@@ -92,13 +96,17 @@ impl Client {
                 engine,
                 addr,
                 self.tls.as_ref().map(|(c, n)| (c.clone(), n.as_str())),
-                H2Options::default(),
+                opts.clone(),
                 move |r| {
                     if r.is_ok() {
                         // The connection's I/O thread: its records are not exported.
                         suppress_this_thread();
                     }
-                    let _ = tx.send(r);
+                    // If `connect` already timed out and dropped `rx`, close the late
+                    // connection instead of leaking it in the private engine.
+                    if let Err(mpsc::SendError(Ok(h2))) = tx.send(r) {
+                        h2.close();
+                    }
                 },
             );
             match rx.recv_timeout(self.timeout) {
@@ -170,5 +178,92 @@ impl Client {
 impl Drop for Client {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    use akio_tls::{Certificate, ClientConfig, PrivateKey, ServerConfig, stream::Stream};
+
+    use super::*;
+
+    fn test_tls_configs() -> (ServerConfig, ClientConfig) {
+        let (cert, key) = akio_x509::generate_simple_self_signed(["localhost"]).unwrap();
+        let scfg = ServerConfig::builder(
+            vec![Certificate::from_der(cert.as_der().to_vec())],
+            PrivateKey::from_pkcs8_der(key.to_pkcs8_der()),
+        )
+        .alpn([b"h2"])
+        .build()
+        .unwrap();
+        let ccfg = ClientConfig::builder()
+            .insecure_skip_verify()
+            .alpn([b"h2"])
+            .build()
+            .unwrap();
+        (scfg, ccfg)
+    }
+
+    #[test]
+    fn connect_timeout_closes_late_h2_connection() {
+        let (scfg, ccfg) = test_tls_configs();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (closed_tx, closed_rx) = mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
+            let _ = sock.set_write_timeout(Some(Duration::from_secs(3)));
+            let mut tls = Stream::server(&scfg, sock);
+            tls.handshake().unwrap();
+            // Wait past the exporter's connect timeout before sending the server SETTINGS frame
+            // so the dial's ready callback fires after `rx.recv_timeout` has already timed out.
+            std::thread::sleep(Duration::from_millis(180));
+            // Empty HTTP/2 SETTINGS frame (length=0, type=4, flags=0, stream=0).
+            let _ = tls.write_all(&[0, 0, 0, 4, 0, 0, 0, 0, 0]);
+            let _ = tls.flush();
+            // The late connection must be closed promptly by the exporter rather than leaked.
+            let mut buf = [0u8; 256];
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut eof = false;
+            while Instant::now() < deadline {
+                match tls.read(&mut buf) {
+                    Ok(0) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(_) => continue,
+                    Err(_) => {
+                        eof = true;
+                        break;
+                    }
+                }
+            }
+            let _ = closed_tx.send(eof);
+        });
+
+        let ep = Endpoint::parse(&format!("https://127.0.0.1:{}", addr.port())).unwrap();
+        let mut client = Client::new(
+            ep,
+            Duration::from_millis(80),
+            Vec::new(),
+            Some((ccfg, "localhost".to_owned())),
+        );
+        let err = client.connect().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+        let closed = closed_rx
+            .recv_timeout(Duration::from_secs(4))
+            .expect("server observed connection close");
+        assert!(closed, "late h2 connection should be closed, not leaked");
+        let _ = server.join();
     }
 }

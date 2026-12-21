@@ -12,8 +12,9 @@
 //! cut back to keyframes ([`Dropper`]) when the server reads too slowly and disconnected when it
 //! falls further behind.
 //!
-//! `rtsp://user:pass@host:port/path` authenticates with Digest (MD5) or Basic, whichever the
-//! server's `401` offers (Digest first). Sessions are kept alive with `GET_PARAMETER` (or
+//! `rtsp://user:pass@host:port/path` authenticates with Digest (MD5) by default; Basic is
+//! answered only when [`RtspClientConfig::allow_basic`] is enabled. Sessions are kept alive with
+//! `GET_PARAMETER` (or
 //! `OPTIONS` when the server does not list it), at half the session timeout the server
 //! announces. Every exchange is bounded in time: the connect, each response (also a response
 //! trickled a byte at a time), the whole handshake and, while playing, the media
@@ -143,6 +144,10 @@ pub struct RtspClientConfig {
     /// to another host or port. Default `false`: only redirects naming the same host and port
     /// are followed, so a server cannot make the client dial arbitrary addresses.
     pub allow_cross_server_redirects: bool,
+    /// Answer a server's HTTP Basic authentication challenge (default `false`). Basic sends
+    /// the URL's password in clear on every request over unencrypted RTSP and is replayable,
+    /// so only Digest is answered unless this is set.
+    pub allow_basic: bool,
     /// Time allowed for the TCP connect. Default 10 s; `Duration::ZERO` leaves it to the
     /// engine's `Config::connect_timeout`.
     pub connect_timeout: Duration,
@@ -195,6 +200,7 @@ impl Default for RtspClientConfig {
             transport: RtspTransport::Tcp,
             addr: None,
             allow_cross_server_redirects: false,
+            allow_basic: false,
             connect_timeout: Duration::from_secs(10),
             response_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(10),
@@ -554,6 +560,8 @@ pub(crate) struct Machine {
     live_at: Option<Instant>,
     /// Whether a `REDIRECT` to another host or port is followed.
     allow_cross_server_redirects: bool,
+    /// Whether HTTP Basic challenges are answered.
+    allow_basic: bool,
 }
 
 impl fmt::Debug for Machine {
@@ -589,6 +597,7 @@ impl Machine {
             partial_since: None,
             live_at: None,
             allow_cross_server_redirects: cfg.allow_cross_server_redirects,
+            allow_basic: cfg.allow_basic,
         }
     }
 
@@ -897,7 +906,7 @@ impl Machine {
             }
         }
         if r.status == 401 {
-            let ch = Challenge::pick(r.headers_named("www-authenticate"));
+            let ch = Challenge::pick(r.headers_named("www-authenticate"), self.allow_basic);
             match ch {
                 Some(ch) if self.url.user.is_some() && self.auth_tries < 2 => {
                     self.auth_tries += 1;
@@ -2928,18 +2937,49 @@ mod tests {
                 reason: "Not Found".into()
             })
         );
-        // No credentials for a 401; and credentials refused again and again.
-        let deny = "RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"";
+        // No credentials for a 401; Basic-only 401 is refused by default without sending
+        // cleartext credentials; Digest credentials refused again and again fail after 2 tries;
+        // Basic is answered only when allow_basic is explicitly enabled.
+        let deny_basic = "RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"";
+        let deny_digest =
+            "RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\"";
         let mut m = play("rtsp://h/s");
         assert_eq!(
-            fail(&mut m, &reply(2, deny, "")),
+            fail(&mut m, &reply(2, deny_digest, "")),
             Some(ClientError::Unauthorized)
         );
+        // Default config refuses a Basic-only 401 immediately and sends no Basic Authorization.
         let mut m = play("rtsp://u:p@h/s");
-        assert_eq!(fail(&mut m, &reply(2, deny, "")), None);
-        assert_eq!(fail(&mut m, &reply(3, deny, "")), None);
+        let mut ev = Vec::new();
+        m.feed(&reply(2, deny_basic, ""), now, &mut ev);
+        assert!(ev.iter().any(|e| matches!(e, Event::Fail(ClientError::Unauthorized))));
+        assert!(!ev.iter().any(|e| matches!(e, Event::Send(_))));
+        // Digest retries twice before failing.
+        let mut m = play("rtsp://u:p@h/s");
+        assert_eq!(fail(&mut m, &reply(2, deny_digest, "")), None);
+        assert_eq!(fail(&mut m, &reply(3, deny_digest, "")), None);
         assert_eq!(
-            fail(&mut m, &reply(4, deny, "")),
+            fail(&mut m, &reply(4, deny_digest, "")),
+            Some(ClientError::Unauthorized)
+        );
+        // Opting into allow_basic answers Basic-only 401 and bounds retries to 2.
+        let basic_cfg = RtspClientConfig {
+            allow_basic: true,
+            ..RtspClientConfig::default()
+        };
+        let mut m = Machine::play(Url::parse("rtsp://u:p@h/s").unwrap(), &basic_cfg);
+        let mut ev = Vec::new();
+        m.start(now, &mut ev);
+        m.feed(&reply(1, "RTSP/1.0 200 OK", ""), now, &mut ev);
+        ev.clear();
+        m.feed(&reply(2, deny_basic, ""), now, &mut ev);
+        assert!(ev.iter().any(|e| match e {
+            Event::Send(b) => String::from_utf8_lossy(b).contains("Authorization: Basic "),
+            _ => false,
+        }));
+        assert_eq!(fail(&mut m, &reply(3, deny_basic, "")), None);
+        assert_eq!(
+            fail(&mut m, &reply(4, deny_basic, "")),
             Some(ClientError::Unauthorized)
         );
         let mut m = play("rtsp://h/s");

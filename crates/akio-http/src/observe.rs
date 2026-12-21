@@ -825,6 +825,38 @@ fn log_escaped(s: &str) -> std::borrow::Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Maximum concurrent `/debug/akio/conns` table gathers handled by one [`debug_handler`].
+const MAX_CONNS_GATHERS: usize = 4;
+
+/// Tracks an in-flight `/debug/akio/conns` gather slot and releases it on drop.
+struct DebugSlot(Arc<AtomicUsize>);
+
+impl DebugSlot {
+    fn acquire(counter: &Arc<AtomicUsize>, max: usize) -> Option<DebugSlot> {
+        let mut cur = counter.load(Ordering::Relaxed);
+        loop {
+            if cur >= max {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(DebugSlot(counter.clone())),
+                Err(next) => cur = next,
+            }
+        }
+    }
+}
+
+impl Drop for DebugSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// An opt-in runtime debug endpoint (the counterpart of Go's `pprof` pages), answering JSON.
 /// Mount it under a wildcard route, e.g. `/debug/akio/*view`; the last path segment picks the
 /// view:
@@ -841,6 +873,7 @@ fn log_escaped(s: &str) -> std::borrow::Cow<'_, str> {
 /// connection table is gathered off the I/O thread (the request is detached), so it never stalls
 /// the thread serving it.
 pub fn debug_handler(tel: Arc<Telemetry>, token: Option<String>) -> impl Service {
+    let conns_in_flight = Arc::new(AtomicUsize::new(0));
     move |ctx: &mut Context| {
         if let Some(t) = &token {
             let ok = ctx
@@ -865,21 +898,31 @@ pub fn debug_handler(tel: Arc<Telemetry>, token: Option<String>) -> impl Service
         };
         match view.as_str() {
             "conns" | "connections" => {
-                let Some(d) = ctx.detach() else { return };
+                let Some(slot) = DebugSlot::acquire(&conns_in_flight, MAX_CONNS_GATHERS) else {
+                    return ctx.respond(
+                        Response::text(503, "too many concurrent debug requests")
+                            .header("Retry-After", "1"),
+                    );
+                };
                 let tel = tel.clone();
-                let spawned =
-                    std::thread::Builder::new()
+                let run = move |d: crate::Detached| {
+                    let _slot = slot;
+                    let rows = tel.connections(Duration::from_secs(2));
+                    d.respond(Response::with_body(
+                        200,
+                        "application/json",
+                        connections_json(&rows).into_bytes(),
+                    ));
+                };
+                if ctx.executor().is_some() {
+                    ctx.detach_to_pool(run);
+                } else if let Some(d) = ctx.detach() {
+                    // Fallback when invoked without a connection/engine (e.g. local tests);
+                    // still strictly bounded by `MAX_CONNS_GATHERS`.
+                    let _ = std::thread::Builder::new()
                         .name("akio-debug".into())
-                        .spawn(move || {
-                            let rows = tel.connections(Duration::from_secs(2));
-                            d.respond(Response::with_body(
-                                200,
-                                "application/json",
-                                connections_json(&rows).into_bytes(),
-                            ));
-                        });
-                // Without a thread the detached request is dropped, which closes the connection.
-                drop(spawned);
+                        .spawn(move || run(d));
+                }
             }
             "loops" | "metrics" => json(ctx, tel.metrics().to_json()),
             "slow" => json(ctx, slow_callbacks_json(&tel.slow_callbacks())),
@@ -922,7 +965,12 @@ fn ct_eq(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::log_escaped;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use super::{DebugSlot, MAX_CONNS_GATHERS, log_escaped};
 
     #[test]
     fn access_log_escapes_control_characters() {
@@ -930,5 +978,23 @@ mod tests {
         assert_eq!(log_escaped("a\x1b[31mb"), "a\\u{1b}[31mb");
         assert_eq!(log_escaped("a\x7fb"), "a\\u{7f}b");
         assert_eq!(log_escaped("a\tb"), "a\\tb");
+    }
+
+    #[test]
+    fn debug_conns_concurrency_is_capped() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let mut slots = Vec::new();
+        for _ in 0..MAX_CONNS_GATHERS {
+            slots.push(DebugSlot::acquire(&counter, MAX_CONNS_GATHERS).expect("slot"));
+        }
+        assert!(
+            DebugSlot::acquire(&counter, MAX_CONNS_GATHERS).is_none(),
+            "excess concurrent debug conns requests must be rejected"
+        );
+        assert_eq!(counter.load(Ordering::Relaxed), MAX_CONNS_GATHERS);
+        slots.pop();
+        assert!(DebugSlot::acquire(&counter, MAX_CONNS_GATHERS).is_some());
+        drop(slots);
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
     }
 }

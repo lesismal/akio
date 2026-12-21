@@ -209,12 +209,26 @@ impl fmt::Display for SetError {
 
 impl std::error::Error for SetError {}
 
+/// Maximum number of decoded field values / repeated elements materialized in a single
+/// [`DynamicMessage::decode`] or [`DynamicMessage::merge`] call, bounding memory amplification
+/// from tiny repeated submessages or packed scalars.
+const MAX_DECODE_VALUES: usize = 65_536;
+
+fn take_budget(budget: &mut usize) -> Result<(), DecodeError> {
+    if *budget == 0 {
+        return Err(DecodeError::new(DecodeErrorKind::RecursionLimit));
+    }
+    *budget -= 1;
+    Ok(())
+}
+
 /// A message of any type in a pool: present fields by number (extensions included), unknown
 /// fields kept.
 #[derive(Clone)]
 pub struct DynamicMessage {
     desc: MessageDescriptor,
     fields: BTreeMap<u32, Value>,
+    oneof_active: BTreeMap<usize, u32>,
     unknown: UnknownFields,
 }
 
@@ -246,6 +260,7 @@ impl DynamicMessage {
         DynamicMessage {
             desc,
             fields: BTreeMap::new(),
+            oneof_active: BTreeMap::new(),
             unknown: UnknownFields::new(),
         }
     }
@@ -340,6 +355,11 @@ impl DynamicMessage {
     /// Unsets the field.
     pub fn clear(&mut self, fd: &FieldDescriptor) {
         self.fields.remove(&fd.number());
+        if let Some(o) = fd.oneof_index() {
+            if self.oneof_active.get(&o) == Some(&fd.number()) {
+                self.oneof_active.remove(&o);
+            }
+        }
     }
 
     /// The present fields (extensions included), by field number.
@@ -351,21 +371,30 @@ impl DynamicMessage {
     }
 
     fn clear_oneof_siblings(&mut self, fd: &FieldDescriptor) {
-        for n in fd.oneof_siblings() {
-            if n != fd.number() {
-                self.fields.remove(&n);
+        let Some(o) = fd.oneof_index() else {
+            return;
+        };
+        if let Some(prev) = self.oneof_active.insert(o, fd.number()) {
+            if prev != fd.number() {
+                self.fields.remove(&prev);
             }
         }
     }
 
     /// Decodes `bytes` and merges them in.
     pub fn merge(&mut self, bytes: &[u8]) -> Result<(), DecodeError> {
-        self.merge_from(&mut Reader::new(bytes), None)
+        let mut budget = MAX_DECODE_VALUES;
+        self.merge_from(&mut Reader::new(bytes), None, &mut budget)
     }
 
     /// Merges fields until `r` is empty, or (for a group, `end` = its field number) up to the
     /// end-group tag.
-    fn merge_from(&mut self, r: &mut Reader<'_>, end: Option<u32>) -> Result<(), DecodeError> {
+    fn merge_from(
+        &mut self,
+        r: &mut Reader<'_>,
+        end: Option<u32>,
+        budget: &mut usize,
+    ) -> Result<(), DecodeError> {
         loop {
             if r.is_empty() {
                 return match end {
@@ -381,12 +410,13 @@ impl DynamicMessage {
                     Err(DecodeError::new(DecodeErrorKind::UnbalancedGroup).in_field(n))
                 };
             }
+            take_budget(budget).map_err(|e| e.in_field(n))?;
             if self.desc.is_message_set() && n == 1 && wt == WireType::StartGroup {
-                self.merge_message_set_item(r)?;
+                self.merge_message_set_item(r, budget)?;
                 continue;
             }
             match self.field_descriptor(n) {
-                Some(fd) if accepts(&fd, wt) => self.merge_field(&fd, wt, r)?,
+                Some(fd) if accepts(&fd, wt) => self.merge_field(&fd, wt, r, budget)?,
                 // As the generated code: a map key or value with another wire type is an error.
                 Some(_) if self.desc.is_map_entry() => {
                     return Err(DecodeError::new(DecodeErrorKind::WireTypeMismatch).in_field(n));
@@ -396,7 +426,11 @@ impl DynamicMessage {
         }
     }
 
-    fn merge_message_set_item(&mut self, r: &mut Reader<'_>) -> Result<(), DecodeError> {
+    fn merge_message_set_item(
+        &mut self,
+        r: &mut Reader<'_>,
+        budget: &mut usize,
+    ) -> Result<(), DecodeError> {
         let depth = r.depth();
         if depth >= encoding::RECURSION_LIMIT {
             return Err(DecodeError::new(DecodeErrorKind::RecursionLimit));
@@ -425,7 +459,7 @@ impl DynamicMessage {
                     return Err(DecodeError::new(DecodeErrorKind::WireTypeMismatch));
                 };
                 // The extension payload is another nested message: keep the enclosing depth.
-                sub.merge_from(&mut Reader::at_depth(m, depth + 1), None)
+                sub.merge_from(&mut Reader::at_depth(m, depth + 1), None, budget)
             }
             _ => {
                 self.unknown.push_raw(1, WireType::StartGroup, raw);
@@ -439,16 +473,20 @@ impl DynamicMessage {
         fd: &FieldDescriptor,
         wt: WireType,
         r: &mut Reader<'_>,
+        budget: &mut usize,
     ) -> Result<(), DecodeError> {
         let n = fd.number();
         if fd.is_map() {
-            return self.merge_map_entry(fd, r).map_err(|e| e.in_field(n));
+            return self
+                .merge_map_entry(fd, r, budget)
+                .map_err(|e| e.in_field(n));
         }
         let repeated = fd.cardinality() == Cardinality::Repeated;
         if repeated && wt == WireType::Len && is_packable(fd.kind()) {
             let b = r.read_bytes().map_err(|e| e.in_field(n))?;
             let mut sub = Reader::new(b);
             while !sub.is_empty() {
+                take_budget(budget).map_err(|e| e.in_field(n))?;
                 let v = read_scalar(fd.kind(), true, &mut sub).map_err(|e| e.in_field(n))?;
                 if let Some(v) = self.closed_check(fd, v) {
                     self.push(fd, v);
@@ -472,11 +510,12 @@ impl DynamicMessage {
             }
             if wt == WireType::StartGroup {
                 r.enter().map_err(|e| e.in_field(n))?;
-                sub.merge_from(r, Some(n)).map_err(|e| e.in_field(n))?;
+                sub.merge_from(r, Some(n), budget)
+                    .map_err(|e| e.in_field(n))?;
                 r.leave();
             } else {
                 let mut nested = r.nested().map_err(|e| e.in_field(n))?;
-                sub.merge_from(&mut nested, None)
+                sub.merge_from(&mut nested, None, budget)
                     .map_err(|e| e.in_field(n))?;
             }
             if repeated {
@@ -531,6 +570,7 @@ impl DynamicMessage {
         &mut self,
         fd: &FieldDescriptor,
         r: &mut Reader<'_>,
+        budget: &mut usize,
     ) -> Result<(), DecodeError> {
         let Some((kf, vf)) = fd.map_entry_fields() else {
             return Err(DecodeError::new(DecodeErrorKind::WireTypeMismatch));
@@ -541,7 +581,7 @@ impl DynamicMessage {
             fd.message_type()
                 .ok_or(DecodeError::new(DecodeErrorKind::WireTypeMismatch))?,
         );
-        entry.merge_from(&mut sub, None)?;
+        entry.merge_from(&mut sub, None, budget)?;
         // A closed enum value the enum does not know: the whole entry is an unknown field.
         if !entry.unknown.is_empty() && vf.enum_type().is_some_and(|e| e.is_closed()) {
             let used = raw_start.len() - r.remaining().len();

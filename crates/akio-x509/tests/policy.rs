@@ -300,6 +300,46 @@ fn malformed_policy_extensions() {
     }
 }
 
+#[test]
+fn certificate_policies_capped_and_deduped() {
+    let oid_for = |i: usize| -> Vec<u8> {
+        vec![
+            0x60,
+            0x86,
+            0x48,
+            0x01,
+            0x65,
+            0x03,
+            0x02,
+            0x01,
+            0x30,
+            (i / 128) as u8,
+            (i % 128) as u8,
+        ]
+    };
+    let k = key();
+
+    // At the cap (256 distinct policies): accepted.
+    let at_cap: Vec<Vec<u8>> = (0..256).map(oid_for).collect();
+    let mut p = CertificateParams::ca("AtCap");
+    p.custom_extensions = vec![policies(&at_cap)];
+    let cert = p.self_signed(&k).unwrap();
+    assert_eq!(cert.certificate_policies().map(<[Vec<u8>]>::len), Some(256));
+
+    // Over the cap (257 distinct policies): rejected.
+    let over_cap: Vec<Vec<u8>> = (0..257).map(oid_for).collect();
+    let mut p = CertificateParams::ca("OverCap");
+    p.custom_extensions = vec![policies(&over_cap)];
+    assert_eq!(p.self_signed(&k).map(|_| ()), Err(Error::Encoding));
+
+    // Duplicate at the end of a large list: rejected.
+    let mut dup: Vec<Vec<u8>> = (0..255).map(oid_for).collect();
+    dup.push(oid_for(0));
+    let mut p = CertificateParams::ca("Dup");
+    p.custom_extensions = vec![policies(&dup)];
+    assert_eq!(p.self_signed(&k).map(|_| ()), Err(Error::Encoding));
+}
+
 /// A cRLDistributionPoints extension with one point whose cRLIssuer is `issuer`.
 fn cdp_crl_issuer(issuer: &Name) -> Extension {
     extension(ext::CRL_DISTRIBUTION_POINTS, false, |w| {

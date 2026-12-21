@@ -171,6 +171,7 @@ impl Rtc {
         destination: SocketAddr,
         data: &[u8],
     ) {
+        let verified_src = self.ice.send_pair_of(2).is_some_and(|(_, r)| r == source);
         if self.rtcp.first.is_none() {
             self.rtcp.first = Some((destination, source));
         }
@@ -182,7 +183,17 @@ impl Rtc {
                 akio_log::debug!(target: "akio_webrtc", "dtls (rtcp): {e}");
                 // A handshake latched onto tentatively fails without harm (ADR-086).
                 if !self.latch_dtls_failed(2) {
-                    self.die();
+                    if self.rtcp.dtls_up
+                        || verified_src
+                        || matches!(e, akio_dtls::Error::Certificate(_))
+                    {
+                        self.die();
+                    } else {
+                        // Drop an unauthenticated RTCP DTLS handshake error instead of
+                        // killing the peer before component-2 ICE/DTLS authentication.
+                        self.rtcp.dtls = None;
+                        self.rtcp.first = None;
+                    }
                 }
             }
         }
@@ -233,7 +244,12 @@ impl Rtc {
                 }
                 DtlsEvent::Closed => {
                     if !self.latch_dtls_failed(2) {
-                        self.die();
+                        if self.rtcp.dtls_up {
+                            self.die();
+                        } else {
+                            self.rtcp.dtls = None;
+                            self.rtcp.first = None;
+                        }
                     }
                     break;
                 }

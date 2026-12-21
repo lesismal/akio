@@ -769,7 +769,7 @@ impl H3Client {
         let Some(enc) = self.sh.enc.get() else {
             // Static QPACK: encoded now, sent on a stream opened under the same lock (the
             // usual case), else queued (`start_queued` opens streams in order).
-            let wire = self.encode_now(&method, path, headers, body);
+            let wire = self.encode_now(&method, path, headers, body, true);
             return match self.open_now(kind) {
                 Ok(id) => {
                     let _ = self.conn.send(id, wire);
@@ -781,12 +781,12 @@ impl H3Client {
         match self.open_now(kind) {
             // A stream right away (the usual case): encoded with its id, nothing copied.
             Ok(id) => {
-                let wire = encode_with(&method, &self.authority, path, headers, &body, id, enc);
+                let wire = encode_with(&method, &self.authority, path, headers, &body, true, id, enc);
                 let _ = self.conn.send(id, wire);
                 let _ = self.conn.finish(id);
             }
             Err(kind) => self.push(Job::with(
-                Err(self.encode_later(method, path, headers, body)),
+                Err(self.encode_later(method, path, headers, body, true)),
                 true,
                 None,
                 kind,
@@ -811,13 +811,20 @@ impl H3Client {
 
     /// The request's HEADERS and DATA frames, with static QPACK references and literals.
     #[inline]
-    fn encode_now(&self, method: &Method, path: &str, headers: &Headers, body: Vec<u8>) -> Bytes {
+    fn encode_now(
+        &self,
+        method: &Method,
+        path: &str,
+        headers: &Headers,
+        body: Vec<u8>,
+        strip_cl: bool,
+    ) -> Bytes {
         let pseudo = pseudo(method, &self.authority, path);
         let pseudo = pseudo_for(method, &pseudo);
         let hint = crate::head_hint(headers) + self.authority.len() + path.len() + body.len() + 64;
         let len = (!body.is_empty()).then_some(body.len() as u64);
         let encode = |wire: &mut Vec<u8>| {
-            crate::put_head(wire, None, pseudo, headers, false, len, None);
+            crate::put_head(wire, None, pseudo, headers, false, len, strip_cl, None);
             if !body.is_empty() {
                 frame::put_frame(wire, frame::DATA, &body);
             }
@@ -833,16 +840,23 @@ impl H3Client {
 
     /// Encoding deferred until the stream is open (the dynamic table tracks sections by
     /// stream).
-    fn encode_later(&self, method: Method, path: &str, headers: &Headers, body: Vec<u8>) -> Encode {
+    fn encode_later(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &Headers,
+        body: Vec<u8>,
+        strip_cl: bool,
+    ) -> Encode {
         let (authority, path, headers) = (self.authority.clone(), path.to_owned(), headers.clone());
         Box::new(move |id, enc| match enc {
-            Some(enc) => encode_with(&method, &authority, &path, &headers, &body, id, enc),
+            Some(enc) => encode_with(&method, &authority, &path, &headers, &body, strip_cl, id, enc),
             None => {
                 let pseudo = pseudo(&method, &authority, &path);
                 let pseudo = pseudo_for(&method, &pseudo);
                 let len = (!body.is_empty()).then_some(body.len() as u64);
                 let mut wire = Vec::with_capacity(crate::head_hint(&headers) + body.len() + 64);
-                crate::put_head(&mut wire, None, pseudo, &headers, false, len, None);
+                crate::put_head(&mut wire, None, pseudo, &headers, false, len, strip_cl, None);
                 if !body.is_empty() {
                     frame::put_frame(&mut wire, frame::DATA, &body);
                 }
@@ -897,8 +911,8 @@ impl H3Client {
     ) -> H3Upload {
         let up = Arc::new(UpState::new(&self.conn));
         let wire = match self.sh.enc.get() {
-            None => Ok(self.encode_now(&method, path, headers, Vec::new())),
-            Some(_) => Err(self.encode_later(method, path, headers, Vec::new())),
+            None => Ok(self.encode_now(&method, path, headers, Vec::new(), false)),
+            Some(_) => Err(self.encode_later(method, path, headers, Vec::new(), false)),
         };
         self.push(Job::with(
             wire,
@@ -927,8 +941,8 @@ impl H3Client {
     ) -> H3Upload {
         let up = Arc::new(UpState::new(&self.conn));
         let wire = match self.sh.enc.get() {
-            None => Ok(self.encode_now(&method, path, headers, Vec::new())),
-            Some(_) => Err(self.encode_later(method, path, headers, Vec::new())),
+            None => Ok(self.encode_now(&method, path, headers, Vec::new(), false)),
+            Some(_) => Err(self.encode_later(method, path, headers, Vec::new(), false)),
         };
         self.push(Job::with(
             wire,
@@ -1011,6 +1025,7 @@ impl H3Client {
                 &headers,
                 false,
                 None,
+                false,
                 enc.map(|e| (e, id)),
             );
             wire
@@ -1070,12 +1085,14 @@ impl H3Client {
 }
 
 /// A request's HEADERS (with the dynamic table, for stream `id`) and DATA frames.
+#[allow(clippy::too_many_arguments)]
 fn encode_with(
     method: &Method,
     authority: &str,
     path: &str,
     headers: &Headers,
     body: &[u8],
+    strip_cl: bool,
     id: StreamId,
     enc: &EncShared,
 ) -> Vec<u8> {
@@ -1090,6 +1107,7 @@ fn encode_with(
         headers,
         false,
         len,
+        strip_cl,
         Some((enc, id)),
     );
     if !body.is_empty() {
@@ -2269,5 +2287,49 @@ mod field_tests {
         }
         assert!(response_fields(&fields(&[(":status", "200")]), true).is_none());
         assert!(response_fields(&fields(&[("x-t", "1")]), true).is_some());
+    }
+
+    #[test]
+    fn whole_body_request_strips_caller_content_length() {
+        let mut h = Headers::new();
+        h.append("Content-Length", "999");
+        h.append("X-Test", "1");
+
+        // Whole-body request with a 5-byte body replaces caller Content-Length with 5.
+        let p = pseudo(&Method::Post, "a.example", "/submit");
+        let p = pseudo_for(&Method::Post, &p);
+        let mut wire = Vec::new();
+        crate::put_head(&mut wire, None, p, &h, false, Some(5), true, None);
+        let (body_slice, rest) = frame::frame_at(&wire, frame::HEADERS).unwrap();
+        assert!(rest.is_empty());
+        let mut fb = FieldBuf::default();
+        qpack::decode_into(body_slice, 1 << 16, &mut fb).unwrap();
+        let cls: Vec<&str> = fb
+            .iter()
+            .filter(|(n, _)| *n == b"content-length")
+            .map(|(_, v)| std::str::from_utf8(v).unwrap())
+            .collect();
+        assert_eq!(cls, ["5"]);
+
+        // Whole-body request with an empty body strips caller Content-Length completely.
+        let mut wire = Vec::new();
+        crate::put_head(&mut wire, None, p, &h, false, None, true, None);
+        let (body_slice, _) = frame::frame_at(&wire, frame::HEADERS).unwrap();
+        let mut fb = FieldBuf::default();
+        qpack::decode_into(body_slice, 1 << 16, &mut fb).unwrap();
+        assert!(fb.iter().all(|(n, _)| n != b"content-length"));
+
+        // Streamed upload (strip_cl = false) preserves caller Content-Length.
+        let mut wire = Vec::new();
+        crate::put_head(&mut wire, None, p, &h, false, None, false, None);
+        let (body_slice, _) = frame::frame_at(&wire, frame::HEADERS).unwrap();
+        let mut fb = FieldBuf::default();
+        qpack::decode_into(body_slice, 1 << 16, &mut fb).unwrap();
+        let cls: Vec<&str> = fb
+            .iter()
+            .filter(|(n, _)| *n == b"content-length")
+            .map(|(_, v)| std::str::from_utf8(v).unwrap())
+            .collect();
+        assert_eq!(cls, ["999"]);
     }
 }

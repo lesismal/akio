@@ -1803,3 +1803,95 @@ fn msid_identifiers_are_validated_as_sdp_tokens() {
         _ => panic!("expected an AddMedia change"),
     }
 }
+
+#[test]
+fn fec_and_red_negotiation_dedup_and_index_fmtp() {
+    // Craft a video section with thousands of duplicate rtx rtpmap lines and non-matching
+    // fmtp lines, plus one real red/rtx/ulpfec set at the end.
+    let mut sdp = String::from(
+        "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n\
+         m=video 9 UDP/TLS/RTP/SAVPF 96 116 117 118 119\r\n\
+         a=rtpmap:96 VP8/90000\r\n\
+         a=rtpmap:116 red/90000\r\n\
+         a=rtpmap:118 ulpfec/90000\r\n",
+    );
+    for _ in 0..2000 {
+        sdp.push_str("a=rtpmap:119 rtx/90000\r\n");
+    }
+    for i in 0..2000 {
+        sdp.push_str(&format!("a=fmtp:{} apt=96\r\n", (i % 10) + 120));
+    }
+    sdp.push_str("a=rtpmap:117 rtx/90000\r\na=fmtp:117 apt=116\r\n");
+    let parsed = Sdp::parse(&sdp).unwrap();
+    let mut cfg = ConfigInner {
+        fec: Some(FecMechanism::Ulpfec),
+        ..ConfigInner::default()
+    };
+    let fec = FecPts::remote(&cfg, &parsed.media[0], MediaKind::Video);
+    assert_eq!(fec.red, Some(116));
+    assert_eq!(fec.red_rtx, Some(117));
+    assert_eq!(fec.ulpfec, Some(118));
+
+    // Craft an audio section with thousands of duplicate red rtpmap lines and non-matching
+    // fmtp lines, exercising both remote_red (Opus RED) and remote_red_other (PCMU RED).
+    let mut asdp = String::from(
+        "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n\
+         m=audio 9 UDP/TLS/RTP/SAVPF 111 0 63 64 65 66\r\n\
+         a=rtpmap:111 opus/48000/2\r\n\
+         a=rtpmap:0 PCMU/8000\r\n",
+    );
+    for _ in 0..1500 {
+        asdp.push_str("a=rtpmap:65 red/48000/2\r\n");
+        asdp.push_str("a=rtpmap:66 red/8000\r\n");
+    }
+    for i in 0..1500 {
+        asdp.push_str(&format!("a=fmtp:{} 99/99\r\n", (i % 10) + 70));
+    }
+    asdp.push_str(
+        "a=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\n\
+         a=rtpmap:64 red/8000\r\na=fmtp:64 0/0\r\n",
+    );
+    let parsed_a = Sdp::parse(&asdp).unwrap();
+    cfg.opus_red = Some(1);
+    cfg.audio_red = Some(1);
+    let codecs = remote_codecs(&cfg, &parsed_a.media[0], MediaKind::Audio);
+    assert_eq!(remote_red(&cfg, &parsed_a.media[0], &codecs), Some(63));
+    assert_eq!(
+        remote_red_other(&cfg, &parsed_a.media[0], &codecs),
+        vec![(64, 0)]
+    );
+}
+
+#[test]
+fn add_resolved_candidate_enforces_same_family_loopback_and_link_local() {
+    let now = Instant::now();
+    let mut rtc = Rtc::new(ConfigInner::default(), false, now).unwrap();
+    // Local has a public IPv4 candidate and an IPv6 link-local candidate (no IPv4 link-local,
+    // no loopback of either family).
+    rtc.add_local_candidate(IceCandidate::host("192.0.2.1:5000".parse().unwrap()));
+    rtc.add_local_candidate(IceCandidate::host("[fe80::1]:5000".parse().unwrap()));
+    rtc.ice
+        .set_remote_credentials(Credentials::new("rufr", "rpwd01234567890123456789"));
+
+    let cand = |ip: &str| {
+        IceCandidate::host(format!("{ip}:6000").parse().unwrap())
+    };
+    // Loopback, IPv4 link-local (despite IPv6 fe80::1 local), multicast, unspecified and
+    // IPv4-mapped IPv6 must all be rejected.
+    for denied in [
+        "127.0.0.1",
+        "[::1]",
+        "169.254.169.254",
+        "224.0.0.1",
+        "0.0.0.0",
+        "[::ffff:127.0.0.1]",
+    ] {
+        rtc.add_resolved_candidate(cand(denied), "rufr");
+    }
+    assert!(rtc.ice.remote_candidates().is_empty());
+
+    // Normal unicast IPv4 and same-family IPv6 link-local are accepted.
+    rtc.add_resolved_candidate(cand("198.51.100.7"), "rufr");
+    rtc.add_resolved_candidate(cand("[fe80::2]"), "rufr");
+    assert_eq!(rtc.ice.remote_candidates().len(), 2);
+}

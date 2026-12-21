@@ -472,3 +472,229 @@ fn lsd_finds_the_seeder() {
     c.close();
     s.close();
 }
+
+#[test]
+fn web_seed_refuses_cross_origin_redirect_and_follows_same_origin() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let payload = data(64 * 1024, 91);
+    let internal_hits = Arc::new(AtomicUsize::new(0));
+    let ih = internal_hits.clone();
+    let internal_engine = Engine::builder()
+        .listen(Listener::tcp("127.0.0.1:0".parse().unwrap()).threads(1).serve(
+            akio_http::serve(move |ctx: &mut akio_http::Context| {
+                ih.fetch_add(1, Ordering::Relaxed);
+                ctx.respond(akio_http::Response::with_body(
+                    200,
+                    "text/plain",
+                    b"internal-secret".to_vec(),
+                ));
+            }),
+        ))
+        .build()
+        .unwrap();
+    internal_engine.start().unwrap();
+    let internal_addr = internal_engine.local_addrs()[0];
+
+    let payload_for_srv = payload.clone();
+    let origin_engine = Engine::builder()
+        .listen(Listener::tcp("127.0.0.1:0".parse().unwrap()).threads(1).serve(
+            akio_http::serve(move |ctx: &mut akio_http::Context| {
+                let resp = if ctx.path() == "/cross.bin" {
+                    akio_http::Response::new(302)
+                        .header("Location", format!("http://{internal_addr}/secret"))
+                } else if ctx.path() == "/same.bin" {
+                    akio_http::Response::new(302).header("Location", "/real.bin")
+                } else if ctx.path() == "/real.bin" {
+                    if let Some(r) = ctx
+                        .header("range")
+                        .and_then(|v| v.strip_prefix("bytes="))
+                    {
+                        if let Some((a, b)) = r.split_once('-') {
+                            let start: usize = a.parse().unwrap_or(0);
+                            let end: usize = b.parse().unwrap_or(payload_for_srv.len() - 1);
+                            let slice =
+                                payload_for_srv[start..=end.min(payload_for_srv.len() - 1)].to_vec();
+                            akio_http::Response::with_body(206, "application/octet-stream", slice)
+                        } else {
+                            akio_http::Response::with_body(
+                                200,
+                                "application/octet-stream",
+                                payload_for_srv.clone(),
+                            )
+                        }
+                    } else {
+                        akio_http::Response::with_body(
+                            200,
+                            "application/octet-stream",
+                            payload_for_srv.clone(),
+                        )
+                    }
+                } else {
+                    akio_http::Response::new(404)
+                };
+                ctx.respond(resp);
+            }),
+        ))
+        .build()
+        .unwrap();
+    origin_engine.start().unwrap();
+    let origin_addr = origin_engine.local_addrs()[0];
+
+    // 1. Cross-origin redirect must be refused without contacting internal_addr.
+    let mi_cross = Builder::new("cross.bin")
+        .piece_length(32 * 1024)
+        .web_seed(format!("http://{origin_addr}/cross.bin"))
+        .build_bytes(&payload)
+        .unwrap();
+    let refused = Arc::new(AtomicUsize::new(0));
+    let r2 = refused.clone();
+    let mut c_cfg = cfg();
+    c_cfg.on_event = Some(Arc::new(move |_, e| {
+        if let TorrentEvent::WebSeedError { error, .. } = e {
+            if error.contains("cross-origin redirect") {
+                r2.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
+    let c = Client::new(c_cfg).unwrap();
+    let (o, _) = leech_opts(&mi_cross, Vec::new());
+    let t = c.add_torrent(mi_cross, o).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while refused.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        refused.load(Ordering::Relaxed) >= 1,
+        "expected cross-origin redirect error, web_seeds={:?}",
+        t.web_seeds()
+    );
+    assert_eq!(
+        internal_hits.load(Ordering::Relaxed),
+        0,
+        "cross-origin redirect target must never be contacted"
+    );
+    c.close();
+
+    // 2. Same-origin redirect succeeds and downloads the torrent.
+    let mi_same = Builder::new("same.bin")
+        .piece_length(32 * 1024)
+        .web_seed(format!("http://{origin_addr}/same.bin"))
+        .build_bytes(&payload)
+        .unwrap();
+    let c = Client::new(cfg()).unwrap();
+    let (o, store) = leech_opts(&mi_same, Vec::new());
+    let t = c.add_torrent(mi_same, o).unwrap();
+    assert!(t.wait_complete(Duration::from_secs(15)), "{:?}", t.stats());
+    assert_eq!(store.snapshot(), payload);
+    c.close();
+}
+
+#[test]
+fn block_layer_hash_request_respects_choke_and_upload_budget() {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpStream};
+    use akio_bittorrent::wire::{
+        HANDSHAKE_LEN, Handshake, HashRequest, Message, Parser, allowed_fast_set,
+    };
+
+    // 16 pieces so some pieces are outside the 10-piece BEP 6 allowed-fast set.
+    let payload = data(512 * 1024, 77);
+    let mi = Builder::new("v2.bin")
+        .piece_length(32 * 1024)
+        .version(TorrentVersion::V2)
+        .build_bytes(&payload)
+        .unwrap();
+    let pieces_root = mi.info.files[0].pieces_root.unwrap();
+    let fast_set = allowed_fast_set(
+        &mi.info_hash,
+        Ipv4Addr::LOCALHOST,
+        mi.info.num_pieces() as u32,
+        10,
+    );
+    let non_fast_piece = (0..mi.info.num_pieces() as u32)
+        .find(|i| !fast_set.contains(i))
+        .expect("at least one piece outside allowed-fast");
+
+    let mut sc = cfg();
+    sc.encryption = Policy::Disabled;
+    sc.utp = false;
+    let (s, st) = seed(&mi, &payload, sc);
+
+    let mut sock = TcpStream::connect(s.listen_addr()).unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let peer_id = [b'T'; 20];
+    let hs = Handshake::new(mi.info_hash, peer_id).with_v2(true).encode();
+    sock.write_all(&hs).unwrap();
+
+    // Read handshake reply.
+    let mut hs_buf = [0u8; HANDSHAKE_LEN];
+    sock.read_exact(&mut hs_buf).unwrap();
+
+    let mut parser = Parser::default();
+    let mut read_until = |sock: &mut TcpStream,
+                          pred: &dyn Fn(&Message) -> bool|
+     -> Message {
+        let mut buf = [0u8; 4096];
+        loop {
+            while let Some(m) = parser.next_message().unwrap() {
+                if pred(&m) {
+                    return m;
+                }
+            }
+            let n = sock.read(&mut buf).unwrap();
+            assert!(n > 0, "peer closed unexpectedly");
+            parser.feed(&buf[..n]);
+        }
+    };
+
+    // 1. While choked (not interested), block-layer HashRequest for a non-allowed-fast piece
+    // must be rejected.
+    let req = HashRequest::new(pieces_root, 0, non_fast_piece * 2, 2, 0);
+    sock.write_all(&Message::HashRequest(req).encode()).unwrap();
+    let m = read_until(&mut sock, &|m| {
+        matches!(m, Message::HashReject(_) | Message::Hashes { .. })
+    });
+    assert!(
+        matches!(m, Message::HashReject(r) if r == req),
+        "choked peer must receive HashReject, got {m:?}"
+    );
+    assert_eq!(st.stats().uploaded, 0);
+
+    // 2. Express interest -> seeder unchokes -> block-layer HashRequest succeeds and counts uploaded.
+    sock.write_all(&Message::Interested.encode()).unwrap();
+    read_until(&mut sock, &|m| matches!(m, Message::Unchoke));
+    sock.write_all(&Message::HashRequest(req).encode()).unwrap();
+    let m = read_until(&mut sock, &|m| {
+        matches!(m, Message::HashReject(_) | Message::Hashes { .. })
+    });
+    assert!(
+        matches!(m, Message::Hashes { req: r, ref hashes } if r == req && hashes.len() == 2),
+        "unchoked peer should receive Hashes, got {m:?}"
+    );
+    assert_eq!(st.stats().uploaded, 64);
+
+    // 3. With a 1 byte/sec upload cap, once the 16 KiB initial burst is spent by one block,
+    // a follow-up block-layer HashRequest must be rejected.
+    st.set_rate_limits(RateLimits::new(Some(1), None));
+    sock.write_all(
+        &Message::Request {
+            index: non_fast_piece,
+            begin: 0,
+            length: 16 * 1024,
+        }
+        .encode(),
+    )
+    .unwrap();
+    read_until(&mut sock, &|m| matches!(m, Message::Piece { .. }));
+    sock.write_all(&Message::HashRequest(req).encode()).unwrap();
+    let m = read_until(&mut sock, &|m| {
+        matches!(m, Message::HashReject(_) | Message::Hashes { .. })
+    });
+    assert!(
+        matches!(m, Message::HashReject(r) if r == req),
+        "rate-limited block-layer HashRequest must be rejected, got {m:?}"
+    );
+    drop(sock);
+    s.close();
+}

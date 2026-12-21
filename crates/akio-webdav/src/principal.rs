@@ -225,7 +225,18 @@ impl Inner {
 
     /// `DAV:principal-property-search`: principals whose properties hold the strings given
     /// (all conditions, or any with `test="anyof"`), ignoring case.
-    pub(crate) fn principal_property_search(&self, call: &Call<'_>, body: &Element) -> Response {
+    pub(crate) fn principal_property_search(
+        &self,
+        call: &Call<'_>,
+        r: &Res,
+        body: &Element,
+    ) -> Response {
+        if !crate::res::reports_of(r).contains(&"principal-property-search") {
+            return dav_error(403, "<D:supported-report/>");
+        }
+        if let Err(resp) = self.need(call, &DavPath::root(), acl::Privilege::Read) {
+            return *resp;
+        }
         let anyof = body
             .attrs
             .iter()

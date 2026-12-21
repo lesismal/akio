@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use super::{
     ParseOptions, RECURSION_LIMIT, TextError,
     lex::{Lexer, Radix, Tok},
-    print::{extension_name, is_group_like},
+    print::is_group_like,
 };
 use crate::reflect::{
     Cardinality, DynamicMessage, FieldDescriptor, Kind, MapKey, MessageDescriptor, Value,
@@ -54,9 +54,7 @@ fn find_extension(desc: &MessageDescriptor, name: &str) -> Option<FieldDescripto
         .filter(|x| x.containing_message() == *desc)
         .or_else(|| {
             if desc.is_message_set() {
-                pool.extensions_of(desc)
-                    .into_iter()
-                    .find(|x| extension_name(x) == name)
+                pool.get_message_set_extension_by_type(desc, name)
             } else {
                 None
             }

@@ -127,6 +127,21 @@ const EVENT_SIZE: u32 = 32;
 
 /// The longest a sleep goes without looking at the call's interrupt.
 const SLEEP_SLICE: Duration = Duration::from_millis(5);
+/// Most subscriptions accepted in one `poll_oneoff` call.
+const MAX_POLL_SUBSCRIPTIONS: u32 = 4096;
+/// Bytes filled per `random_get` iteration so deadline and interrupt checks stay within a slice.
+const RANDOM_CHUNK: u32 = 64 << 10;
+
+/// Charges `amount` units of fuel in chunks of at most [`Budget::SLICE`](crate::Budget::SLICE)
+/// so a single large WASI request cannot bypass deadline or interrupt checks.
+fn charge_fuel_sliced<S>(c: &mut Caller<'_, S>, mut amount: u64) -> Result<(), Trap> {
+    while amount > 0 {
+        let step = amount.min(crate::Budget::SLICE);
+        c.consume_fuel(step)?;
+        amount -= step;
+    }
+    Ok(())
+}
 
 /// What a function's body returns: an errno for the guest, or a trap.
 type Errno = Result<i32, Trap>;
@@ -189,20 +204,6 @@ fn write_sizes<S>(c: &mut Caller<'_, S>, items: &[Box<[u8]>], count: u32, size: 
     Ok(SUCCESS)
 }
 
-/// The buffers of an iovec array: `(ptr, len)` pairs.
-fn iovecs<S>(c: &mut Caller<'_, S>, iovs: u32, n: u32) -> Result<Vec<(u32, u32)>, Trap> {
-    // Each takes 8 bytes of memory, so n is bounded by the memory's size; it is checked as a
-    // whole before anything is allocated for it.
-    c.read(iovs, n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?)?;
-    c.consume_fuel(u64::from(n))?;
-    (0..n)
-        .map(|k| {
-            let at = iovs + k * 8;
-            Ok((c.read_u32(at)?, c.read_u32(at + 4)?))
-        })
-        .collect()
-}
-
 fn fd_write<S>(c: &mut Caller<'_, S>, sink: Option<&Sink>, a: &[Value]) -> Errno {
     let (fd, iovs, n, nwritten) = (arg_u32(a, 0), arg_u32(a, 1), arg_u32(a, 2), arg_u32(a, 3));
     let stream = match fd {
@@ -210,9 +211,17 @@ fn fd_write<S>(c: &mut Caller<'_, S>, sink: Option<&Sink>, a: &[Value]) -> Errno
         2 => OutputStream::Stderr,
         _ => return Ok(EBADF),
     };
+    // Bounds-check the full iovec array up front before reading or delivering any bytes.
+    c.read(iovs, n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?)?;
     let mut total: u32 = 0;
-    for (ptr, len) in iovecs(c, iovs, n)? {
-        c.consume_fuel(fuel_for(len as usize))?;
+    for k in 0..n {
+        // Charge per iovec inside the loop so deadline/interrupt are checked every
+        // Budget::SLICE without allocating a host Vec proportional to `n`.
+        c.consume_fuel(1)?;
+        let at = iovs + k * 8;
+        let ptr = c.read_u32(at)?;
+        let len = c.read_u32(at + 4)?;
+        charge_fuel_sliced(c, fuel_for(len as usize))?;
         let bytes = c.read(ptr, len)?;
         if let Some(sink) = sink {
             if !bytes.is_empty() {
@@ -278,10 +287,17 @@ fn clock_res_get<S>(c: &mut Caller<'_, S>, a: &[Value]) -> Errno {
 
 fn random_get<S>(c: &mut Caller<'_, S>, a: &[Value]) -> Errno {
     let (ptr, len) = (arg_u32(a, 0), arg_u32(a, 1));
-    c.consume_fuel(fuel_for(len as usize))?;
-    let buf = c.read_mut(ptr, len)?;
-    if akio_crypto::rand::fill_random(buf).is_err() {
-        return Ok(EIO);
+    // Bounds-check the full guest range before touching the RNG.
+    let _ = c.read_mut(ptr, len)?;
+    let mut done = 0u32;
+    while done < len {
+        let step = (len - done).min(RANDOM_CHUNK);
+        c.consume_fuel(fuel_for(step as usize))?;
+        let buf = c.read_mut(ptr + done, step)?;
+        if akio_crypto::rand::fill_random(buf).is_err() {
+            return Ok(EIO);
+        }
+        done += step;
     }
     Ok(SUCCESS)
 }
@@ -298,10 +314,11 @@ struct Sub {
 fn poll_oneoff<S>(c: &mut Caller<'_, S>, a: &[Value]) -> Errno {
     let (subs_at, events_at, n, nevents) =
         (arg_u32(a, 0), arg_u32(a, 1), arg_u32(a, 2), arg_u32(a, 3));
-    if n == 0 {
+    if n == 0 || n > MAX_POLL_SUBSCRIPTIONS {
         return Ok(EINVAL);
     }
-    // Checked as a whole before anything is allocated: n is bounded by the memory's size.
+    // Checked as a whole before anything is allocated: n is bounded by MAX_POLL_SUBSCRIPTIONS
+    // and by the memory's size.
     c.read(
         subs_at,
         n.checked_mul(SUBSCRIPTION_SIZE)
@@ -311,9 +328,12 @@ fn poll_oneoff<S>(c: &mut Caller<'_, S>, a: &[Value]) -> Errno {
         events_at,
         n.checked_mul(EVENT_SIZE).ok_or(Trap::MemoryOutOfBounds)?,
     )?;
-    c.consume_fuel(u64::from(n))?;
-    let mut subs = Vec::with_capacity(n as usize);
+    let mut subs = Vec::new();
+    if subs.try_reserve_exact(n as usize).is_err() {
+        return Ok(EIO);
+    }
     for k in 0..n {
+        c.consume_fuel(1)?;
         let s = c.read(subs_at + k * SUBSCRIPTION_SIZE, SUBSCRIPTION_SIZE)?;
         let u64_at = |i: usize| {
             let mut b = [0; 8];

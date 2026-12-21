@@ -144,8 +144,8 @@ struct FieldInfo {
     delimited: bool,
     verify_utf8: bool,
     oneof: Option<usize>,
-    /// The message holding the field, or, for an extension, the scope declaring it.
-    parent: Option<usize>,
+    /// The file declaring this field or extension.
+    file: usize,
     /// For extensions: the extended message.
     extendee: Option<usize>,
     default: Option<String>,
@@ -181,6 +181,8 @@ struct EnumInfo {
     full_name: String,
     file: usize,
     values: Vec<(String, i32)>,
+    by_number: HashMap<i32, usize>,
+    by_name: HashMap<String, i32>,
     closed: bool,
     proto: EnumDescriptorProto,
 }
@@ -222,6 +224,9 @@ struct Inner {
     symbols: HashMap<String, Symbol>,
     file_by_name: HashMap<String, usize>,
     exts_by_extendee: HashMap<usize, Vec<usize>>,
+    ext_by_number: HashMap<(usize, u32), usize>,
+    /// For MessageSet messages: extendee message index -> (extension message type full name -> extension index).
+    message_set_exts: HashMap<usize, HashMap<String, usize>>,
 }
 
 /// A set of files' descriptors, cross-referenced. Cheap to clone (shared).
@@ -514,10 +519,25 @@ impl DescriptorPool {
         number: u32,
     ) -> Option<FieldDescriptor> {
         self.inner
-            .exts_by_extendee
+            .ext_by_number
+            .get(&(message.index, number))
+            .map(|&i| FieldDescriptor {
+                pool: self.clone(),
+                loc: FieldLoc::Extension(i),
+            })
+    }
+
+    /// For a MessageSet `message`, looks up its extension whose message type full name is
+    /// `type_name` (when declared in that message type's scope as an optional message field).
+    pub(crate) fn get_message_set_extension_by_type(
+        &self,
+        message: &MessageDescriptor,
+        type_name: &str,
+    ) -> Option<FieldDescriptor> {
+        self.inner
+            .message_set_exts
             .get(&message.index)?
-            .iter()
-            .find(|&&i| self.inner.extensions[i].number == number)
+            .get(type_name)
             .map(|&i| FieldDescriptor {
                 pool: self.clone(),
                 loc: FieldLoc::Extension(i),
@@ -535,28 +555,8 @@ impl DescriptorPool {
 }
 
 impl FieldInfo {
-    fn file_of(&self, inner: &Inner) -> usize {
-        match (self.parent, self.extendee) {
-            (Some(p), _) => inner.messages[p].file,
-            _ => {
-                // A top-level extension: its full name's package names the file.
-                inner
-                    .files
-                    .iter()
-                    .position(|f| {
-                        f.proto.extension.iter().any(|x| {
-                            let pkg = f.proto.package.as_deref().unwrap_or_default();
-                            let n = x.name.as_deref().unwrap_or_default();
-                            if pkg.is_empty() {
-                                n == self.full_name
-                            } else {
-                                format!("{pkg}.{n}") == self.full_name
-                            }
-                        })
-                    })
-                    .unwrap_or(0)
-            }
-        }
+    fn file_of(&self, _inner: &Inner) -> usize {
+        self.file
     }
 }
 
@@ -866,17 +866,12 @@ impl FieldDescriptor {
         Some((o.name.clone(), o.synthetic))
     }
 
-    /// The other members of its (real) oneof, itself included.
-    pub(crate) fn oneof_siblings(&self) -> Vec<u32> {
-        let (FieldLoc::Field(m, _), Some(o)) = (self.loc, self.info().oneof) else {
-            return Vec::new();
-        };
-        let msg = &self.pool.inner.messages[m];
-        msg.oneofs[o]
-            .fields
-            .iter()
-            .map(|&i| msg.fields[i].number)
-            .collect()
+    /// The index of the oneof this field belongs to within its containing message.
+    pub(crate) fn oneof_index(&self) -> Option<usize> {
+        match self.loc {
+            FieldLoc::Field(_, _) => self.info().oneof,
+            FieldLoc::Extension(_) => None,
+        }
     }
 
     /// The message type of a message (or group, or map) field.
@@ -974,20 +969,15 @@ impl EnumDescriptor {
 
     /// The name of `number` (the first declared, with aliases).
     pub fn value_name(&self, number: i32) -> Option<&str> {
-        self.info()
-            .values
-            .iter()
-            .find(|(_, n)| *n == number)
-            .map(|(s, _)| s.as_str())
+        let info = self.info();
+        info.by_number
+            .get(&number)
+            .map(|&i| info.values[i].0.as_str())
     }
 
     /// The number of the value named `name`.
     pub fn value_number(&self, name: &str) -> Option<i32> {
-        self.info()
-            .values
-            .iter()
-            .find(|(s, _)| s == name)
-            .map(|(_, n)| *n)
+        self.info().by_name.get(name).copied()
     }
 
     /// Whether it is closed (unknown numbers are not stored in fields of this type).
@@ -1386,7 +1376,7 @@ mod build {
             &self,
             f: &FieldDescriptorProto,
             scope: &str,
-            parent: Option<usize>,
+            _parent: Option<usize>,
             msg_features: Features,
             map_entry: bool,
         ) -> Result<FieldInfo, DescriptorError> {
@@ -1467,7 +1457,7 @@ mod build {
                 delimited,
                 verify_utf8: ft.utf8,
                 oneof: f.oneof_index.map(|i| i.max(0) as usize),
-                parent,
+                file: self.file,
                 extendee: None,
                 default: f.default_value.clone(),
                 proto: f.clone(),
@@ -1491,15 +1481,24 @@ mod build {
                 let vn = join(scope, v.name.as_deref().unwrap_or_default());
                 inner.symbols.entry(vn).or_insert(Symbol::Other(self.file));
             }
+            let mut values = Vec::with_capacity(e.value.len());
+            let mut by_number = HashMap::with_capacity(e.value.len());
+            let mut by_name = HashMap::with_capacity(e.value.len());
+            for v in &e.value {
+                let vname = v.name.clone().unwrap_or_default();
+                let vnum = v.number.unwrap_or(0);
+                let idx = values.len();
+                by_number.entry(vnum).or_insert(idx);
+                by_name.entry(vname.clone()).or_insert(vnum);
+                values.push((vname, vnum));
+            }
             inner.enums.push(EnumInfo {
                 name,
                 full_name: full,
                 file: self.file,
-                values: e
-                    .value
-                    .iter()
-                    .map(|v| (v.name.clone().unwrap_or_default(), v.number.unwrap_or(0)))
-                    .collect(),
+                values,
+                by_number,
+                by_name,
                 closed: ft.closed,
                 proto: e.clone(),
             });
@@ -1575,6 +1574,27 @@ mod build {
         for i in first_ext..inner.extensions.len() {
             if let Some(e) = inner.extensions[i].extendee {
                 inner.exts_by_extendee.entry(e).or_default().push(i);
+                let num = inner.extensions[i].number;
+                inner.ext_by_number.entry((e, num)).or_insert(i);
+                if inner.messages[e].message_set
+                    && inner.extensions[i].cardinality == Cardinality::Optional
+                {
+                    if let Kind::Message(t) = inner.extensions[i].kind {
+                        let t_full = &inner.messages[t].full_name;
+                        let ext_scope = inner.extensions[i]
+                            .full_name
+                            .rsplit_once('.')
+                            .map_or("", |(p, _)| p);
+                        if ext_scope == t_full {
+                            inner
+                                .message_set_exts
+                                .entry(e)
+                                .or_default()
+                                .entry(t_full.clone())
+                                .or_insert(i);
+                        }
+                    }
+                }
             }
         }
         for s in &mut inner.services {
@@ -1731,5 +1751,187 @@ mod tests {
             .map(|i| file(&format!("f{i}.proto"), &[]))
             .collect();
         assert!(p.add_files(files).is_err());
+    }
+
+    #[test]
+    fn indexed_enum_extension_file_and_oneof_lookups() {
+        use crate::well_known::{
+            EnumValueDescriptorProto, MessageOptions, OneofDescriptorProto,
+            descriptor_proto::ExtensionRange,
+            field_descriptor_proto::{Label, Type},
+        };
+
+        // 1) Large enum with alias: value_name preserves first declared name.
+        let mut enum_values: Vec<EnumValueDescriptorProto> = (0..2000)
+            .map(|i| EnumValueDescriptorProto {
+                name: Some(format!("V{i}")),
+                number: Some(i),
+                ..Default::default()
+            })
+            .collect();
+        enum_values.push(EnumValueDescriptorProto {
+            name: Some("V42_ALIAS".into()),
+            number: Some(42),
+            ..Default::default()
+        });
+        let en = EnumDescriptorProto {
+            name: Some("BigEnum".into()),
+            value: enum_values,
+            ..Default::default()
+        };
+
+        // 2) Message with a large oneof (500 members) and a repeated submessage field.
+        let mut oneof_fields: Vec<FieldDescriptorProto> = (1..=500)
+            .map(|i| FieldDescriptorProto {
+                name: Some(format!("o{i}")),
+                number: Some(i),
+                label: Some(Label::OPTIONAL),
+                r#type: Some(Type::INT32),
+                oneof_index: Some(0),
+                ..Default::default()
+            })
+            .collect();
+        oneof_fields.push(FieldDescriptorProto {
+            name: Some("items".into()),
+            number: Some(1000),
+            label: Some(Label::REPEATED),
+            r#type: Some(Type::MESSAGE),
+            type_name: Some(".p.Empty".into()),
+            ..Default::default()
+        });
+        let holder = DescriptorProto {
+            name: Some("Holder".into()),
+            field: oneof_fields,
+            oneof_decl: vec![OneofDescriptorProto {
+                name: Some("choice".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let empty = DescriptorProto {
+            name: Some("Empty".into()),
+            ..Default::default()
+        };
+
+        // 3) MessageSet with nested extensions + top-level extensions across two files.
+        let mset = DescriptorProto {
+            name: Some("MSet".into()),
+            extension_range: vec![ExtensionRange {
+                start: Some(4),
+                end: Some(100_000),
+                ..Default::default()
+            }],
+            options: Some(MessageOptions {
+                message_set_wire_format: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut nested_ext_msgs = Vec::new();
+        for i in 10..210 {
+            nested_ext_msgs.push(DescriptorProto {
+                name: Some(format!("Item{i}")),
+                extension: vec![FieldDescriptorProto {
+                    name: Some("message_set_extension".into()),
+                    number: Some(i),
+                    label: Some(Label::OPTIONAL),
+                    r#type: Some(Type::MESSAGE),
+                    type_name: Some(format!(".p.Item{i}")),
+                    extendee: Some(".p.MSet".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        let top_exts: Vec<FieldDescriptorProto> = (1000..1500)
+            .map(|i| FieldDescriptorProto {
+                name: Some(format!("top_ext_{i}")),
+                number: Some(i),
+                label: Some(Label::OPTIONAL),
+                r#type: Some(Type::INT32),
+                extendee: Some(".p.MSet".into()),
+                ..Default::default()
+            })
+            .collect();
+
+        let mut msgs = vec![holder, empty, mset];
+        msgs.extend(nested_ext_msgs);
+        let f1 = FileDescriptorProto {
+            name: Some("base.proto".into()),
+            package: Some("p".into()),
+            message_type: msgs,
+            enum_type: vec![en],
+            syntax: Some("proto2".into()),
+            ..Default::default()
+        };
+        let f2 = FileDescriptorProto {
+            name: Some("exts.proto".into()),
+            package: Some("p".into()),
+            dependency: vec!["base.proto".into()],
+            extension: top_exts,
+            syntax: Some("proto2".into()),
+            ..Default::default()
+        };
+        let mut pool = DescriptorPool::new();
+        pool.add_files([f1, f2]).unwrap();
+
+        // Enum O(1) lookup + alias semantics.
+        let ed = pool.get_enum_by_name("p.BigEnum").unwrap();
+        assert_eq!(ed.value_name(42), Some("V42"));
+        assert_eq!(ed.value_number("V42"), Some(42));
+        assert_eq!(ed.value_number("V42_ALIAS"), Some(42));
+        assert_eq!(ed.value_name(1999), Some("V1999"));
+        assert_eq!(ed.value_name(9999), None);
+
+        // Extension O(1) lookup + declaring file O(1) lookup.
+        let mset_d = pool.get_message_by_name("p.MSet").unwrap();
+        let ext_1499 = pool.get_extension(&mset_d, 1499).unwrap();
+        assert_eq!(ext_1499.full_name(), "p.top_ext_1499");
+        assert_eq!(
+            pool.file_containing_symbol("p.top_ext_1499")
+                .unwrap()
+                .name(),
+            "exts.proto"
+        );
+        // MessageSet text-format extension lookup by message type name.
+        let parsed = crate::text::parse_dynamic(
+            mset_d.clone(),
+            "[p.Item205] {}",
+            &crate::text::ParseOptions::default(),
+        )
+        .unwrap();
+        let ext_205 = pool.get_extension(&mset_d, 205).unwrap();
+        assert!(parsed.has(&ext_205));
+
+        // Oneof O(1) active-member tracking.
+        let holder_d = pool.get_message_by_name("p.Holder").unwrap();
+        let mut dm = DynamicMessage::new(holder_d.clone());
+        let f1_d = holder_d.get_field(1).unwrap();
+        let f500_d = holder_d.get_field(500).unwrap();
+        dm.set(&f1_d, Value::I32(11)).unwrap();
+        assert!(dm.has(&f1_d));
+        dm.set(&f500_d, Value::I32(22)).unwrap();
+        assert!(!dm.has(&f1_d));
+        assert!(dm.has(&f500_d));
+        dm.clear(&f500_d);
+        assert!(!dm.has(&f500_d));
+
+        // DynamicMessage::decode value budget rejects > 65,536 empty repeated submessages.
+        // Tag for field 1000, wire type Len (2): (1000 << 3) | 2 = 8002 = [0xc2, 0x3e], length 0 = [0x00].
+        let mut wire = Vec::with_capacity(65_537 * 3);
+        for _ in 0..65_537 {
+            wire.extend_from_slice(&[0xc2, 0x3e, 0x00]);
+        }
+        let err = DynamicMessage::decode(holder_d.clone(), &wire).unwrap_err();
+        assert_eq!(err.kind(), crate::DecodeErrorKind::RecursionLimit);
+        // Within budget succeeds.
+        let ok = DynamicMessage::decode(holder_d, &wire[..100 * 3]).unwrap();
+        assert_eq!(
+            match ok.get(&ok.descriptor().get_field(1000).unwrap()).as_ref() {
+                Value::List(l) => l.len(),
+                _ => 0,
+            },
+            100
+        );
     }
 }

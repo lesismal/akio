@@ -858,3 +858,81 @@ fn sdes_media_next_to_data_channels() {
     // DTLS ran (for SCTP), and SRTP still uses the SDES keys: b decrypted the media.
     assert!(!paths(&net, 20..=63).is_empty());
 }
+
+#[test]
+fn apply_plain_rejects_loopback_and_link_local_without_matching_local() {
+    let now = Instant::now();
+    let (mut b, _) = peer(ConfigInner::default(), &["192.0.2.10:2000"], &["192.0.2.10:2001"], now);
+    let fp = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99";
+    for (c_line, extra) in [
+        ("c=IN IP4 127.0.0.1", "a=rtcp-mux\r\n"),
+        ("c=IN IP4 169.254.169.254", "a=rtcp-mux\r\n"),
+        ("c=IN IP4 192.0.2.20", "a=rtcp:5005 IN IP4 127.0.0.1\r\n"),
+    ] {
+        let offer = format!(
+            "v=0\r\no=- 1 1 IN IP4 192.0.2.20\r\ns=-\r\n{c_line}\r\nt=0 0\r\n\
+             m=audio 4000 UDP/TLS/RTP/SAVPF 111\r\n\
+             a=rtpmap:111 opus/48000/2\r\n\
+             a=fingerprint:sha-256 {fp}\r\n\
+             a=setup:passive\r\n\
+             {extra}"
+        );
+        assert!(
+            b.accept_offer(now, &offer).is_err(),
+            "plain offer with {c_line} / {extra} should be refused"
+        );
+    }
+}
+
+#[test]
+fn removing_transport_cancels_tentative_latch_and_unroutes_source() {
+    let now = Instant::now();
+    let mut cfg = ConfigInner::default();
+    cfg.ice = false;
+    cfg.bundle = BundlePolicy::Disabled;
+    cfg.latching = crate::Latching::Once;
+    let (mut a, _) = peer(
+        cfg.clone(),
+        &["10.0.0.1:1000", "10.0.0.1:1002"],
+        &[],
+        now,
+    );
+    let (mut b, _) = peer(
+        cfg,
+        &["10.0.0.2:2000", "10.0.0.2:2002"],
+        &[],
+        now,
+    );
+    let mut ch = a.changes();
+    let (m0, m1) = {
+        let mut api = SdpChanges(&mut ch);
+        (
+            api.add_media(MediaKind::Audio, Direction::SendRecv, None, None),
+            api.add_media(MediaKind::Video, Direction::SendRecv, None, None),
+        )
+    };
+    let offer = a.apply(now, ch).unwrap().unwrap();
+    let _answer = b.accept_offer(now, &offer).unwrap();
+    // Drain initial plain SDP remotes.
+    let _ = b.take_plain_remotes();
+    let _ = b.take_gone_remotes();
+
+    // Simulate a pending tentative DTLS latch from attacker T on non-primary transport 1.
+    let attacker: SocketAddr = "10.0.0.99:9999".parse().unwrap();
+    assert_eq!(b.xt.tps.len(), 1);
+    b.with_tp(1, |s| {
+        let (local, sdp) = s.ice.send_pair_of(1).expect("tp 1 fixed pair");
+        s.latch_tentative(now, 1, local, sdp, attacker, local);
+    });
+    assert!(b.take_plain_remotes().contains(&attacker));
+
+    // Renegotiation stops the second media section, removing transport 1.
+    b.split_transports(now, &[m0], false);
+    assert!(b.xt.tps.is_empty());
+    let _ = m1;
+    assert!(!b.take_plain_remotes().contains(&attacker));
+    assert!(
+        b.take_gone_remotes().contains(&attacker),
+        "removed transport's tentative source must be unrouted via gone_remotes"
+    );
+}

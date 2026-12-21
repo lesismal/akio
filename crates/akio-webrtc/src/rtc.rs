@@ -229,6 +229,8 @@ impl FecPts {
         if kind != MediaKind::Video {
             return FecPts::default();
         }
+        let in_fmts = fmts_mask(m);
+        let mut seen = [false; 256];
         let mut maps: Vec<(u8, String)> = Vec::new();
         for v in m.all("rtpmap") {
             let Some((pt, enc)) = v.split_once(' ') else {
@@ -239,10 +241,14 @@ impl FecPts {
             else {
                 continue;
             };
-            if clock.split('/').next() == Some("90000")
-                && m.fmts.iter().any(|f| f.parse() == Ok(pt))
-            {
-                maps.push((pt, name.to_ascii_lowercase()));
+            let idx = usize::from(pt);
+            if seen[idx] || !in_fmts[idx] || clock.split('/').next() != Some("90000") {
+                continue;
+            }
+            seen[idx] = true;
+            maps.push((pt, name.to_ascii_lowercase()));
+            if maps.len() >= 128 {
+                break;
             }
         }
         let find = |n: &str| maps.iter().find(|(_, x)| x == n).map(|(p, _)| *p);
@@ -253,17 +259,22 @@ impl FecPts {
                     return FecPts::default();
                 };
                 let ulpfec = find("ulpfec").filter(|_| mech == FecMechanism::Ulpfec);
-                let red_rtx = maps.iter().find_map(|(rp, rn)| {
-                    (rn == "rtx"
-                        && m.all("fmtp").any(|v| {
-                            v.split_once(' ').is_some_and(|(p, rest)| {
-                                p.trim().parse::<u8>() == Ok(*rp)
-                                    && fmtp_param(rest, "apt").and_then(|a| a.parse().ok())
-                                        == Some(red)
-                            })
-                        }))
-                    .then_some(*rp)
-                });
+                // Index all `a=fmtp` lines whose `apt=<red>` once so RTX lookup is O(N).
+                let mut apt_is_red = [false; 256];
+                for v in m.all("fmtp") {
+                    if let Some((p, rest)) = v.split_once(' ') {
+                        if let Ok(pt) = p.trim().parse::<u8>() {
+                            if fmtp_param(rest, "apt").and_then(|a| a.parse::<u8>().ok())
+                                == Some(red)
+                            {
+                                apt_is_red[usize::from(pt)] = true;
+                            }
+                        }
+                    }
+                }
+                let red_rtx = maps
+                    .iter()
+                    .find_map(|(rp, rn)| (rn == "rtx" && apt_is_red[usize::from(*rp)]).then_some(*rp));
                 FecPts {
                     red: Some(red),
                     red_rtx,
@@ -365,6 +376,31 @@ fn local_fmtp(c: &CodecParams) -> std::borrow::Cow<'_, str> {
     }
     let kept: Vec<&str> = c.fmtp.split(';').filter(|kv| !theirs(kv)).collect();
     std::borrow::Cow::Owned(kept.join(";"))
+}
+
+fn fmts_mask(m: &Media) -> [bool; 256] {
+    let mut mask = [false; 256];
+    for f in &m.fmts {
+        if let Ok(pt) = f.parse::<u8>() {
+            mask[usize::from(pt)] = true;
+        }
+    }
+    mask
+}
+
+fn fmtp_index(m: &Media) -> [Option<&str>; 256] {
+    let mut idx = [None; 256];
+    for v in m.all("fmtp") {
+        if let Some((p, rest)) = v.split_once(' ') {
+            if let Ok(pt) = p.trim().parse::<u8>() {
+                let slot = &mut idx[usize::from(pt)];
+                if slot.is_none() {
+                    *slot = Some(rest.trim());
+                }
+            }
+        }
+    }
+    idx
 }
 
 fn fmtp_param<'a>(fmtp: &'a str, key: &str) -> Option<&'a str> {
@@ -528,31 +564,51 @@ fn remote_red_other(cfg: &ConfigInner, m: &Media, codecs: &[CodecParams]) -> Vec
     if cfg.audio_red.is_none() {
         return Vec::new();
     }
-    m.all("rtpmap")
-        .filter_map(|v| {
-            let (pt, enc) = v.split_once(' ')?;
-            let pt = pt.trim().parse::<u8>().ok()?;
-            let mut f = enc.trim().split('/');
-            if !f.next()?.eq_ignore_ascii_case("red") || !m.fmts.iter().any(|x| x.parse() == Ok(pt))
-            {
-                return None;
+    let in_fmts = fmts_mask(m);
+    let fmtps = fmtp_index(m);
+    let mut seen = [false; 256];
+    let mut out = Vec::new();
+    for v in m.all("rtpmap") {
+        let Some((pt, enc)) = v.split_once(' ') else {
+            continue;
+        };
+        let Ok(pt) = pt.trim().parse::<u8>() else {
+            continue;
+        };
+        let idx = usize::from(pt);
+        if seen[idx] || !in_fmts[idx] {
+            continue;
+        }
+        seen[idx] = true;
+        let mut f = enc.trim().split('/');
+        if !f.next().is_some_and(|n| n.eq_ignore_ascii_case("red")) {
+            continue;
+        }
+        let Some(clock) = f.next().and_then(|c| c.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Some(fmtp) = fmtps[idx] else {
+            continue;
+        };
+        let mut blocks = fmtp.split('/').map(|b| b.trim().parse::<u8>().ok());
+        let Some(Some(first)) = blocks.next() else {
+            continue;
+        };
+        let Some(c) = codecs.iter().find(|c| c.pt == first) else {
+            continue;
+        };
+        if c.codec != Codec::Opus
+            && c.codec.kind() == MediaKind::Audio
+            && c.clock == clock
+            && blocks.all(|b| b == Some(first))
+        {
+            out.push((pt, first));
+            if out.len() >= 4 {
+                break;
             }
-            let clock: u32 = f.next()?.parse().ok()?;
-            let fmtp = m.all("fmtp").find_map(|v| {
-                let (p, rest) = v.split_once(' ')?;
-                (p.trim().parse::<u8>().ok()? == pt).then(|| rest.trim())
-            })?;
-            let mut blocks = fmtp.split('/').map(|b| b.trim().parse::<u8>().ok());
-            let first = blocks.next()??;
-            let c = codecs.iter().find(|c| c.pt == first)?;
-            (c.codec != Codec::Opus
-                && c.codec.kind() == MediaKind::Audio
-                && c.clock == clock
-                && blocks.all(|b| b == Some(first)))
-            .then_some((pt, first))
-        })
-        .take(4)
-        .collect()
+        }
+    }
+    out
 }
 
 /// Our `red/8000` payload types for the non-Opus audio codecs of a line.
@@ -574,27 +630,40 @@ fn local_red_other(cfg: &ConfigInner, codecs: &[CodecParams]) -> Vec<(u8, u8)> {
 /// `red/48000/2` whose blocks (`fmtp <pt> <opus>/<opus>...`) are all a negotiated Opus.
 fn remote_red(cfg: &ConfigInner, m: &Media, codecs: &[CodecParams]) -> Option<u8> {
     cfg.opus_red?;
-    m.all("rtpmap").find_map(|v| {
-        let (pt, enc) = v.split_once(' ')?;
-        let pt = pt.trim().parse::<u8>().ok()?;
-        let mut f = enc.trim().split('/');
-        if !f.next()?.eq_ignore_ascii_case("red")
-            || f.next() != Some("48000")
-            || !m.fmts.iter().any(|x| x.parse() == Ok(pt))
-        {
-            return None;
+    let in_fmts = fmts_mask(m);
+    let fmtps = fmtp_index(m);
+    let mut seen = [false; 256];
+    for v in m.all("rtpmap") {
+        let Some((pt, enc)) = v.split_once(' ') else {
+            continue;
+        };
+        let Ok(pt) = pt.trim().parse::<u8>() else {
+            continue;
+        };
+        let idx = usize::from(pt);
+        if seen[idx] || !in_fmts[idx] {
+            continue;
         }
-        let fmtp = m.all("fmtp").find_map(|v| {
-            let (p, rest) = v.split_once(' ')?;
-            (p.trim().parse::<u8>().ok()? == pt).then(|| rest.trim())
-        })?;
+        seen[idx] = true;
+        let mut f = enc.trim().split('/');
+        if !f.next().is_some_and(|n| n.eq_ignore_ascii_case("red")) || f.next() != Some("48000") {
+            continue;
+        }
+        let Some(fmtp) = fmtps[idx] else {
+            continue;
+        };
         let mut blocks = fmtp.split('/').map(|b| b.trim().parse::<u8>().ok());
-        let first = blocks.next()??;
+        let Some(Some(first)) = blocks.next() else {
+            continue;
+        };
         let opus = codecs
             .iter()
             .any(|c| c.codec == Codec::Opus && c.pt == first);
-        (opus && blocks.all(|b| b == Some(first))).then_some(pt)
-    })
+        if opus && blocks.all(|b| b == Some(first)) {
+            return Some(pt);
+        }
+    }
+    None
 }
 
 /// Whether a description signals cryptex (RFC 9335), at session or media level.
@@ -1346,11 +1415,28 @@ impl Rtc {
     }
 
     /// A resolved mDNS candidate, unless the remote restarted ICE since (`ufrag` is the
-    /// remote ufrag when it arrived).
+    /// remote ufrag when it arrived) or the resolved address is disallowed.
     pub(crate) fn add_resolved_candidate(&mut self, c: IceCandidate, ufrag: &str) {
         let (k, ufrag) = Self::mdns_untoken(ufrag);
         if k != 0 && self.tp_entry() {
             return self.with_tp(k, |s| s.add_resolved_candidate(c, ufrag));
+        }
+        let addr = c.addr();
+        let ip = addr.ip();
+        let same_family_loopback = self
+            .ice
+            .local_candidates()
+            .iter()
+            .any(|l| l.addr().is_ipv6() == addr.is_ipv6() && l.addr().ip().is_loopback());
+        let same_family_link_local = self
+            .ice
+            .local_candidates()
+            .iter()
+            .any(|l| l.addr().is_ipv6() == addr.is_ipv6() && is_link_local(l.addr().ip()));
+        if !transports::plain_addr_allowed(addr, same_family_loopback, same_family_link_local)
+            || matches!(ip, std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some())
+        {
+            return;
         }
         if self
             .ice
@@ -4314,7 +4400,14 @@ impl Rtc {
                 }
                 DtlsEvent::Closed => {
                     if !self.latch_dtls_failed(1) {
-                        self.die();
+                        if self.dtls_up {
+                            self.die();
+                        } else {
+                            // Ignore an unauthenticated close before the handshake completed.
+                            self.dtls = None;
+                            self.remote_addr = None;
+                            self.remote_local = None;
+                        }
                     }
                     break;
                 }

@@ -104,6 +104,13 @@ impl Link {
         }
     }
 
+    pub(crate) fn abort(&self) {
+        match self {
+            Link::Tcp(c) => c.close(),
+            Link::Utp(s) => s.abort(),
+        }
+    }
+
     fn is_utp(&self) -> bool {
         matches!(self, Link::Utp(_))
     }
@@ -3038,14 +3045,22 @@ impl TorrentState {
             return;
         }
         let piece = info.file_pieces(file).start as u64 + index / u64::from(bpp);
-        let busy = self
-            .peers
-            .get(&key)
-            .is_none_or(|p| p.hash_serving >= MAX_HASH_SERVING);
+        let allowed = self.peers.get(&key).is_some_and(|p| {
+            p.hash_serving < MAX_HASH_SERVING
+                && (!p.am_choking
+                    || (p.fast
+                        && allowed_fast_for(
+                            &self.info_hash,
+                            p.addr,
+                            info.num_pieces(),
+                            piece as u32,
+                        )))
+        });
         if r.base_layer != 0
             || r.length != bpp
             || r.length > MAX_SERVED_HASHES
-            || busy
+            || !allowed
+            || !self.may_upload()
             || !self.have.get(piece as usize)
             || self.storage.is_none()
         {
@@ -3057,6 +3072,9 @@ impl TorrentState {
         let Some(uncles) = tree.uncles(0, index, r.length, r.proof_layers) else {
             return self.reject_hashes(key, r);
         };
+        let bytes = (u64::from(bpp) + uncles.len() as u64).saturating_mul(32);
+        self.up.take(bytes);
+        self.rates.up_take(bytes);
         // The file's bytes of that piece (its tail is padding in the piece space).
         let pl = u64::from(info.piece_length);
         let local = index / u64::from(bpp);
@@ -3074,26 +3092,35 @@ impl TorrentState {
                 h
             });
             if let Some(t) = me.upgrade() {
-                t.with(|st, _| st.send_hashes(key, r, res.ok()));
+                t.with(|st, _| st.send_hashes(key, piece as u32, r, res.ok()));
             }
         });
         if self.pool.try_execute(job).is_err() {
             if let Some(p) = self.peers.get_mut(&key) {
-                p.hash_serving -= 1;
+                p.hash_serving = p.hash_serving.saturating_sub(1);
             }
             self.reject_hashes(key, r);
         }
     }
 
-    fn send_hashes(&mut self, key: u64, r: HashRequest, hashes: Option<Vec<Hash>>) {
+    fn send_hashes(&mut self, key: u64, piece: u32, r: HashRequest, hashes: Option<Vec<Hash>>) {
+        let num_pieces = self.info.as_deref().map_or(0, Info::num_pieces);
         let Some(p) = self.peers.get_mut(&key) else {
             return;
         };
         p.hash_serving = p.hash_serving.saturating_sub(1);
-        p.send(&match hashes {
-            Some(hashes) => Message::Hashes { req: r, hashes },
-            None => Message::HashReject(r),
-        });
+        let allowed = !p.am_choking
+            || (p.fast && allowed_fast_for(&self.info_hash, p.addr, num_pieces, piece));
+        match hashes {
+            Some(hashes) if allowed => {
+                let bytes = (hashes.len() as u64).saturating_mul(32);
+                p.send(&Message::Hashes { req: r, hashes });
+                p.uploaded += bytes;
+                p.ul_round += bytes;
+                self.uploaded += bytes;
+            }
+            _ => p.send(&Message::HashReject(r)),
+        }
     }
 
     /// A chunk of a piece layer asked of `key`, matching `r`: removes it from the asked set.

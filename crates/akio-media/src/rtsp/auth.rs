@@ -155,8 +155,11 @@ pub(crate) enum Challenge {
 
 impl Challenge {
     /// The challenge to answer among a response's `WWW-Authenticate` headers: Digest (MD5)
-    /// when offered, else Basic.
-    pub(crate) fn pick<'a>(headers: impl Iterator<Item = &'a str>) -> Option<Challenge> {
+    /// when offered, else Basic only when `allow_basic` is set.
+    pub(crate) fn pick<'a>(
+        headers: impl Iterator<Item = &'a str>,
+        allow_basic: bool,
+    ) -> Option<Challenge> {
         let mut basic = false;
         for h in headers {
             let h = h.trim();
@@ -185,7 +188,7 @@ impl Challenge {
                 qop,
             });
         }
-        basic.then_some(Challenge::Basic)
+        (allow_basic && basic).then_some(Challenge::Basic)
     }
 
     /// The `Authorization` header answering this challenge for `method` on `uri`; `nc` is the
@@ -346,7 +349,7 @@ mod tests {
         let lookup = |u: &str| (u == "admin").then(|| "secret".to_owned());
         let ch = challenges("akio", "n1", true);
         let (d, b) = (ch[0].as_str(), ch[1].as_str());
-        let digest = Challenge::pick([b, d].into_iter()).unwrap();
+        let digest = Challenge::pick([b, d].into_iter(), false).unwrap();
         assert!(matches!(digest, Challenge::Digest { qop: false, .. }));
         let h = digest.authorization("admin", "secret", "DESCRIBE", "rtsp://h/s", 1);
         let mut nc = None;
@@ -367,6 +370,7 @@ mod tests {
         let qop = Challenge::pick(
             ["Digest realm=\"akio\", nonce=\"n1\", qop=\"auth,auth-int\", opaque=\"o\""]
                 .into_iter(),
+            false,
         )
         .unwrap();
         let h = qop.authorization("admin", "secret", "SETUP", "rtsp://h/s/trackID=0", 3);
@@ -400,15 +404,20 @@ mod tests {
             )
             .is_none()
         );
-        let basic = Challenge::pick([b].into_iter()).unwrap();
+        // Basic-only is refused unless explicitly opted in.
+        assert!(Challenge::pick([b].into_iter(), false).is_none());
+        let basic = Challenge::pick([b].into_iter(), true).unwrap();
         assert_eq!(basic, Challenge::Basic);
         let h = basic.authorization("admin", "secret", "X", "u", 1);
         assert!(verify(&h, "X", "akio", "n1", "*", true, &mut nc, &lookup).is_some());
         assert!(verify(&h, "X", "akio", "n1", "*", false, &mut nc, &lookup).is_none());
         assert!(
-            Challenge::pick(["Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256"].into_iter())
-                .is_none()
+            Challenge::pick(
+                ["Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256"].into_iter(),
+                true,
+            )
+            .is_none()
         );
-        assert!(Challenge::pick(["Bearer x"].into_iter()).is_none());
+        assert!(Challenge::pick(["Bearer x"].into_iter(), true).is_none());
     }
 }

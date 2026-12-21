@@ -237,7 +237,8 @@ pub struct TurnConfig {
     pub max_channels: usize,
     /// Which peers may be relayed to; `None` applies [`denied_by_default`] (no loopback,
     /// private, link-local, multicast or reserved addresses: a relay into the server's own
-    /// network would be an SSRF hole) unless `allow_private_peers` is set.
+    /// network would be an SSRF hole) unless `allow_private_peers` is set. IPv4-mapped IPv6
+    /// peer addresses are canonicalized to IPv4 before the filter is called.
     pub peer_allowed: Option<PeerFilter>,
     /// Allows every peer address under the default policy (tests, private deployments).
     pub allow_private_peers: bool,
@@ -579,7 +580,8 @@ impl TurnConfig {
 
 /// Whether the default peer policy refuses `ip`: unspecified, loopback, private (RFC 1918,
 /// unique local), link-local, multicast, shared (RFC 6598), benchmarking, reserved, and the
-/// IPv6 prefixes embedding IPv4 (NAT64, 6to4), as Go's fib does.
+/// IPv6 prefixes embedding IPv4 (NAT64, 6to4, Teredo, IPv4-translatable, IPv4-compatible),
+/// as Go's fib does.
 pub fn denied_by_default(ip: IpAddr) -> bool {
     let ip = match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
@@ -610,9 +612,16 @@ pub fn denied_by_default(ip: IpAddr) -> bool {
                 || (s[0] & 0xffc0) == 0xfec0
                 || (s[0] == 0x64 && s[1] == 0xff9b)
                 || s[0] == 0x2002
+                || (s[0] == 0x2001 && s[1] == 0)
+                || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xffff && s[5] == 0)
+                || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)
                 || (s[0] == 0x100 && s[1] == 0 && s[2] == 0 && s[3] == 0)
         }
     }
+}
+
+fn canonical_addr(addr: SocketAddr) -> SocketAddr {
+    SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
 /// One relayed transport address of an allocation.
@@ -1667,6 +1676,7 @@ impl TurnCore {
     }
 
     fn peer_ok(&self, peer: SocketAddr) -> bool {
+        let peer = canonical_addr(peer);
         let cfg = &self.shared.cfg;
         if let Some(f) = &cfg.peer_allowed {
             return f(peer);
@@ -1838,6 +1848,7 @@ impl TurnCore {
         else {
             return false;
         };
+        let peer = canonical_addr(peer);
         // Section 11.2: a server that cannot set DF treats the attribute as unknown and
         // comprehension-required, which drops the indication.
         let df = m.has(attr::DONT_FRAGMENT);
@@ -2829,7 +2840,7 @@ impl TurnCore {
         if peers.is_empty() || peers.iter().any(Option::is_none) {
             return Err(Reject(400, "Bad Request"));
         }
-        let peers: Vec<SocketAddr> = peers.into_iter().flatten().collect();
+        let peers: Vec<SocketAddr> = peers.into_iter().flatten().map(canonical_addr).collect();
         // Each peer needs a relayed address of its family (both, in a dual allocation).
         let Some(a) = self.allocs.get(&client) else {
             return Err(Reject(437, "Allocation Mismatch"));
@@ -2875,7 +2886,7 @@ impl TurnCore {
         if !(0x4000..=0x7ffe).contains(&ch) {
             return Err(Reject(400, "Bad Request"));
         }
-        let Some(peer) = m.get_xor_addr(attr::XOR_PEER_ADDRESS) else {
+        let Some(peer) = m.get_xor_addr(attr::XOR_PEER_ADDRESS).map(canonical_addr) else {
             return Err(Reject(400, "Bad Request"));
         };
         if !self.allocs.get(&client).is_none_or(|a| a.has_family(peer)) {
@@ -2933,7 +2944,7 @@ impl TurnCore {
         let Some(a) = self.allocs.get(&client) else {
             return Err(Reject(437, "Allocation Mismatch"));
         };
-        let Some(peer) = m.get_xor_addr(attr::XOR_PEER_ADDRESS) else {
+        let Some(peer) = m.get_xor_addr(attr::XOR_PEER_ADDRESS).map(canonical_addr) else {
             return Err(Reject(400, "Bad Request"));
         };
         if !a.has_family(peer) {

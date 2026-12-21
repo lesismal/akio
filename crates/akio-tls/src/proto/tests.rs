@@ -1629,3 +1629,40 @@ fn find_server_share(rec: &[u8], len: usize) -> usize {
     pat.extend_from_slice(&(len as u16).to_be_bytes());
     rec.windows(4).position(|w| w == pat).unwrap() + 4
 }
+
+#[test]
+fn pending_handshake_write_is_bounded() {
+    use super::conn::MAX_PENDING_WRITE;
+
+    let p = pki(Kind::P256, &["localhost"]);
+    let scfg = server(&p).build().unwrap();
+    let ccfg = client(&p).build().unwrap();
+
+    // At the cap: buffered bytes flush cleanly once the handshake finishes.
+    let mut c = crate::__proto::client(&ccfg, "localhost").unwrap();
+    let mut s = crate::__proto::server(&scfg);
+    let mut ch = Vec::new();
+    c.recv(&[], &mut Vec::new(), &mut ch).unwrap();
+    let payload = vec![0x42u8; MAX_PENDING_WRITE];
+    let mut out = Vec::new();
+    c.seal(&payload, &mut out).unwrap();
+    assert!(out.is_empty());
+
+    let mut s_flight = Vec::new();
+    s.recv(&ch, &mut Vec::new(), &mut s_flight).unwrap();
+    let mut c_flight = Vec::new();
+    c.recv(&s_flight, &mut Vec::new(), &mut c_flight).unwrap();
+    let mut received = Vec::new();
+    s.recv(&c_flight, &mut received, &mut Vec::new()).unwrap();
+    assert_eq!(received.len(), MAX_PENDING_WRITE);
+
+    // One byte past the cap while handshaking: fails with InternalError.
+    let mut c = crate::__proto::client(&ccfg, "localhost").unwrap();
+    let mut ch = Vec::new();
+    c.recv(&[], &mut Vec::new(), &mut ch).unwrap();
+    c.seal(&payload, &mut Vec::new()).unwrap();
+    let mut alert_out = Vec::new();
+    let err = c.seal(&[0x43], &mut alert_out).unwrap_err();
+    assert_eq!(err.alert, Alert::InternalError);
+    assert!(!alert_out.is_empty());
+}

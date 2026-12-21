@@ -888,6 +888,8 @@ const MEDIA_WINDOW: u64 = 1024;
 const MAX_PENDING_FEC: usize = 64;
 /// ULPFEC levels accepted after level 0 in one FEC packet.
 const MAX_ULP_LEVELS: usize = 32;
+/// Disjoint known byte ranges kept per partially rebuilt media packet.
+const MAX_KNOWN_RANGES: usize = 64;
 /// Level checks one recover call may do before leaving the rest for the next input.
 const MAX_RECOVER_WORK: usize = 16_384;
 
@@ -964,20 +966,26 @@ impl Media {
         if s >= e {
             return;
         }
+        // Incremental interval insertion on sorted, disjoint `self.known`.
+        let lo = self.known.partition_point(|&(_, b)| b < s);
+        let hi = lo + self.known[lo..].partition_point(|&(a, _)| a <= e);
+        if lo == hi && self.known.len() >= MAX_KNOWN_RANGES {
+            return;
+        }
         if self.pkt.len() < 12 + e {
             self.pkt.resize(12 + e, 0);
         }
         self.pkt[12 + s..12 + e].copy_from_slice(&data[..e - s]);
-        self.known.push((s, e));
-        self.known.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.known.len());
-        for &(a, b) in &self.known {
-            match merged.last_mut() {
-                Some(last) if a <= last.1 => last.1 = last.1.max(b),
-                _ => merged.push((a, b)),
+        if lo < hi {
+            let ns = s.min(self.known[lo].0);
+            let ne = e.max(self.known[hi - 1].1);
+            self.known[lo] = (ns, ne);
+            if hi > lo + 1 {
+                self.known.drain(lo + 1..hi);
             }
+        } else {
+            self.known.insert(lo, (s, e));
         }
-        self.known = merged;
     }
 
     /// Sets the rebuilt fixed header and body length.
@@ -1452,5 +1460,19 @@ mod tests {
         let recovered = dec.media.values().find(|m| m.len == Some(65535)).unwrap();
         assert_eq!(recovered.pkt.len(), 13);
         assert_eq!(recovered.known, [(0, 1)]);
+    }
+
+    #[test]
+    fn media_store_merges_incrementally_and_caps_disjoint_ranges() {
+        let mut m = Media::default();
+        for i in 0..(MAX_KNOWN_RANGES + 20) {
+            m.store(i * 4, &[0xaa, 0xbb]);
+        }
+        assert_eq!(m.known.len(), MAX_KNOWN_RANGES);
+        // Bridging a gap merges ranges even when at the cap.
+        m.store(2, &[0xcc, 0xdd]);
+        assert_eq!(m.known.len(), MAX_KNOWN_RANGES - 1);
+        assert_eq!(m.known[0], (0, 6));
+        assert!(m.covers(0, 6));
     }
 }

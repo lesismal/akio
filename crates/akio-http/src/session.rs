@@ -1142,7 +1142,13 @@ impl<S: Service> Session<S> {
             return;
         }
         if let Some(up) = ctx.take_upgrade() {
-            let mut ws = WsSession::new(c.inner().clone(), &up.cfg, up.pmd, up.handler);
+            let mut ws = WsSession::with_peer_addr(
+                c.inner().clone(),
+                Some(akio_mux::proxy::client_addr(c)),
+                &up.cfg,
+                up.pmd,
+                up.handler,
+            );
             ws.open();
             self.ws = Some(Box::new(ws));
         }
@@ -1371,5 +1377,191 @@ mod size_tests {
     fn idle_session_stays_small() {
         let n = size_of::<super::Session<crate::Router>>();
         assert!(n <= 256, "Session is {n} bytes");
+    }
+
+    #[test]
+    fn pipelined_ws_and_raw_takeovers_do_not_overtake_pending_ordered_responses() {
+        use std::{
+            io::{Read, Write},
+            net::TcpStream,
+            sync::{Arc, Mutex},
+            time::Duration,
+        };
+
+        use akio::{Engine, Listener};
+        use akio_ws::{Message, WsHandler, WsSender};
+
+        use crate::{
+            Context, Response, Router, WsOptions,
+            raw::{RawConn, RawHandler},
+            serve,
+        };
+
+        struct GreetWs;
+        impl WsHandler for GreetWs {
+            fn on_open(&mut self, ws: &WsSender) {
+                let _ = ws.send_text("EARLY-WS-FRAME");
+            }
+            fn on_message(&mut self, _ws: &WsSender, _msg: Message) {}
+        }
+
+        struct GreetRaw;
+        impl RawHandler for GreetRaw {
+            fn on_open(&mut self, conn: &RawConn) {
+                let _ = conn.send(b"EARLY-RAW-BYTES");
+            }
+            fn on_data(&mut self, _conn: &RawConn, _data: &[u8]) {}
+        }
+
+        let held: Arc<Mutex<Option<crate::Detached>>> = Arc::new(Mutex::new(None));
+        let held_slow = held.clone();
+        let app = Router::new()
+            .get("/slow", move |ctx: &mut Context| {
+                *held_slow.lock().unwrap() = ctx.detach();
+            })
+            .get("/ws", |ctx: &mut Context| {
+                ctx.upgrade_websocket(GreetWs, &WsOptions::default());
+            })
+            .route(crate::Method::Connect, "/tunnel", |ctx: &mut Context| {
+                ctx.upgrade_raw(GreetRaw);
+            });
+
+        let e = Engine::builder()
+            .listen(Listener::tcp("127.0.0.1:0".parse().unwrap()).serve(serve(app)))
+            .build()
+            .unwrap();
+        e.start().unwrap();
+        let addr = e.local_addrs()[0];
+
+        // 1) Pipelined Upgrade: websocket behind a pending detached response.
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        s.write_all(
+            b"GET /slow HTTP/1.1\r\nHost: x\r\n\r\n\
+              GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let d = loop {
+            let taken = held.lock().unwrap().take();
+            if let Some(d) = taken {
+                break d;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // Give the I/O thread time to dispatch the pipelined Upgrade request.
+        std::thread::sleep(Duration::from_millis(30));
+        d.respond(Response::text(200, "FIRST-RESPONSE"));
+        let mut buf = Vec::new();
+        let _ = s.read_to_end(&mut buf);
+        let text = String::from_utf8_lossy(&buf);
+        assert!(
+            text.starts_with("HTTP/1.1 200 OK"),
+            "first ordered response must come first: {text:?}"
+        );
+        assert!(
+            text.contains("FIRST-RESPONSE") && text.contains("HTTP/1.1 409"),
+            "pipelined upgrade must be refused in order after first response: {text:?}"
+        );
+        assert!(
+            !text.contains("EARLY-WS-FRAME"),
+            "WebSocket frames must never overtake pending HTTP/1 responses: {text:?}"
+        );
+
+        // 2) Pipelined CONNECT (upgrade_raw) behind a pending detached response.
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        s.write_all(
+            b"GET /slow HTTP/1.1\r\nHost: x\r\n\r\n\
+              CONNECT /tunnel HTTP/1.1\r\nHost: x\r\n\r\n",
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let d = loop {
+            let taken = held.lock().unwrap().take();
+            if let Some(d) = taken {
+                break d;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        std::thread::sleep(Duration::from_millis(30));
+        d.respond(Response::text(200, "FIRST-RAW-TEST"));
+        let mut buf = Vec::new();
+        let _ = s.read_to_end(&mut buf);
+        let text = String::from_utf8_lossy(&buf);
+        assert!(
+            text.starts_with("HTTP/1.1 200 OK"),
+            "first ordered response must come first: {text:?}"
+        );
+        assert!(
+            text.contains("FIRST-RAW-TEST") && text.contains("HTTP/1.1 409"),
+            "pipelined CONNECT must be refused in order after first response: {text:?}"
+        );
+        assert!(
+            !text.contains("EARLY-RAW-BYTES"),
+            "Raw handler bytes must never overtake pending HTTP/1 responses: {text:?}"
+        );
+
+        e.shutdown();
+        e.wait();
+    }
+
+    #[test]
+    fn h1_websocket_inherits_proxy_protocol_client_addr() {
+        use std::{
+            io::{Read, Write},
+            net::{SocketAddr, TcpStream},
+            sync::mpsc,
+            time::Duration,
+        };
+
+        use akio::{Engine, Listener};
+        use akio_ws::{Message, WsHandler, WsSender};
+
+        use crate::{Context, Router, WsOptions, serve};
+
+        struct ReportPeer(mpsc::Sender<Option<SocketAddr>>);
+        impl WsHandler for ReportPeer {
+            fn on_open(&mut self, ws: &WsSender) {
+                let _ = self.0.send(ws.peer_addr());
+                ws.close(1000, "");
+            }
+            fn on_message(&mut self, _ws: &WsSender, _msg: Message) {}
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let app = Router::new().get("/ws", move |ctx: &mut Context| {
+            ctx.upgrade_websocket(ReportPeer(tx.clone()), &WsOptions::default());
+        });
+        let acceptor = akio_mux::proxy::ProxyProtocol::new(serve(app))
+            .trusted(|_| true)
+            .header_timeout(Some(Duration::from_secs(5)));
+        let e = Engine::builder()
+            .listen(Listener::tcp("127.0.0.1:0".parse().unwrap()).serve_any(acceptor))
+            .build()
+            .unwrap();
+        e.start().unwrap();
+        let addr = e.local_addrs()[0];
+
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        s.write_all(
+            b"PROXY TCP4 203.0.113.42 127.0.0.1 54321 80\r\n\
+              GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        )
+        .unwrap();
+        let mut buf = [0u8; 512];
+        let n = s.read(&mut buf).unwrap_or(0);
+        let head = String::from_utf8_lossy(&buf[..n]);
+        assert!(head.starts_with("HTTP/1.1 101"), "got response: {head:?}");
+
+        let seen = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(seen, Some("203.0.113.42:54321".parse().unwrap()));
+        e.shutdown();
+        e.wait();
     }
 }

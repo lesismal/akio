@@ -336,6 +336,7 @@ impl Runtime {
             memories,
             tables,
             total_table_elements,
+            total_elem_items,
             globals,
             stack,
             frames,
@@ -625,7 +626,9 @@ impl Runtime {
                         t.elems[dr].copy_from_slice(&seg[sr]);
                     }
                     Instr::ElemDrop { e } => {
+                        let dropped = segments[fr.inst as usize].elems[e as usize].len() as u64;
                         segments[fr.inst as usize].elems[e as usize] = Box::default();
+                        *total_elem_items = total_elem_items.saturating_sub(dropped);
                     }
                     Instr::MemorySize { d } => r[d as usize] = (mem.data.len() / PAGE) as u64,
                     Instr::MemoryGrow { d, a } => {

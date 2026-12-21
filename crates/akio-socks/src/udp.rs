@@ -21,7 +21,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -44,6 +44,10 @@ const MAX_SENT_TO: usize = 4096;
 const MAX_CACHE: usize = 256;
 /// Inline per-peer fast-path cache size for client -> remote destinations.
 const OUT_CACHE_SIZE: usize = 8;
+/// Most concurrent in-flight DNS resolutions per UDP association.
+const MAX_INFLIGHT_LOOKUPS: usize = 32;
+/// Per-lookup deadline for SOCKS5 UDP ASSOCIATE domain targets.
+const UDP_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -256,6 +260,8 @@ pub(crate) struct Assoc {
     sent_to_gen: AtomicU64,
     decisions: Mutex<HashMap<Dest, bool>>,
     resolved: Mutex<ResolvedCache>,
+    /// Uncached `(host, port)` lookups currently in flight for this association (coalesced).
+    inflight: Mutex<HashSet<(String, u16)>>,
     last: AtomicU64,
     /// Raised by I/O threads on datagram activity (no clock read on the hot path);
     /// cleared and stamped with real time by [`Sweeper::sweep`].
@@ -309,6 +315,7 @@ impl Assoc {
             sent_to_gen: AtomicU64::new(1),
             decisions: Mutex::new(HashMap::new()),
             resolved: Mutex::new(ResolvedCache::default()),
+            inflight: Mutex::new(HashSet::new()),
             last: AtomicU64::new(sweeper.now_ms()),
             active: AtomicBool::new(false),
             idle_ms: idle.as_millis().max(1) as u64,
@@ -654,25 +661,72 @@ impl RelayPeer {
             }
         }
     }
+}
 
-    fn resolve_and_send(&self, c: &Conn<Self>, host: String, port: u16, payload: &[u8]) {
-        // Resolution blocks: on the logical pool, then sent from there.
+impl Assoc {
+    /// Claims an in-flight lookup slot for `(host, port)`, returning a guard that releases it on
+    /// drop. Returns `None` if the association is closed, already resolving `(host, port)`, or at
+    /// [`MAX_INFLIGHT_LOOKUPS`].
+    fn try_begin_lookup(self: &Arc<Self>, host: String, port: u16) -> Option<InflightGuard> {
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        let key = (host, port);
+        let mut inflight = lock(&self.inflight);
+        if inflight.len() >= MAX_INFLIGHT_LOOKUPS || !inflight.insert(key.clone()) {
+            return None;
+        }
+        Some(InflightGuard {
+            assoc: self.clone(),
+            key,
+        })
+    }
+
+    fn resolve_and_send_inner(self: &Arc<Self>, host: String, port: u16, payload: &[u8]) {
+        let Some(guard) = self.try_begin_lookup(host.clone(), port) else {
+            return;
+        };
+        let assoc = self.clone();
         let payload = payload.to_vec();
-        let _ = c.spawn_blocking(
-            move || {
-                (host.as_str(), port)
-                    .to_socket_addrs()
-                    .ok()
-                    .and_then(|mut a| a.next())
-                    .map(|a| (host, port, a))
-            },
-            move |me: &mut RelayPeer, _c, res| {
-                if let Some((host, port, a)) = res {
-                    lock(&me.assoc.resolved).insert(host, port, a);
-                    me.assoc.send_out(a, &payload);
+        let cancel_assoc = self.clone();
+        let cancelled: crate::guard::Cancelled =
+            Arc::new(move || cancel_assoc.closed.load(Ordering::Acquire));
+        let deadline = Some(Instant::now() + UDP_RESOLVE_TIMEOUT);
+        let _ = crate::guard::resolve(
+            host.clone(),
+            port,
+            deadline,
+            cancelled,
+            Box::new(move |res| {
+                let _guard = guard;
+                if assoc.closed.load(Ordering::Acquire) {
+                    return;
                 }
-            },
+                if let Ok(addrs) = res {
+                    if let Some(&a) = addrs.iter().find(|a| assoc.destinations.allows(**a)) {
+                        lock(&assoc.resolved).insert(host, port, a);
+                        assoc.send_out(a, &payload);
+                    }
+                }
+            }),
         );
+    }
+}
+
+struct InflightGuard {
+    assoc: Arc<Assoc>,
+    key: (String, u16),
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        lock(&self.assoc.inflight).remove(&self.key);
+    }
+}
+
+impl RelayPeer {
+    fn resolve_and_send(&self, _c: &Conn<Self>, host: String, port: u16, payload: &[u8]) {
+        self.assoc.resolve_and_send_inner(host, port, payload);
     }
 
     /// Relays a datagram from a remote host to the client, if the client has sent to that
@@ -861,6 +915,7 @@ mod tests {
             sent_to_gen: AtomicU64::new(1),
             decisions: Mutex::new(HashMap::new()),
             resolved: Mutex::new(ResolvedCache::default()),
+            inflight: Mutex::new(HashSet::new()),
             last: AtomicU64::new(0),
             active: AtomicBool::new(false),
             idle_ms: 1000,
@@ -901,5 +956,51 @@ mod tests {
         assert_eq!(peer.out_cache_lookup(addrs[OUT_CACHE_SIZE], 2), None);
         assert_eq!(peer.out_cache_len, 0);
         assert_eq!(peer.out_cache_gen, 2);
+    }
+
+    #[test]
+    fn udp_inflight_lookups_coalesce_bound_and_respect_closed() {
+        let c = akio_core::fuzzing::conn_inner();
+        let a = Arc::new(Assoc {
+            control: c,
+            client_tcp: "127.0.0.1:1000".parse().unwrap(),
+            user: None,
+            allow: None,
+            destinations: Destinations::Any,
+            declared_port: 0,
+            client: OnceLock::new(),
+            binding: OnceLock::new(),
+            local_is_v6: false,
+            sent_to: Mutex::new(HashSet::new()),
+            sent_to_gen: AtomicU64::new(1),
+            decisions: Mutex::new(HashMap::new()),
+            resolved: Mutex::new(ResolvedCache::default()),
+            inflight: Mutex::new(HashSet::new()),
+            last: AtomicU64::new(0),
+            active: AtomicBool::new(false),
+            idle_ms: 1000,
+            closed: AtomicBool::new(false),
+            frag_size: None,
+            gss: None,
+        });
+
+        // Duplicate (host, port) is coalesced while in flight.
+        let g0 = a.try_begin_lookup("dup.example".into(), 53).unwrap();
+        assert!(a.try_begin_lookup("dup.example".into(), 53).is_none());
+        drop(g0);
+        // Dropping the guard releases the slot.
+        let mut guards = vec![a.try_begin_lookup("dup.example".into(), 53).unwrap()];
+
+        // Fill up to MAX_INFLIGHT_LOOKUPS; further distinct names are refused.
+        for i in 1..MAX_INFLIGHT_LOOKUPS {
+            guards.push(a.try_begin_lookup(format!("h{i}.example"), 80).unwrap());
+        }
+        assert_eq!(guards.len(), MAX_INFLIGHT_LOOKUPS);
+        assert!(a.try_begin_lookup("overflow.example".into(), 80).is_none());
+        guards.clear();
+
+        // Closed associations never enqueue lookups.
+        a.closed.store(true, Ordering::Release);
+        assert!(a.try_begin_lookup("after-close.example".into(), 80).is_none());
     }
 }

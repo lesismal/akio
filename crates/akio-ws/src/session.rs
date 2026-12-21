@@ -433,6 +433,9 @@ struct TxShared {
     late: Mutex<Late>,
     /// `late.bytes.len()`, read without the lock by [`WsSender::queued_bytes`].
     late_len: AtomicUsize,
+    /// Optional resolved peer address (e.g. from a PROXY protocol header on an HTTP/1 upgrade),
+    /// overriding `Link::Tcp`'s socket peer address.
+    peer: Option<SocketAddr>,
     m: Mutex<Tx>,
 }
 
@@ -558,8 +561,13 @@ impl PreparedMessage {
 }
 
 impl WsSender {
-    fn new(conn: Link, deflater: Option<Deflater>, compress_min: usize) -> WsSender {
-        WsSender::with_plain(conn, deflater, compress_min, true)
+    fn new(
+        conn: Link,
+        deflater: Option<Deflater>,
+        compress_min: usize,
+        peer: Option<SocketAddr>,
+    ) -> WsSender {
+        WsSender::with_plain(conn, deflater, compress_min, true, peer)
     }
 
     /// `plain`: whether the lock-free path may be used at all (not on the client side, which
@@ -569,6 +577,7 @@ impl WsSender {
         deflater: Option<Deflater>,
         compress_min: usize,
         plain: bool,
+        peer: Option<SocketAddr>,
     ) -> WsSender {
         let plain = plain && deflater.is_none() && matches!(conn, Link::Tcp(_));
         WsSender {
@@ -580,6 +589,7 @@ impl WsSender {
                 batching: AtomicBool::new(false),
                 late: Mutex::new(Late::default()),
                 late_len: AtomicUsize::new(0),
+                peer,
                 m: Mutex::new(Tx {
                     deflater,
                     compress_min,
@@ -1214,10 +1224,12 @@ impl WsSender {
         self.conn.on_drain(Box::new(f));
     }
 
-    /// The peer's address: the TCP connection's, or the HTTP/2 or QUIC connection's that
-    /// carries the stream. `None` only for a transport that does not know it.
+    /// The peer's address: the resolved client address when supplied (such as from a PROXY
+    /// protocol header on an HTTP/1 upgrade), otherwise the TCP connection's or the HTTP/2 or
+    /// QUIC connection's that carries the stream. `None` only for a transport that does not
+    /// know it.
     pub fn peer_addr(&self) -> Option<SocketAddr> {
-        self.conn.peer_addr()
+        self.tx.peer.or_else(|| self.conn.peer_addr())
     }
 
     /// Marks (`true`) or unmarks (`false`) this WebSocket's connection as one end of a relay
@@ -1273,7 +1285,20 @@ impl WsSession {
         pmd: Option<PmdParams>,
         handler: Box<dyn WsHandler>,
     ) -> WsSession {
-        WsSession::server(Link::Tcp(conn), cfg, pmd, handler)
+        WsSession::server(Link::Tcp(conn), cfg, pmd, handler, None)
+    }
+
+    /// Starts a session on `conn` with an explicit peer address `peer` (for example the client
+    /// address parsed from a PROXY protocol header), which [`WsSender::peer_addr`] reports
+    /// instead of the TCP socket's peer.
+    pub fn with_peer_addr(
+        conn: Arc<ConnInner>,
+        peer: Option<SocketAddr>,
+        cfg: &WsConfig,
+        pmd: Option<PmdParams>,
+        handler: Box<dyn WsHandler>,
+    ) -> WsSession {
+        WsSession::server(Link::Tcp(conn), cfg, pmd, handler, peer)
     }
 
     /// The server side of a connection carried by `link` (WebSocket over HTTP/3).
@@ -1283,7 +1308,7 @@ impl WsSession {
         pmd: Option<PmdParams>,
         handler: Box<dyn WsHandler>,
     ) -> WsSession {
-        WsSession::server(Link::Ext(link), cfg, pmd, handler)
+        WsSession::server(Link::Ext(link), cfg, pmd, handler, None)
     }
 
     fn server(
@@ -1291,6 +1316,7 @@ impl WsSession {
         cfg: &WsConfig,
         pmd: Option<PmdParams>,
         handler: Box<dyn WsHandler>,
+        peer: Option<SocketAddr>,
     ) -> WsSession {
         let inflater = pmd.map(|p| Inflater::new(p.client_no_context_takeover));
         let deflater =
@@ -1298,7 +1324,7 @@ impl WsSession {
         WsSession {
             decoder: Decoder::new(Role::Server, cfg.max_message_bytes, inflater),
             handler,
-            sender: WsSender::new(conn, deflater, cfg.compress_min_bytes),
+            sender: WsSender::new(conn, deflater, cfg.compress_min_bytes, peer),
             ended: false,
         }
     }
@@ -1369,7 +1395,7 @@ impl WsSession {
         let inflater = pmd.map(|p| Inflater::new(p.server_no_context_takeover));
         let deflater =
             pmd.map(|p| Deflater::new(p.client_no_context_takeover, p.client_max_window_bits));
-        let sender = WsSender::with_plain(conn, deflater, cfg.compress_min_bytes, false);
+        let sender = WsSender::with_plain(conn, deflater, cfg.compress_min_bytes, false, None);
         {
             let mut tx = sender.lock();
             tx.mask = Some(mask);

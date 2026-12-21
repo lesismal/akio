@@ -1494,6 +1494,10 @@ impl Conn {
     }
 
     fn handle_data(&mut self, h: &Header, payload: &[u8], now: i64) {
+        if payload.len() > self.cfg.payload_size {
+            self.stats.packets_recv_drop += 1;
+            return;
+        }
         let seq = h.seq;
         let off = seq_diff(seq, self.rcv_base);
         if off < 0 {
@@ -1950,5 +1954,47 @@ mod tests {
         assert_eq!(c.stats().packets_retrans - before, MAX_NAK_INDICES as u64);
         c.handle(&nak, at);
         assert_eq!(c.stats().packets_retrans - before, MAX_NAK_INDICES as u64);
+    }
+
+    #[test]
+    fn incoming_oversized_data_payload_is_dropped() {
+        let now = Instant::now();
+        let mut c = Conn::caller(Config::default(), now).unwrap();
+        c.state = State::Connected;
+        c.peer_id = 2;
+        c.rcv.resize_with(64, || None);
+        c.rcv_base = 1;
+        c.rcv_max = 1;
+        c.rcv_latency = 120_000;
+
+        let dst = c.socket_id;
+        let make_pkt = |seq: u32, len: usize| {
+            let mut pkt = Vec::with_capacity(HEADER_SIZE + len);
+            Header {
+                ctrl: false,
+                seq,
+                info: PP_SOLO,
+                ts: 1000,
+                dst,
+                ..Header::default()
+            }
+            .write(&mut pkt);
+            pkt.resize(HEADER_SIZE + len, 0xaa);
+            pkt
+        };
+
+        // Payload exceeding payload_size is dropped without storing in rcv[].
+        let oversized = make_pkt(1, c.cfg.payload_size + 1);
+        c.handle(&oversized, now);
+        assert_eq!(c.stats().packets_recv_drop, 1);
+        assert_eq!(c.stats().packets_received, 0);
+        assert_eq!(c.rcv_count, 0);
+
+        // Payload at payload_size is accepted normally and buffered in rcv[].
+        let valid = make_pkt(1, c.cfg.payload_size);
+        c.handle(&valid, now);
+        assert_eq!(c.stats().packets_recv_drop, 1);
+        assert_eq!(c.stats().packets_received, 1);
+        assert_eq!(c.rcv_count, 1);
     }
 }

@@ -703,6 +703,9 @@ impl Segment {
     }
 }
 
+/// Maximum number of LL-HLS parts accumulated in a single building segment before forcing a cut.
+const MAX_PARTS_PER_SEGMENT: usize = 1024;
+
 /// The segment being written.
 #[derive(Debug)]
 struct Building {
@@ -712,6 +715,8 @@ struct Building {
     init: u64,
     data: Vec<u8>,
     parts: Vec<Part>,
+    /// Running sum of `parts[i].data.len()` so [`Building::bytes`] is O(1).
+    parts_bytes: usize,
     part_start: Time,
     part_offset: usize,
     part_independent: bool,
@@ -735,9 +740,7 @@ impl Building {
     /// Memory held: the segment, its ciphertext and its parts (which copy the segment's
     /// bytes).
     fn bytes(&self) -> usize {
-        self.data.len()
-            + self.enc.as_ref().map_or(0, |e| e.out.len())
-            + self.parts.iter().map(|p| p.data.len()).sum::<usize>()
+        self.data.len() + self.enc.as_ref().map_or(0, |e| e.out.len()) + self.parts_bytes
     }
 
     fn key(&self) -> Option<u64> {
@@ -2354,6 +2357,7 @@ impl HlsSink {
             Some(e) if e.whole => e.part(b.seq, plain),
             _ => plain.to_vec(),
         };
+        b.parts_bytes += data.len();
         b.parts.push(Part {
             duration: (end - b.part_start).max(1),
             independent: b.part_independent,
@@ -2480,8 +2484,10 @@ impl Sink for HlsSink {
             };
             let mut woke = false;
             if let Some(b) = &g.building {
-                // Without a keyframe the segment would grow forever: cut it at `max_bytes`.
-                let full = b.bytes() + m.pending() + pkt.data.len() > self.st.cfg.max_bytes;
+                // Without a keyframe the segment would grow forever: cut it at `max_bytes` or
+                // once it reaches the per-segment LL-HLS part cap.
+                let full = b.bytes() + m.pending() + pkt.data.len() > self.st.cfg.max_bytes
+                    || b.parts.len() >= MAX_PARTS_PER_SEGMENT;
                 if (cut_point && dts - b.start >= target) || full {
                     Self::close_segment(&self.st, &mut g, dts, Some(&mut *m));
                     woke = true;
@@ -2528,6 +2534,7 @@ impl Sink for HlsSink {
                     init: g.init,
                     data,
                     parts: Vec::new(),
+                    parts_bytes: 0,
                     part_start: dts,
                     part_offset: 0,
                     part_independent: true,
@@ -3977,5 +3984,51 @@ mod tests {
         assert!(!waiters_full(0, 0));
         assert!(waiters_full(MAX_WAITERS, 0));
         assert!(waiters_full(1, MAX_WAITERS_PER_PEER));
+    }
+
+    #[test]
+    fn ll_hls_parts_bytes_incremental_and_capped() {
+        let cfg = HlsConfig {
+            part_duration: Some(Duration::from_millis(100)),
+            target_duration: Duration::from_secs(60),
+            ..HlsConfig::default()
+        };
+        let mut s = sink(cfg);
+        let (tracks, pkts) = sample();
+        s.on_tracks(&tracks);
+        // Feed a single keyframe followed by > MAX_PARTS_PER_SEGMENT non-keyframes each
+        // advancing dts by 200ms (> part_duration).
+        let key = pkts.iter().find(|p| p.keyframe).expect("keyframe").clone();
+        let non_key = pkts.iter().find(|p| !p.keyframe).unwrap_or(&key).clone();
+        s.on_packet(&Arc::new(Packet::new(
+            key.track,
+            0,
+            0,
+            true,
+            key.data,
+        )));
+        for i in 1..=(MAX_PARTS_PER_SEGMENT + 5) {
+            let t = (i as i64) * 200 * (SECOND / 1000);
+            s.on_packet(&Arc::new(Packet::new(
+                non_key.track,
+                t,
+                t,
+                false,
+                non_key.data.clone(),
+            )));
+        }
+        let g = lock(&s.st.state);
+        // The segment must have been cut at MAX_PARTS_PER_SEGMENT, and building.bytes() must
+        // match the exact sum of parts.
+        assert!(!g.segments.is_empty());
+        assert!(g.segments[0].parts.len() <= MAX_PARTS_PER_SEGMENT + 1);
+        if let Some(b) = &g.building {
+            let sum: usize = b.parts.iter().map(|p| p.data.len()).sum();
+            assert_eq!(b.parts_bytes, sum);
+            assert_eq!(
+                b.bytes(),
+                b.data.len() + b.enc.as_ref().map_or(0, |e| e.out.len()) + sum
+            );
+        }
     }
 }

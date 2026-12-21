@@ -60,9 +60,7 @@ pub fn decode(data: &[u8]) {
             assert!(m.globals.len() <= l.max_globals as usize);
             assert!(m.elems.len() <= l.max_elem_segments as usize);
             assert!(
-                m.elems
-                    .iter()
-                    .all(|e| e.items.len() <= l.max_elem_items as usize)
+                m.elems.iter().map(|e| e.items.len()).sum::<usize>() <= l.max_elem_items as usize
             );
             assert!(m.datas.len() <= l.max_data_segments as usize);
             for (i, b) in m.bodies.iter().enumerate() {
@@ -97,6 +95,7 @@ pub fn small_instance_limits() -> InstanceLimits {
         max_memory: 16 << 16,
         max_table_elements: 1000,
         max_total_table_elements: 1000,
+        max_total_elem_items: 1000,
         max_value_stack: 16 << 10,
         max_call_depth: 200,
     }

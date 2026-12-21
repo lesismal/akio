@@ -47,6 +47,8 @@ pub(crate) struct Session {
     /// The connection's place in `max_conns`, from accept (before the handshake) or from a
     /// handshake that completed, until close.
     conn_slot: Option<ConnSlot>,
+    /// Registration in `ClientInner::handshakes`, cleared once handshaken or closed.
+    handshake_id: Option<u64>,
 }
 
 /// How long an accepted or dialed TCP connection may stay idle before finishing its
@@ -76,6 +78,15 @@ impl Session {
             got_bytes: false,
             dial_slot: None,
             conn_slot: None,
+            handshake_id: None,
+        }
+    }
+
+    fn untrack_handshake(&mut self) {
+        if let Some(id) = self.handshake_id.take() {
+            if let Some(client) = self.client.upgrade() {
+                client.untrack_handshake(id);
+            }
         }
     }
 
@@ -96,6 +107,7 @@ impl Session {
 
     fn fail(&mut self) {
         self.phase = Phase::Dead;
+        self.untrack_handshake();
         self.conn_slot = None;
         if let Some(l) = &self.link {
             l.close();
@@ -104,7 +116,7 @@ impl Session {
 
     /// The link is up: an outgoing connection starts its handshake.
     fn start(&mut self, link: Link) {
-        self.link = Some(link);
+        self.link = Some(link.clone());
         let Some(client) = self.client.upgrade() else {
             return self.fail();
         };
@@ -112,6 +124,7 @@ impl Session {
         if client.closed.load(std::sync::atomic::Ordering::Relaxed) {
             return self.fail();
         }
+        self.handshake_id = Some(client.track_handshake(link, HANDSHAKE_TIMEOUT));
         let Some((d, _)) = self.dial.as_ref().map(|(d, t)| (*d, t.clone())) else {
             return; // incoming: wait for the peer
         };
@@ -271,6 +284,7 @@ impl Session {
         let encrypted = self.encrypted;
         let slot = self.conn_slot.take();
         self.dial_slot = None;
+        self.untrack_handshake();
         let key = t.with(|st, cx| st.add_peer(link, enc, &hs, addr, outgoing, encrypted, slot, cx));
         if let Some(l) = &self.link {
             l.set_idle_timeout(None);
@@ -321,6 +335,7 @@ impl Session {
 
     fn on_close(&mut self) {
         self.phase = Phase::Dead;
+        self.untrack_handshake();
         self.dial_slot = None;
         self.conn_slot = None;
         if let Some((t, key)) = self.torrent.take() {

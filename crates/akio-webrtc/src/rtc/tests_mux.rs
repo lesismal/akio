@@ -1630,3 +1630,50 @@ fn keyframe_on_loss_fir_and_opt_out() {
         assert_eq!(b.rtc.stats.keyframes_requested, u64::from(!app));
     }
 }
+
+#[test]
+fn unauthenticated_dtls_errors_and_close_notify_do_not_kill_peer() {
+    let (mut a, mut b, _mids, _offer, _answer, now) = negotiate(
+        ConfigInner {
+            rtcp_mux: RtcpMuxPolicy::Off,
+            ..ConfigInner::default()
+        },
+        ConfigInner {
+            rtcp_mux: RtcpMuxPolicy::Off,
+            ..ConfigInner::default()
+        },
+        &[MediaKind::Audio],
+        same,
+        same,
+    );
+    assert_eq!(b.rtc.ice.components(), 2);
+    let spoof: SocketAddr = "10.0.0.99:9999".parse().unwrap();
+    let local_rtp: SocketAddr = B1.parse().unwrap();
+    let local_rtcp: SocketAddr = B2.parse().unwrap();
+
+    // Unauthenticated epoch-0 plaintext close_notify alert (DTLS record: ct=21, ver=fefd,
+    // epoch=0, seq=0, len=2, body=[1, 0]) on component 1 and component 2 must not kill `b`.
+    let close_notify = [
+        21, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, // header
+        1, 0, // warning, close_notify
+    ];
+    b.rtc.handle_receive(now, spoof, local_rtp, &close_notify);
+    b.rtc.handle_receive(now, spoof, local_rtcp, &close_notify);
+    assert!(b.rtc.is_alive(), "unauthenticated close_notify killed peer");
+
+    // Malformed DTLS record on component 2 from an unverified source must not kill `b`.
+    let bad_dtls_hs = [
+        22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, // epoch-0 handshake header
+        20, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0xaa, 0xbb, // unexpected Finished in epoch 0
+    ];
+    b.rtc.handle_receive(now, spoof, local_rtcp, &bad_dtls_hs);
+    assert!(
+        b.rtc.is_alive(),
+        "unauthenticated malformed component-2 DTLS killed peer"
+    );
+
+    // Legitimate ICE + DTLS handshake still completes cleanly on both components!
+    let mut net = Net::new(42);
+    let _now = connect(&mut a, &mut b, &mut net, now);
+    assert!(a.rtc.is_connected() && b.rtc.is_connected());
+}

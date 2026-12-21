@@ -1424,6 +1424,8 @@ struct CStream {
     /// Pushed responses still outstanding for this (parent) stream.
     pending_pushes: u32,
     pushed: Vec<(String, ClientResponse)>,
+    /// Total body bytes retained across `pushed`.
+    pushed_bytes: usize,
     /// A WebSocket (extended CONNECT) carried by this stream.
     ws: Option<Box<CWs>>,
     /// A request's: cancel, timeout, held reads.
@@ -1461,6 +1463,7 @@ impl CStream {
             parent: None,
             pending_pushes: 0,
             pushed: Vec::new(),
+            pushed_bytes: 0,
             ws: None,
             ctl: None,
             up: None,
@@ -1861,6 +1864,9 @@ impl H2Conn {
                     | "transfer-encoding"
                     | "upgrade"
             ) {
+                continue;
+            }
+            if !is_stream && n == "content-length" {
                 continue;
             }
             has_cl |= n == "content-length";
@@ -2352,6 +2358,23 @@ impl H2Conn {
         self.abort_stream_code(out, sid, err::CANCEL, e);
     }
 
+    /// Resets (when `out` is given) and removes every pushed stream whose parent is `parent`.
+    fn abort_pushed_children(&mut self, mut out: Option<&mut Vec<u8>>, parent: u32) {
+        let children: Vec<u32> = self
+            .streams
+            .iter()
+            .filter_map(|(&id, s)| (s.parent == Some(parent)).then_some(id))
+            .collect();
+        for cid in children {
+            if let Some(mut child) = self.streams.remove(&cid) {
+                drop(child.up.take());
+                if let Some(buf) = out.as_deref_mut() {
+                    frame(buf, ty::RST_STREAM, 0, cid, &err::CANCEL.to_be_bytes());
+                }
+            }
+        }
+    }
+
     /// Resets stream `sid` with `code` and fails its request with `e`.
     fn abort_stream_code(&mut self, out: &mut Vec<u8>, sid: u32, code: u32, e: ClientError) {
         let Some(mut s) = self.streams.remove(&sid) else {
@@ -2359,6 +2382,7 @@ impl H2Conn {
         };
         drop(s.up.take());
         frame(out, ty::RST_STREAM, 0, sid, &code.to_be_bytes());
+        self.abort_pushed_children(Some(out), sid);
         if let Some(cb) = s.cb.take() {
             cb(Err(e));
         } else if let Some(ev) = s.events.as_mut() {
@@ -2405,9 +2429,16 @@ impl H2Conn {
         };
         match (st.parent, st.pushed_path.take()) {
             (Some(parent), Some(path)) => {
+                let max_body = self.opts.max_body_bytes;
                 if let Some(p) = self.streams.get_mut(&parent) {
-                    p.pushed.push((path, resp));
-                    p.pending_pushes -= 1;
+                    let body_len = resp.body.len();
+                    if p.pushed.len() < MAX_PUSHES_PER_STREAM as usize
+                        && p.pushed_bytes.saturating_add(body_len) <= max_body
+                    {
+                        p.pushed_bytes = p.pushed_bytes.saturating_add(body_len);
+                        p.pushed.push((path, resp));
+                    }
+                    p.pending_pushes = p.pending_pushes.saturating_sub(1);
                 }
                 self.try_finish(parent);
             }
@@ -2459,14 +2490,16 @@ impl H2Conn {
                 return self.conn_error(c, err::PROTOCOL, "PUSH_PROMISE on a bad stream");
             }
             // Past this side's GOAWAY (the engine shutting down) no push is taken.
+            let max_body = self.opts.max_body_bytes;
             let refuse = !self.opts.enable_push
                 || self.closing
                 || size > limit
                 || self.pushed_total >= MAX_PUSHED_STREAMS
-                || self
-                    .streams
-                    .get(&sid)
-                    .is_none_or(|p| p.pending_pushes >= MAX_PUSHES_PER_STREAM);
+                || self.streams.get(&sid).is_none_or(|p| {
+                    (p.pending_pushes as usize).saturating_add(p.pushed.len())
+                        >= MAX_PUSHES_PER_STREAM as usize
+                        || p.pushed_bytes >= max_body
+                });
             // A pushed request: remember which path it is for.
             let path = list
                 .iter()
@@ -2657,6 +2690,7 @@ impl H2Conn {
                     for id in doomed {
                         if let Some(mut s) = self.streams.remove(&id) {
                             drop(s.up.take());
+                            self.abort_pushed_children(None, id);
                             if let Some(cb) = s.cb.take() {
                                 cb(Err(ClientError::Refused));
                             } else if let Some(ev) = s.events.as_mut() {
@@ -2669,6 +2703,10 @@ impl H2Conn {
             ty::RST_STREAM => {
                 if let Some(mut s) = self.streams.remove(&sid) {
                     drop(s.up.take());
+                    self.abort_pushed_children(Some(&mut out), sid);
+                    if !out.is_empty() {
+                        let _ = c.send_owned(out);
+                    }
                     let code = if p.len() == 4 {
                         u32::from_be_bytes([p[0], p[1], p[2], p[3]])
                     } else {
@@ -2855,29 +2893,39 @@ impl H2Conn {
 
 impl H2Conn {
     fn read_frames(&mut self, c: &Conn<Self>) {
-        loop {
-            if self.rbuf.len() < 9 {
-                return;
-            }
-            let len = u32::from_be_bytes([0, self.rbuf[0], self.rbuf[1], self.rbuf[2]]) as usize;
+        let mut pos = 0usize;
+        while self.rbuf.len() - pos >= 9 {
+            let h = &self.rbuf[pos..pos + 9];
+            let len = u32::from_be_bytes([0, h[0], h[1], h[2]]) as usize;
             // We never raise SETTINGS_MAX_FRAME_SIZE, so the default is the limit (§4.2); this
             // also bounds `rbuf` before a frame is buffered whole.
             if len > DEFAULT_FRAME as usize {
                 self.rbuf.clear();
                 return self.conn_error(c, err::FRAME_SIZE, "frame too large");
             }
-            if self.rbuf.len() < 9 + len {
-                return;
+            if self.rbuf.len() - pos < 9 + len {
+                break;
             }
-            let ty_ = self.rbuf[3];
-            let flags = self.rbuf[4];
-            let sid = u32::from_be_bytes([self.rbuf[5], self.rbuf[6], self.rbuf[7], self.rbuf[8]])
-                & 0x7fff_ffff;
-            let payload = self.rbuf[9..9 + len].to_vec();
-            self.rbuf.drain(..9 + len);
+            let ty_ = h[3];
+            let flags = h[4];
+            let sid = u32::from_be_bytes([h[5], h[6], h[7], h[8]]) & 0x7fff_ffff;
+            let payload = if len == 0 {
+                Vec::new()
+            } else {
+                self.rbuf[pos + 9..pos + 9 + len].to_vec()
+            };
+            pos += 9 + len;
             self.handle(c, ty_, flags, sid, payload);
             if self.dead {
+                self.rbuf.clear();
                 return;
+            }
+        }
+        if pos > 0 {
+            if pos >= self.rbuf.len() {
+                self.rbuf.clear();
+            } else {
+                self.rbuf.drain(..pos);
             }
         }
     }
@@ -3037,5 +3085,159 @@ mod tests {
         let trailers = fields(&[(b"x-t", b"1")]);
         let (_, h) = response_fields(&trailers, true).unwrap();
         assert_eq!(h.get("x-t"), Some("1"));
+    }
+
+    #[test]
+    fn h2client_parent_abort_resets_pushed_children_and_caps_completed_pushes() {
+        use super::*;
+
+        let opts = H2Options {
+            enable_push: true,
+            ..H2Options::default()
+        };
+        let mut conn = H2Conn::new(opts);
+
+        // Insert a parent request stream 1 with two pushed child streams 2 and 4.
+        let mut parent = CStream::new("/".into(), 65535, 65535);
+        parent.pending_pushes = 2;
+        conn.streams.insert(1, parent);
+        for pid in [2u32, 4u32] {
+            let mut child = CStream::new(format!("/p{pid}"), 0, 65535);
+            child.parent = Some(1);
+            child.pushed_path = Some(format!("/p{pid}"));
+            conn.streams.insert(pid, child);
+        }
+
+        let mut out = Vec::new();
+        conn.abort_stream(&mut out, 1, ClientError::Timeout);
+        assert!(conn.streams.is_empty(), "pushed children must not be orphaned");
+        // Expect 3 RST_STREAM frames (parent 1 + children 2 and 4), each 13 bytes.
+        assert_eq!(out.len(), 3 * 13);
+
+        // Completed pushes still count against MAX_PUSHES_PER_STREAM on the parent.
+        let mut p = CStream::new("/".into(), 65535, 65535);
+        for i in 0..MAX_PUSHES_PER_STREAM {
+            p.pushed.push((
+                format!("/r{i}"),
+                ClientResponse {
+                    status: 200,
+                    reason: String::new(),
+                    headers: Headers::new(),
+                    body: Vec::new(),
+                    trailers: Headers::new(),
+                    pushed: Vec::new(),
+                    url: String::new(),
+                    peer_certificates: None,
+                },
+            ));
+        }
+        assert_eq!(
+            (p.pending_pushes as usize).saturating_add(p.pushed.len()),
+            MAX_PUSHES_PER_STREAM as usize
+        );
+    }
+
+    #[test]
+    fn h2client_whole_body_strips_caller_content_length_and_reads_tiny_frames_linearly() {
+        use super::*;
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (seen_tx, seen_rx) = mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            sock.set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            // Read client preface (24 bytes).
+            let mut preface = [0u8; 24];
+            sock.read_exact(&mut preface).unwrap();
+            assert_eq!(&preface, b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+            // Send server SETTINGS + a burst of 4000 9-byte unknown-type frames (0xff).
+            let mut burst = Vec::with_capacity(9 + 4000 * 9);
+            frame(&mut burst, ty::SETTINGS, 0, 0, &[]);
+            for _ in 0..4000 {
+                frame(&mut burst, 0xff, 0, 0, &[]);
+            }
+            sock.write_all(&burst).unwrap();
+
+            // Read frames until we receive both HEADERS and DATA (END_STREAM) on stream 1.
+            let mut dec = Decoder::new();
+            let mut cl_values = Vec::new();
+            let mut got_headers = false;
+            let mut got_end = false;
+            while !(got_headers && got_end) {
+                let mut hdr = [0u8; 9];
+                sock.read_exact(&mut hdr).unwrap();
+                let len = u32::from_be_bytes([0, hdr[0], hdr[1], hdr[2]]) as usize;
+                let ty_ = hdr[3];
+                let flags = hdr[4];
+                let sid = u32::from_be_bytes([hdr[5], hdr[6], hdr[7], hdr[8]]) & 0x7fff_ffff;
+                let mut payload = vec![0u8; len];
+                sock.read_exact(&mut payload).unwrap();
+                if ty_ == ty::HEADERS && sid == 1 {
+                    for (n, v) in dec.decode(&payload).unwrap() {
+                        if n == b"content-length" {
+                            cl_values.push(String::from_utf8_lossy(&v).into_owned());
+                        }
+                    }
+                    got_headers = true;
+                    if flags & flag::END_STREAM != 0 {
+                        got_end = true;
+                    }
+                } else if ty_ == ty::DATA && sid == 1 && flags & flag::END_STREAM != 0 {
+                    got_end = true;
+                }
+            }
+            // Answer 200 OK with END_STREAM, then wait for client close so we don't RST early.
+            let mut enc = Encoder::new();
+            let blk = enc.encode([(b":status".as_slice(), b"200".as_slice())]);
+            let mut resp = Vec::new();
+            frame(
+                &mut resp,
+                ty::HEADERS,
+                flag::END_HEADERS | flag::END_STREAM,
+                1,
+                &blk,
+            );
+            sock.write_all(&resp).unwrap();
+            let _ = seen_tx.send(cl_values);
+            let mut drain = [0u8; 64];
+            while sock.read(&mut drain).unwrap_or(0) > 0 {}
+        });
+
+        let e = Engine::builder().client_threads(1).build().unwrap();
+        e.start().unwrap();
+        let (dial_tx, dial_rx) = mpsc::channel();
+        H2Client::dial(&e, addr, None, H2Options::default(), move |r| {
+            let _ = dial_tx.send(r);
+        });
+        let client = dial_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        let start = Instant::now();
+        let url = format!("http://127.0.0.1:{}/x", addr.port());
+        let req = ClientRequest::post(&url, b"hello".to_vec()).header("Content-Length", "999");
+        let (resp_tx, resp_rx) = mpsc::channel();
+        client.request(req, move |r| {
+            let _ = resp_tx.send(r);
+        });
+        let resp = resp_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(resp.status, 200);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let cls = seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(cls, vec!["5".to_owned()]);
+        client.close();
+        e.shutdown();
+        e.wait();
+        let _ = server.join();
     }
 }

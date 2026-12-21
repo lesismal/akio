@@ -1420,6 +1420,17 @@ fn peer_eof(lc: &mut LoopConn) -> Done {
     Done::Eof
 }
 
+/// Invokes a dial `on_error` callback, catching any panic so an unwinding callback cannot
+/// terminate the io_uring I/O loop thread.
+fn call_on_error(f: Box<dyn FnOnce(io::Error) + Send>, err: io::Error) {
+    if catch_unwind(AssertUnwindSafe(move || f(err))).is_err() {
+        log_or_stderr(
+            akio_log::Level::Error,
+            format_args!("io_uring dial on_error callback panicked"),
+        );
+    }
+}
+
 /// The submission queue depth of a loop's ring.
 fn ring_entries(opts: &UringOptions) -> u32 {
     if opts.entries == 0 {
@@ -1601,7 +1612,12 @@ impl Loop {
 
     pub(crate) fn run(&mut self) {
         akio_core::timer::install();
-        self.run_inner();
+        if catch_unwind(AssertUnwindSafe(|| self.run_inner())).is_err() {
+            log_or_stderr(
+                akio_log::Level::Error,
+                format_args!("io_uring loop panicked unexpectedly"),
+            );
+        }
         akio_core::timer::uninstall();
         self.drain_inflight();
         self.shared.stats.set_running(false);
@@ -1617,10 +1633,13 @@ impl Loop {
                 }
                 c @ Cmd::Dial { .. } => {
                     if let Err(Cmd::Dial { on_error, .. }) = self.roster.post_next(c) {
-                        on_error(io::Error::new(
-                            io::ErrorKind::ConnectionAborted,
-                            "engine shutting down",
-                        ));
+                        call_on_error(
+                            on_error,
+                            io::Error::new(
+                                io::ErrorKind::ConnectionAborted,
+                                "engine shutting down",
+                            ),
+                        );
                     }
                 }
                 _ => {}
@@ -2398,10 +2417,10 @@ impl Loop {
         timeout: Option<Duration>,
     ) {
         if self.draining.is_some() {
-            return on_error(io::Error::new(
-                io::ErrorKind::ConnectionAborted,
-                "engine shutting down",
-            ));
+            return call_on_error(
+                on_error,
+                io::Error::new(io::ErrorKind::ConnectionAborted, "engine shutting down"),
+            );
         }
         let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
         let e = Sqe::poll_add(stream.as_raw_fd(), ffi::POLLOUT as u32).user_data(ud(id, OP_POLL));
@@ -2440,7 +2459,7 @@ impl Loop {
             }
             Err(e) => {
                 if let Some(f) = on_error {
-                    f(e);
+                    call_on_error(f, e);
                 }
             }
         }
@@ -3043,10 +3062,13 @@ impl Loop {
                             on_error: Some(f), ..
                         }) = self.slots.remove(&id)
                         {
-                            f(io::Error::new(
-                                io::ErrorKind::ConnectionAborted,
-                                "listener shut down",
-                            ));
+                            call_on_error(
+                                f,
+                                io::Error::new(
+                                    io::ErrorKind::ConnectionAborted,
+                                    "listener shut down",
+                                ),
+                            );
                         }
                     }
                 }
@@ -3159,10 +3181,13 @@ impl Loop {
                             on_error: Some(f), ..
                         }) = self.slots.remove(&id)
                         {
-                            f(io::Error::new(
-                                io::ErrorKind::ConnectionAborted,
-                                "I/O thread retired",
-                            ));
+                            call_on_error(
+                                f,
+                                io::Error::new(
+                                    io::ErrorKind::ConnectionAborted,
+                                    "I/O thread retired",
+                                ),
+                            );
                         }
                     }
                 }
@@ -3241,10 +3266,13 @@ impl Loop {
                         on_error: Some(f), ..
                     }) = self.slots.remove(&id)
                     {
-                        f(io::Error::new(
-                            io::ErrorKind::ConnectionAborted,
-                            "engine shutting down",
-                        ));
+                        call_on_error(
+                            f,
+                            io::Error::new(
+                                io::ErrorKind::ConnectionAborted,
+                                "engine shutting down",
+                            ),
+                        );
                     }
                     None
                 }
@@ -3399,7 +3427,10 @@ impl Loop {
         self.push(e);
         drop(stream);
         if let Some(f) = on_error {
-            f(io::Error::new(io::ErrorKind::TimedOut, "connect timeout"));
+            call_on_error(
+                f,
+                io::Error::new(io::ErrorKind::TimedOut, "connect timeout"),
+            );
         }
     }
 
@@ -3868,5 +3899,13 @@ mod tests {
         let area = KernelBuf::new(512 * 4).unwrap();
         let mut ring = BufRing::new().unwrap();
         ring.give(&area, 512, 4);
+    }
+
+    #[test]
+    fn call_on_error_catches_panicking_callback() {
+        call_on_error(
+            Box::new(|_| panic!("simulated dial on_error panic")),
+            io::Error::new(io::ErrorKind::ConnectionRefused, "refused"),
+        );
     }
 }

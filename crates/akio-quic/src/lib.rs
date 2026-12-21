@@ -281,6 +281,9 @@ impl Connection {
         Connection(Arc::new_cyclic(|me: &Weak<Shared>| {
             // A handshake suspended for an asynchronous anti-replay answer (ADR-062) is driven
             // again, from the thread that answers, once it is in.
+            // Defer receive-window and MAX_STREAMS credit until `deliver()` actually hands each
+            // `Event::StreamData` to the handler, so `Shared.events` stays bounded by the windows.
+            conn.set_defer_rx_credit(true);
             let wake = me.clone();
             conn.set_tls_waker(Arc::new(move || {
                 if let Some(s) = wake.upgrade() {
@@ -881,6 +884,7 @@ impl Connection {
                 return;
             };
             let mut closed = false;
+            let mut consumed: Vec<(StreamId, usize, bool)> = Vec::new();
             let prev = DELIVERING.with(|d| d.replace(Arc::as_ptr(&self.0) as usize));
             loop {
                 let ev = lock(&self.0.events).pop_front();
@@ -892,7 +896,17 @@ impl Connection {
                 match ev {
                     proto::Event::Connected => h.on_connected(self),
                     proto::Event::StreamOpened(id) => h.on_stream_opened(self, id),
-                    proto::Event::StreamData(id, d, fin) => h.on_stream_data(self, id, d, fin),
+                    proto::Event::StreamData(id, d, fin) => {
+                        let len = d.len();
+                        h.on_stream_data(self, id, d, fin);
+                        consumed.push((id, len, fin));
+                        if consumed.len() >= 16 {
+                            let mut st = lock(&self.0.state);
+                            for (sid, n, f) in consumed.drain(..) {
+                                st.conn.on_stream_data_consumed(sid, n, f);
+                            }
+                        }
+                    }
                     proto::Event::StreamReset(id, c) => h.on_stream_reset(self, id, c),
                     proto::Event::StreamStopped(id, c) => h.on_stream_stopped(self, id, c),
                     proto::Event::StreamsAvailable(d) => h.on_streams_available(self, d),
@@ -908,6 +922,12 @@ impl Connection {
                         closed = true;
                         break;
                     }
+                }
+            }
+            if !closed && !consumed.is_empty() {
+                let mut st = lock(&self.0.state);
+                for (sid, n, f) in consumed.drain(..) {
+                    st.conn.on_stream_data_consumed(sid, n, f);
                 }
             }
             if !closed && self.0.shutdown.swap(false, Ordering::AcqRel) {

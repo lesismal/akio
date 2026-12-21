@@ -39,7 +39,7 @@ pub struct ModuleLimits {
     pub max_br_table_targets: u32,
     /// Element segments (100 000).
     pub max_elem_segments: u32,
-    /// Items in one element segment (1 000 000).
+    /// Total items across all element segments (1 000 000).
     pub max_elem_items: u32,
     /// Data segments (100 000).
     pub max_data_segments: u32,

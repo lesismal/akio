@@ -13,6 +13,8 @@ use crate::time::read_time;
 pub const MAX_CERTIFICATE_LEN: usize = 1 << 20;
 /// Most extensions one certificate (or other extension list) may carry.
 pub const MAX_CERTIFICATE_EXTENSIONS: usize = 64;
+/// Most `PolicyInformation` entries accepted in one `certificatePolicies` extension.
+const MAX_CERTIFICATE_POLICIES: usize = 256;
 
 /// Extension and key-purpose OIDs.
 pub mod ext {
@@ -693,12 +695,16 @@ impl<'a> Parsed<'a> {
             ext::CERTIFICATE_POLICIES => {
                 let mut s = r.sequence()?;
                 let mut v: Vec<Vec<u8>> = Vec::new();
+                let mut seen: HashSet<&[u8]> = HashSet::new();
                 if s.is_empty() {
                     return Err(Error::Encoding);
                 }
                 while !s.is_empty() {
+                    if v.len() >= MAX_CERTIFICATE_POLICIES {
+                        return Err(Error::Encoding);
+                    }
                     let mut pi = s.sequence()?;
-                    let oid = pi.read_oid()?.to_vec();
+                    let oid = pi.read_oid()?;
                     if !pi.is_empty() {
                         // policyQualifiers: a non-empty SEQUENCE OF PolicyQualifierInfo
                         // { policyQualifierId, qualifier ANY }; checked for shape, not kept.
@@ -717,10 +723,10 @@ impl<'a> Parsed<'a> {
                     }
                     pi.finish()?;
                     // A policy OID may appear only once (RFC 5280 §4.2.1.4).
-                    if v.contains(&oid) {
+                    if !seen.insert(oid) {
                         return Err(Error::Encoding);
                     }
-                    v.push(oid);
+                    v.push(oid.to_vec());
                 }
                 self.policies = Some(v);
             }

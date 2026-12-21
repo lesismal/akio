@@ -1948,6 +1948,19 @@ impl Context {
         if matches!(self.responder, Some(Out::Ext(_) | Out::H2(_))) {
             return self.upgrade_websocket_connect(Box::new(handler), opts);
         }
+        if matches!(
+            self.responder.as_ref(),
+            Some(Out::H1(r)) if r.slot.conn().is_some_and(|c| c.pending_responses().0 > 1)
+        ) {
+            self.respond(
+                Response::text(
+                    409,
+                    "cannot upgrade while earlier pipelined responses are pending",
+                )
+                .header("Connection", "close"),
+            );
+            return false;
+        }
         let r = self.req.share();
         let h = &r.headers;
         if r.method != Method::Get || r.version != Version::Http11 {
@@ -2097,6 +2110,17 @@ impl Context {
         }
         match self.responder.take() {
             Some(Out::H1(mut r)) => {
+                if r.slot.conn().is_some_and(|c| c.pending_responses().0 > 1) {
+                    self.responder = Some(Out::H1(r));
+                    self.respond(
+                        Response::text(
+                            409,
+                            "cannot upgrade while earlier pipelined responses are pending",
+                        )
+                        .header("Connection", "close"),
+                    );
+                    return false;
+                }
                 // The connection is the handler's now: its close is not a client gone early.
                 r.forget_gone();
                 // Keep the response order: earlier pipelined answers still go out first.

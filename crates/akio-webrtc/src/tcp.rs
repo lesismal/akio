@@ -225,7 +225,7 @@ impl TcpSide {
     pub(crate) fn send(&self, id: u64, src: SocketAddr, dest: SocketAddr, data: &[u8]) {
         let Some(f) = frame(data) else { return };
         if self.active.get() == Some(&src) {
-            self.send_active(id, dest, data, f, None);
+            self.send_active(id, src, dest, data, f, None);
             return;
         }
         let c = lock(&self.conns).passive.get(&dest).map(|e| e.conn.clone());
@@ -233,7 +233,7 @@ impl TcpSide {
             send_frame(&c, f);
         } else if let Some(&(so, _)) = self.so.get().filter(|s| s.0 == src) {
             // Simultaneous open: no connection from that remote was accepted, dial it.
-            self.send_active(id, dest, data, f, Some(so));
+            self.send_active(id, src, dest, data, f, Some(so));
         }
     }
 
@@ -242,11 +242,15 @@ impl TcpSide {
     fn send_active(
         &self,
         id: u64,
+        src: SocketAddr,
         dest: SocketAddr,
         data: &[u8],
         f: Vec<u8>,
         from: Option<SocketAddr>,
     ) {
+        if !tcp_dest_allowed(src, dest) {
+            return;
+        }
         let key = (id, dest);
         {
             let mut conns = lock(&self.conns);
@@ -743,5 +747,83 @@ impl Handler for IceTcp {
         if let Some(side) = self.side.upgrade() {
             side.closed(c, self.active);
         }
+    }
+}
+
+/// Whether an active or simultaneous-open ICE-TCP candidate at `local` may dial `dest`:
+/// rejects port 0, unspecified, multicast, broadcast, and (unless `local` itself is in that
+/// scope) loopback and link-local addresses, including IPv4-mapped IPv6 forms.
+fn tcp_dest_allowed(local: SocketAddr, dest: SocketAddr) -> bool {
+    use std::net::IpAddr;
+    if dest.port() == 0 {
+        return false;
+    }
+    let local_lo = local.ip().is_loopback();
+    let local_ll = match local.ip() {
+        IpAddr::V4(v4) => v4.is_link_local(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    let ip = match dest.ip() {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            !(v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || (v4.is_loopback() && !local_lo)
+                || (v4.is_link_local() && !local_ll))
+        }
+        IpAddr::V6(v6) => {
+            let link_local = (v6.segments()[0] & 0xffc0) == 0xfe80;
+            !(v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.is_loopback() && !local_lo)
+                || (link_local && !local_ll))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tcp_dest_validation_blocks_loopback_link_local_and_non_unicast() {
+        let pub_local: SocketAddr = "192.0.2.1:9".parse().unwrap();
+        let lo_local: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let ll_local: SocketAddr = "[fe80::1]:9".parse().unwrap();
+
+        for denied in [
+            "127.0.0.1:80",
+            "[::1]:80",
+            "[::ffff:127.0.0.1]:80",
+            "169.254.169.254:80",
+            "[fe80::1]:80",
+            "0.0.0.0:80",
+            "[::]:80",
+            "224.0.0.1:80",
+            "255.255.255.255:80",
+            "[ff02::1]:80",
+            "198.51.100.2:0",
+        ] {
+            let dest: SocketAddr = denied.parse().unwrap();
+            assert!(
+                !tcp_dest_allowed(pub_local, dest),
+                "public local must not dial {denied}"
+            );
+        }
+        assert!(tcp_dest_allowed(
+            pub_local,
+            "198.51.100.2:443".parse().unwrap()
+        ));
+        assert!(tcp_dest_allowed(lo_local, "127.0.0.1:443".parse().unwrap()));
+        assert!(!tcp_dest_allowed(
+            lo_local,
+            "169.254.169.254:80".parse().unwrap()
+        ));
+        assert!(tcp_dest_allowed(ll_local, "[fe80::2]:443".parse().unwrap()));
+        assert!(!tcp_dest_allowed(ll_local, "[::1]:443".parse().unwrap()));
     }
 }
