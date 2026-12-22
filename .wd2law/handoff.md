@@ -1,9 +1,9 @@
 ---
-created_at: "2026-12-22T19:02:20+08:00"
+created_at: "2026-12-22T19:44:17+08:00"
 created_by: lesismal
 actor: agent:dsh
 branch: main
-commit: 3d6fad060
+commit: 83f71b956
 sessions:
     - S20261208-031329
     - S20261222-044450
@@ -27,5 +27,6 @@ sessions:
 
 ## S20261222-182236 [open] Fix 22 confirmed low-severity recursive-variant findings
 - by lesismal (agent:dsh) [main], since 12-22 18:22, tasks M14-T13
+- last: Security-audit continuation COMPLETE. Report gaps closed (58/58 recursive findings second-checked via solo check-002 re-run + adjudication of 21 cross-run disagreements on the expansion precedent; 16 bad-location findings verified fixed at HEAD and re-cited): FINAL-REPORT rebuilt — 526 findings (49 high/294 medium/183 low), 13 primitives, 235 owner-facts, 100 refuted, location 522 ok/4 soft/0 bad, NO GAPS. All 27 confirmed recursive-variant findings remediated: M14-T12 (7 medium: eff5a0a30 + 1c35f106e) and M14-T13 (20 low: 0bb805291 CI/image pins + a7ce222d6 header strips/brotli charge + 7ca90462b h3 queue/text budget/bittorrent peer-id). Per-crate suites + clippy green; akio-uring linux cross-checked; CHANGELOG bilingual; STATE.md + ADJUDICATION-2026-12-22.md in run-1. Workspace gate running at session end.
 
 Next todo: M15-T07 Benchmark: Crypto on aarch64
