@@ -127,6 +127,26 @@ fn bombs_and_framing() {
     );
     // A stream producing less than its header says.
     assert_eq!(decompress(&[5, 0, b'a'], 5), Err(Error::SizeMismatch));
+    // X-36b3a78e31: copies past the pre-zeroed frontier take the slow path; with a
+    // declared uncompressed size far beyond what a small frame produces, the slow
+    // path still decompresses correctly (its zero-ahead is proportional to the
+    // bytes produced, not a fixed 64 KiB past them) and a cut stream still fails.
+    {
+        let mut frame = vec![0x80, 0x80, 0x40]; // declared size: 1 << 20
+        // A 64-byte literal, then 16383 copies of 64 bytes (offset 1): exactly
+        // 1 << 20 output bytes from ~82 KiB of frame; the copies past the first
+        // 64 KiB of output take the slow path.
+        frame.extend_from_slice(&[0xF0, 0x3F]);
+        frame.extend_from_slice(&[b'a'; 64]);
+        for _ in 0..16_383 {
+            frame.extend_from_slice(&[0xFF, 1, 0, 0, 0]);
+        }
+        assert_eq!(decompress(&frame, 1 << 20).unwrap(), vec![b'a'; 1 << 20]);
+        assert_eq!(
+            decompress(&frame[..frame.len() - 5], 1 << 20),
+            Err(Error::SizeMismatch)
+        );
+    }
     // Framed: a short header, a cut length, a cut block, a block that is not Snappy.
     let x = compress_xerial(b"hello hello hello");
     assert_eq!(decompress_any(&x[..12], 100), Err(Error::BadFraming));

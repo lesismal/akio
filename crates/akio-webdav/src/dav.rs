@@ -23,7 +23,7 @@ use crate::lock::{
     Cond, Lock, LockError, LockSystem, Locks, MemLocks, NewLock, parse_if, parse_timeout,
 };
 use crate::path::{DavPath, PathError, normalize_prefix, uri_path};
-use crate::props::{Patch, PropStore};
+use crate::props::{Patch, PropStore, MAX_PROPPATCH_OPS};
 use crate::region::{Region, Regions};
 use crate::run::{Given, Runner, busy};
 use crate::search::{self, Select, Subject};
@@ -2782,7 +2782,7 @@ impl Inner {
                 }
             }
         }
-        if ops.is_empty() {
+        if ops.is_empty() || ops.len() > MAX_PROPPATCH_OPS {
             return status(400);
         }
         let name_of = |op: &Patch| match op {

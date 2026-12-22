@@ -819,6 +819,54 @@ fn hidden_search_scope_and_search_work_are_bounded() {
     assert!(t.matches("<D:response>").count() <= 3, "{t}");
 }
 
+/// The PROPPATCH operation count is bounded per request (X-ef7d550f58): one operation
+/// over the bound is refused before any property work, the bound itself is served, and
+/// more sets than the resource holds are refused atomically with the store lock held.
+#[test]
+fn proppatch_operation_count_is_bounded() {
+    let s = Server::start(WebDav::new(MemFs::new()));
+    assert_eq!(s.req("PUT", "/f", &[], b"x").status, 201);
+    let removes = |n: usize| {
+        let mut body = String::from(r#"<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:z">"#);
+        for i in 0..n {
+            body.push_str(&format!("<D:remove><D:prop><Z:a{i}/></D:prop></D:remove>"));
+        }
+        body.push_str("</D:propertyupdate>");
+        body
+    };
+    let sets = |n: usize| {
+        let mut body = String::from(r#"<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:z">"#);
+        for i in 0..n {
+            body.push_str(&format!("<D:set><D:prop><Z:s{i}>v</Z:s{i}></D:prop></D:set>"));
+        }
+        body.push_str("</D:propertyupdate>");
+        body
+    };
+    // One operation over the request bound is refused before any property work.
+    assert_eq!(
+        s.req("PROPPATCH", "/f", &[], removes(1025).as_bytes()).status,
+        400
+    );
+    // The bound itself is served (removes of absent names are no-ops).
+    assert_eq!(
+        s.req("PROPPATCH", "/f", &[], removes(1024).as_bytes()).status,
+        207
+    );
+    // More sets than the resource holds fail atomically: 507, nothing stored.
+    assert_eq!(s.req("PROPPATCH", "/f", &[], sets(129).as_bytes()).status, 507);
+    let pf = r#"<D:propfind xmlns:D="DAV:" xmlns:Z="urn:z"><D:prop><Z:s0/></D:prop></D:propfind>"#;
+    let t = s
+        .req("PROPFIND", "/f", &[("Depth", "0")], pf.as_bytes())
+        .text();
+    assert!(t.contains("404 Not Found"), "{t}");
+    // Within-cap sets still succeed and are stored.
+    assert_eq!(s.req("PROPPATCH", "/f", &[], sets(128).as_bytes()).status, 207);
+    let t = s
+        .req("PROPFIND", "/f", &[("Depth", "0")], pf.as_bytes())
+        .text();
+    assert!(t.contains("<s0 xmlns=\"urn:z\">v</s0>"), "{t}");
+}
+
 // --- SEARCH ----------------------------------------------------------------------------------
 
 #[test]
@@ -901,6 +949,34 @@ fn search() {
 }
 
 // --- Versioning ------------------------------------------------------------------------------
+
+/// X-1ebcf60a52: a CHECKIN comment past the bound is refused with 507; one at the
+/// bound is kept.
+#[test]
+fn checkin_comment_is_bounded() {
+    let s = Server::start(WebDav::new(MemFs::new()));
+    assert_eq!(s.req("PUT", "/f.txt", &[], b"one").status, 201);
+    assert_eq!(s.req("VERSION-CONTROL", "/f.txt", &[], b"").status, 200);
+    assert_eq!(s.req("CHECKOUT", "/f.txt", &[], b"").status, 200);
+    let comment = |n: usize| {
+        format!(
+            r#"<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><D:comment>{}</D:comment></D:prop></D:set></D:propertyupdate>"#,
+            "x".repeat(n)
+        )
+    };
+    assert_eq!(
+        s.req("PROPPATCH", "/f.txt", &[], comment(4097).as_bytes())
+            .status,
+        207
+    );
+    assert_eq!(s.req("CHECKIN", "/f.txt", &[], b"").status, 507);
+    assert_eq!(
+        s.req("PROPPATCH", "/f.txt", &[], comment(4096).as_bytes())
+            .status,
+        207
+    );
+    assert_eq!(s.req("CHECKIN", "/f.txt", &[], b"").status, 201);
+}
 
 #[test]
 fn versioning() {

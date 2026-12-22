@@ -1485,6 +1485,13 @@ impl Association {
                 streams,
                 ..
             } => {
+                // One at a time, like the IncomingReset request: while a reset round
+                // is outstanding, the peer retries instead of stacking a full
+                // receiver-stream and channel walk per parameter (X-53d96333e6).
+                if le32(last_tsn, self.rx.cum_tsn()) && !self.reset_queued.is_empty() {
+                    self.respond(req_seq, packet::RESULT_IN_PROGRESS, None);
+                    return;
+                }
                 let result = self.on_peer_request(req_seq, Some((last_tsn, streams)), true);
                 self.respond(req_seq, result, None);
             }
@@ -2084,5 +2091,53 @@ mod tests {
             a.out_request.as_ref().map(|r| &r.streams[..]),
             Some(&[10][..])
         );
+    }
+
+    /// X-53d96333e6: Outgoing SSN Reset requests are processed one at a time: while a
+    /// reset round is outstanding, a parameter whose TSN is already reachable is
+    /// answered IN_PROGRESS (the peer retries, RFC 6525 §5.2.7) instead of driving
+    /// another full receiver-stream and channel walk per parameter; once the round
+    /// clears, the request is performed as before.
+    #[test]
+    fn reconfig_outgoing_reset_is_one_at_a_time() {
+        let now = Instant::now();
+        let mut a = assoc(Config::new(true));
+        a.state = State::Established;
+        // A reset round outstanding: channel 10 is closing, its outgoing reset queued.
+        a.on_dcep(10, &open("ch", ""));
+        a.close_channel(now, 10);
+        assert!(a.reset_queued.contains(&10));
+        // The parameter's TSN is reachable, so it would reset immediately ...
+        let last_tsn = a.rx.cum_tsn();
+        let param = || ReconfigParam::OutgoingReset {
+            req_seq: 1,
+            resp_seq: 0,
+            last_tsn,
+            streams: vec![],
+        };
+        // ... but while the round is outstanding it is answered IN_PROGRESS, and no
+        // request is recorded or performed.
+        a.ctrl.clear();
+        a.on_reconfig_param(now, param());
+        assert!(a.peer_reqs.is_empty());
+        let (_, chunk) = a.ctrl.pop_front().expect("a response chunk");
+        match ReconfigParam::parse_all(&chunk[4..]).first().cloned() {
+            Some(ReconfigParam::Response { resp_seq, result, .. }) => {
+                assert_eq!((resp_seq, result), (1, packet::RESULT_IN_PROGRESS));
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+        // Once the round clears, the same request is performed and recorded.
+        a.reset_queued.clear();
+        a.ctrl.clear();
+        a.on_reconfig_param(now, param());
+        assert_eq!(a.peer_reqs.len(), 1);
+        let (_, chunk) = a.ctrl.pop_front().expect("a response chunk");
+        match ReconfigParam::parse_all(&chunk[4..]).first().cloned() {
+            Some(ReconfigParam::Response { resp_seq, result, .. }) => {
+                assert_eq!((resp_seq, result), (1, packet::RESULT_PERFORMED));
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
     }
 }

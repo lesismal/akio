@@ -555,7 +555,12 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
                     return Err(Error::SizeMismatch);
                 }
                 if pos + len > out.buf.len() {
-                    out.ensure_room((pos + len).saturating_add(64 << 10).min(end), end);
+                    // Zero ahead proportionally to the bytes produced so far (at most
+                    // 64 KiB), not a fixed 64 KiB past them: a tiny malformed frame
+                    // with a large declared size must not force a fixed zero-fill
+                    // beyond the output (X-36b3a78e31, as the LZ4 grow() fix).
+                    let ahead = (pos + len).min(64 << 10);
+                    out.ensure_room((pos + len).saturating_add(ahead).min(end), end);
                 }
                 out.buf[pos..pos + len].copy_from_slice(&data[i..i + len]);
                 i += len;
@@ -594,7 +599,10 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
             return Err(Error::SizeMismatch);
         }
         if pos + len > out.buf.len() {
-            out.ensure_room((pos + len).saturating_add(64 << 10).min(end), end);
+            // Zero ahead proportionally to the bytes produced so far (at most 64 KiB),
+            // not a fixed 64 KiB past them (X-36b3a78e31, as the LZ4 grow() fix).
+            let ahead = (pos + len).min(64 << 10);
+            out.ensure_room((pos + len).saturating_add(ahead).min(end), end);
         }
         let mstart = pos - off;
         copy_match_slice(&mut out.buf, mstart, pos, off, len);

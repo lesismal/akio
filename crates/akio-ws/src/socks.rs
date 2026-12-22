@@ -553,18 +553,23 @@ impl Handshake {
         }
         let before = self.buf.len();
         self.buf.extend_from_slice(data);
+        // A read cursor over `buf`: messages are consumed from the front without
+        // draining it per message, which would move the remainder once per message
+        // (audit finding X-464cee64e1). The drain happens once, when the loop ends.
+        let mut off = 0;
         loop {
             // Incomplete: everything is held.
-            let Some((used, reply)) = self.step(out)? else {
+            let Some((used, reply)) = self.step(off, out)? else {
+                self.buf.drain(..off);
                 if self.st == St::GssWait {
                     self.buf.clear();
                 }
                 return Ok((data.len(), None));
             };
-            self.buf.drain(..used);
+            off += used;
             if let Some(r) = reply {
                 // Hand back what followed the reply.
-                let rest = self.buf.len();
+                let rest = self.buf.len() - off;
                 self.buf = Vec::new();
                 let used_of_data = (before + data.len() - rest).saturating_sub(before);
                 return Ok((used_of_data, Some(r)));
@@ -589,10 +594,10 @@ impl Handshake {
         Ok((n, Some(Reply { addr })))
     }
 
-    /// Parses one message from `buf`: `None` when incomplete, else the bytes it took and the
-    /// reply it completed, if any.
-    fn step(&mut self, out: &mut Vec<u8>) -> io::Result<Option<(usize, Option<Reply>)>> {
-        let b = &self.buf;
+    /// Parses one message from `buf` starting at `off`: `None` when incomplete, else the
+    /// bytes it took (counted from `off`) and the reply it completed, if any.
+    fn step(&mut self, off: usize, out: &mut Vec<u8>) -> io::Result<Option<(usize, Option<Reply>)>> {
+        let b = &self.buf[off..];
         match self.st {
             St::Start | St::Done => Ok(None),
             St::Method => {
@@ -1139,6 +1144,56 @@ mod tests {
             akio::Transport::recv(&mut layer, &wire[first..], &mut p, &mut o).unwrap();
             assert_eq!(p, b"later");
         }
+    }
+
+    /// X-464cee64e1: a proxy packing many minimal wrapped messages into one delivery is
+    /// consumed with a single drain of the buffer, not one drain per message.
+    #[test]
+    fn gssapi_wrapped_replies_pack_without_per_message_drain() {
+        let mut h = gss_client(11, Protection::Confidentiality);
+        let mut srv = gss::toy::Toy::acceptor(11);
+        let mut out = Vec::new();
+        h.start(&mut out);
+        assert_eq!(out, [5, 1, 1]); // GSS-API only
+        out.clear();
+        assert_eq!(h.feed(&[5, 1], &mut out).unwrap(), (2, None));
+        assert!(out.is_empty());
+        run_job(&mut h, &mut out).unwrap();
+        let (t, tok, n) = gss::parse_msg(&out).unwrap().unwrap();
+        assert_eq!((t, n), (gss::MTYP_AUTH, out.len()));
+        let GssStep::Complete(reply) = srv.step(tok).unwrap() else {
+            panic!("toy acceptor completes at once");
+        };
+        let mut wire = Vec::new();
+        gss::push_msg(&mut wire, gss::MTYP_AUTH, &reply).unwrap();
+        out.clear();
+        // Byte by byte: the step is queued once the token is complete.
+        for b in &wire {
+            h.feed(std::slice::from_ref(b), &mut out).unwrap();
+        }
+        run_job(&mut h, &mut out).unwrap();
+        let (t, tok, n) = gss::parse_msg(&out).unwrap().unwrap();
+        assert_eq!((t, n), (gss::MTYP_PROTECTION, out.len()));
+        assert_eq!(
+            gss::protection_of(&mut srv, tok).unwrap(),
+            Protection::Confidentiality
+        );
+        let mut wire = Vec::new();
+        gss::protection_msg(&mut srv, Protection::Confidentiality, &mut wire).unwrap();
+        out.clear();
+        h.feed(&wire, &mut out).unwrap();
+        assert_eq!(h.protection(), Some(Protection::Confidentiality));
+        // The reply arrives as one minimal wrapped message per reply byte, all packed
+        // into a single delivery.
+        let reply = [5u8, 0, 0, 1, 10, 0, 0, 1, 0x1f, 0x90];
+        let mut wire = Vec::new();
+        for b in reply {
+            gss::seal_data(&mut srv, true, std::slice::from_ref(&b), &mut wire).unwrap();
+        }
+        out.clear();
+        let (n, r) = h.feed(&wire, &mut out).unwrap();
+        assert_eq!(n, wire.len());
+        assert_eq!(r.unwrap().addr, Target::parse("10.0.0.1", 8080));
     }
 
     #[test]

@@ -2,6 +2,14 @@
 
 use super::{JResult, RECURSION_LIMIT, err};
 
+/// The most array elements and object members one JSON document may materialize.
+/// Each tree node costs far more memory than its bytes of input (`{}` is two bytes,
+/// but its `Json` node plus the `Vec` slot it occupies is tens), and the value
+/// builder materializes one `DynamicMessage` per message node on top, so without
+/// this bound a small body amplifies into a large allocation (audit finding
+/// X-886befd4e1). The bound matches the binary decoder's `MAX_DECODE_VALUES`.
+const MAX_PARSE_VALUES: usize = 65_536;
+
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Json {
@@ -32,6 +40,7 @@ pub(crate) fn parse(s: &str) -> JResult<Json> {
     let mut p = P {
         b: s.as_bytes(),
         i: 0,
+        budget: MAX_PARSE_VALUES,
     };
     p.ws();
     let v = p.value(0)?;
@@ -45,6 +54,8 @@ pub(crate) fn parse(s: &str) -> JResult<Json> {
 struct P<'a> {
     b: &'a [u8],
     i: usize,
+    /// Remaining array elements and object members this document may hold.
+    budget: usize,
 }
 
 impl P<'_> {
@@ -84,6 +95,10 @@ impl P<'_> {
                 }
                 loop {
                     self.ws();
+                    if self.budget == 0 {
+                        return err("too many values");
+                    }
+                    self.budget -= 1;
                     v.push(self.value(depth + 1)?);
                     self.ws();
                     match self.b.get(self.i) {
@@ -112,6 +127,10 @@ impl P<'_> {
                     if self.b.get(self.i) != Some(&b'"') {
                         return err(format!("expected a member name at byte {}", self.i));
                     }
+                    if self.budget == 0 {
+                        return err("too many values");
+                    }
+                    self.budget -= 1;
                     let k = self.string()?;
                     self.ws();
                     if self.b.get(self.i) != Some(&b':') {

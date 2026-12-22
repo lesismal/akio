@@ -227,6 +227,11 @@ pub(crate) const MAX_BASELINE_ENTRIES_TOTAL: usize = 65_536;
 pub(crate) const MAX_ACTIVITIES: usize = 1024;
 /// The longest activity name accepted (bytes).
 pub(crate) const MAX_ACTIVITY_NAME_LEN: usize = 256;
+/// The longest `DAV:comment` a version may keep (bytes). A CHECKIN takes the comment
+/// from the resource's dead properties and stores it on the version; bounding each
+/// one keeps a version's metadata from growing without a limit of its own (audit
+/// finding X-1ebcf60a52).
+pub(crate) const MAX_COMMENT_LEN: usize = 4096;
 /// The most bytes all retained version and working contents may take.
 const MAX_RETAINED_BYTES: u64 = 64 << 20;
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -463,6 +468,10 @@ impl VersionStore {
         for hist in m.histories.values() {
             for v in &hist.versions {
                 total = total.saturating_add(v.len);
+                // Version comments count against the retained budget too (X-1ebcf60a52).
+                if let Some(c) = &v.comment {
+                    total = total.saturating_add(c.len() as u64);
+                }
             }
         }
         for id in m.working.keys() {
@@ -582,6 +591,9 @@ impl VersionStore {
             comment,
             activity,
         } = v;
+        if comment.as_ref().is_some_and(|c| c.len() > MAX_COMMENT_LEN) {
+            return Err(storage_full());
+        }
         let mut m = lock(&self.model);
         let n = {
             let hist = m.histories.get(&h).ok_or_else(nf)?;
@@ -594,7 +606,7 @@ impl VersionStore {
             (Some(c), _) => content_len(c),
             (None, Some(ms)) => ms.len() as u64,
             (None, None) => 0,
-        };
+        } + comment.as_ref().map_or(0, |s| s.len() as u64);
         if !self.has_room(&m, new_bytes) {
             return Err(storage_full());
         }
@@ -1154,6 +1166,30 @@ mod tests {
     #[test]
     fn in_memory() {
         exercise(&VersionStore::default());
+    }
+
+    /// X-1ebcf60a52: a version comment past the bound is refused, one at the bound is
+    /// kept, and comments count against the retained budget.
+    #[test]
+    fn version_comments_are_bounded() {
+        let s = VersionStore::default();
+        let h = s.start(&p("/f"), b(b"one"), None, None).unwrap();
+        let nv = |comment: Option<String>| NewVersion {
+            content: b(b"two"),
+            preds: vec![1],
+            comment,
+            ..NewVersion::default()
+        };
+        let e = s
+            .add(h, nv(Some("x".repeat(MAX_COMMENT_LEN + 1))))
+            .unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull);
+        let n = s.add(h, nv(Some("x".repeat(MAX_COMMENT_LEN)))).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(
+            s.history(h).unwrap().versions.last().unwrap().comment.as_deref(),
+            Some("x".repeat(MAX_COMMENT_LEN).as_str())
+        );
     }
 
     #[test]

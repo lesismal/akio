@@ -19,7 +19,7 @@ use crate::dav::{
 };
 use crate::fs::Content;
 use crate::path::DavPath;
-use crate::props::Patch;
+use crate::props::{Patch, MAX_PROPPATCH_OPS};
 use crate::res::{MetaPath, Res, parse_meta};
 use crate::version::{
     ActivityCreate, BindError, CheckoutError, Key, LabelError, LabelOp, NewVersion, RemoveActivity,
@@ -653,6 +653,9 @@ impl Inner {
                     });
                 }
             }
+        }
+        if ops.len() > MAX_PROPPATCH_OPS {
+            return status(400);
         }
         let protected: Vec<&Name> = names
             .iter()

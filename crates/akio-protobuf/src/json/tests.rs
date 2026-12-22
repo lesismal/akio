@@ -92,6 +92,32 @@ fn rejects_bad_json() {
     assert_eq!(out, "{\"a\":\"é😀\",\"b\":-1.5e+3}");
 }
 
+/// X-886befd4e1: the value count is bounded, so a body of tiny elements cannot
+/// amplify into an unbounded allocation (array elements and object members alike).
+#[test]
+fn tree_parse_bounds_the_value_count() {
+    let at_limit = format!("[{}]", vec!["1"; 65_536].join(","));
+    assert!(tree::parse(&at_limit).is_ok());
+    let over_limit = format!("[{}]", vec!["1"; 65_537].join(","));
+    assert!(tree::parse(&over_limit).is_err());
+    // Nested tiny objects: the elements count, not just the scalars.
+    let objs_at = format!("[{}]", vec!["{}"; 65_536].join(","));
+    assert!(tree::parse(&objs_at).is_ok());
+    let objs_over = format!("[{}]", vec!["{}"; 65_537].join(","));
+    assert!(tree::parse(&objs_over).is_err());
+    // Object members count too.
+    let members_at: String = (0..65_536)
+        .map(|i| format!("\"k{i}\":1"))
+        .collect::<Vec<_>>()
+        .join(",");
+    assert!(tree::parse(&format!("{{{members_at}}}")).is_ok());
+    let members_over: String = (0..65_537)
+        .map(|i| format!("\"k{i}\":1"))
+        .collect::<Vec<_>>()
+        .join(",");
+    assert!(tree::parse(&format!("{{{members_over}}}")).is_err());
+}
+
 #[test]
 fn dynamic_messages() {
     let desc = well_known::descriptor_pool()

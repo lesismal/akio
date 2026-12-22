@@ -9,6 +9,11 @@ use crate::xml::{Element, Name, Node};
 
 /// Most dead properties kept on one resource.
 pub(crate) const MAX_PROPS_PER_RESOURCE: usize = 128;
+/// Most property operations (set or remove) one `PROPPATCH` may carry. A resource
+/// holds at most [`MAX_PROPS_PER_RESOURCE`] properties, so a request with more
+/// operations than this is abuse; bounding it keeps the work `patch` does under the
+/// store lock linear in the request instead of quadratic in it.
+pub(crate) const MAX_PROPPATCH_OPS: usize = 1024;
 /// Most bytes of dead properties kept on one resource.
 pub(crate) const MAX_PROP_BYTES_PER_RESOURCE: usize = 64 << 10;
 /// Most bytes of dead properties kept across the whole server.
@@ -79,6 +84,13 @@ impl PropStore {
                         *p = el;
                     } else {
                         next.push(el);
+                        // Enforce the per-resource cap while the lock is held: every
+                        // later operation's lookup scans `next`, so bounding it here
+                        // keeps `patch` linear in the operation count instead of
+                        // quadratic (audit finding X-ef7d550f58).
+                        if next.len() > MAX_PROPS_PER_RESOURCE {
+                            return Err(());
+                        }
                     }
                 }
                 Patch::Remove(n) => next.retain(|p| p.name != n),
@@ -253,5 +265,21 @@ mod tests {
         let big = "x".repeat(MAX_PROP_BYTES_PER_RESOURCE + 1);
         assert!(s.patch(&p("/b"), vec![Patch::Set(el("big", &big))]).is_err());
         assert!(s.get(&p("/b")).is_empty());
+    }
+
+    /// One `PROPPATCH` carrying more sets than the per-resource cap fails while the
+    /// store lock is held (X-ef7d550f58): the list never grows past the cap, so the
+    /// lookups of the remaining operations stay bounded instead of quadratic.
+    #[test]
+    fn one_patch_beyond_the_per_resource_cap_fails_atomically() {
+        let s = PropStore::default();
+        let ops: Vec<Patch> = (0..=MAX_PROPS_PER_RESOURCE)
+            .map(|i| Patch::Set(el(&format!("p{i}"), "v")))
+            .collect();
+        assert!(s.patch(&p("/a"), ops).is_err());
+        assert!(s.get(&p("/a")).is_empty());
+        // The store still serves later, within-cap patches.
+        s.patch(&p("/a"), vec![Patch::Set(el("ok", "v"))]).unwrap();
+        assert_eq!(s.get(&p("/a")), vec![el("ok", "v")]);
     }
 }

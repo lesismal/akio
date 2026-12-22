@@ -1923,6 +1923,22 @@ impl Loop {
         }
     }
 
+    /// On a dual-stack listener (`IPV6_V6ONLY=0`, which `akio_sys::listen` sets) the
+    /// kernel reports an IPv4 client's peer as an IPv4-mapped IPv6 address. The accept
+    /// filter and the group API must see the same plain IPv4 form the other backends
+    /// report (`akio_sys::accept_tcp` canonicalizes on accept), or a filter refusing
+    /// IPv4 loopback or private peers lets their mapped forms through (audit finding
+    /// X-2b274556b6).
+    fn canonical_peer(peer: std::net::SocketAddr) -> std::net::SocketAddr {
+        match peer.ip() {
+            std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => std::net::SocketAddr::new(std::net::IpAddr::V4(v4), peer.port()),
+                None => peer,
+            },
+            _ => peer,
+        }
+    }
+
     fn on_accept(&mut self, sock: Sock, res: i32, flags: u32) {
         if !cqe_more(flags) {
             if let Some(pos) = self
@@ -1969,7 +1985,7 @@ impl Loop {
             let Ok(peer) = stream.peer_addr() else {
                 return;
             };
-            peer
+            Self::canonical_peer(peer)
         };
         let unix_local = unix.then_some(akio_core::UNIX_ADDR);
         if !ear.filter.allows(&peer) {
@@ -3907,5 +3923,21 @@ mod tests {
             Box::new(|_| panic!("simulated dial on_error panic")),
             io::Error::new(io::ErrorKind::ConnectionRefused, "refused"),
         );
+    }
+
+    /// A dual-stack listener reports an IPv4 peer as an IPv4-mapped IPv6 address; the
+    /// accept path canonicalizes it to plain IPv4 so the accept filter sees the same
+    /// form the other backends report (X-2b274556b6).
+    #[test]
+    fn canonical_peer_maps_v4_mapped_v6_to_v4() {
+        let mapped: std::net::SocketAddr = "[::ffff:127.0.0.1]:80".parse().unwrap();
+        let v4: std::net::SocketAddr = "127.0.0.1:80".parse().unwrap();
+        assert_eq!(Loop::canonical_peer(mapped), v4);
+        let mapped2: std::net::SocketAddr = "[::ffff:192.168.1.1]:443".parse().unwrap();
+        let v42: std::net::SocketAddr = "192.168.1.1:443".parse().unwrap();
+        assert_eq!(Loop::canonical_peer(mapped2), v42);
+        // A genuine IPv6 peer is untouched.
+        let v6: std::net::SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        assert_eq!(Loop::canonical_peer(v6), v6);
     }
 }
