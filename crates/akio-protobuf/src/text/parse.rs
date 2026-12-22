@@ -151,9 +151,7 @@ impl<'a> Parser<'a, '_> {
             Tok::Ident(name) => match find_field(&desc, name) {
                 Some(fd) => fd,
                 None => {
-                    if self.opts.allow_unknown_fields
-                        || desc.proto().reserved_name.iter().any(|r| r == name)
-                    {
+                    if self.opts.allow_unknown_fields || desc.is_reserved(name) {
                         return self.skip_value(depth);
                     }
                     return Err(

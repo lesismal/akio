@@ -21,7 +21,7 @@
 
 mod dynamic;
 
-use std::{collections::HashMap, fmt, sync::Arc};
+use std::{collections::{HashMap, HashSet}, fmt, sync::Arc};
 
 pub use dynamic::{DynamicMessage, MapKey, Value};
 
@@ -173,6 +173,10 @@ struct MessageInfo {
     message_set: bool,
     ext_ranges: Vec<(u32, u32)>,
     proto: DescriptorProto,
+    /// The reserved names of `proto`, indexed: the text parser checks every unknown
+    /// field name against them, and a linear scan over an unbounded list would be
+    /// quadratic in (reserved names x unknown fields) (audit finding X-cad0a7ad31).
+    reserved: HashSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -650,6 +654,12 @@ impl MessageDescriptor {
     /// Its descriptor.
     pub fn proto(&self) -> &DescriptorProto {
         &self.info().proto
+    }
+
+    /// Whether `name` is one of the message's reserved names (RFC 8259: the text
+    /// format accepts a reserved name as an unknown field to skip).
+    pub(crate) fn is_reserved(&self, name: &str) -> bool {
+        self.info().reserved.contains(name)
     }
 
     /// The fields, in declaration order.
@@ -1306,6 +1316,7 @@ mod build {
                 by_number: HashMap::new(),
                 by_name: HashMap::new(),
                 by_json: HashMap::new(),
+                reserved: m.reserved_name.iter().cloned().collect(),
                 oneofs: m
                     .oneof_decl
                     .iter()
@@ -1751,6 +1762,39 @@ mod tests {
             .map(|i| file(&format!("f{i}.proto"), &[]))
             .collect();
         assert!(p.add_files(files).is_err());
+    }
+
+    /// X-cad0a7ad31: reserved names are indexed when the message info is built, so
+    /// the text parser checks each unknown field name in constant time instead of
+    /// scanning the (unbounded) reserved list per field.
+    #[test]
+    fn reserved_names_are_indexed() {
+        use crate::text::{ParseOptions, parse_dynamic};
+        use crate::well_known::{DescriptorProto, FileDescriptorProto};
+
+        let msg = DescriptorProto {
+            name: Some("M".into()),
+            reserved_name: (0..4096).map(|i| format!("r{i}")).collect(),
+            ..Default::default()
+        };
+        let fdp = FileDescriptorProto {
+            name: Some("m.proto".into()),
+            package: Some("p".into()),
+            message_type: vec![msg],
+            syntax: Some("proto3".into()),
+            ..Default::default()
+        };
+        let mut pool = DescriptorPool::new();
+        pool.add_files([fdp]).unwrap();
+        let desc = pool.get_message_by_name("p.M").unwrap();
+        assert!(desc.is_reserved("r0") && desc.is_reserved("r4095"));
+        assert!(!desc.is_reserved("r4096") && !desc.is_reserved(""));
+
+        // Reserved names parse as skippable unknown fields even when unknown fields
+        // are otherwise refused; a real unknown name still errors.
+        let input: String = (0..4096).map(|i| format!("r{i}: 1\n")).collect();
+        assert!(parse_dynamic(desc.clone(), &input, &ParseOptions::default()).is_ok());
+        assert!(parse_dynamic(desc, "x1: 1", &ParseOptions::default()).is_err());
     }
 
     #[test]
