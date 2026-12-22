@@ -18,11 +18,11 @@ OUT=$ROOT/target/interop-linux && mkdir -p "$OUT"
 (cd "$ROOT/tools/interop/webrtc" && GOOS=linux GOARCH=$ARCH CGO_ENABLED=0 GOFLAGS=-mod=mod \
   go build -o "$OUT/webrtc-pion" .)
 docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
-  -v akio-turntcp-target:/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1 \
+  -v akio-turntcp-target:/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f \
   cargo build -q --release -p akio-turn --example turn-tcp-interop
 docker rm -f akio-turntcp-it akio-coturntcp-it >/dev/null 2>&1 || true
 trap 'docker rm -f akio-turntcp-it akio-coturntcp-it >/dev/null 2>&1 || true' EXIT
-docker run -d --name akio-turntcp-it -v "$ROOT":/w -w /w -v akio-turntcp-target:/tmp/t rust:1 \
+docker run -d --name akio-turntcp-it -v "$ROOT":/w -w /w -v akio-turntcp-target:/tmp/t rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f \
   sleep infinity >/dev/null
 RS=/tmp/t/release/examples/turn-tcp-interop
 GO=/w/target/interop-linux/webrtc-pion
@@ -30,7 +30,7 @@ docker exec akio-turntcp-it openssl req -x509 -newkey ec -pkeyopt ec_paramgen_cu
   -subj /CN=localhost -days 1 -keyout /tmp/t/coturn.key -out /tmp/t/coturn.crt 2>/dev/null
 docker exec akio-turntcp-it chmod 644 /tmp/t/coturn.key /tmp/t/coturn.crt # coturn runs as nobody
 docker run -d --name akio-coturntcp-it --network container:akio-turntcp-it \
-  -v akio-turntcp-target:/tmp/t coturn/coturn:4.6 -n --listening-ip=127.0.0.1 \
+  -v akio-turntcp-target:/tmp/t coturn/coturn:4.6@sha256:71c3c990283385567f11794ee692e3a47b66fd9b0bb39e42afbe776e331dd888 -n --listening-ip=127.0.0.1 \
   --listening-port=3478 --tls-listening-port=5349 --relay-ip=127.0.0.1 --realm=akio \
   --user=alice:wonderland --lt-cred-mech --fingerprint --allow-loopback-peers --no-cli \
   --cert=/tmp/t/coturn.crt --pkey=/tmp/t/coturn.key --no-dtls --log-file=stdout >/dev/null

@@ -12,7 +12,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 if [ ! -f /.dockerenv ] && [ "${ICE_INTEROP_INSIDE:-}" != 1 ]; then
   exec docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
     -v "${ICE_INTEROP_TARGET:-akio-ice-interop-target}":/tmp/t -e CARGO_TARGET_DIR=/tmp/t -e ICE_INTEROP_INSIDE=1 \
-    rust:1-bookworm bash tools/interop/ice/run.sh "$@"
+    rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d bash tools/interop/ice/run.sh "$@"
 fi
 
 if ! pkg-config --exists nice 2>/dev/null; then

@@ -2,7 +2,7 @@
 # 3.5, which has no DTLS 1.3) and wolfSSL 5.8.4 (DTLS 1.3, connection IDs, 0-RTT, post-handshake
 # authentication), on rust:1 so the same image also builds the akio-dtls example.
 #   docker build -t akio-dtls-interop tools/interop/dtls
-FROM rust:1
+FROM rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
 RUN apt-get update && apt-get install -y --no-install-recommends autoconf automake libtool \
       perl make gcc git ca-certificates && rm -rf /var/lib/apt/lists/*
 ARG OPENSSL_TAG=openssl-4.1.0

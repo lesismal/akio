@@ -15,7 +15,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 VOL=${AKIO_INTEROP_TARGET:-akio-interop-target}
 docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
-    -v "$VOL":/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1 bash -c '
+    -v "$VOL":/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f bash -c '
 set -eu
 cargo build -q --release -p akio-h3 --example h3-interop -p akio-quic --example quic-interop
 cargo build -q --release -p akio-h3 --features fuzzing --example qpack-pipe

@@ -38,14 +38,14 @@ IMG=akio-mdns6-avahi
 C=akio-mdns4-it
 VOL=akio-mdns4-target
 docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
-  -v $VOL:/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1 sh -ec '
+  -v $VOL:/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f sh -ec '
   cargo build -q --release -p akio-webrtc --example webrtc-interop
   for t in "-p akio-webrtc --test mdns" "-p akio --test shared_ports" "-p akio-sys --lib"; do
     cargo test --no-run $t 2>&1 | sed -n "s/.*Executable .*(\(.*\))/\1/p" | tail -1
   done >/tmp/t/mdns4-tests.txt
   test "$(grep -c . /tmp/t/mdns4-tests.txt)" = 3'
 docker build -q -t $IMG - >/dev/null <<'EOF'
-FROM rust:1
+FROM rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
     avahi-daemon avahi-utils dbus iproute2 >/dev/null && rm -rf /var/lib/apt/lists/*
 EOF

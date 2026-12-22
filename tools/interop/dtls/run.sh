@@ -22,7 +22,7 @@ if [ "${LOCAL_OPENSSL:-0}" = 1 ]; then
   "$ROOT/tools/interop/dtls/openssl.sh" "$ROOT/target/release/examples/dtls-interop" "$W/openssl"
 else
   docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
-    -e CARGO_TARGET_DIR=/tmp/t rust:1 bash -c \
+    -e CARGO_TARGET_DIR=/tmp/t rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f bash -c \
     'cargo build -q --release -p akio-dtls --example dtls-interop &&
      tools/interop/dtls/openssl.sh /tmp/t/release/examples/dtls-interop /tmp/openssl'
 fi

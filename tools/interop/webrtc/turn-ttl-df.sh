@@ -12,7 +12,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 VOL=${AKIO_TURNDUAL_VOLUME:-akio-turndual-target}
 docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
-  -v "$VOL":/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1 \
+  -v "$VOL":/tmp/t -e CARGO_TARGET_DIR=/tmp/t rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f \
   cargo build -q --release -p akio-turn --example turn-ttl-df-interop
 docker rm -f akio-ttldf-it akio-ttldf-peer akio-coturnttldf-it >/dev/null 2>&1 || true
 trap 'docker rm -f akio-ttldf-it akio-ttldf-peer akio-coturnttldf-it >/dev/null 2>&1 || true' EXIT
@@ -24,7 +24,7 @@ ip_of() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{
 HOST=$(ip_of akio-ttldf-it)
 PEER=$(ip_of akio-ttldf-peer)
 echo "client and servers on $HOST, peer on $PEER (MTU $(docker exec akio-ttldf-it cat /sys/class/net/eth0/mtu))"
-docker run -d --name akio-coturnttldf-it --network container:akio-ttldf-it coturn/coturn:4.6 \
+docker run -d --name akio-coturnttldf-it --network container:akio-ttldf-it coturn/coturn:4.6@sha256:71c3c990283385567f11794ee692e3a47b66fd9b0bb39e42afbe776e331dd888 \
   -n --listening-ip=127.0.0.1 --listening-port=3478 --relay-ip="$HOST" \
   --realm=akio --user=alice:wonderland --lt-cred-mech --fingerprint \
   --no-cli --no-tls --no-dtls --log-file=stdout >/dev/null

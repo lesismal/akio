@@ -15,7 +15,7 @@
 # nothing unless AKIO_OTEL_COLLECTOR is set.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-IMAGE=${IMAGE:-otel/opentelemetry-collector-contrib:0.115.1}
+IMAGE=${IMAGE:-otel/opentelemetry-collector-contrib:0.115.1@sha256:d2da12c4336a79758826700be9e21ecf4a9f7d945b7f8a58ba55ee3fa45427c8}
 OUT=${OUT:-$(mktemp -d /tmp/akio-otel.XXXXXX)}
 CERTS="$OUT/certs"
 mkdir -p "$OUT" "$CERTS"

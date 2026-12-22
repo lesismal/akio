@@ -25,7 +25,7 @@ if [ ! -f /.dockerenv ] && [ "${SOCKS_INTEROP_INSIDE:-}" != 1 ]; then
   exec docker run --rm --hostname proxy.akio.test -v "$ROOT":/w -w /w \
     -v akio-cargo-reg:/usr/local/cargo/registry \
     -v akio-socks-gss-target:/tmp/t -e CARGO_TARGET_DIR=/tmp/t -e SOCKS_INTEROP_INSIDE=1 -e GSS_DEBUG \
-    rust:1-bookworm bash tools/interop/socks/gssapi.sh "$@"
+    rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d bash tools/interop/socks/gssapi.sh "$@"
 fi
 
 if ! command -v krb5kdc >/dev/null || ! python3 -c 'import gssapi' 2>/dev/null; then

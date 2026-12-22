@@ -20,7 +20,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 if [ ! -f /.dockerenv ] && [ "${SOCKS_INTEROP_INSIDE:-}" != 1 ]; then
   exec docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
     -v akio-socks-interop-target:/tmp/t -e CARGO_TARGET_DIR=/tmp/t -e SOCKS_INTEROP_INSIDE=1 \
-    rust:1-bookworm bash tools/interop/socks/run.sh "$@"
+    rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d bash tools/interop/socks/run.sh "$@"
 fi
 
 if ! command -v curl >/dev/null || ! command -v danted >/dev/null || ! python3 -c 'import socks' 2>/dev/null; then

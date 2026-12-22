@@ -24,7 +24,7 @@ VOL=${AKIO_INTEROP_TARGET:-akio-interop-target}
 QUICHE=${QUICHE:-0.30.1}
 docker run --rm -v "$ROOT":/w -w /w -v akio-cargo-reg:/usr/local/cargo/registry \
     -v "$VOL":/tmp/t -e CARGO_TARGET_DIR=/tmp/t -v "quiche-apps-$QUICHE":/opt/quiche \
-    -e QUICHE="$QUICHE" rust:1 bash -c '
+    -e QUICHE="$QUICHE" rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f bash -c '
 set -eu
 QD=/opt/quiche/target/release
 if [ ! -x $QD/quiche-client ] || [ ! -x $QD/quiche-server ]; then
