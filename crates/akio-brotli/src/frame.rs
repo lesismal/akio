@@ -352,10 +352,15 @@ fn parse_metadata(b: &[u8], kind: u8, left: &mut usize) -> Result<Vec<Field>, Er
                 _ => return bad(),
             }
         }
-        if *left < field_overhead {
+        // Charge the value bytes too: they are copied into `fields` (and a chunk
+        // another chunk references as a dictionary keeps its decoded content
+        // alongside the copies), so an uncharged value would let peak memory pass
+        // the container bound (audit finding X-694ce8adfe).
+        let charge = field_overhead.saturating_add(v.len());
+        if *left < charge {
             return Err(Error::TooLarge);
         }
-        *left -= field_overhead;
+        *left -= charge;
         fields.push(([a, z], v.to_vec()));
     }
     Ok(fields)

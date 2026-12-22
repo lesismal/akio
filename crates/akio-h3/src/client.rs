@@ -1002,12 +1002,7 @@ impl H3Client {
         if let Some(o) = &opts.origin {
             headers.append("origin", o.as_str());
         }
-        for (n, v) in &opts.headers {
-            let lower = n.to_ascii_lowercase();
-            if !lower.starts_with("sec-websocket-") && lower != "origin" {
-                headers.append(lower, v.as_str());
-            }
-        }
+        forward_ws_headers(&mut headers, &opts.headers);
         let (authority, path) = (self.authority.clone(), path.to_owned());
         let wire: Encode = Box::new(move |id, enc| {
             let pseudo: [(&[u8], &[u8]); 5] = [
@@ -1135,6 +1130,24 @@ fn pseudo_for<'a, 'b>(
         &p[..3]
     } else {
         &p[..]
+    }
+}
+
+/// Appends the caller's WebSocket option headers to an extended CONNECT's field
+/// section: the handshake-set fields and the body-framing fields are skipped — the
+/// CONNECT has no body, and a caller-supplied `content-length` or `transfer-encoding`
+/// would make a peer wait for bytes that never come (the request path strips
+/// content-length for the same reason; audit finding X-1b54707bda).
+fn forward_ws_headers(headers: &mut Headers, caller: &[(String, String)]) {
+    for (n, v) in caller {
+        let lower = n.to_ascii_lowercase();
+        if !lower.starts_with("sec-websocket-")
+            && lower != "origin"
+            && lower != "content-length"
+            && lower != "transfer-encoding"
+        {
+            headers.append(lower, v.as_str());
+        }
     }
 }
 
@@ -2260,6 +2273,28 @@ mod field_tests {
         let mut f = FieldBuf::default();
         qpack::decode_into(&b, 1 << 16, &mut f).unwrap();
         f
+    }
+
+    /// X-1b54707bda: caller-supplied body-framing fields are stripped from the
+    /// extended CONNECT's headers; the handshake-set ones too; others pass through.
+    #[test]
+    fn ws_caller_headers_strip_body_framing() {
+        let mut h = Headers::new();
+        forward_ws_headers(
+            &mut h,
+            &[
+                ("Content-Length".to_owned(), "999".to_owned()),
+                ("Transfer-Encoding".to_owned(), "chunked".to_owned()),
+                ("Sec-WebSocket-Protocol".to_owned(), "chat".to_owned()),
+                ("Origin".to_owned(), "https://evil.example".to_owned()),
+                ("X-Test".to_owned(), "1".to_owned()),
+            ],
+        );
+        assert_eq!(h.get("content-length"), None);
+        assert_eq!(h.get("transfer-encoding"), None);
+        assert_eq!(h.get("sec-websocket-protocol"), None);
+        assert_eq!(h.get("origin"), None);
+        assert_eq!(h.get("x-test"), Some("1"));
     }
 
     #[test]

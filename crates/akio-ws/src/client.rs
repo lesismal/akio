@@ -63,7 +63,8 @@ pub struct DialOptions {
     /// `Origin` header, for servers that check it.
     pub origin: Option<String>,
     /// Extra request header fields (e.g. `Authorization`, cookies). Fields the handshake itself
-    /// sets (`Host`, `Upgrade`, `Connection`, `Sec-WebSocket-*`) are ignored here.
+    /// sets (`Host`, `Upgrade`, `Connection`, `Sec-WebSocket-*`) and the body-framing fields
+    /// (`Content-Length`, `Transfer-Encoding`: the upgrade request has no body) are ignored here.
     pub headers: Vec<(String, String)>,
     /// TLS client configuration for `wss://` (roots, client certificate, ALPN...); do not offer
     /// `h2` in its ALPN list. `None`: the system's trusted CAs ([`RootCerts::system`]).
@@ -680,8 +681,13 @@ fn build_request(u: &WsUrl, key: &str, opts: &DialOptions, pmd: Option<&PmdOffer
     let mut ua = false;
     for (n, v) in &opts.headers {
         let lower = n.to_ascii_lowercase();
-        if matches!(lower.as_str(), "host" | "upgrade" | "connection" | "origin")
-            || lower.starts_with("sec-websocket-")
+        // The upgrade request has no body: a caller-supplied content-length or
+        // transfer-encoding would make a peer wait for bytes that never come (the
+        // WS-over-H2 path drops them too, audit finding X-f548254722).
+        if matches!(
+            lower.as_str(),
+            "host" | "upgrade" | "connection" | "origin" | "content-length" | "transfer-encoding"
+        ) || lower.starts_with("sec-websocket-")
             || n.contains([':', '\r', '\n'])
         {
             continue;
@@ -967,6 +973,27 @@ impl Handler for ClientConn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// X-f548254722: the upgrade request has no body — caller-supplied body-framing
+    /// fields are stripped like the handshake-set ones, other fields pass through.
+    #[test]
+    fn build_request_strips_caller_body_framing() {
+        let u = parse_url("ws://example.com/chat").unwrap();
+        let mut opts = DialOptions::default();
+        opts.headers = vec![
+            ("Content-Length".into(), "999".into()),
+            ("Transfer-Encoding".into(), "chunked".into()),
+            ("X-Test".into(), "1".into()),
+            ("Host".into(), "evil.example".into()),
+        ];
+        let r = String::from_utf8(build_request(&u, "key", &opts, None)).unwrap();
+        assert!(r.contains("X-Test: 1"), "{r}");
+        let lower = r.to_ascii_lowercase();
+        assert!(!lower.contains("content-length"), "{r}");
+        assert!(!lower.contains("transfer-encoding"), "{r}");
+        assert!(!lower.contains("evil.example"), "{r}");
+        assert!(r.contains("Host: example.com"), "{r}");
+    }
 
     #[test]
     fn url_parsing() {

@@ -381,6 +381,33 @@ fn metadata() {
     assert_eq!(read(b"\x91\x0aBr\x00"), Err(Error::BadContainer));
 }
 
+/// X-694ce8adfe: metadata field values are charged against the container bound —
+/// a chunk whose declared content fits the limit but whose copied field values do
+/// not is refused, instead of the copies passing the peak memory the bound describes.
+#[test]
+fn metadata_field_values_are_charged() {
+    let mut fields = b"XY".to_vec();
+    varint(&mut fields, 2000);
+    fields.extend_from_slice(&vec![b'v'; 2000]);
+    let packed = compress(Level::new(5), &fields);
+    let mut head = vec![2];
+    varint(&mut head, fields.len() as u64);
+    let one = chunk(2, &data_head(0, 0, &[], 0), b"x");
+    let end = || chunk(10, &[], &[0, 0]);
+    let c = container(true, &[chunk(1, &head, &packed), one, end()]);
+    // The declared content (2004 bytes) fits a 2100-byte limit, but the 2000-byte
+    // field value copied into the resource does not fit what is left of it.
+    assert_eq!(
+        read_container(&c, 2100, &mut |_| None),
+        Err(Error::TooLarge)
+    );
+    // With the limit covering content and field charge together, it reads.
+    let res = read_container(&c, 1 << 16, &mut |_| None).unwrap();
+    assert_eq!(res[0].fields.len(), 1);
+    assert_eq!(&res[0].fields[0].0, b"XY");
+    assert_eq!(res[0].fields[0].1.len(), 2000);
+}
+
 #[test]
 fn dictionary_references() {
     let end = || chunk(10, &[], &[0, 0]);
