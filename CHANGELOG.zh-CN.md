@@ -94,6 +94,22 @@ akio 的所有重要变更都记录在这里。格式遵循
   `// SAFETY:` 注释（`clippy::undocumented_unsafe_blocks` deny）。全程补充回归测试，受影响
   crate 的 `cargo test` 与 clippy 通过。
 
+### 安全：递归变体搜索中危与低危问题修复（M14-T12、M14-T13）
+
+- **akio-webdav、akio-protobuf、akio-uring、akio-snappy、akio-sctp、akio-ws、akio-h3、
+  akio-bittorrent、akio-brotli**：完成 2026-12-22 递归变体搜索确认的全部 27 条问题
+  （7 条中危、20 条低危）：WebDAV `PROPPATCH` 在存储锁内执行单资源属性上限并限制每请求
+  操作数（`MAX_PROPPATCH_OPS`）；版本 comment 设上限并计入保留字节预算；protobuf JSON 与
+  文本格式解析限制每次解析物化的值数量（`MAX_PARSE_VALUES`，与二进制解码器一致）；
+  io_uring 在 accept 过滤器前把 IPv4-mapped peer 规范化为纯 IPv4（与其他后端一致）；
+  Snappy 慢路径按已产出数据成比例地预零填充；SCTP 逐个处理 Outgoing SSN Reset 请求；
+  SOCKS GSS 握手以单次 drain 消费打包的 wrapped 消息；WebSocket 与 HTTP/3 客户端从
+  无 body 的 upgrade/extended-CONNECT 请求中剥离调用方提供的 body 框架头；brotli 元数据
+  字段值计入容器上限；H3 客户端限制握手期间排队的请求数（`MAX_QUEUED`，新增
+  `H3Error::TooManyQueued`）并给排队的上传设截止时间；BitTorrent 仅在来源主机相同时才
+  替换断言 id 与现有 peer 相同的连接。CI 工具版本固定，interop、OTel 与 sanitizers 套件
+  的全部可变容器镜像按摘要固定。全程补充回归测试，受影响 crate 的测试与 clippy 通过。
+
 ## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布

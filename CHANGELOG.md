@@ -119,6 +119,27 @@ All notable changes to `akio` are documented here. The format follows
   `conn-hook-bench` example. Regression tests were added throughout and `cargo test`
   and clippy pass for the affected crates.
 
+### Security: recursive-variant medium and low remediation (M14-T12, M14-T13)
+
+- **akio-webdav, akio-protobuf, akio-uring, akio-snappy, akio-sctp, akio-ws, akio-h3,
+  akio-bittorrent, akio-brotli**: remediated all 27 findings the 2026-12-22 recursive
+  variant search confirmed (7 medium, 20 low): WebDAV `PROPPATCH` enforces the
+  per-resource property cap under the store lock and bounds the request operation count
+  (`MAX_PROPPATCH_OPS`); version comments are capped and charged against the retained
+  budget; protobuf JSON and text-format parsing bound the values one parse materializes
+  (`MAX_PARSE_VALUES`, matching the binary decoder); io_uring canonicalizes IPv4-mapped
+  peers before the accept filter, as the other backends do; the Snappy slow path zeroes
+  ahead proportionally to the output produced; SCTP answers Outgoing SSN Reset requests
+  one at a time; the SOCKS GSS handshake consumes packed wrapped messages with a single
+  drain; the WebSocket and HTTP/3 clients strip caller-supplied body-framing headers from
+  bodyless upgrade and extended-CONNECT requests; brotli metadata field values count
+  against the container bound; the H3 client bounds the requests queued while the
+  handshake is pending (`MAX_QUEUED`, new `H3Error::TooManyQueued`) and deadlines queued
+  uploads; BitTorrent replaces a peer whose asserted id matches an existing one only from
+  the same host. CI tool versions are pinned and every mutable container image of the
+  interop, OTel and sanitizers suites is digest-pinned. Regression tests were added
+  throughout; tests and clippy pass for the affected crates.
+
 ## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`
