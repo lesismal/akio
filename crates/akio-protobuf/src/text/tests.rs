@@ -230,3 +230,17 @@ fn errors_have_positions() {
         "{e}"
     );
 }
+
+/// X-3ad36f0c2b: the value count one text parse materializes is bounded — tiny
+/// message elements cannot amplify the allocation without limit, as on the binary
+/// and JSON paths.
+#[test]
+fn text_parse_bounds_the_value_count() {
+    let lv = well_known::descriptor_pool()
+        .get_message_by_name("google.protobuf.ListValue")
+        .unwrap();
+    let at = format!("values [{}]", vec!["{}"; 65_536].join(", "));
+    assert!(parse_dynamic(lv.clone(), &at, &ParseOptions::default()).is_ok());
+    let over = format!("values [{}]", vec!["{}"; 65_537].join(", "));
+    assert!(parse_dynamic(lv, &over, &ParseOptions::default()).is_err());
+}

@@ -146,6 +146,9 @@ pub enum H3Error {
     Status(u16),
     /// The response passed a size limit of [`H3ClientOptions`] (which one).
     TooLarge(&'static str),
+    /// Too many requests are already queued while the connection is not ready: the
+    /// client refuses further ones until the queue drains ([`H3Client::request`]).
+    TooManyQueued,
 }
 
 impl std::fmt::Display for H3Error {
@@ -157,6 +160,9 @@ impl std::fmt::Display for H3Error {
             H3Error::Timeout => f.write_str("timed out"),
             H3Error::Status(s) => write!(f, "WebSocket refused with status {s}"),
             H3Error::TooLarge(what) => write!(f, "too large: {what}"),
+            H3Error::TooManyQueued => {
+                f.write_str("too many requests queued while connecting")
+            }
         }
     }
 }
@@ -361,6 +367,12 @@ impl InFlight {
         self.x.as_mut()?.blocked.take()
     }
 }
+
+/// The most requests the client may hold while the connection is not ready (the QUIC
+/// handshake pending): every queued job holds its encoded headers and body, and a
+/// server withholding its handshake flight would otherwise grow the queue without
+/// bound (audit finding X-c3a914ce1a).
+const MAX_QUEUED: usize = 256;
 
 #[derive(Default)]
 struct State {
@@ -887,8 +899,20 @@ impl H3Client {
             }
             return job.kind.fail(H3Error::Closed(e));
         }
-        if (job.up().is_none() || matches!(job.kind, Kind::Stream(_))) && job.token == 0 {
-            // Uploads have no deadline; streamed responses have one until their head.
+        // A server withholding its handshake flight keeps `ready` false: bound the
+        // jobs held meanwhile, each holding its encoded headers and body (X-c3a914ce1a).
+        if !st.ready && st.queue.len() >= MAX_QUEUED {
+            drop(st);
+            if let Some(up) = job.up() {
+                up.fail();
+            }
+            return job.kind.fail(H3Error::TooManyQueued);
+        }
+        if job.token == 0 {
+            // Every queued job has a deadline until its stream opens: a stalled
+            // connection expires them instead of holding them forever. An upload's
+            // deadline is dropped once its stream opens (`start_queued`) — a slow
+            // body is legitimate, a queued upload is not (X-c3a914ce1a).
             job.token = self.timed(&mut st);
         }
         st.queue.push_back(job);
@@ -1184,7 +1208,11 @@ fn expire(conn: &Connection, sh: &Arc<Shared>, armed: Instant) {
             continue;
         };
         if let Some(i) = s.queue.iter().position(|j| j.token == token) {
-            kinds.extend(s.queue.remove(i).map(|j| j.kind));
+            let job = s.queue.remove(i).expect("position found");
+            if let Some(up) = job.up() {
+                up.fail();
+            }
+            kinds.push(job.kind);
         } else if let Some(i) = s.ws_wait.iter().position(|j| j.token == token) {
             kinds.push(s.ws_wait.swap_remove(i).kind);
         } else if let Some(id) = s
@@ -1238,6 +1266,12 @@ fn start_queued(conn: &Connection, sh: &Shared) {
             continue;
         };
         let JobX { encode, up, fin } = *x;
+        if up.is_some() && !matches!(job.kind, Kind::Stream(_)) && job.token != 0 {
+            // The upload's stream is open: its deadline ends here (a slow body is
+            // legitimate; only a queued upload expires — X-c3a914ce1a). A streamed
+            // response (`open`) keeps its deadline until the head arrives.
+            s.finished(job.token);
+        }
         s.inflight
             .insert(id, InFlight::new(job.kind, up.clone(), job.token));
         drop(s);

@@ -13,10 +13,17 @@ use crate::reflect::{
 
 type R<T> = Result<T, TextError>;
 
+/// The most values (list elements, map entries, singular field values) one
+/// text-format parse may materialize. Each message element costs a `DynamicMessage`
+/// far beyond its bytes of input, so the binary and JSON paths carry the same
+/// bound (audit finding X-3ad36f0c2b).
+const MAX_PARSE_VALUES: usize = 65_536;
+
 pub(super) fn parse(desc: MessageDescriptor, s: &str, opts: &ParseOptions) -> R<DynamicMessage> {
     let mut p = Parser {
         lex: Lexer::new(s),
         opts,
+        budget: MAX_PARSE_VALUES,
     };
     let mut m = DynamicMessage::new(desc);
     p.body(&mut m, None, 0)?;
@@ -26,6 +33,8 @@ pub(super) fn parse(desc: MessageDescriptor, s: &str, opts: &ParseOptions) -> R<
 struct Parser<'a, 'o> {
     lex: Lexer<'a>,
     opts: &'o ParseOptions,
+    /// Remaining values this parse may materialize (X-3ad36f0c2b).
+    budget: usize,
 }
 
 /// What one message has been given so far.
@@ -210,6 +219,10 @@ impl<'a> Parser<'a, '_> {
 
     /// One value of `fd`, stored in `m`.
     fn element(&mut self, m: &mut DynamicMessage, fd: &FieldDescriptor, depth: usize) -> R<()> {
+        if self.budget == 0 {
+            return Err(self.lex.err("too many values"));
+        }
+        self.budget -= 1;
         let v = match fd.message_type() {
             Some(t) => Value::Message(self.message(t, depth)?),
             None => self.scalar(fd)?,

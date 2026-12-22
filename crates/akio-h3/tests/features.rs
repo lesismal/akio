@@ -137,6 +137,34 @@ fn client(e: &Engine, addr: SocketAddr, cfg: &H3Config) -> H3Client {
     H3Client::dial_with(e, addr, "localhost", cc, opts).unwrap()
 }
 
+/// X-c3a914ce1a: while the connection is not ready the queue of queued requests is
+/// bounded — a server withholding its handshake flight cannot make the client hold
+/// an unbounded number of encoded requests.
+#[test]
+fn queued_requests_are_bounded_while_connecting() {
+    // An engine with client threads, and a UDP socket that answers nothing: the QUIC
+    // handshake stays pending, so the client's `ready` stays false.
+    let (_e, _addr) = server(H3Config::default());
+    let black = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let c = client(&_e, black.local_addr().unwrap(), &H3Config::default());
+    let (tx, rx) = mpsc::channel();
+    // MAX_QUEUED (256, private to the client) plus 64: the first MAX_QUEUED stay
+    // queued — no response ever comes — and the rest are refused.
+    for _ in 0..(256 + 64) {
+        let tx = tx.clone();
+        c.request(Method::Get, "/x", &Headers::new(), Vec::new(), move |r| {
+            let _ = tx.send(r.err());
+        });
+    }
+    drop(tx);
+    let mut refused = 0;
+    while let Ok(Some(e)) = rx.recv_timeout(Duration::from_secs(2)) {
+        assert_eq!(e, H3Error::TooManyQueued);
+        refused += 1;
+    }
+    assert_eq!(refused, 64);
+}
+
 #[test]
 fn websocket_echo_over_h3() {
     let (e, addr) = server(H3Config::default());
