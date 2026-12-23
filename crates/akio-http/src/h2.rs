@@ -11,7 +11,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -68,6 +68,15 @@ pub(crate) mod flag {
 pub(crate) const MAX_WINDOW: i64 = (1 << 31) - 1;
 pub(crate) const DEFAULT_WINDOW: i64 = 65_535;
 pub(crate) const DEFAULT_FRAME: u32 = 16_384;
+
+/// Process-wide ceiling on HTTP/2 owned response bytes queued in memory across all connections
+/// while waiting for peer flow-control windows (CVE-2019-9517 window-stall floods). Connections
+/// whose responses fit in the peer window immediately never touch this counter.
+static GLOBAL_H2_STALLED_BYTES: AtomicUsize = AtomicUsize::new(0);
+const GLOBAL_H2_STALLED_LIMIT: usize = 128 << 20;
+/// Per-connection ceiling on queued response bytes when the peer advertised
+/// `SETTINGS_INITIAL_WINDOW_SIZE = 0` and has not opened windows for its streams.
+const ZERO_WINDOW_CONN_PENDING_LIMIT: usize = 64 << 10;
 
 /// Whether a stream's queued DATA goes out now, with `allow` bytes of window open (the stream's
 /// and the connection's, at most a frame) and `queued` waiting to be sent: when all of it fits,
@@ -194,6 +203,7 @@ enum SState {
 
 enum OutChunk {
     Bytes(Vec<u8>, usize),
+    Shared(akio_buf::SharedBuf, usize),
     File {
         file: Arc<std::fs::File>,
         off: u64,
@@ -501,6 +511,9 @@ struct Core {
     /// Response bytes queued in memory over every stream (see `max_conn_pending_bytes`),
     /// including DATA payloads already framed into `out` but not yet handed to the connection.
     queued_mem: usize,
+    /// Bytes this connection currently charges to [`GLOBAL_H2_STALLED_BYTES`] (owned `OutChunk::Bytes`
+    /// held in stream queues awaiting flow-control windows).
+    global_stalled: usize,
     /// DATA payload bytes currently in `out`, part of `queued_mem`; released by `flush_now`.
     out_data: usize,
     /// Start of the current budget window, and what was spent in it.
@@ -519,6 +532,7 @@ struct Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        self.release_all_global_stalled();
         self.count_close();
     }
 }
@@ -711,9 +725,56 @@ impl Core {
         frame(&mut self.out, ty::GOAWAY, 0, 0, &p);
     }
 
+    #[inline]
+    fn add_global_stalled(&mut self, n: usize) {
+        if n != 0 {
+            self.global_stalled += n;
+            GLOBAL_H2_STALLED_BYTES.fetch_add(n, Ordering::Relaxed);
+        }
+    }
+
+    #[inline]
+    fn sub_global_stalled(&mut self, n: usize) {
+        let take = n.min(self.global_stalled);
+        if take != 0 {
+            self.global_stalled -= take;
+            GLOBAL_H2_STALLED_BYTES.fetch_sub(take, Ordering::Relaxed);
+        }
+    }
+
+    fn release_all_global_stalled(&mut self) {
+        let take = std::mem::take(&mut self.global_stalled);
+        if take != 0 {
+            GLOBAL_H2_STALLED_BYTES.fetch_sub(take, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether queueing `extra` more owned response bytes behind a closed flow-control window
+    /// exceeds the zero-window or process-wide stalled-memory ceiling.
+    #[inline]
+    fn window_stall_over(&self, extra: usize) -> bool {
+        if self.remote.initial_window == 0
+            && self.queued_mem.saturating_add(extra) > ZERO_WINDOW_CONN_PENDING_LIMIT
+        {
+            return true;
+        }
+        GLOBAL_H2_STALLED_BYTES
+            .load(Ordering::Relaxed)
+            .saturating_add(extra)
+            > GLOBAL_H2_STALLED_LIMIT
+    }
+
     fn conn_error(&mut self, code: u32) {
         self.goaway(code);
         self.dead = true;
+        // Drop queued stream buffers promptly so stalled connections free memory right away.
+        for (_, mut s) in self.streams.drain() {
+            s.disarm_gone();
+            self.dropped.push(s);
+        }
+        self.open_peer = 0;
+        self.queued_mem = self.out_data;
+        self.release_all_global_stalled();
         self.flush_now();
         self.conn.close_after_send();
     }
@@ -733,10 +794,11 @@ impl Core {
                 .iter()
                 .map(|c| match c {
                     OutChunk::Bytes(v, off) => v.len() - off,
-                    OutChunk::File { .. } => 0,
+                    OutChunk::Shared(..) | OutChunk::File { .. } => 0,
                 })
                 .sum();
             self.queued_mem = self.queued_mem.saturating_sub(mem);
+            self.sub_global_stalled(mem);
             self.dropped.push(s);
         }
         self.maybe_close_after_goaway();
@@ -912,7 +974,7 @@ impl Core {
         let len = resp.body_len();
         let content_length = (!bodyless && !resp.streaming).then_some(len);
         let no_body = head_only || bodyless || len == 0;
-        let body_mem = if !no_body && resp.file.is_none() {
+        let body_mem = if !no_body && resp.file.is_none() && resp.shared.is_none() {
             resp.body.len()
         } else {
             0
@@ -927,6 +989,17 @@ impl Core {
             // The peer is not reading what it asked for: do not hold more of it in memory.
             self.rst(sid, err::ENHANCE);
             self.flush();
+            return;
+        }
+        let stream_win = st.send_window;
+        let would_stall = body_mem > 0
+            && (stream_win <= 0
+                || self.conn_send <= 0
+                || (body_mem as i64) > stream_win.min(self.conn_send));
+        if would_stall && self.window_stall_over(body_mem) {
+            // Peer flow-control windows are closed and stalled memory is at the ceiling:
+            // close the connection with ENHANCE_YOUR_CALM to release stalled buffers.
+            self.conn_error(err::ENHANCE);
             return;
         }
         let trailers = resp.trailers.take().filter(|_| !head_only);
@@ -950,8 +1023,8 @@ impl Core {
         } else if no_body {
             st.end_pending = true;
         } else {
-            match resp.file.take() {
-                Some(FileBody { file, offset, len }) => {
+            match (resp.file.take(), resp.shared.take()) {
+                (Some(FileBody { file, offset, len }), _) => {
                     st.out.push_back(OutChunk::File {
                         file,
                         off: offset,
@@ -959,7 +1032,27 @@ impl Core {
                     });
                     st.out_bytes += len as usize;
                 }
-                None => {
+                (None, Some(shared)) => {
+                    let n = shared.len();
+                    if st.trailers.is_none()
+                        && n <= max_frame
+                        && (n as i64) <= st.send_window
+                        && (n as i64) <= conn_send
+                    {
+                        st.send_window -= n as i64;
+                        st.sent_end = true;
+                        self.conn_send -= n as i64;
+                        self.queued_mem += n;
+                        self.out_data += n;
+                        frame(&mut self.out, ty::DATA, flag::END_STREAM, sid, &shared);
+                        self.finish_if_done(sid);
+                        self.flush();
+                        return;
+                    }
+                    st.out_bytes += n;
+                    st.out.push_back(OutChunk::Shared(shared, 0));
+                }
+                (None, None) => {
                     let n = resp.body.len();
                     if st.trailers.is_none()
                         && n <= max_frame
@@ -982,7 +1075,11 @@ impl Core {
                     st.out_bytes += n;
                     st.out
                         .push_back(OutChunk::Bytes(std::mem::take(&mut resp.body), 0));
+                    st.end_pending = true;
                     self.queued_mem += n;
+                    self.add_global_stalled(n);
+                    self.after_send(sid);
+                    return;
                 }
             }
             st.end_pending = true;
@@ -1052,12 +1149,41 @@ impl Core {
                     st.end_pending = false;
                     self.out[head + 4] = flag::END_STREAM;
                 }
+                self.sub_global_stalled(n);
+                continue;
+            }
+            if let OutChunk::Shared(s, off) = chunk {
+                let n = (s.len() - *off).min(allow as usize);
+                if self.queued_mem + n > self.cfg.max_conn_pending_bytes {
+                    over = true;
+                    break;
+                }
+                let head = self.out.len();
+                frame_head(&mut self.out, n, ty::DATA, 0, sid);
+                self.out.extend_from_slice(&s[*off..*off + n]);
+                *off += n;
+                if *off == s.len() {
+                    st.out.pop_front();
+                }
+                st.out_bytes = st.out_bytes.saturating_sub(n);
+                if batching {
+                    st.add_batched(batch_gen, n);
+                }
+                st.send_window -= n as i64;
+                self.conn_send -= n as i64;
+                self.queued_mem += n;
+                self.out_data += n;
+                if st.out.is_empty() && st.end_pending && st.trailers.is_none() {
+                    st.sent_end = true;
+                    st.end_pending = false;
+                    self.out[head + 4] = flag::END_STREAM;
+                }
                 continue;
             }
             let mut buf = Vec::new();
             let done_chunk;
             match chunk {
-                OutChunk::Bytes(..) => unreachable!("handled above"),
+                OutChunk::Bytes(..) | OutChunk::Shared(..) => unreachable!("handled above"),
                 OutChunk::File { file, off, left } => {
                     use std::os::unix::fs::FileExt;
                     let n = (*left).min(allow as u64) as usize;
@@ -1706,6 +1832,9 @@ impl Core {
         self.last_peer = sid;
         if self.goaway_sent {
             return Ok(()); // ignored after our GOAWAY
+        }
+        if self.global_stalled > 0 && self.window_stall_over(0) {
+            return Err(Fail::Conn(err::ENHANCE));
         }
         if self.open_peer >= self.cfg.max_concurrent_streams || size > limit {
             self.frame_refuse(sid);
@@ -2450,7 +2579,9 @@ impl H2Stream {
         let mut c = lock(&core);
         let max = c.cfg.max_pending_bytes;
         let batch_gen = c.batch_gen;
-        let conn_full = c.queued_mem.saturating_add(data.len()) > c.cfg.max_conn_pending_bytes;
+        let conn_full = c.queued_mem.saturating_add(data.len()) > c.cfg.max_conn_pending_bytes
+            || ((c.conn_send <= 0 || c.remote.initial_window == 0)
+                && c.window_stall_over(data.len()));
         let Some(st) = c.streams.get_mut(&self.sid) else {
             return Err(akio_core::Error::Closed);
         };
@@ -2461,6 +2592,7 @@ impl H2Stream {
         st.out_bytes += data.len();
         st.out.push_back(OutChunk::Bytes(data.to_vec(), 0));
         c.queued_mem += data.len();
+        c.add_global_stalled(data.len());
         c.flush_stream(self.sid);
         c.flush();
         Ok(())
@@ -2557,6 +2689,7 @@ impl WsLink for H2WsLink {
         st.out_bytes += n;
         st.out.push_back(OutChunk::Bytes(data, 0));
         c.queued_mem += n;
+        c.add_global_stalled(n);
         c.flush_stream(self.sid);
         c.flush();
         Ok(())
@@ -2740,6 +2873,7 @@ impl<S: Service> H2Session<S> {
                 enc_fields: Fields::default(),
                 conn_recv_owed: 0,
                 queued_mem: 0,
+                global_stalled: 0,
                 out_data: 0,
                 budget_start: None,
                 resets: 0,
@@ -3408,6 +3542,84 @@ mod tests {
             c.flush_now();
         }
         let _ = Mutex::new(());
+        e.shutdown();
+        e.wait();
+    }
+
+    #[test]
+    fn zero_window_stall_triggers_goaway_and_releases_global_budget() {
+        struct Nop;
+        impl akio_core::Handler for Nop {
+            fn on_data(&mut self, _c: &akio_core::Conn<Self>, _data: &[u8]) {}
+        }
+        let e = akio::Engine::builder()
+            .client_threads(1)
+            .build()
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _accept = std::thread::spawn(move || {
+            let (_s, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        e.start().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        e.dial(
+            addr,
+            akio_core::fn_acceptor(move |c: &akio_core::Conn<Nop>| {
+                let _ = tx.send(c.inner().clone());
+                Nop
+            }),
+            |_| {},
+        );
+        let conn = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let svc = Arc::new(|ctx: &mut Context| {
+            ctx.bytes(200, "application/octet-stream", vec![b'x'; 20_000]);
+        });
+        let sess = H2Session::new(
+            conn,
+            H2Config::default(),
+            svc,
+            addr,
+            &[],
+            None,
+            false,
+            None,
+        );
+        // Client sets INITIAL_WINDOW_SIZE = 0 and opens 5 streams (5 * 20 KB = 100 KB > 64 KB).
+        let mut wire = Vec::new();
+        let mut settings_payload = Vec::new();
+        settings_payload.extend_from_slice(&4u16.to_be_bytes());
+        settings_payload.extend_from_slice(&0u32.to_be_bytes());
+        frame(&mut wire, ty::SETTINGS, 0, 0, &settings_payload);
+        let mut enc = Encoder::new();
+        let hblock = enc.encode([
+            (&b":method"[..], &b"GET"[..]),
+            (&b":path"[..], &b"/big"[..]),
+            (&b":scheme"[..], &b"http"[..]),
+            (&b":authority"[..], &b"example"[..]),
+        ]);
+        for i in 0..5u32 {
+            frame(
+                &mut wire,
+                ty::HEADERS,
+                flag::END_HEADERS | flag::END_STREAM,
+                1 + i * 2,
+                &hblock,
+            );
+        }
+        sess.on_data(&wire);
+        {
+            let c = lock(&sess.core);
+            assert!(c.dead, "zero-window burst must close stalled connection");
+            assert!(c.goaway_sent, "GOAWAY ENHANCE_YOUR_CALM must be sent");
+            assert!(c.streams.is_empty(), "stalled streams must be drained");
+            assert_eq!(
+                c.global_stalled, 0,
+                "global stalled charge released on conn_error"
+            );
+        }
+        drop(sess);
         e.shutdown();
         e.wait();
     }

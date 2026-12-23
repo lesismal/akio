@@ -2427,12 +2427,18 @@ pub(crate) fn head_hint(headers: &Headers) -> usize {
 impl Sink<'_> {
     fn send(self, mut resp: Response) {
         let trailers = resp.trailers.take();
-        if resp.file.is_none() && resp.body.len() <= POOLED_BODY_MAX {
+        let body_len = if resp.file.is_some() {
+            0
+        } else {
+            akio_http::transport::response_body_bytes(&resp).len()
+        };
+        if resp.file.is_none() && body_len <= POOLED_BODY_MAX {
             // The usual small response: head, body and trailers in one pooled buffer.
-            let hint = head_hint(&resp.headers) + 64 + resp.body.len() + 9;
+            let hint = head_hint(&resp.headers) + 64 + body_len + 9;
             let out = Bytes::pooled(hint, |out| {
-                if self.head(out, &resp, false) && !resp.body.is_empty() {
-                    frame::put_frame(out, frame::DATA, &resp.body);
+                let bytes = akio_http::transport::response_body_bytes(&resp);
+                if self.head(out, &resp, false) && !bytes.is_empty() {
+                    frame::put_frame(out, frame::DATA, bytes);
                 }
                 self.put_trailers(out, trailers.as_ref());
             });
@@ -2441,8 +2447,8 @@ impl Sink<'_> {
             self.send_and_finish(out);
             return;
         }
-        let small = resp.file.is_none() && resp.body.len() <= COPY_BODY_MAX;
-        let extra = if small { resp.body.len() + 9 } else { 9 };
+        let small = resp.file.is_none() && body_len <= COPY_BODY_MAX;
+        let extra = if small { body_len + 9 } else { 9 };
         let mut out = Sink::head_buf(&resp, extra);
         let body = self.head(&mut out, &resp, false);
         akio_http::transport::recycle_response_headers(std::mem::take(&mut resp.headers));
@@ -2465,21 +2471,26 @@ impl Sink<'_> {
                 let _ = self.queue(o);
                 return;
             } else if small {
-                if !resp.body.is_empty() {
-                    frame::put_frame(&mut out, frame::DATA, &resp.body);
+                let bytes = akio_http::transport::response_body_bytes(&resp);
+                if !bytes.is_empty() {
+                    frame::put_frame(&mut out, frame::DATA, bytes);
                 }
                 akio_http::transport::recycle_response_body(std::mem::take(&mut resp.body));
             } else {
                 // A large body in memory: the head with the DATA frame header, then the body
                 // as it is; whatever the send buffer refuses waits for room.
+                let payload = match akio_http::transport::take_response_shared(&mut resp) {
+                    Some(s) => s.to_vec(),
+                    None => std::mem::take(&mut resp.body),
+                };
                 frame::put_varint(&mut out, frame::DATA);
-                frame::put_varint(&mut out, resp.body.len() as u64);
+                frame::put_varint(&mut out, payload.len() as u64);
                 let mut o = Out {
                     finish: true,
                     ..Out::default()
                 };
                 o.push(Bytes::from(out));
-                o.push(Bytes::from(std::mem::take(&mut resp.body)));
+                o.push(Bytes::from(payload));
                 let mut tail = Vec::new();
                 self.put_trailers(&mut tail, trailers.as_ref());
                 o.push(Bytes::from(tail));

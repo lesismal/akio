@@ -159,7 +159,7 @@ impl WeakLink {
 }
 
 use crate::{
-    deflate::{Deflater, Inflater, PmdParams},
+    deflate::{Deflater, PmdParams},
     protocol::{
         Decoder, EventRef, Opcode, Role, close_payload, encode_frame, encode_frame_masked,
         frame_header,
@@ -254,6 +254,9 @@ impl Default for WsConfig {
 }
 
 struct Tx {
+    /// Negotiated `permessage-deflate` parameters `(no_context_takeover, window_bits)` for lazy
+    /// deflater allocation on the first compressed send.
+    pmd: Option<(bool, u8)>,
     deflater: Option<Deflater>,
     compress_min: usize,
     /// Client side: frames are masked with keys from this generator.
@@ -563,23 +566,23 @@ impl PreparedMessage {
 impl WsSender {
     fn new(
         conn: Link,
-        deflater: Option<Deflater>,
+        pmd: Option<(bool, u8)>,
         compress_min: usize,
         peer: Option<SocketAddr>,
     ) -> WsSender {
-        WsSender::with_plain(conn, deflater, compress_min, true, peer)
+        WsSender::with_plain(conn, pmd, compress_min, true, peer)
     }
 
     /// `plain`: whether the lock-free path may be used at all (not on the client side, which
     /// masks every frame with keys from `Tx`).
     fn with_plain(
         conn: Link,
-        deflater: Option<Deflater>,
+        pmd: Option<(bool, u8)>,
         compress_min: usize,
         plain: bool,
         peer: Option<SocketAddr>,
     ) -> WsSender {
-        let plain = plain && deflater.is_none() && matches!(conn, Link::Tcp(_));
+        let plain = plain && pmd.is_none() && matches!(conn, Link::Tcp(_));
         WsSender {
             conn,
             tx: Arc::new(TxShared {
@@ -591,7 +594,8 @@ impl WsSender {
                 late_len: AtomicUsize::new(0),
                 peer,
                 m: Mutex::new(Tx {
-                    deflater,
+                    pmd,
+                    deflater: None,
                     compress_min,
                     mask: None,
                     close_timeout: Duration::ZERO,
@@ -913,12 +917,18 @@ impl WsSender {
         }
         let tx = &mut *tx;
         with_bufs(|scratch, zout| {
-            let compressed = match tx.deflater.as_mut() {
-                Some(d) if payload.len() >= tx.compress_min => {
+            let compressed = if payload.len() >= tx.compress_min {
+                if let Some((no_ctx, wbits)) = tx.pmd {
+                    let d = tx
+                        .deflater
+                        .get_or_insert_with(|| Deflater::new(no_ctx, wbits));
                     d.deflate_into(payload, zout);
                     true
+                } else {
+                    false
                 }
-                _ => false,
+            } else {
+                false
             };
             let body: &[u8] = if compressed { zout } else { payload };
             tx.send_frames(&self.conn, op, compressed, body, frame, scratch)
@@ -1318,13 +1328,12 @@ impl WsSession {
         handler: Box<dyn WsHandler>,
         peer: Option<SocketAddr>,
     ) -> WsSession {
-        let inflater = pmd.map(|p| Inflater::new(p.client_no_context_takeover));
-        let deflater =
-            pmd.map(|p| Deflater::new(p.server_no_context_takeover, p.server_max_window_bits));
+        let inf_no_ctx = pmd.map(|p| p.client_no_context_takeover);
+        let def_pmd = pmd.map(|p| (p.server_no_context_takeover, p.server_max_window_bits));
         WsSession {
-            decoder: Decoder::new(Role::Server, cfg.max_message_bytes, inflater),
+            decoder: Decoder::new_lazy(Role::Server, cfg.max_message_bytes, inf_no_ctx),
             handler,
-            sender: WsSender::new(conn, deflater, cfg.compress_min_bytes, peer),
+            sender: WsSender::new(conn, def_pmd, cfg.compress_min_bytes, peer),
             ended: false,
         }
     }
@@ -1392,10 +1401,9 @@ impl WsSession {
         close_timeout: Duration,
         mask: MaskGen,
     ) -> WsSession {
-        let inflater = pmd.map(|p| Inflater::new(p.server_no_context_takeover));
-        let deflater =
-            pmd.map(|p| Deflater::new(p.client_no_context_takeover, p.client_max_window_bits));
-        let sender = WsSender::with_plain(conn, deflater, cfg.compress_min_bytes, false, None);
+        let inf_no_ctx = pmd.map(|p| p.server_no_context_takeover);
+        let def_pmd = pmd.map(|p| (p.client_no_context_takeover, p.client_max_window_bits));
+        let sender = WsSender::with_plain(conn, def_pmd, cfg.compress_min_bytes, false, None);
         {
             let mut tx = sender.lock();
             tx.mask = Some(mask);
@@ -1403,7 +1411,7 @@ impl WsSession {
             tx.protocol = protocol;
         }
         WsSession {
-            decoder: Decoder::new(Role::Client, cfg.max_message_bytes, inflater),
+            decoder: Decoder::new_lazy(Role::Client, cfg.max_message_bytes, inf_no_ctx),
             handler,
             sender,
             ended: false,

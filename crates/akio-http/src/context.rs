@@ -712,15 +712,19 @@ impl Responder {
     /// Sends `resp`, its filters applied. A response whose `Connection` field says `close`
     /// closes the connection once it is written, and the connection's reads stop now: the rest
     /// of a request body it refused is not read (akit A24). Returns whether it did.
-    fn send(mut self, resp: Response) -> bool {
+    fn send(mut self, mut resp: Response) -> bool {
         self.forget_gone();
-        if self.into_queue && resp.file.is_none() {
+        if self.into_queue && resp.file.is_none() && resp.shared.is_none() {
             return self.send_into_queue(resp);
         }
         let status = resp.status;
+        let shared = resp.shared.take();
         // From the I/O thread's buffer pool: the connection gives it back there once written.
         let mut head = akio_buf::get(192 + resp.body.len());
+        // Put shared back temporarily so `encode` computes the right Content-Length without copying.
+        resp.shared = shared;
         let close = resp.encode(self.version, self.keep_alive, self.head_only, &mut head);
+        let shared = resp.shared.take();
         resp.headers.recycle(Spare::Resp);
         // The body is in `head` now (or not sent at all): its buffer is the thread's spare.
         crate::message::recycle_body(resp.body);
@@ -731,8 +735,8 @@ impl Responder {
                 c.hold_reads(true);
             }
         }
-        match resp.file {
-            Some(f) if !self.head_only && !bodyless => self.slot.fill_parts(
+        match (resp.file, shared) {
+            (Some(f), _) if !self.head_only && !bodyless => self.slot.fill_parts(
                 vec![
                     Part::Bytes(head),
                     Part::File {
@@ -743,6 +747,9 @@ impl Responder {
                 ],
                 !self.keep_alive,
             ),
+            (None, Some(s)) if !self.head_only && !bodyless && !s.is_empty() => self
+                .slot
+                .fill_parts(vec![Part::Bytes(head), Part::Shared(s)], !self.keep_alive),
             _ if self.keep_alive => self.slot.fill(head),
             _ => self.slot.fill_close(head),
         }
@@ -2899,7 +2906,11 @@ fn send_async(
                 writer = Some(BodyStream::gated(&gate));
             } else {
                 let trailers = resp.trailers.take().unwrap_or_default();
-                gate.preload(std::mem::take(&mut resp.body), trailers);
+                let preload = match resp.shared.take() {
+                    Some(s) => s.to_vec(),
+                    None => std::mem::take(&mut resp.body),
+                };
+                gate.preload(preload, trailers);
             }
         }
         if streamed {
@@ -3083,7 +3094,7 @@ impl HeldHead {
     /// streamed, a file, or goes through body filters ([`Context::add_body_filter`]), which see it.
     pub fn body(&self) -> Option<&[u8]> {
         let r = self.resp.as_ref()?;
-        (!r.streaming && r.file.is_none()).then_some(r.body.as_slice())
+        (!r.streaming && r.file.is_none()).then_some(r.body_bytes())
     }
 
     /// Whether the response is still to go: `false` once the deadline cut it.

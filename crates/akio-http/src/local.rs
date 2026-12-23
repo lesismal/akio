@@ -85,6 +85,8 @@ fn deliver(slot: &Mutex<Option<Reply>>, mut resp: Response) {
             Ok(()) => resp.body = buf,
             Err(e) => resp = Response::text(500, format!("reading the response's file: {e}")),
         }
+    } else if let Some(shared) = resp.shared.take() {
+        resp.body = shared.to_vec();
     }
     resp.streaming = false;
     f(resp);

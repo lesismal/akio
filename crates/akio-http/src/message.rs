@@ -633,6 +633,9 @@ pub struct Response {
     pub headers: Headers,
     /// The body.
     pub body: Vec<u8>,
+    /// A shared read-only body (cached static files), sent without copying per connection when
+    /// `body` is empty.
+    pub(crate) shared: Option<akio_buf::SharedBuf>,
     /// A file to send after the head instead of `body` (sent with `sendfile(2)` on plain TCP).
     pub file: Option<FileBody>,
     /// The body is streamed: no `Content-Length` is added.
@@ -691,6 +694,7 @@ impl Response {
             status,
             headers: Headers::new(),
             body: Vec::new(),
+            shared: None,
             file: None,
             streaming: false,
             stream_coding: None,
@@ -782,7 +786,19 @@ impl Response {
 
     /// Body length, whichever way the body is held.
     pub fn body_len(&self) -> u64 {
-        self.file.as_ref().map_or(self.body.len() as u64, |f| f.len)
+        if let Some(f) = &self.file {
+            f.len
+        } else if let Some(s) = &self.shared {
+            s.len() as u64
+        } else {
+            self.body.len() as u64
+        }
+    }
+
+    /// In-memory body slice (from `shared` if set, else `body`).
+    #[inline]
+    pub(crate) fn body_bytes(&self) -> &[u8] {
+        self.shared.as_deref().unwrap_or(&self.body)
     }
 
     /// A `text/plain; charset=utf-8` response.
@@ -844,7 +860,7 @@ impl Response {
             push_content_length(out, self.body_len());
         }
         push_head_end(out, version, keep_alive, has_date || self.no_date, has_conn);
-        if !head_only && !bodyless {
+        if !head_only && !bodyless && self.file.is_none() && self.shared.is_none() {
             out.extend_from_slice(&self.body);
         }
         close

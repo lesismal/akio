@@ -10,6 +10,22 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Security & Resilience: HttpArena 43/43 hardening
+
+- **akio-core, akio-http, akio-h3**: served cached static files (`Files`) via shared
+  reference-counted buffers (`SharedBuf`) across HTTP/1.1, HTTP/2 and HTTP/3 instead of
+  copying the full file per connection, preventing slow-read amplification (`slow-read`
+  OOM across 32,768 connections).
+- **akio-http (HTTP/2)**: added a process-wide stalled-response budget (`128 MiB`) and
+  per-connection zero-window pending cap (`64 KiB`) in `h2` so zero-window stream bursts
+  (CVE-2019-9517 `window-stall`) trigger `GOAWAY(ENHANCE_YOUR_CALM)` and drain stalled
+  streams immediately without affecting the un-stalled fast path.
+- **akio-ws**: made `permessage-deflate` `Inflater`/`Deflater` allocation lazy, capped
+  initial inflate pre-allocation to `64 KiB`, bounded fragmented messages to `4096`
+  continuation frames, and enforced a `128 MiB` process-wide cap on in-progress
+  fragmented/compressed assembly buffers (`ws-fragment-bomb` and `ws-deflate-bomb`).
+  Regression tests added in `akio-core`, `akio-http` and `akio-ws`.
+
 ### Security: high-severity audit remediation (M14-T04)
 
 - **akio-bittorrent, akio-brotli, akio-grpc, akio-media, akio-protobuf, akio-regex,

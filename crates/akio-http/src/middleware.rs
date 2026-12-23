@@ -369,21 +369,23 @@ pub fn compress(cfg: Compress) -> impl Middleware {
                     resp.headers.set("Vary", "Accept-Encoding");
                     return;
                 }
+                let raw = resp.body_bytes();
                 if resp.status != 200
                     || resp.file.is_some()
-                    || resp.body.len() < min_bytes
+                    || raw.len() < min_bytes
                     || resp.headers.get("content-encoding").is_some()
                     || !compressible(resp.headers.get("content-type").unwrap_or(""))
                 {
                     return;
                 }
                 let body = match (enc, brotli, zstd) {
-                    ("br", Some(l), _) => akio_brotli::compress(l, &resp.body),
-                    ("zstd", _, Some(l)) => akio_zstd::compress(l, &resp.body),
-                    ("gzip", ..) => deflate_body(akio_deflate::Format::Gzip, level, &resp.body),
-                    _ => deflate_body(akio_deflate::Format::Zlib, level, &resp.body),
+                    ("br", Some(l), _) => akio_brotli::compress(l, raw),
+                    ("zstd", _, Some(l)) => akio_zstd::compress(l, raw),
+                    ("gzip", ..) => deflate_body(akio_deflate::Format::Gzip, level, raw),
+                    _ => deflate_body(akio_deflate::Format::Zlib, level, raw),
                 };
-                if body.len() < resp.body.len() {
+                if body.len() < raw.len() {
+                    resp.shared = None;
                     resp.body = body;
                     resp.headers.set("Content-Encoding", enc);
                     resp.headers.remove("Content-Length");
@@ -418,7 +420,8 @@ pub fn etag() -> impl Middleware {
             {
                 return;
             }
-            let tag = format!("W/\"{:x}-{:016x}\"", resp.body.len(), fnv64(&resp.body));
+            let raw = resp.body_bytes();
+            let tag = format!("W/\"{:x}-{:016x}\"", raw.len(), fnv64(raw));
             let hit = req.headers.get("if-none-match").is_some_and(|v| {
                 v.split(',').any(|t| {
                     let t = t.trim();
@@ -428,6 +431,7 @@ pub fn etag() -> impl Middleware {
             resp.headers.set("ETag", tag);
             if hit {
                 resp.status = 304;
+                resp.shared = None;
                 resp.body.clear();
                 resp.headers.remove("Content-Length");
                 resp.headers.remove("Content-Type");

@@ -250,6 +250,18 @@
    - `pipelining-flood`：三模式峰值达 `2.83–3.45 GiB`，应限制 HTTP/1 单连接未写出响应队列深度；
    - `tiny-chunk-flood`（`uring` 2.36 GiB）、`continuation-flood`（`uring` 1.96 GiB）、`hpack-bomb`（`uring` 1.91 GiB）：同样体现 `uring` 高 accept 吞吐放大了每连接临时缓冲开销，后续可通过全局/连接级内存背压收敛。
 
+### 5.4 优化后复测结果（2026-12-23，三模式全部 43/43 `survived`）
+
+针对上述全部 4 项 OOM 根因与 6 项 `POST /parse` 缺失完成修复并复测后，三模式全部达到 **43/43 `survived`（100%，0 OOM、0 `degraded`、0 `no-endpoint`）**：
+
+| 模式 | 优化前 | 优化后 | `slow-read` | `window-stall` | `ws-fragment-bomb` | `ws-deflate-bomb` | 6 项 `/parse` 攻击 |
+|---|---|---|---|---|---|---|---|
+| `akio-steal` | 34/37（3 OOM） | **43/43 `survived`** | 2579.4 MiB | **101.1 MiB** | **536.3 MiB** | **533.0 MiB** | 242–843 MiB（0% fail） |
+| `akio-evloop` | 34/37（3 OOM） | **43/43 `survived`** | 2492.8 MiB | **165.4 MiB** | **597.3 MiB** | **574.2 MiB** | 323–885 MiB（0% fail） |
+| `akio-uring` | 33/37（4 OOM） | **43/43 `survived`** | 2551.2 MiB | **173.5 MiB** | **1228.6 MiB** | **1652.4 MiB** | 599–1169 MiB（0% fail） |
+
+完整 43 项逐项 CPU/MEM/Fail% 明细与根因分析见同目录 `resilience-report.md` 及 `raw/resilience-v2/akio-{steal,evloop,uring}.json`。
+
 ---
 
 ## 6. 文件清单
@@ -259,5 +271,5 @@
 - `raw/tables.md`：全量逐项明细表（含吞吐、± 波动、p50/p99、CPU%、内存峰值及 akio 三模式对比）。
 - `delta.md`：本次相对 12-02 的完整变化对比。
 - `raw/logs.tar.gz`：3 轮全部 27 份原始 `benchmark.sh` 日志。
-- `raw/resilience/akio-{steal,evloop,uring}.json` 与 `raw/resilience-logs.tar.gz`：官方 `/resilience` 完整 JSON 与日志。
+- `raw/resilience/akio-{steal,evloop,uring}.json`、`raw/resilience-v2/akio-{steal,evloop,uring}.json`、`raw/resilience-logs.tar.gz` 与 `resilience-report.md`：官方 `/resilience` 优化前后完整 JSON、日志与 43/43 对比报告。
 - `tools/`：本次复测与 Resilience 的构建、驱动、解析脚本及 3 份 Dockerfile、`akio-entry-main.rs`。

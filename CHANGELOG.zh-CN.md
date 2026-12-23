@@ -10,6 +10,20 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 安全与抗压：HttpArena 43/43 抗压加固
+
+- **akio-core、akio-http、akio-h3**：静态文件缓存（`Files`）在 HTTP/1.1、HTTP/2 与
+  HTTP/3 路径改为基于引用计数共享缓冲（`SharedBuf`）零拷贝发送，消除每连接复制整份静态文件
+  导致的慢读内存放大（修复 32,768 连接 `slow-read` OOM）。
+- **akio-http（HTTP/2）**：在 `h2` 滞留发送路径增加进程级全局滞留预算（`128 MiB`）与
+  零窗口单连接挂起上限（`64 KiB`），当对端将 `INITIAL_WINDOW_SIZE` 置零并持续开启新流
+  （CVE-2019-9517 `window-stall`）时立即回复 `GOAWAY(ENHANCE_YOUR_CALM)` 并清空滞留流，
+  零影响正常快路径。
+- **akio-ws**：将 `permessage-deflate` 的 `Inflater`/`Deflater` 改为按需惰性分配，将
+  inflate 初始预分配上限收敛至 `64 KiB`，新增单消息最大分片数上限（`4096`）以及进程级
+  未完成分片/解压组装缓冲上限（`128 MiB`），修复 `ws-fragment-bomb` 与 `ws-deflate-bomb`
+  OOM。已在 `akio-core`、`akio-http`、`akio-ws` 补充对应回归测试。
+
 ### 安全：高危审计问题修复（M14-T04）
 
 - **akio-bittorrent、akio-brotli、akio-grpc、akio-media、akio-protobuf、akio-regex、

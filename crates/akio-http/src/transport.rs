@@ -268,6 +268,19 @@ pub fn recycle_response_body(body: Vec<u8>) {
     crate::message::recycle_body(body);
 }
 
+/// The in-memory body slice of `resp`, whether owned or backed by a shared buffer (cached
+/// static files).
+#[inline]
+pub fn response_body_bytes(resp: &Response) -> &[u8] {
+    resp.body_bytes()
+}
+
+/// Takes a shared read-only body from `resp`, if one was attached.
+#[inline]
+pub fn take_response_shared(resp: &mut Response) -> Option<akio_buf::SharedBuf> {
+    resp.shared.take()
+}
+
 #[inline]
 fn finalize(ctx: &mut Context) {
     if !ctx.responded() && !ctx.is_detached() {

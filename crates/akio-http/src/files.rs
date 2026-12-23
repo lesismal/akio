@@ -385,7 +385,7 @@ impl std::fmt::Debug for Files {
 
 /// The content of a cache entry: the bytes of a small file, or an open handle to a large one.
 enum Body {
-    Mem(Arc<[u8]>),
+    Mem(akio_buf::SharedBuf),
     File(Arc<fs::File>),
 }
 
@@ -2737,6 +2737,9 @@ impl Inner {
             match &c.body {
                 // HEAD sends no body: nothing to copy.
                 Body::Mem(_) if head => {}
+                Body::Mem(bytes) if offset == 0 && count as usize == bytes.len() => {
+                    r.shared = Some(bytes.clone());
+                }
                 Body::Mem(bytes) => {
                     r.body = bytes[offset as usize..(offset + count) as usize].to_vec();
                 }
@@ -3405,7 +3408,7 @@ mod tests {
         let p = dir.join("x.txt");
         fs::write(&p, "one").unwrap();
         let f = Files::new(&dir).check_interval(Duration::ZERO);
-        assert_eq!(get(&f, &p).body, b"one");
+        assert_eq!(get(&f, &p).body_bytes(), b"one");
         assert!(f.inner.fresh(&p, false).is_none());
         assert!(
             f.inner.watch.get().is_none(),
@@ -3423,7 +3426,7 @@ mod tests {
         fs::write(&p, "one").unwrap();
         // A zero interval: only a watched entry is ever fresh.
         let f = Files::new(&dir).watch(true).check_interval(Duration::ZERO);
-        assert_eq!(get(&f, &p).body, b"one");
+        assert_eq!(get(&f, &p).body_bytes(), b"one");
         let c = f.inner.fresh(&p, false).expect("a watched entry is fresh");
         assert!(c.watched.load(Ordering::Relaxed));
         drop(c);
@@ -3433,7 +3436,7 @@ mod tests {
         wait_until("a write to drop the entry", || {
             f.inner.fresh(&p, false).is_none()
         });
-        assert_eq!(get(&f, &p).body, b"two");
+        assert_eq!(get(&f, &p).body_bytes(), b"two");
         watched_soon(&f, &p);
 
         // A new compressed twin drops the original.
@@ -3459,7 +3462,7 @@ mod tests {
         assert_eq!(get(&f, &p).status, 404);
         fs::create_dir_all(&sub).unwrap();
         fs::write(&p, "three").unwrap();
-        assert_eq!(get(&f, &p).body, b"three");
+        assert_eq!(get(&f, &p).body_bytes(), b"three");
         // The re-created directories are watched anew.
         watched_soon(&f, &p);
         fs::write(&p, "four").unwrap();
@@ -3470,7 +3473,7 @@ mod tests {
         // A directory served as its index file.
         let a = dir.join("a");
         fs::write(a.join("index.html"), "idx").unwrap();
-        assert_eq!(get(&f, &a).body, b"idx");
+        assert_eq!(get(&f, &a).body_bytes(), b"idx");
         watched_soon(&f, &a);
         fs::remove_file(a.join("index.html")).unwrap();
         wait_until("a removed index to drop the directory", || {

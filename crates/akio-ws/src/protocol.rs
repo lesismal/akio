@@ -1,7 +1,17 @@
 //! Sans-io RFC 6455 framing: an incremental decoder that reassembles messages and enforces the
 //! protocol's rules, and frame encoders.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::deflate::Inflater;
+
+/// Process-wide ceiling on in-flight WebSocket fragmented-message reassembly and compressed
+/// frame buffers across all connections (`ws-fragment-bomb`, `ws-deflate-bomb`). Unfragmented,
+/// uncompressed frames take the `whole_message` fast path and never touch this counter.
+static GLOBAL_WS_MEM: AtomicUsize = AtomicUsize::new(0);
+const GLOBAL_WS_MEM_LIMIT: usize = 128 << 20;
+/// Maximum continuation frames allowed in a single fragmented WebSocket message.
+const MAX_WS_FRAGMENTS: u32 = 4096;
 
 /// Frame opcodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,13 +209,25 @@ pub struct Decoder {
     hdr: [u8; 14],
     hdr_len: usize,
     partial: Option<Partial>,
+    /// Number of continuation frames received for the current fragmented message.
+    fragments: u32,
+    /// Bytes currently charged by `self.partial` to [`GLOBAL_WS_MEM`].
+    charged: usize,
     /// Payload of the control frame being read.
     control: Vec<u8>,
+    /// Negotiated `permessage-deflate` client_no_context_takeover flag for lazy inflater creation.
+    pmd_no_ctx: Option<bool>,
     inflater: Option<Inflater>,
     /// Buffer of the compressed bytes of the last message, reused by the next compressed one.
     zbuf: Vec<u8>,
     /// Buffer of the last message, reused by the next one: a message costs no allocation.
     mbuf: Vec<u8>,
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        self.release_charge();
+    }
 }
 
 /// Largest buffer kept between messages for reuse; larger ones are freed.
@@ -332,10 +354,64 @@ impl Decoder {
             hdr: [0; 14],
             hdr_len: 0,
             partial: None,
+            fragments: 0,
+            charged: 0,
             control: Vec::new(),
+            pmd_no_ctx: None,
             inflater,
             zbuf: Vec::new(),
             mbuf: Vec::new(),
+        }
+    }
+
+    /// Like [`new`](Self::new), but allocates the `permessage-deflate` inflater lazily on the
+    /// first compressed frame (`RSV1=1`) instead of on the handshake.
+    pub(crate) fn new_lazy(
+        role: Role,
+        max_message: usize,
+        pmd_no_ctx: Option<bool>,
+    ) -> Decoder {
+        Decoder {
+            role,
+            max_message,
+            state: State::Header,
+            hdr: [0; 14],
+            hdr_len: 0,
+            partial: None,
+            fragments: 0,
+            charged: 0,
+            control: Vec::new(),
+            pmd_no_ctx,
+            inflater: None,
+            zbuf: Vec::new(),
+            mbuf: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn has_pmd(&self) -> bool {
+        self.inflater.is_some() || self.pmd_no_ctx.is_some()
+    }
+
+    #[inline]
+    fn charge(&mut self, add: usize) -> Result<(), ProtocolError> {
+        if add == 0 {
+            return Ok(());
+        }
+        let prev = GLOBAL_WS_MEM.fetch_add(add, Ordering::Relaxed);
+        if prev.saturating_add(add) > GLOBAL_WS_MEM_LIMIT {
+            GLOBAL_WS_MEM.fetch_sub(add, Ordering::Relaxed);
+            return Err(err(close::TOO_BIG, "message too big"));
+        }
+        self.charged += add;
+        Ok(())
+    }
+
+    #[inline]
+    fn release_charge(&mut self) {
+        let n = std::mem::take(&mut self.charged);
+        if n != 0 {
+            GLOBAL_WS_MEM.fetch_sub(n, Ordering::Relaxed);
         }
     }
 
@@ -674,11 +750,12 @@ impl Decoder {
                     return Err(err(close::PROTOCOL, "new message inside a fragmented one"));
                 }
                 if rsv1 {
-                    if self.inflater.is_none() {
+                    if !self.has_pmd() {
                         return Err(err(close::PROTOCOL, "RSV1 without permessage-deflate"));
                     }
                     compressed = true;
                 }
+                self.fragments = 0;
                 let buf = if compressed {
                     // Reuse the compressed buffer of the previous message.
                     std::mem::take(&mut self.zbuf)
@@ -711,6 +788,10 @@ impl Decoder {
                     None => return Err(err(close::PROTOCOL, "continuation without a message")),
                     Some(p) => compressed = p.compressed(),
                 }
+                self.fragments = self.fragments.saturating_add(1);
+                if self.fragments > MAX_WS_FRAGMENTS {
+                    return Err(err(close::TOO_BIG, "too many message fragments"));
+                }
             }
             _ => {}
         }
@@ -723,6 +804,13 @@ impl Decoder {
         if !opcode.is_control() {
             let have = self.partial.as_ref().map_or(0, Partial::len) as u64;
             if have + len > self.raw_limit(compressed) as u64 {
+                return Err(err(close::TOO_BIG, "message too big"));
+            }
+            if GLOBAL_WS_MEM
+                .load(Ordering::Relaxed)
+                .saturating_add(len.min(usize::MAX as u64) as usize)
+                > GLOBAL_WS_MEM_LIMIT
+            {
                 return Err(err(close::TOO_BIG, "message too big"));
             }
         }
@@ -753,10 +841,12 @@ impl Decoder {
             return Ok(());
         }
         let limit = self.raw_limit(self.partial.as_ref().is_some_and(Partial::compressed));
-        let p = self.partial.as_mut().expect("partial message");
-        if p.len().saturating_add(chunk.len()) > limit {
+        let cur_len = self.partial.as_ref().expect("partial message").len();
+        if cur_len.saturating_add(chunk.len()) > limit {
             return Err(err(close::TOO_BIG, "message too big"));
         }
+        self.charge(chunk.len())?;
+        let p = self.partial.as_mut().expect("partial message");
         match p {
             Partial::Text(u) => {
                 // Fail fast on invalid UTF-8, without waiting for the end of the message, and
@@ -792,7 +882,10 @@ impl Decoder {
         if !fin {
             return Ok(true);
         }
-        match self.partial.take().expect("partial message") {
+        let partial = self.partial.take().expect("partial message");
+        self.release_charge();
+        self.fragments = 0;
+        match partial {
             Partial::Text(u) => {
                 let r = match u.finish() {
                     Some(s) => Ok(f(EventRef::Text(s))),
@@ -807,7 +900,13 @@ impl Decoder {
                 mut buf,
             } => {
                 if compressed {
-                    let inf = self.inflater.as_mut().expect("inflater");
+                    let inf = match self.inflater.as_mut() {
+                        Some(inf) => inf,
+                        None => {
+                            let no_ctx = self.pmd_no_ctx.expect("inflater");
+                            self.inflater.insert(Inflater::new(no_ctx))
+                        }
+                    };
                     let inflated = inf.inflate(&buf, self.max_message).map_err(|e| match e {
                         crate::deflate::InflateError::TooBig => {
                             err(close::TOO_BIG, "message too big")
@@ -1488,5 +1587,29 @@ mod tests {
             "reserved {} bytes before any payload",
             d.mbuf.capacity()
         );
+    }
+
+    #[test]
+    fn fragment_count_limit_and_global_mem_cleanup() {
+        let mut d = Decoder::new_lazy(Role::Server, 16 << 20, Some(true));
+        let mut start = Vec::new();
+        encode_frame_masked(Opcode::Binary, false, false, b"ab", [1, 2, 3, 4], &mut start);
+        d.decode_ref(&start, |_| true).unwrap();
+        assert_eq!(d.charged, 2);
+        assert!(GLOBAL_WS_MEM.load(Ordering::Relaxed) >= 2);
+        let mut cont = Vec::new();
+        encode_frame_masked(Opcode::Continue, false, false, b"c", [1, 2, 3, 4], &mut cont);
+        let mut hit = None;
+        for _ in 0..=MAX_WS_FRAGMENTS + 2 {
+            if let Err(e) = d.decode_ref(&cont, |_| true) {
+                hit = Some(e);
+                break;
+            }
+        }
+        assert_eq!(hit.expect("fragment cap").code, close::TOO_BIG);
+        assert!(d.charged > 2);
+        assert!(GLOBAL_WS_MEM.load(Ordering::Relaxed) >= d.charged);
+        d.release_charge();
+        assert_eq!(d.charged, 0);
     }
 }

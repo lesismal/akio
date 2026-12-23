@@ -911,6 +911,9 @@ fn send_datagrams(items: &mut [DgramItem<'_, '_>]) {
 pub enum Part {
     /// Bytes to send.
     Bytes(Vec<u8>),
+    /// Shared, read-only bytes to send without copying per connection.
+    #[doc(hidden)]
+    Shared(SharedBuf),
     /// `len` bytes of a file from `offset`, sent with `sendfile(2)` where the transport allows.
     #[cfg(unix)]
     File {
@@ -1033,6 +1036,7 @@ fn parts_len(parts: &[Part]) -> usize {
         .iter()
         .map(|p| match p {
             Part::Bytes(b) => b.len(),
+            Part::Shared(_) => 0,
             #[cfg(unix)]
             Part::File { .. } => 0,
         })
@@ -3720,6 +3724,7 @@ impl ConnInner {
     fn send_part(&self, p: Part) -> Result<()> {
         match p {
             Part::Bytes(b) => self.send_owned(b),
+            Part::Shared(b) => self.send_shared(b),
             #[cfg(unix)]
             Part::File { file, offset, len } => self.send_file(file, offset, len),
         }
@@ -5478,5 +5483,17 @@ mod inline_tests {
         slot.fill(b"last".to_vec());
         assert_eq!(out(&c), b"last");
         assert!(c.inner().close_after_send_requested());
+    }
+
+    #[test]
+    fn fill_parts_sends_shared_without_copying() {
+        let c = conn();
+        let shared = SharedBuf::copy_from(b"shared-body");
+        let slot = c.reserve_response().unwrap();
+        slot.fill_parts(
+            vec![Part::Bytes(b"head:".to_vec()), Part::Shared(shared)],
+            false,
+        );
+        assert_eq!(out(&c), b"head:shared-body");
     }
 }
