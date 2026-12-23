@@ -1,14 +1,14 @@
 ---
-created_at: "2026-12-22T20:38:30+08:00"
+created_at: "2026-12-23T09:40:00+08:00"
 created_by: lesismal
-actor: agent:dsh
+actor: human
 branch: main
-commit: 7a9c25602
+commit: 199da4216
 sessions:
     - S20261208-031329
     - S20261222-044450
     - S20261222-174609
-    - S20261222-182236
+    - S20261222-215301
 ---
 
 ## S20261208-031329 [paused] Get an external security review of akio-crypto, akio-tls, the HTTP/1 and HTTP/2 parsers
@@ -25,8 +25,8 @@ sessions:
 - by lesismal (agent:dsh) [main], since 12-22 17:46, tasks M14-T12
 - last: Audit report gaps CLOSED: (1) second-check gap — check-002 group re-run solo (run-agents.cjs wrapper-name collision root-caused), adjudicated 21 cross-run verdict disagreements against the variants-pending expansion precedent (CI mutable-tag/unpinned-tool findings stay confirmed; MAX_PIECES-capped bittorrent pair refuted), all 58 recursive findings now checked: 27 confirmed (7 medium, 20 low), 5 primitive, 26 refuted. (2) location gap — all 16 bad-location findings verified FIXED at HEAD by 4 recite subagents (remediation commits 6cc70e5e8/10f25b6c6/0c376c597/01ba7584f moved the code; refs lacked crates/ prefix); citations corrected + remediation notes added. Final report rebuilt: 526 findings, 13 primitives, 235 owner-facts, 100 refuted, location 522 ok/4 soft/0 bad, NO GAPS. M14-T12: 3 of 7 mediums fixed (WebDAV PROPPATCH ops cap + in-loop prop cap; protobuf JSON value-count budget; io_uring accept canonicalization), tests green, uring cross-checked for Linux.
 
-## S20261222-182236 [open] Fix 22 confirmed low-severity recursive-variant findings
-- by lesismal (agent:dsh) [main], since 12-22 18:22, tasks M14-T13
-- last: Workspace gate after T12/T13: all binaries pass except akio-webrtc mdns ipv4_queries_are_placed_on_the_interface_they_arrived_on — verified pre-existing/environment-dependent (fails identically at 3b7b1289a; macOS VM-bridge interface interference; no akio-webrtc/sys code touched this session). Audit continuation complete: report clean (526 findings, no gaps), all 27 confirmed recursive-variant findings remediated.
+## S20261222-215301 [open] HttpArena 复测：gpu51 上 HTTPArena 更到官方最新，akio main 最新提交，与 aegon/viltrum/ntex/dusty/actix/fib 跑完整测试，出含 CPU/MEM 的报告
+- by lesismal (agent:dsh) [main], since 12-22 21:53, tasks 
+- last: HttpArena 3轮完整压测(27/27 rc=0, 零错) + akio三模式43项/resilience全部完成，gpu51服务与sysctl已恢复；报告已生成至 bench/results/httparena-2026-12-22/report.md。总分: akio-uring 14567(#1), akio-evloop 14325(#2), aegon 14318(#3), akio-steal 14081(#4), viltrum 13595(#5)。Resilience: steal 34/37, evloop 34/37, uring 33/37(OOM: slow-read/window-stall/ws-fragment-bomb, uring另OOM ws-deflate-bomb)
 
 Next todo: M15-T07 Benchmark: Crypto on aarch64
