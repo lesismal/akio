@@ -1,0 +1,122 @@
+{
+ "framework": "ntex",
+ "results": {
+  "baseline-4096": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 1123145.0,
+   "cpu": "771.9%",
+   "memory": "191MiB",
+   "connections": 4096,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "3650.0us",
+   "p99_latency": "4200.0us",
+   "p50_latency": "3620.0us"
+  },
+  "limited-conn-4096": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 805394.0,
+   "cpu": "744.8%",
+   "memory": "195MiB",
+   "connections": 4096,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "4590.0us",
+   "p99_latency": "7170.0us",
+   "p50_latency": "4590.0us"
+  },
+  "json-comp-4096": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 246567.0,
+   "cpu": "796.2%",
+   "memory": "204MiB",
+   "connections": 4096,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "16600.0us",
+   "p99_latency": "29700.0us",
+   "p50_latency": "16600.0us"
+  },
+  "json-comp-16384": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 232325.0,
+   "cpu": "782.1%",
+   "memory": "443MiB",
+   "connections": 16384,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "70220.0us",
+   "p99_latency": "104200.0us",
+   "p50_latency": "69300.0us"
+  },
+  "json-tls-4096": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 334780.0,
+   "cpu": "653.3%",
+   "memory": "219MiB",
+   "connections": 4096,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "13350.0us"
+  },
+  "static-tls-1024": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 300261.0,
+   "cpu": "612.8%",
+   "memory": "131MiB",
+   "connections": 1024,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "2530.0us"
+  },
+  "async-db-1024": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 85018.0,
+   "cpu": "359.6%",
+   "memory": "196MiB",
+   "connections": 1024,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "12040.0us",
+   "p99_latency": "40300.0us",
+   "p50_latency": "7660.0us"
+  },
+  "latency-10k-1024": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 9974.0,
+   "cpu": "10.2%",
+   "memory": "70MiB",
+   "connections": 1024,
+   "bandwidth": "0",
+   "status_2xx": 199660,
+   "avg_latency": "43.9us",
+   "p99_latency": "51.0us",
+   "p50_latency": "35.0us",
+   "cpu_per_req_us": 10.36,
+   "rate_ratio": 0.9974,
+   "target_rate": 10000,
+   "cpu_usec": 2069999.9999999998
+  },
+  "async-16384": {
+   "framework": "ntex",
+   "language": "",
+   "rps": 704356.0,
+   "cpu": "777.8%",
+   "memory": "415MiB",
+   "connections": 16384,
+   "bandwidth": "0",
+   "status_2xx": 0,
+   "avg_latency": "23310.0us",
+   "p99_latency": "26600.0us",
+   "p50_latency": "24000.0us"
+  }
+ }
+}

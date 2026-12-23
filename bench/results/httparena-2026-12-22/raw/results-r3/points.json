@@ -1,0 +1,213 @@
+{
+ "family": {
+  "Gateway": "gw",
+  "HTTP/2": "h2",
+  "HTTP/3": "h3",
+  "gRPC": "grpc",
+  "WebSocket": "ws",
+  "Database": "db"
+ },
+ "cmp_factor": {
+  "akio-steal": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "akio-evloop": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "akio-uring": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "aegon": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "viltrum": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "ntex": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "dusty": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "actix": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  },
+  "fib": {
+   "h1": 1.0,
+   "h2": 1.0,
+   "h3": 1.0,
+   "grpc": 1.0,
+   "ws": 1.0
+  }
+ },
+ "points": {
+  "actix": {
+   "baseline": 712.6,
+   "limited-conn": 857.9,
+   "latency-10k": 871.9,
+   "json-comp": 403.9,
+   "json-tls": 849.5,
+   "async-db": 927.1,
+   "baseline-h2": 198.9,
+   "static-h2": 190.0
+  },
+  "aegon": {
+   "baseline": 1000.0,
+   "limited-conn": 996.0,
+   "latency-10k": 1000.0,
+   "json-comp": 742.3,
+   "json-tls": 992.6,
+   "baseline-h2": 843.9,
+   "static-h2": 990.4,
+   "baseline-h2c": 897.7,
+   "json-h2c": 1000.0,
+   "baseline-h3": 950.0,
+   "static-h3": 1000.0,
+   "unary-grpc": 926.2,
+   "unary-grpc-tls": 895.1,
+   "echo-ws": 1000.0,
+   "echo-ws-pipeline": 996.1,
+   "echo-ws-limited": 996.4
+  },
+  "akio-evloop": {
+   "baseline": 874.9,
+   "limited-conn": 995.0,
+   "latency-10k": 930.0,
+   "json-comp": 950.5,
+   "json-tls": 980.5,
+   "baseline-h2": 995.6,
+   "static-h2": 997.2,
+   "baseline-h2c": 1000.0,
+   "json-h2c": 755.3,
+   "baseline-h3": 975.0,
+   "static-h3": 999.5,
+   "unary-grpc": 1000.0,
+   "unary-grpc-tls": 1000.0,
+   "echo-ws": 892.8,
+   "echo-ws-pipeline": 925.5,
+   "echo-ws-limited": 1000.0
+  },
+  "akio-steal": {
+   "baseline": 839.3,
+   "limited-conn": 977.5,
+   "latency-10k": 875.2,
+   "json-comp": 943.1,
+   "json-tls": 1000.0,
+   "baseline-h2": 982.5,
+   "static-h2": 984.6,
+   "baseline-h2c": 999.3,
+   "json-h2c": 756.0,
+   "baseline-h3": 975.9,
+   "static-h3": 999.0,
+   "unary-grpc": 996.2,
+   "unary-grpc-tls": 995.6,
+   "echo-ws": 862.8,
+   "echo-ws-pipeline": 894.3,
+   "echo-ws-limited": 985.0
+  },
+  "akio-uring": {
+   "baseline": 987.1,
+   "limited-conn": 989.7,
+   "latency-10k": 918.5,
+   "json-comp": 1000.0,
+   "json-tls": 993.4,
+   "baseline-h2": 988.4,
+   "static-h2": 1000.0,
+   "baseline-h2c": 999.1,
+   "json-h2c": 762.5,
+   "baseline-h3": 975.1,
+   "static-h3": 996.0,
+   "unary-grpc": 996.1,
+   "unary-grpc-tls": 995.0,
+   "echo-ws": 975.8,
+   "echo-ws-pipeline": 1000.0,
+   "echo-ws-limited": 995.2
+  },
+  "dusty": {
+   "baseline": 844.4,
+   "limited-conn": 957.3,
+   "latency-10k": 822.9,
+   "json-comp": 435.3,
+   "json-tls": 747.5,
+   "async-db": 932.1,
+   "echo-ws": 902.1,
+   "echo-ws-pipeline": 869.5,
+   "echo-ws-limited": 988.1
+  },
+  "fib": {
+   "baseline": 717.1,
+   "limited-conn": 871.2,
+   "latency-10k": 652.2,
+   "json-comp": 320.7,
+   "json-tls": 761.6,
+   "async-db": 924.1,
+   "baseline-h2": 510.7,
+   "static-h2": 748.8,
+   "baseline-h2c": 505.2,
+   "json-h2c": 266.6,
+   "baseline-h3": 907.1,
+   "static-h3": 942.1,
+   "unary-grpc": 463.0,
+   "unary-grpc-tls": 467.3
+  },
+  "ntex": {
+   "baseline": 908.4,
+   "limited-conn": 979.5,
+   "latency-10k": 898.7,
+   "json-comp": 710.8,
+   "json-tls": 779.1,
+   "async-db": 931.4
+  },
+  "viltrum": {
+   "baseline": 977.8,
+   "limited-conn": 1000.0,
+   "latency-10k": 905.0,
+   "json-comp": 765.0,
+   "json-tls": 945.7,
+   "async-db": 1000.0,
+   "baseline-h2": 1000.0,
+   "static-h2": 539.6,
+   "baseline-h2c": 991.4,
+   "json-h2c": 598.2,
+   "baseline-h3": 1000.0,
+   "static-h3": 950.6,
+   "unary-grpc": 951.2,
+   "unary-grpc-tls": 940.8,
+   "echo-ws": 967.1,
+   "echo-ws-pipeline": 968.9,
+   "echo-ws-limited": 985.3
+  }
+ }
+}

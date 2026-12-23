@@ -1,0 +1,176 @@
+{
+ "akio-uring": {
+  "h1": {
+   "score": 3883.2,
+   "rank": 1
+  },
+  "h2": {
+   "score": 3746.3,
+   "rank": 2
+  },
+  "h3": {
+   "score": 1969.0,
+   "rank": 2
+  },
+  "grpc": {
+   "score": 1997.5,
+   "rank": 3
+  },
+  "ws": {
+   "score": 2955.7,
+   "rank": 2
+  }
+ },
+ "aegon": {
+  "h1": {
+   "score": 3860.9,
+   "rank": 2
+  },
+  "h2": {
+   "score": 3708.7,
+   "rank": 4
+  },
+  "h3": {
+   "score": 1964.0,
+   "rank": 4
+  },
+  "grpc": {
+   "score": 1812.8,
+   "rank": 5
+  },
+  "ws": {
+   "score": 2985.3,
+   "rank": 1
+  }
+ },
+ "akio-evloop": {
+  "h1": {
+   "score": 3790.0,
+   "rank": 3
+  },
+  "h2": {
+   "score": 3752.9,
+   "rank": 1
+  },
+  "h3": {
+   "score": 1967.4,
+   "rank": 3
+  },
+  "grpc": {
+   "score": 2000.0,
+   "rank": 1
+  },
+  "ws": {
+   "score": 2814.8,
+   "rank": 4
+  }
+ },
+ "viltrum": {
+  "h1": {
+   "score": 3714.5,
+   "rank": 4
+  },
+  "h2": {
+   "score": 3115.3,
+   "rank": 5
+  },
+  "h3": {
+   "score": 1941.7,
+   "rank": 5
+  },
+  "grpc": {
+   "score": 1892.3,
+   "rank": 4
+  },
+  "ws": {
+   "score": 2936.0,
+   "rank": 3
+  },
+  "db": {
+   "score": 1000.0,
+   "rank": 1
+  }
+ },
+ "akio-steal": {
+  "h1": {
+   "score": 3646.1,
+   "rank": 5
+  },
+  "h2": {
+   "score": 3719.6,
+   "rank": 3
+  },
+  "h3": {
+   "score": 1972.8,
+   "rank": 1
+  },
+  "grpc": {
+   "score": 1999.3,
+   "rank": 2
+  },
+  "ws": {
+   "score": 2727.2,
+   "rank": 6
+  }
+ },
+ "ntex": {
+  "h1": {
+   "score": 3528.9,
+   "rank": 6
+  },
+  "db": {
+   "score": 915.4,
+   "rank": 3
+  }
+ },
+ "dusty": {
+  "h1": {
+   "score": 3207.6,
+   "rank": 7
+  },
+  "ws": {
+   "score": 2763.5,
+   "rank": 5
+  },
+  "db": {
+   "score": 915.8,
+   "rank": 2
+  }
+ },
+ "actix": {
+  "h1": {
+   "score": 3087.0,
+   "rank": 8
+  },
+  "h2": {
+   "score": 377.8,
+   "rank": 7
+  },
+  "db": {
+   "score": 911.0,
+   "rank": 4
+  }
+ },
+ "fib": {
+  "h1": {
+   "score": 2768.7,
+   "rank": 9
+  },
+  "h2": {
+   "score": 2019.4,
+   "rank": 6
+  },
+  "h3": {
+   "score": 1847.3,
+   "rank": 6
+  },
+  "grpc": {
+   "score": 926.8,
+   "rank": 6
+  },
+  "db": {
+   "score": 907.4,
+   "rank": 5
+  }
+ }
+}
