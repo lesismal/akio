@@ -69,7 +69,7 @@ impl Proxy {
     }
 
     /// `url` (`http://[user:password@]host[:port]`, port 80 by default; `host:port` alone also
-    /// works; or a SOCKS URL, see the [module docs](self)) for every target.
+    /// works; or a SOCKS URL, see the `proxy` module docs) for every target.
     pub fn all(url: &str) -> io::Result<Proxy> {
         let s = ProxyServer::parse(url)?;
         Ok(Proxy {
@@ -265,7 +265,7 @@ impl ProxyServer {
         )
     }
 
-    /// Parses a proxy URL (see the [module docs](self)).
+    /// Parses a proxy URL (see the `proxy` module docs).
     pub fn parse(url: &str) -> io::Result<ProxyServer> {
         let bad = |why: &str| {
             io::Error::new(
