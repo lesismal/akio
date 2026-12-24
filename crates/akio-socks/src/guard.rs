@@ -593,7 +593,11 @@ mod tests {
     fn expired_and_cancelled_lookups_are_discarded() {
         for (deadline, cancelled) in [
             (
-                Some(Instant::now().checked_sub(Duration::from_millis(1)).unwrap()),
+                Some(
+                    Instant::now()
+                        .checked_sub(Duration::from_millis(1))
+                        .unwrap(),
+                ),
                 false,
             ),
             (None, true),
@@ -644,7 +648,10 @@ mod tests {
         let w1 = Watch::start_on(dog, 20, c1.clone(), &slot1, [50, 0, 0]);
         w1.on_fire(Box::new(|| panic!("boom on_fire")));
         closed_after(&c1, Duration::from_secs(3)).expect("c1 closed");
-        assert!(!up1.is_open(), "upstream must be closed even when on_fire panics");
+        assert!(
+            !up1.is_open(),
+            "upstream must be closed even when on_fire panics"
+        );
 
         // 2. on_connect_timeout panics: client is still closed, watchdog keeps running.
         let slot2 = UpstreamSlot::default();

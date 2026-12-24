@@ -276,6 +276,8 @@ pub fn akio_ws::protocol::Decoder::decode_ref(&mut self, &[u8], impl core::ops::
 pub fn akio_ws::protocol::Decoder::new(akio_ws::protocol::Role, usize, core::option::Option<akio_ws::deflate::Inflater>) -> akio_ws::protocol::Decoder
 impl core::fmt::Debug for akio_ws::protocol::Decoder
 pub fn akio_ws::protocol::Decoder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for akio_ws::protocol::Decoder
+pub fn akio_ws::protocol::Decoder::drop(&mut self)
 impl core::marker::Send for akio_ws::protocol::Decoder
 impl core::marker::Sync for akio_ws::protocol::Decoder
 impl core::marker::Unpin for akio_ws::protocol::Decoder

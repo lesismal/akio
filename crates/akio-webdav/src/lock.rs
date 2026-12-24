@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn bounded() {
         assert_eq!(MemLocks::default().max(), DEFAULT_MAX_LOCKS);
-        assert!(DEFAULT_MAX_LOCKS < usize::MAX);
+        const { assert!(DEFAULT_MAX_LOCKS < usize::MAX) };
         let m = MemLocks::new(2);
         let a = m.lock(new("/a", false, true)).unwrap();
         m.lock(new("/b", false, true)).unwrap();

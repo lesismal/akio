@@ -121,7 +121,9 @@ fn run_check(k2048: &rsa::PrivateKey, k4096: &rsa::PrivateKey, pub2048_pem: &str
             let pt = k.decrypt_oaep(hash, &ct, b"").expect("decrypt_oaep");
             assert_eq!(pt, msg, "roundtrip mismatch for rsa{bits} {hash:?}");
         }
-        let sig = k.sign_pkcs1v15(HashAlg::Sha256, msg).expect("sign_pkcs1v15");
+        let sig = k
+            .sign_pkcs1v15(HashAlg::Sha256, msg)
+            .expect("sign_pkcs1v15");
         k.public_key()
             .verify_pkcs1v15(HashAlg::Sha256, msg, &sig)
             .expect("verify_pkcs1v15");
@@ -176,59 +178,114 @@ fn run_case(
         "rsa2048_enc_sha1" => {
             let pk = k2048.public_key();
             bench(case, ms, || {
-                black_box(pk.encrypt_oaep(HashAlg::Sha1, black_box(msg), b"").expect("enc"));
+                black_box(
+                    pk.encrypt_oaep(HashAlg::Sha1, black_box(msg), b"")
+                        .expect("enc"),
+                );
             });
         }
         "rsa2048_enc_sha256" => {
             let pk = k2048.public_key();
             bench(case, ms, || {
-                black_box(pk.encrypt_oaep(HashAlg::Sha256, black_box(msg), b"").expect("enc"));
+                black_box(
+                    pk.encrypt_oaep(HashAlg::Sha256, black_box(msg), b"")
+                        .expect("enc"),
+                );
             });
         }
         "rsa2048_dec_sha1" => {
-            let ct = k2048.public_key().encrypt_oaep(HashAlg::Sha1, msg, b"").expect("enc");
-            assert_eq!(k2048.decrypt_oaep(HashAlg::Sha1, &ct, b"").expect("dec"), msg);
+            let ct = k2048
+                .public_key()
+                .encrypt_oaep(HashAlg::Sha1, msg, b"")
+                .expect("enc");
+            assert_eq!(
+                k2048.decrypt_oaep(HashAlg::Sha1, &ct, b"").expect("dec"),
+                msg
+            );
             bench(case, ms, || {
-                black_box(k2048.decrypt_oaep(HashAlg::Sha1, black_box(&ct), b"").expect("dec"));
+                black_box(
+                    k2048
+                        .decrypt_oaep(HashAlg::Sha1, black_box(&ct), b"")
+                        .expect("dec"),
+                );
             });
         }
         "rsa2048_dec_sha256" => {
-            let ct = k2048.public_key().encrypt_oaep(HashAlg::Sha256, msg, b"").expect("enc");
-            assert_eq!(k2048.decrypt_oaep(HashAlg::Sha256, &ct, b"").expect("dec"), msg);
+            let ct = k2048
+                .public_key()
+                .encrypt_oaep(HashAlg::Sha256, msg, b"")
+                .expect("enc");
+            assert_eq!(
+                k2048.decrypt_oaep(HashAlg::Sha256, &ct, b"").expect("dec"),
+                msg
+            );
             bench(case, ms, || {
-                black_box(k2048.decrypt_oaep(HashAlg::Sha256, black_box(&ct), b"").expect("dec"));
+                black_box(
+                    k2048
+                        .decrypt_oaep(HashAlg::Sha256, black_box(&ct), b"")
+                        .expect("dec"),
+                );
             });
         }
         "rsa4096_enc_sha1" => {
             let pk = k4096.public_key();
             bench(case, ms, || {
-                black_box(pk.encrypt_oaep(HashAlg::Sha1, black_box(msg), b"").expect("enc"));
+                black_box(
+                    pk.encrypt_oaep(HashAlg::Sha1, black_box(msg), b"")
+                        .expect("enc"),
+                );
             });
         }
         "rsa4096_enc_sha256" => {
             let pk = k4096.public_key();
             bench(case, ms, || {
-                black_box(pk.encrypt_oaep(HashAlg::Sha256, black_box(msg), b"").expect("enc"));
+                black_box(
+                    pk.encrypt_oaep(HashAlg::Sha256, black_box(msg), b"")
+                        .expect("enc"),
+                );
             });
         }
         "rsa4096_dec_sha1" => {
-            let ct = k4096.public_key().encrypt_oaep(HashAlg::Sha1, msg, b"").expect("enc");
-            assert_eq!(k4096.decrypt_oaep(HashAlg::Sha1, &ct, b"").expect("dec"), msg);
+            let ct = k4096
+                .public_key()
+                .encrypt_oaep(HashAlg::Sha1, msg, b"")
+                .expect("enc");
+            assert_eq!(
+                k4096.decrypt_oaep(HashAlg::Sha1, &ct, b"").expect("dec"),
+                msg
+            );
             bench(case, ms, || {
-                black_box(k4096.decrypt_oaep(HashAlg::Sha1, black_box(&ct), b"").expect("dec"));
+                black_box(
+                    k4096
+                        .decrypt_oaep(HashAlg::Sha1, black_box(&ct), b"")
+                        .expect("dec"),
+                );
             });
         }
         "rsa4096_dec_sha256" => {
-            let ct = k4096.public_key().encrypt_oaep(HashAlg::Sha256, msg, b"").expect("enc");
-            assert_eq!(k4096.decrypt_oaep(HashAlg::Sha256, &ct, b"").expect("dec"), msg);
+            let ct = k4096
+                .public_key()
+                .encrypt_oaep(HashAlg::Sha256, msg, b"")
+                .expect("enc");
+            assert_eq!(
+                k4096.decrypt_oaep(HashAlg::Sha256, &ct, b"").expect("dec"),
+                msg
+            );
             bench(case, ms, || {
-                black_box(k4096.decrypt_oaep(HashAlg::Sha256, black_box(&ct), b"").expect("dec"));
+                black_box(
+                    k4096
+                        .decrypt_oaep(HashAlg::Sha256, black_box(&ct), b"")
+                        .expect("dec"),
+                );
             });
         }
         "rsa2048_pem_enc_sha1" => {
             bench(case, ms, || {
                 let pk = rsa::PublicKey::from_pem(black_box(pub2048_pem)).expect("from_pem");
-                black_box(pk.encrypt_oaep(HashAlg::Sha1, black_box(msg), b"").expect("enc"));
+                black_box(
+                    pk.encrypt_oaep(HashAlg::Sha1, black_box(msg), b"")
+                        .expect("enc"),
+                );
             });
         }
         "rsa2048_verify_sha256" => {
@@ -241,7 +298,11 @@ fn run_case(
         }
         "rsa2048_sign_sha256" => {
             bench(case, ms, || {
-                black_box(k2048.sign_pkcs1v15(HashAlg::Sha256, black_box(msg)).expect("sign"));
+                black_box(
+                    k2048
+                        .sign_pkcs1v15(HashAlg::Sha256, black_box(msg))
+                        .expect("sign"),
+                );
             });
         }
         "rsa4096_verify_sha256" => {
@@ -254,7 +315,11 @@ fn run_case(
         }
         "rsa4096_sign_sha256" => {
             bench(case, ms, || {
-                black_box(k4096.sign_pkcs1v15(HashAlg::Sha256, black_box(msg)).expect("sign"));
+                black_box(
+                    k4096
+                        .sign_pkcs1v15(HashAlg::Sha256, black_box(msg))
+                        .expect("sign"),
+                );
             });
         }
         other => {

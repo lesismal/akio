@@ -212,7 +212,13 @@ fn literal_slice(dst: &mut [u8], mut d: usize, lit: &[u8]) -> usize {
 
 #[inline]
 #[allow(clippy::cast_possible_truncation)]
-fn literal_slice_in(src: &[u8], lit_start: usize, lit_end: usize, dst: &mut [u8], d: usize) -> usize {
+fn literal_slice_in(
+    src: &[u8],
+    lit_start: usize,
+    lit_end: usize,
+    dst: &mut [u8],
+    d: usize,
+) -> usize {
     let len = lit_end - lit_start;
     if len <= 16 && lit_start + 16 <= src.len() && d + 17 <= dst.len() {
         dst[d] = ((len - 1) as u8) << 2;
@@ -494,12 +500,7 @@ fn decompress_body(data: &[u8], out: &mut Out, start: usize, end: usize) -> Resu
                 let len = usize::from(entry & 0x7F);
                 let extra = usize::from((entry >> 7) & 7);
                 let hi = usize::from(entry >> 10) << 8;
-                let word = u32::from_le_bytes([
-                    data[i + 1],
-                    data[i + 2],
-                    data[i + 3],
-                    data[i + 4],
-                ]);
+                let word = u32::from_le_bytes([data[i + 1], data[i + 2], data[i + 3], data[i + 4]]);
                 let off = hi | ((word & WORD_MASK[extra]) as usize);
                 i += 1 + extra;
                 if off == 0 || off > pos - start {
@@ -716,7 +717,9 @@ mod tests {
     fn literal_over_64k_round_trips() {
         // A single raw Snappy literal larger than the 64 KiB pre-zeroed frontier must grow
         // `Out::buf` to cover `pos + len`, not clamp to `pos + 64 KiB`.
-        let payload: Vec<u8> = (0..70_000usize).map(|i| ((i * 73) ^ (i >> 3)) as u8).collect();
+        let payload: Vec<u8> = (0..70_000usize)
+            .map(|i| ((i * 73) ^ (i >> 3)) as u8)
+            .collect();
         let mut encoded = Vec::with_capacity(10 + payload.len());
         let mut hdr = [0u8; 5];
         #[allow(clippy::cast_possible_truncation)]
@@ -760,7 +763,10 @@ mod tests {
             Err(Error::Truncated)
         );
         // Header alone with no elements fails with SizeMismatch without preallocating 1 GiB.
-        assert_eq!(decompress(&raw_truncated[..hlen], limit), Err(Error::SizeMismatch));
+        assert_eq!(
+            decompress(&raw_truncated[..hlen], limit),
+            Err(Error::SizeMismatch)
+        );
 
         // Xerial-framed block declaring 1 GiB with truncated literal also avoids preallocation.
         let mut framed = Vec::new();
@@ -770,9 +776,6 @@ mod tests {
         #[allow(clippy::cast_possible_truncation)]
         framed.extend_from_slice(&(block.len() as u32).to_be_bytes());
         framed.extend_from_slice(block);
-        assert_eq!(
-            crate::decompress_any(&framed, limit),
-            Err(Error::Truncated)
-        );
+        assert_eq!(crate::decompress_any(&framed, limit), Err(Error::Truncated));
     }
 }

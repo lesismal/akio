@@ -72,7 +72,7 @@ pub(crate) fn join_packets(pkts: &[(Vec<u8>, bool)], ts_step: bool) -> Vec<u8> {
 pub(crate) fn expected_output(kind: CodecKind, frame: &[u8]) -> Vec<u8> {
     let annexb = |keep: fn(&[u8]) -> bool| {
         let mut out = Vec::new();
-        for n in annexb_nals(frame).into_iter().filter(|n| keep(n)) {
+        for n in annexb_nals(frame).filter(|n| keep(n)) {
             out.extend_from_slice(&START_CODE);
             out.extend_from_slice(n);
         }

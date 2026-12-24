@@ -1756,7 +1756,12 @@ mod tests {
         assert!(srv.0.auth_blocked(ip, now).is_some());
         assert!(
             srv.0
-                .auth_blocked(ip, now + AUTH_LOCKOUT - Duration::from_millis(1))
+                .auth_blocked(
+                    ip,
+                    (now + AUTH_LOCKOUT)
+                        .checked_sub(Duration::from_millis(1))
+                        .unwrap()
+                )
                 .is_some()
         );
         assert!(srv.0.auth_blocked(ip, now + AUTH_LOCKOUT).is_none());

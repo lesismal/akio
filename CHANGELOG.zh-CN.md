@@ -10,6 +10,8 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-24
+
 ### 安全与抗压：HttpArena 43/43 抗压加固
 
 - **akio-core、akio-http、akio-h3**：静态文件缓存（`Files`）在 HTTP/1.1、HTTP/2 与
@@ -123,8 +125,6 @@ akio 的所有重要变更都记录在这里。格式遵循
   `H3Error::TooManyQueued`）并给排队的上传设截止时间；BitTorrent 仅在来源主机相同时才
   替换断言 id 与现有 peer 相同的连接。CI 工具版本固定，interop、OTel 与 sanitizers 套件
   的全部可变容器镜像按摘要固定。全程补充回归测试，受影响 crate 的测试与 clippy 通过。
-
-## [1.0.0] - 2026-12-19
 
 ### 打包：引擎以 `akio-rs` 发布
 

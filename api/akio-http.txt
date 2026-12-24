@@ -894,10 +894,12 @@ impl core::marker::Sync for akio_http::middleware::StreamCompress
 impl core::marker::Unpin for akio_http::middleware::StreamCompress
 impl core::panic::unwind_safe::RefUnwindSafe for akio_http::middleware::StreamCompress
 impl core::panic::unwind_safe::UnwindSafe for akio_http::middleware::StreamCompress
+pub const akio_http::middleware::LIMITER_MAX_CLIENTS: usize
 pub fn akio_http::middleware::compress(akio_http::middleware::Compress) -> impl akio_http::Middleware
 pub fn akio_http::middleware::compressible(&str) -> bool
 pub fn akio_http::middleware::cors(akio_http::middleware::Cors) -> impl akio_http::Middleware
 pub fn akio_http::middleware::csrf() -> impl akio_http::Middleware
+pub fn akio_http::middleware::csrf_with_key(&[u8]) -> impl akio_http::Middleware + use<>
 pub fn akio_http::middleware::etag() -> impl akio_http::Middleware
 pub fn akio_http::middleware::limiter(f64, u32) -> impl akio_http::Middleware
 pub fn akio_http::middleware::logger(impl core::ops::function::Fn(&akio_http::middleware::LogRecord) + core::marker::Send + core::marker::Sync + 'static) -> impl akio_http::Middleware

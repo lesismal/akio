@@ -900,12 +900,7 @@ impl DebugSlot {
             if cur >= max {
                 return None;
             }
-            match counter.compare_exchange_weak(
-                cur,
-                cur + 1,
-                Ordering::AcqRel,
-                Ordering::Relaxed,
-            ) {
+            match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Relaxed) {
                 Ok(_) => return Some(DebugSlot(counter.clone())),
                 Err(next) => cur = next,
             }
@@ -1045,8 +1040,8 @@ mod tests {
     };
 
     use super::{
-        DEBUG_AUTH_MAX_FAILS, DEBUG_AUTH_MAX_PEERS, DEBUG_AUTH_WINDOW, DebugAuthLimiter,
-        DebugSlot, MAX_CONNS_GATHERS, log_escaped,
+        DEBUG_AUTH_MAX_FAILS, DEBUG_AUTH_MAX_PEERS, DEBUG_AUTH_WINDOW, DebugAuthLimiter, DebugSlot,
+        MAX_CONNS_GATHERS, log_escaped,
     };
 
     #[test]

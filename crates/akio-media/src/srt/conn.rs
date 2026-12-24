@@ -1429,18 +1429,15 @@ impl Conn {
             Some(k) if &k.salt == salt && k.key_len == len => k.kek.clone(),
             _ => derive_kek(&pass, salt, len),
         });
-        let mut km = match res {
-            Ok(km) => km,
-            Err(_) => {
-                self.send_control(
-                    now,
-                    CTRL_USER,
-                    EXT_KMRSP,
-                    0,
-                    &KM_STATE_BADSECRET.to_be_bytes(),
-                );
-                return;
-            }
+        let Ok(mut km) = res else {
+            self.send_control(
+                now,
+                CTRL_USER,
+                EXT_KMRSP,
+                0,
+                &KM_STATE_BADSECRET.to_be_bytes(),
+            );
+            return;
         };
         if self.km_seen.contains(&km.salt) {
             // A replayed handshake KMREQ or an earlier refresh must not roll the keys back.

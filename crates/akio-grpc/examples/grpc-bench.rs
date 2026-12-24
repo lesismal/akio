@@ -297,11 +297,7 @@ fn run_client(args: &[String]) -> std::io::Result<()> {
     let req_bytes = codec::encode(&req_msg);
     let base = format!("http://{addr}");
 
-    let engine = Arc::new(
-        Engine::builder()
-            .client_threads(client_threads)
-            .build()?,
-    );
+    let engine = Arc::new(Engine::builder().client_threads(client_threads).build()?);
     engine.start()?;
 
     let stop = Arc::new(AtomicBool::new(false));

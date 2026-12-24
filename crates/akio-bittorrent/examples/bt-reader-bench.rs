@@ -51,13 +51,12 @@ fn cfg() -> ClientConfig {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mode = args.first().map(String::as_str).unwrap_or("reader");
+    let mode = args.first().map_or("reader", String::as_str);
     let mib: usize = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(32);
     let range: usize = args
         .get(2)
         .and_then(|a| a.parse::<usize>().ok())
-        .map(|k| k << 10)
-        .unwrap_or(4 << 20);
+        .map_or(4 << 20, |k| k << 10);
     let rate: u64 = args.get(3).and_then(|a| a.parse().ok()).unwrap_or(16384);
 
     let payload = data(mib << 20);
@@ -72,7 +71,7 @@ fn main() {
     sc.rate_limits = RateLimits::new(Some(rate * 1024), None);
     let seed = Client::new(sc).expect("seeder");
     let mut o = AddOptions::default();
-    o.storage = Some(Arc::new(MemoryStorage::with_data(payload.clone())));
+    o.storage = Some(Arc::new(MemoryStorage::with_data(payload)));
     let st = seed.add_torrent(mi.clone(), o).expect("seed torrent");
     assert!(st.wait_complete(Duration::from_secs(10)), "seeder check");
     let addr: SocketAddr = seed.listen_addr();
@@ -105,7 +104,7 @@ fn main() {
 
     // The first byte: a 1-byte read at offset 0 (its piece must be downloaded).
     {
-        let tx2 = tx.clone();
+        let tx2 = tx;
         r.read_at(0, 1, move |res| {
             res.expect("first byte");
             let _ = tx2.send((usize::MAX, start.elapsed().as_secs_f64() * 1e3));

@@ -21,7 +21,11 @@
 
 mod dynamic;
 
-use std::{collections::{HashMap, HashSet}, fmt, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    sync::Arc,
+};
 
 pub use dynamic::{DynamicMessage, MapKey, Value};
 
@@ -296,7 +300,7 @@ impl DescriptorPool {
                     .contains_key(f.name.as_deref().unwrap_or_default())
             })
             .collect();
-        let mut dedup = std::collections::HashSet::new();
+        let mut dedup = HashSet::new();
         pending.retain(|f| dedup.insert(f.name.clone().unwrap_or_default()));
         if pending.is_empty() {
             return Ok(());
@@ -320,8 +324,7 @@ impl DescriptorPool {
         for (i, f) in pending.iter().enumerate() {
             by_name.insert(f.name.as_deref().unwrap_or_default(), i);
         }
-        let in_pool: std::collections::HashSet<&str> =
-            self.inner.file_by_name.keys().map(String::as_str).collect();
+        let in_pool: HashSet<&str> = self.inner.file_by_name.keys().map(String::as_str).collect();
         let missing: Vec<String> = pending
             .iter()
             .flat_map(|f| f.dependency.iter())

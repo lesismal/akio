@@ -1008,7 +1008,10 @@ mod tests {
         let mut empty_nal = base.clone();
         empty_nal[22] = 1;
         empty_nal.extend_from_slice(&[0x80 | NAL_SPS, 0, 1, 0, 0]);
-        assert!(matches!(Config::parse(&empty_nal), Err(CodecError::Invalid(_))));
+        assert!(matches!(
+            Config::parse(&empty_nal),
+            Err(CodecError::Invalid(_))
+        ));
 
         // Exceeding MAX_CONFIG_NALUS is rejected before allocating.
         let mut too_many = base.clone();
@@ -1019,7 +1022,10 @@ mod tests {
         for _ in 0..over {
             too_many.extend_from_slice(&[0, 1, 0x44]);
         }
-        assert!(matches!(Config::parse(&too_many), Err(CodecError::Invalid(_))));
+        assert!(matches!(
+            Config::parse(&too_many),
+            Err(CodecError::Invalid(_))
+        ));
 
         // Exceeding MAX_CONFIG_ARRAYS is rejected.
         let mut too_many_arrays = base;

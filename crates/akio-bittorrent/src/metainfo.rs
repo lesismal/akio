@@ -1890,10 +1890,7 @@ mod tests {
             .with("info", bencode::decode(base.info.raw()).unwrap())
             .with("url-list", Value::List(urls));
         let parsed = MetaInfo::parse(&bencode::encode(&raw)).unwrap();
-        assert_eq!(
-            parsed.url_list.len(),
-            crate::client::webseed::MAX_WEB_SEEDS
-        );
+        assert_eq!(parsed.url_list.len(), crate::client::webseed::MAX_WEB_SEEDS);
         assert_eq!(parsed.url_list[0], "http://seed.example/0");
         assert_eq!(parsed.url_list[1], "http://seed.example/1");
     }

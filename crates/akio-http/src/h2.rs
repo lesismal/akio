@@ -1103,9 +1103,7 @@ impl Core {
                 // Everything queued is written.
                 if st.end_pending {
                     if let Some(tr) = st.trailers.take() {
-                        if self
-                            .queued_mem
-                            .saturating_add(headers_wire_estimate(&tr))
+                        if self.queued_mem.saturating_add(headers_wire_estimate(&tr))
                             > self.cfg.max_conn_pending_bytes
                         {
                             over = true;
@@ -3439,10 +3437,7 @@ mod tests {
             fn on_data(&mut self, _c: &akio_core::Conn<Self>, _data: &[u8]) {}
         }
 
-        let e = akio::Engine::builder()
-            .client_threads(1)
-            .build()
-            .unwrap();
+        let e = akio::Engine::builder().client_threads(1).build().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let _accept = std::thread::spawn(move || {
@@ -3469,8 +3464,10 @@ mod tests {
         {
             let mut c = lock(&sess.core);
             c.batching = true;
-            c.streams.insert(1, Stream::new(SState::HalfClosedRemote, 65535, 65535));
-            c.streams.insert(3, Stream::new(SState::HalfClosedRemote, 65535, 65535));
+            c.streams
+                .insert(1, Stream::new(SState::HalfClosedRemote, 65535, 65535));
+            c.streams
+                .insert(3, Stream::new(SState::HalfClosedRemote, 65535, 65535));
             let big_val = "x".repeat(3000);
             let r1 = Response::new(200).header("x-big", &big_val);
             c.send_response(1, r1);
@@ -3552,10 +3549,7 @@ mod tests {
         impl akio_core::Handler for Nop {
             fn on_data(&mut self, _c: &akio_core::Conn<Self>, _data: &[u8]) {}
         }
-        let e = akio::Engine::builder()
-            .client_threads(1)
-            .build()
-            .unwrap();
+        let e = akio::Engine::builder().client_threads(1).build().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let _accept = std::thread::spawn(move || {
@@ -3576,16 +3570,7 @@ mod tests {
         let svc = Arc::new(|ctx: &mut Context| {
             ctx.bytes(200, "application/octet-stream", vec![b'x'; 20_000]);
         });
-        let sess = H2Session::new(
-            conn,
-            H2Config::default(),
-            svc,
-            addr,
-            &[],
-            None,
-            false,
-            None,
-        );
+        let sess = H2Session::new(conn, H2Config::default(), svc, addr, &[], None, false, None);
         // Client sets INITIAL_WINDOW_SIZE = 0 and opens 5 streams (5 * 20 KB = 100 KB > 64 KB).
         let mut wire = Vec::new();
         let mut settings_payload = Vec::new();

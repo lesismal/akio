@@ -140,7 +140,14 @@ fn step(l: Arc<ClientLoop>) {
     });
 }
 
-fn run_client_mode(mode: &str, path: &str, with_body: bool, secs: f64, conc: usize, threads: usize) {
+fn run_client_mode(
+    mode: &str,
+    path: &str,
+    with_body: bool,
+    secs: f64,
+    conc: usize,
+    threads: usize,
+) {
     let (_srv, addr) = start_server(threads);
     let (_cli_e, client) = start_client(threads);
     let url: Arc<str> = format!("http://{addr}{path}").into();

@@ -180,8 +180,8 @@ pub fn utf8_valid_prefix(b: &[u8]) -> Option<usize> {
 
 /// An owned byte buffer for incremental UTF-8 message assembly (RFC 6455 fragmented text frames).
 ///
-/// Maintains the invariant that `buf[..valid]` is always valid complete UTF-8, so [`finish`]
-/// returns `&str` in O(1) without re-validating the assembled message.
+/// Maintains the invariant that `buf[..valid]` is always valid complete UTF-8, so
+/// [`Utf8Buf::finish`] returns `&str` in O(1) without re-validating the assembled message.
 #[derive(Debug)]
 pub struct Utf8Buf {
     buf: Vec<u8>,
@@ -1042,10 +1042,8 @@ mod imp {
 
                 let is_3rd = _mm_subs_epu8(prev2, off_e0);
                 let is_4th = _mm_subs_epu8(prev3, off_f0);
-                let must_cont = _mm_and_si128(
-                    _mm_cmpgt_epi8(_mm_or_si128(is_3rd, is_4th), zero),
-                    mask_80,
-                );
+                let must_cont =
+                    _mm_and_si128(_mm_cmpgt_epi8(_mm_or_si128(is_3rd, is_4th), zero), mask_80);
                 let err_vec = _mm_xor_si128(sc, must_cont);
                 error = _mm_or_si128(error, err_vec);
 
@@ -1100,7 +1098,11 @@ mod tests {
             .collect();
 
         for &len in &lengths {
-            let offsets: &[usize] = if len <= 260 { &[0, 1, 3, 7] } else { &[0, 3, 15] };
+            let offsets: &[usize] = if len <= 260 {
+                &[0, 1, 3, 7]
+            } else {
+                &[0, 3, 15]
+            };
             for &off in offsets {
                 let src = &backing[off..off + len];
                 let positions: &[usize] = if len <= 130 {
@@ -1119,7 +1121,10 @@ mod tests {
                     // Portable fallback: in-place
                     let mut pbuf = src.to_vec();
                     portable::unmask_in_place(&mut pbuf, rotate_mask(mask, pos));
-                    assert_eq!(pbuf, want, "portable in_place len={len} off={off} pos={pos}");
+                    assert_eq!(
+                        pbuf, want,
+                        "portable in_place len={len} off={off} pos={pos}"
+                    );
 
                     // Active path: copy (with unaligned dst)
                     let mut dst_raw = vec![0xAAu8; len + off + 4];
@@ -1174,7 +1179,9 @@ mod tests {
     fn fused_unmask_text_every_position() {
         let mask = [0x91, 0x22, 0x83, 0x44];
         let mut dst = Vec::new();
-        for len in [0usize, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 260] {
+        for len in [
+            0usize, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 260,
+        ] {
             // Pure ASCII
             let plain = vec![b'x'; len];
             let masked = naive_unmask(&plain, mask, 0);
@@ -1230,7 +1237,14 @@ mod tests {
 
         // All 65,536 2-byte pairs at boundaries 0, 15, 31, 32, 63 (and at the very end of a
         // 32-byte and 34-byte buffer so trailing incomplete pairs are checked too).
-        for &(len, pos) in &[(32usize, 30), (32, 31 - 1), (34, 31), (66, 31), (66, 63), (20, 15)] {
+        for &(len, pos) in &[
+            (32usize, 30),
+            (32, 31 - 1),
+            (34, 31),
+            (66, 31),
+            (66, 63),
+            (20, 15),
+        ] {
             let mut buf = vec![b'a'; len];
             for b0 in 0..=255u8 {
                 buf[pos] = b0;
@@ -1238,10 +1252,7 @@ mod tests {
                     buf[pos + 1] = b1;
                     let got = utf8_valid_prefix(&buf);
                     let want = std_utf8_prefix(&buf);
-                    assert_eq!(
-                        got, want,
-                        "2-byte ({b0:#x}, {b1:#x}) len={len} pos={pos}"
-                    );
+                    assert_eq!(got, want, "2-byte ({b0:#x}, {b1:#x}) len={len} pos={pos}");
                 }
             }
         }
@@ -1440,11 +1451,26 @@ mod tests {
             ascii80.as_bytes(),
             multi.as_bytes(),
             &[b'a'; 15],
-            &[0xE0, 0x80, 0x80, b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a'],
-            &[b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', 0xED, 0xA0, 0x80],
-            &[b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', 0xF0, 0x9F, 0x98, 0x80],
-            &[b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', 0xF0, 0x9F, 0x98],
-            &[b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', 0xF4, 0x90, 0x80, 0x80],
+            &[
+                0xE0, 0x80, 0x80, b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a',
+                b'a', b'a', b'a',
+            ],
+            &[
+                b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x',
+                0xED, 0xA0, 0x80,
+            ],
+            &[
+                b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', 0xF0,
+                0x9F, 0x98, 0x80,
+            ],
+            &[
+                b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', 0xF0,
+                0x9F, 0x98,
+            ],
+            &[
+                b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', b'x', 0xF4,
+                0x90, 0x80, 0x80,
+            ],
         ];
         for s in samples {
             // SAFETY: SSSE3 was just detected above.
@@ -1457,10 +1483,12 @@ mod tests {
             let mut b = vec![b'z'; pos + 20];
             b[pos..pos + 4].copy_from_slice(emoji);
             // SAFETY: SSSE3 was just detected above.
-            assert_eq!(unsafe { imp::utf8_valid_prefix_ssse3(&b) }, std_utf8_prefix(&b));
+            let got = unsafe { imp::utf8_valid_prefix_ssse3(&b) };
+            assert_eq!(got, std_utf8_prefix(&b));
             let trunc = &b[..pos + 3];
             // SAFETY: SSSE3 was just detected above.
-            assert_eq!(unsafe { imp::utf8_valid_prefix_ssse3(trunc) }, std_utf8_prefix(trunc));
+            let got_trunc = unsafe { imp::utf8_valid_prefix_ssse3(trunc) };
+            assert_eq!(got_trunc, std_utf8_prefix(trunc));
         }
     }
 }

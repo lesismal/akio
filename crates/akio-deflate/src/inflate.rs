@@ -1401,7 +1401,9 @@ mod tests {
         // must not eagerly allocate a 64 KiB window.
         let mut inf = Inflater::new(Format::Zlib);
         let mut out = Vec::new();
-        let p = inf.decompress_vec(&[0x78, 0x9c, 0x03], &mut out, 1 << 20).unwrap();
+        let p = inf
+            .decompress_vec(&[0x78, 0x9c, 0x03], &mut out, 1 << 20)
+            .unwrap();
         assert!(!p.done);
         assert!(inf.win.len() <= 1024, "win grew to {}", inf.win.len());
 

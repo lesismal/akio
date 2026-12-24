@@ -270,7 +270,8 @@ impl Client {
         match &self.tls {
             None => Ok(Conn::Plain(DeadlineTcp::new(tcp, None))),
             Some((cfg, name)) => {
-                let mut s = Stream::client(cfg, name, DeadlineTcp::new(tcp, Some(handshake_deadline)))?;
+                let mut s =
+                    Stream::client(cfg, name, DeadlineTcp::new(tcp, Some(handshake_deadline)))?;
                 s.handshake()?;
                 s.get_mut().set_deadline(None);
                 Ok(Conn::Tls(Box::new(s)))
@@ -646,7 +647,9 @@ mod tests {
             Some((cfg, "localhost".to_owned())),
         );
         let start = Instant::now();
-        let err = client.post("/v1/traces", "application/x-protobuf", b"x").unwrap_err();
+        let err = client
+            .post("/v1/traces", "application/x-protobuf", b"x")
+            .unwrap_err();
         assert!(
             matches!(
                 err.kind(),

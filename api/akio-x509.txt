@@ -971,7 +971,13 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for akio_x509::Verifier<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for akio_x509::Verifier<'a>
 pub const akio_x509::DEFAULT_CLOCK_SKEW: u32
 pub const akio_x509::MAX_ATTRIBUTES: usize
+pub const akio_x509::MAX_CERTIFICATE_EXTENSIONS: usize
+pub const akio_x509::MAX_CERTIFICATE_LEN: usize
+pub const akio_x509::MAX_CRL_LEN: usize
 pub const akio_x509::MAX_INTERMEDIATES: usize
+pub const akio_x509::MAX_OCSP_CERTIFICATES: usize
+pub const akio_x509::MAX_OCSP_RESPONSES: usize
+pub const akio_x509::MAX_OCSP_RESPONSE_LEN: usize
 pub const akio_x509::MAX_REQUEST_LEN: usize
 pub const akio_x509::MAX_SIGNATURE_CHECKS: usize
 pub fn akio_x509::dns_name_matches(&str, &str) -> bool

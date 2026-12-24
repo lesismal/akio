@@ -68,7 +68,7 @@ fn http_target(pid: &[u8; 20], port: u16, extra: &str) -> String {
 /// A UDP connect request; returns the connection id from the answer.
 fn udp_connect(srv: &TrackerServer) -> u64 {
     let mut b = Vec::with_capacity(16);
-    b.extend_from_slice(&0x417271_01980u64.to_be_bytes());
+    b.extend_from_slice(&0x0417_2710_1980_u64.to_be_bytes());
     b.extend_from_slice(&0u32.to_be_bytes());
     b.extend_from_slice(&7u32.to_be_bytes());
     let a = srv.handle_udp(from(), &b).expect("udp connect answered");
@@ -132,7 +132,9 @@ fn main() {
                 "http-noncompact" => "&left=1&numwant=50&compact=0",
                 "http-default" => "",
                 "http-churn" => "&left=1&numwant=50&compact=1",
-                _ => panic!("mode {mode}: udp, udp-churn, http-compact, http-noncompact, http-default, http-churn"),
+                _ => panic!(
+                    "mode {mode}: udp, udp-churn, http-compact, http-noncompact, http-default, http-churn"
+                ),
             };
             if mode == "http-churn" {
                 for p in 0..peers {

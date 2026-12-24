@@ -1017,7 +1017,7 @@ impl Loop {
         // Output that stops making progress on a TCP connection is pinned memory until it
         // either drains or the write timeout closes it.
         let mut write_timed_out = Vec::new();
-        for (&id, c) in self.conns.iter_mut() {
+        for (&id, c) in &mut self.conns {
             if matches!(c.kind, Kind::Udp { .. }) {
                 c.write_mark = None;
                 continue;
@@ -1115,7 +1115,7 @@ mod tests {
         let t = Instant::now();
         let limit = Duration::from_secs(10);
         assert!(!handshake_expired(
-            t + limit - Duration::from_millis(1),
+            (t + limit).checked_sub(Duration::from_millis(1)).unwrap(),
             t,
             limit
         ));

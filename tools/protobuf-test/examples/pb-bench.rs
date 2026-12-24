@@ -9,7 +9,9 @@ use std::{hint::black_box, time::Instant};
 
 use akio_protobuf::{
     DecodeError, Message,
-    encoding::{self as pb, BytesCodec, Double, Int32, Int64, Reader, StringCodec, Uint64, WireType},
+    encoding::{
+        self as pb, BytesCodec, Double, Int32, Int64, Reader, StringCodec, Uint64, WireType,
+    },
 };
 use protobuf_test::{
     routeguide::{Feature, Point},

@@ -2952,7 +2952,10 @@ mod tests {
         let mut m = play("rtsp://u:p@h/s");
         let mut ev = Vec::new();
         m.feed(&reply(2, deny_basic, ""), now, &mut ev);
-        assert!(ev.iter().any(|e| matches!(e, Event::Fail(ClientError::Unauthorized))));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, Event::Fail(ClientError::Unauthorized)))
+        );
         assert!(!ev.iter().any(|e| matches!(e, Event::Send(_))));
         // Digest retries twice before failing.
         let mut m = play("rtsp://u:p@h/s");

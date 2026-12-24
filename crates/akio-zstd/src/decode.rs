@@ -1125,7 +1125,9 @@ mod tests {
 
         let mut d = Decoder::default();
         let mut lits = Vec::new();
-        let err = d.literals(&block, &mut lits, 1 << 20, BLOCK_MAX).unwrap_err();
+        let err = d
+            .literals(&block, &mut lits, 1 << 20, BLOCK_MAX)
+            .unwrap_err();
         assert_eq!(err, Error::BadLiterals);
         assert_eq!(
             lits.capacity(),

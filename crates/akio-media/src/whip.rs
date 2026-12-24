@@ -1190,15 +1190,15 @@ mod tests {
     /// session, so an unauthorized client sees 403 for live and missing paths alike.
     #[test]
     fn whep_authorizes_before_stream_lookup_or_session() {
-        let mut hc = crate::hub::HubConfig::default();
-        hc.on_subscribe = Some(Arc::new(|_, _| Err("denied".into())));
+        let hc = crate::hub::HubConfig {
+            on_subscribe: Some(Arc::new(|_, _| Err("denied".into()))),
+            ..Default::default()
+        };
         let hub = Hub::new(hc);
         let closed = Arc::new(AtomicUsize::new(0));
         let srv = WhipServer::new(
             hub.clone(),
-            Arc::new(Echo {
-                closed: closed.clone(),
-            }),
+            Arc::new(Echo { closed }),
             WhipConfig::default(),
         );
         let engine = Engine::builder()

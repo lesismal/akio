@@ -137,8 +137,8 @@ fn configs() -> (ClientConfig, ServerConfig, Vec<u8>) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mode = args.first().map(String::as_str).unwrap_or("all");
-    let what = args.get(1).map(String::as_str).unwrap_or("all");
+    let mode = args.first().map_or("all", String::as_str);
+    let what = args.get(1).map_or("all", String::as_str);
     let (client_cfg, server_cfg, payload) = configs();
     let payload = Arc::new(payload);
 
@@ -173,7 +173,7 @@ fn main() {
         }
     }
     engine.shutdown();
-    let _ = engine.wait();
+    let () = engine.wait();
 }
 
 fn async_handshakes(engine: &Engine, cfg: &ClientConfig, addr: std::net::SocketAddr) {
@@ -189,8 +189,7 @@ fn async_handshakes(engine: &Engine, cfg: &ClientConfig, addr: std::net::SocketA
     }
     let el = start.elapsed().as_secs_f64();
     println!(
-        "handshakes {} {:.1} /s ({} in {:.3} s)",
-        "async",
+        "handshakes async {:.1} /s ({} in {:.3} s)",
         HANDSHAKES as f64 / el,
         HANDSHAKES,
         el
@@ -237,8 +236,7 @@ fn blocking_handshakes(cfg: &ClientConfig, addr: std::net::SocketAddr) {
     }
     let el = start.elapsed().as_secs_f64();
     println!(
-        "handshakes {} {:.1} /s ({} in {:.3} s)",
-        "blocking",
+        "handshakes blocking {:.1} /s ({} in {:.3} s)",
         HANDSHAKES as f64 / el,
         HANDSHAKES,
         el

@@ -43,7 +43,7 @@ use akio_media::{
 };
 
 use common::{
-    HttpClient, OFFER, Pace, Producer, RtspClient, proc_ticks, playlist_uris, resolve_uri,
+    HttpClient, OFFER, Pace, Producer, RtspClient, playlist_uris, proc_ticks, resolve_uri,
     self_ticks, sum_packets, wait_for,
 };
 
@@ -97,7 +97,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    println!("{}", r);
+    println!("{r}");
 }
 
 struct Stat {
@@ -249,7 +249,7 @@ fn rtmp_push() -> Stat {
             None
         }
     };
-    let producer = Producer::spawn(source_hub.clone(), "src", pace(rate));
+    let producer = Producer::spawn(source_hub, "src", pace(rate));
     let stats_addr = addr(stats_port);
     if !wait_for("server stream", 10, || {
         common::stats(stats_addr)
@@ -314,7 +314,7 @@ fn srt_push() -> Stat {
             errors += 1;
         }
     }
-    let producer = Producer::spawn(source_hub.clone(), "src", pace(rate));
+    let producer = Producer::spawn(source_hub, "src", pace(rate));
     let stats_addr = addr(stats_port);
     if !wait_for("srt stream", 10, || {
         push.as_ref().is_some_and(|p| p.stats().packets_sent > 0)
@@ -407,7 +407,9 @@ fn hls() -> Stat {
                 let end = Instant::now() + Duration::from_secs(8);
                 while Instant::now() < end {
                     match http.request("GET", &pl, None, &[]) {
-                        Ok((200, body)) if !playlist_uris(&String::from_utf8_lossy(&body)).is_empty() => {
+                        Ok((200, body))
+                            if !playlist_uris(&String::from_utf8_lossy(&body)).is_empty() =>
+                        {
                             found = true;
                             break;
                         }
@@ -554,7 +556,7 @@ fn rtmp_start() -> Stat {
     let engine = Arc::new(client_engine(8, false));
     let source_hub = Hub::default();
     let producer = Producer::spawn(source_hub.clone(), "src", Pace::PerSecond(500));
-    let mut errors = 0u64;
+    let errors = 0u64;
 
     let start_once = |url: &str| -> u64 {
         match client::push(
@@ -684,7 +686,12 @@ fn whep() -> Stat {
             let mut http = HttpClient::new(addr);
             while !stop.load(Ordering::Acquire) {
                 let t = Instant::now();
-                match http.request("POST", "/whep/live/cam", Some("application/sdp"), OFFER.as_bytes()) {
+                match http.request(
+                    "POST",
+                    "/whep/live/cam",
+                    Some("application/sdp"),
+                    OFFER.as_bytes(),
+                ) {
                     Ok((201, _)) => {
                         offers.fetch_add(1, Ordering::Relaxed);
                         let us = t.elapsed().as_micros() as u64;

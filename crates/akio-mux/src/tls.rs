@@ -496,7 +496,7 @@ pub(crate) mod tests {
         msg.resize(MAX_RECORDS + 8, 0);
         let wire = records(&msg, 1);
         assert_eq!(parse_client_hello(&wire).unwrap_err(), HelloError::Invalid);
-        let mut short = wire.clone();
+        let mut short = wire;
         short.truncate((MAX_RECORDS - 1) * 6);
         assert_eq!(
             parse_client_hello(&short).unwrap_err(),

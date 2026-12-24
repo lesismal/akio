@@ -554,7 +554,7 @@ mod tests {
         text.push_str("\r\na=rtpmap:96 H264/90000\r\n");
         let s = Session::parse(&text).unwrap();
         assert!(media_track(&s.media[0]).is_none());
-        let mut s2 = s.clone();
+        let mut s2 = s;
         s2.media[0].formats.truncate(MAX_FORMATS);
         let t = media_track(&s2.media[0]).expect("bounded media line");
         assert_eq!(t.0.codec, Codec::H264);
@@ -624,10 +624,16 @@ mod tests {
         s.origin = "- 0 0 IN IP4 127.0.0.1\r\nc=IN IP4 198.51.100.1".to_owned();
         s.connection = Some("IN IP4 127.0.0.1\nb=AS:999".to_owned());
         s.timing = "0 0\r\na=bad:2".to_owned();
-        s.attributes.push(Attribute::new("good", "val\r\na=injected:3"));
+        s.attributes
+            .push(Attribute::new("good", "val\r\na=injected:3"));
         s.attributes.push(Attribute::new("bad\r\nname", "v"));
         s.attributes.push(Attribute::new("bad:name", "v"));
-        let mut m = Media::new("video\r\na=m1:1", 0, "RTP/AVP\n", vec!["96\r\na=m2:2".into()]);
+        let mut m = Media::new(
+            "video\r\na=m1:1",
+            0,
+            "RTP/AVP\n",
+            vec!["96\r\na=m2:2".into()],
+        );
         m.connection = Some("IN IP4 127.0.0.1\r\na=m3:3".to_owned());
         m.bandwidth.push("AS:200\r\na=m4:4".to_owned());
         m.attributes.push(Attribute::new("control", "t0\r\na=m5:5"));

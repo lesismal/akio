@@ -201,22 +201,16 @@ fn main() {
     );
     e.start().unwrap();
     let addr = e.local_addrs()[0];
-    let dst = akio_http::ws::client::dial_blocking(
-        &e,
-        &format!("ws://{addr}/sink"),
-        &dial,
-        Noop,
-    )
-    .expect("destination");
+    let dst = akio_http::ws::client::dial_blocking(&e, &format!("ws://{addr}/sink"), &dial, Noop)
+        .expect("destination");
     *dst_slot.lock().unwrap() = Some(dst.clone());
-    let src =
-        akio_http::ws::client::dial_blocking(&e, &format!("ws://{addr}/relay"), &dial, Noop)
-            .expect("source");
+    let src = akio_http::ws::client::dial_blocking(&e, &format!("ws://{addr}/relay"), &dial, Noop)
+        .expect("source");
 
     let msg = vec![0x5a_u8; size];
     let stop = Arc::new(AtomicBool::new(false));
     let sent = Arc::new(AtomicU64::new(0));
-    let (st, s2, src2, m2) = (stop.clone(), sent.clone(), src.clone(), msg.clone());
+    let (st, s2, src2, m2) = (stop.clone(), sent.clone(), src.clone(), msg);
     let sender = thread::spawn(move || {
         while !st.load(Ordering::Relaxed) {
             if src2.queued_bytes() < 256 << 10 {
@@ -284,8 +278,8 @@ fn main() {
         base_kib as f64 / 1024.0,
         el
     );
-    let _ = src.close(1000, "");
-    let _ = dst.close(1000, "");
+    let () = src.close(1000, "");
+    let () = dst.close(1000, "");
     let _ = std::io::stdout().flush();
     std::process::exit(0);
 }

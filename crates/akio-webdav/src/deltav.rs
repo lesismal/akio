@@ -19,7 +19,7 @@ use crate::dav::{
 };
 use crate::fs::Content;
 use crate::path::DavPath;
-use crate::props::{Patch, MAX_PROPPATCH_OPS};
+use crate::props::{MAX_PROPPATCH_OPS, Patch};
 use crate::res::{MetaPath, Res, parse_meta};
 use crate::version::{
     ActivityCreate, BindError, CheckoutError, Key, LabelError, LabelOp, NewVersion, RemoveActivity,
@@ -108,10 +108,12 @@ impl Inner {
 
     /// Makes `path` the version-controlled resource of version `n` of `h`: the content (a
     /// file) or the collection made, and the VCR bound. Missing ancestors are made too.
+    #[allow(clippy::result_large_err)]
     fn materialize(&self, call: &Call<'_>, path: &DavPath, h: u64, n: u32) -> Result<(), Response> {
         self.materialize_inner(call, path, h, n, false)
     }
 
+    #[allow(clippy::result_large_err)]
     fn materialize_inner(
         &self,
         call: &Call<'_>,
@@ -175,15 +177,17 @@ impl Inner {
                 }
                 return Err(match err {
                     BindError::NotFound => status(404),
-                    BindError::WorkspaceClash => {
-                        pre(409, "one-version-controlled-resource-per-history-per-workspace")
-                    }
+                    BindError::WorkspaceClash => pre(
+                        409,
+                        "one-version-controlled-resource-per-history-per-workspace",
+                    ),
                 });
             }
         }
         Ok(())
     }
 
+    #[allow(clippy::result_large_err)]
     fn need_target_write(
         &self,
         call: &Call<'_>,
@@ -199,6 +203,7 @@ impl Inner {
         Ok(())
     }
 
+    #[allow(clippy::result_large_err)]
     fn need_member_create(&self, call: &Call<'_>, path: &DavPath) -> Result<(), Response> {
         if let Err(r) = self.need_parent(call, path, Privilege::Bind) {
             return Err(*r);
@@ -234,6 +239,7 @@ impl Inner {
 
     /// Selects version `n` in the VCR at `path` (UPDATE): a file's content is replaced; a
     /// collection's version-controlled members follow the version's bindings.
+    #[allow(clippy::result_large_err)]
     fn select_version(
         &self,
         call: &Call<'_>,

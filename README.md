@@ -72,10 +72,12 @@ and the other `guide-*` examples listed in the book's
 
 ## Status
 
-Milestones M0–M5 are done and production observability (M6) is in place; DPDK, chaos tests and
-the M7 protocols (media, WebRTC, BitTorrent) are not. Linux is the first-class platform; macOS is
-for development; Windows is not supported. Plan and progress: [docs/ROADMAP.md](docs/ROADMAP.md),
-[docs/DEV-PLAN.md](docs/DEV-PLAN.md), design decisions in [docs/adr](docs/adr/README.md).
+Milestones M0–M12 are complete (core engine, epoll/kqueue/io_uring, TLS, HTTP/1–3, WebSocket,
+gRPC, arpc, proxies, KCP, eBPF, DPDK, observability, chaos tests, streaming media, WebRTC/TURN,
+BitTorrent, WebDAV, WebAssembly, and zero third-party dependencies). Linux is the first-class
+platform; macOS is for development; Windows is not supported. Plan and progress:
+[docs/ROADMAP.md](docs/ROADMAP.md), [docs/DEV-PLAN.md](docs/DEV-PLAN.md), design decisions in
+[docs/adr](docs/adr/README.md).
 
 The current version is `1.0.0`. `akio` follows semver as described in
 [docs/api-stability.md](docs/api-stability.md) (covered crates, MSRV 1.86, platform tiers) and

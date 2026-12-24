@@ -1076,8 +1076,7 @@ impl<S> Store<S> {
             }
             let dropped = self.inner.rt.segments[inst as usize].elems[k].len() as u64;
             self.inner.rt.segments[inst as usize].elems[k] = Box::default();
-            self.inner.rt.total_elem_items =
-                self.inner.rt.total_elem_items.saturating_sub(dropped);
+            self.inner.rt.total_elem_items = self.inner.rt.total_elem_items.saturating_sub(dropped);
         }
         for (k, seg) in module.datas.iter().enumerate() {
             let SegmentMode::Active { offset, .. } = &seg.mode else {

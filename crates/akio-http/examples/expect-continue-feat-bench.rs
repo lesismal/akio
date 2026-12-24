@@ -155,7 +155,8 @@ fn step_timed(l: Arc<ExpectLoop>) {
         .timeout(Duration::from_secs(10));
     let l2 = Arc::clone(&l);
     l.client.request(req, move |r| {
-        if r.is_ok_and(|res| res.status == 200 && res.body.as_slice() == l2.expected_reply.as_ref()) {
+        if r.is_ok_and(|res| res.status == 200 && res.body.as_slice() == l2.expected_reply.as_ref())
+        {
             l2.done.fetch_add(1, Ordering::Relaxed);
         } else {
             l2.failed.fetch_add(1, Ordering::Relaxed);
@@ -308,9 +309,21 @@ fn main() {
     let num = |i: usize, d: &str| arg(i, d).parse::<usize>().expect("a number");
     let flt = |i: usize, d: &str| arg(i, d).parse::<f64>().expect("a float");
     match arg(1, "expect-buf").as_str() {
-        "expect-buf" => run_expect_timed("expect-buf", "/echo", flt(2, "2"), num(3, "32"), num(4, "2")),
+        "expect-buf" => run_expect_timed(
+            "expect-buf",
+            "/echo",
+            flt(2, "2"),
+            num(3, "32"),
+            num(4, "2"),
+        ),
         "expect-stream" => {
-            run_expect_timed("expect-stream", "/stream", flt(2, "2"), num(3, "32"), num(4, "2"));
+            run_expect_timed(
+                "expect-stream",
+                "/stream",
+                flt(2, "2"),
+                num(3, "32"),
+                num(4, "2"),
+            );
         }
         "expect-detached" => run_expect_timed(
             "expect-detached",

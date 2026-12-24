@@ -125,11 +125,7 @@ pub struct Reader<'a> {
 impl<'a> Reader<'a> {
     /// A reader over `b`.
     pub fn new(b: &'a [u8]) -> Reader<'a> {
-        Reader {
-            b,
-            p: 0,
-            values: 0,
-        }
+        Reader { b, p: 0, values: 0 }
     }
 
     fn count_value(&mut self) -> Result<(), AmfError> {

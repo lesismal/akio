@@ -92,7 +92,7 @@ fn rtmps_push() {
         }
     }
     let producer = Producer::spawn(
-        hub_a.clone(),
+        hub_a,
         "src",
         if rate == 0 {
             Pace::Unpaced
@@ -113,15 +113,9 @@ fn rtmps_push() {
     thread::sleep(Duration::from_millis(300));
     let t0 = Instant::now();
     let s0 = self_ticks();
-    let p0 = hub_b
-        .stream_info("live/cam")
-        .map(|s| s.packets_in)
-        .unwrap_or(0);
+    let p0 = hub_b.stream_info("live/cam").map_or(0, |s| s.packets_in);
     thread::sleep(Duration::from_secs(secs));
-    let p1 = hub_b
-        .stream_info("live/cam")
-        .map(|s| s.packets_in)
-        .unwrap_or(0);
+    let p1 = hub_b.stream_info("live/cam").map_or(0, |s| s.packets_in);
     let el = t0.elapsed().as_secs_f64();
     let s1 = self_ticks();
     let units = p1.saturating_sub(p0);

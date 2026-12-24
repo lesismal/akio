@@ -981,7 +981,7 @@ impl Collector for Registry {
     fn collect(&self, out: &mut Families) {
         let g = self.0.lock().unwrap_or_else(|p| p.into_inner());
         out.dropped = out.dropped.saturating_add(g.dropped);
-        for e in g.entries.iter() {
+        for e in &g.entries {
             let labels: Vec<(&str, &str)> = e
                 .labels
                 .iter()

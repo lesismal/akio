@@ -1232,7 +1232,7 @@ mod tests {
     fn ipv6_network() {
         let base = 41000;
         let v6 = |p: u16| {
-            let i = u16::from(p.wrapping_sub(base)) + 1;
+            let i = p.wrapping_sub(base) + 1;
             SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, i], p))
         };
         let mut nodes: Vec<Node> = (0..20)

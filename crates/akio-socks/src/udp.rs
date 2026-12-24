@@ -1048,7 +1048,10 @@ mod tests {
 
         // Closed associations never enqueue lookups.
         a.closed.store(true, Ordering::Release);
-        assert!(a.try_begin_lookup("after-close.example".into(), 80).is_none());
+        assert!(
+            a.try_begin_lookup("after-close.example".into(), 80)
+                .is_none()
+        );
     }
 
     #[test]

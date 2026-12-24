@@ -1141,7 +1141,12 @@ mod tests {
         let mut input = Vec::with_capacity(2_500);
         for i in 0..1_200u32 {
             let ip = if i % 2 == 0 {
-                IpAddr::from([(10 + (i >> 16)) as u8, ((i >> 8) & 0xFF) as u8, (i & 0xFF) as u8, 1])
+                IpAddr::from([
+                    (10 + (i >> 16)) as u8,
+                    ((i >> 8) & 0xFF) as u8,
+                    (i & 0xFF) as u8,
+                    1,
+                ])
             } else {
                 IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, (i >> 16) as u16, i as u16])
             };

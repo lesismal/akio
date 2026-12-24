@@ -7,6 +7,13 @@ the in-house replacements and the per-area performance passes: crypto CPU accele
 the QUIC pacer, the TLS record path, h2 and HTTP/1). Every table below comes from that campaign.
 The earlier per-area before/after figures are summarised under [History](#history).
 
+For the latest official HttpArena comparison across 9 frameworks (`akio-steal`, `akio-evloop`,
+`akio-uring`, `aegon`, `viltrum`, `ntex`, `dusty`, `actix`, `fib`) and the 43/43 `/resilience`
+hardening suite, see
+[bench/results/httparena-2026-12-22/report.md](../bench/results/httparena-2026-12-22/report.md)
+and
+[resilience-report.md](../bench/results/httparena-2026-12-22/resilience-report.md).
+
 ## Host and method
 
 - **Host**: AMD Ryzen 7 7800X3D (Zen 4, 8 cores / 16 threads, up to 5.05 GHz, AES-NI, SHA-NI,

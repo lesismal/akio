@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use akio_media::av::{Codec, Tracks, Track};
+use akio_media::av::{Codec, Track, Tracks};
 use akio_media::hub::{Hub, HubConfig, PeerInfo};
 
 fn tracks() -> Tracks {
@@ -27,7 +27,7 @@ fn tracks() -> Tracks {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mode = args.first().map(String::as_str).unwrap_or("cycles");
+    let mode = args.first().map_or("cycles", String::as_str);
     let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
     let paths: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1024);
     let calls = Arc::new(AtomicU64::new(0));
@@ -46,7 +46,9 @@ fn main() {
     while start.elapsed() < Duration::from_secs(secs) {
         let path = format!("s{}", i % paths);
         i = i.wrapping_add(1);
-        let p = hub.publish(&path, tr.clone(), PeerInfo::default()).expect("publish");
+        let p = hub
+            .publish(&path, tr.clone(), PeerInfo::default())
+            .expect("publish");
         drop(p);
         n += 1;
     }

@@ -19,8 +19,8 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,7 @@ fn cpu_jiffies() -> u64 {
     if let Ok(tasks) = std::fs::read_dir("/proc/self/task") {
         for t in tasks.flatten() {
             let s = std::fs::read_to_string(t.path().join("stat")).unwrap_or_default();
-            let after = s.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
+            let after = s.rsplit_once(')').map_or("", |(_, r)| r);
             // Keep every field (a non-number becomes 0): after the `)` they start at state
             // (field 3), so utime (14) and stime (15) are indexes 11 and 12.
             let f: Vec<u64> = after
@@ -132,9 +132,7 @@ fn client(at: SocketAddr, absolute: bool, stop: &AtomicBool, done: &AtomicU64, e
             conn = dial(at);
             continue;
         };
-        let r = s
-            .write_all(req)
-            .and_then(|_| read_response(s, &mut buf));
+        let r = s.write_all(req).and_then(|()| read_response(s, &mut buf));
         match r {
             Ok(()) => {
                 done.fetch_add(1, Ordering::Relaxed);

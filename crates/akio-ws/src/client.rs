@@ -224,7 +224,7 @@ pub(crate) fn parse_url(url: &str) -> Result<WsUrl, WsClientError> {
     // become another field or request line.
     if authority.bytes().any(|b| b <= 0x20 || b == 0x7f)
         || target.bytes().any(|b| b <= 0x20 || b == 0x7f)
-        || escaped_control(&authority, true)
+        || escaped_control(authority, true)
         || escaped_control(&target, false)
     {
         return Err(bad());
@@ -979,13 +979,15 @@ mod tests {
     #[test]
     fn build_request_strips_caller_body_framing() {
         let u = parse_url("ws://example.com/chat").unwrap();
-        let mut opts = DialOptions::default();
-        opts.headers = vec![
-            ("Content-Length".into(), "999".into()),
-            ("Transfer-Encoding".into(), "chunked".into()),
-            ("X-Test".into(), "1".into()),
-            ("Host".into(), "evil.example".into()),
-        ];
+        let opts = DialOptions {
+            headers: vec![
+                ("Content-Length".into(), "999".into()),
+                ("Transfer-Encoding".into(), "chunked".into()),
+                ("X-Test".into(), "1".into()),
+                ("Host".into(), "evil.example".into()),
+            ],
+            ..Default::default()
+        };
         let r = String::from_utf8(build_request(&u, "key", &opts, None)).unwrap();
         assert!(r.contains("X-Test: 1"), "{r}");
         let lower = r.to_ascii_lowercase();

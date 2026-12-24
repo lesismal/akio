@@ -23,8 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use akio_wasm::{Caller, Linker, Module, ModuleLimits, Trap, WasiConfig};
 use crate::test_common::{Builder, Code, I32};
+use akio_wasm::{Caller, Linker, Module, ModuleLimits, Trap, WasiConfig};
 
 // ---------------------------------------------------------------------------------------------
 // A counting allocator (live bytes and new blocks).
@@ -95,7 +95,10 @@ pub(crate) fn self_ticks() -> u64 {
 
 fn ticks_of(stat: &str) -> u64 {
     let after = stat.rsplit_once(')').map_or("", |(_, r)| r);
-    let f: Vec<u64> = after.split_whitespace().map(|x| x.parse().unwrap_or(0)).collect();
+    let f: Vec<u64> = after
+        .split_whitespace()
+        .map(|x| x.parse().unwrap_or(0))
+        .collect();
     f.get(11).copied().unwrap_or(0) + f.get(12).copied().unwrap_or(0)
 }
 
@@ -373,17 +376,13 @@ pub(crate) fn spin_signal_module() -> Arc<Module> {
 /// guest is inside the call; the stop latency is then measured from the interrupt.
 pub(crate) fn spin_signal_linker(state: Arc<(Mutex<u64>, Condvar)>) -> Linker<()> {
     let mut l: Linker<()> = Linker::new();
-    l.func_wrap(
-        "bench",
-        "signal",
-        move |_: &mut Caller<'_, ()>, (): ()| {
-            let (lock, cv) = &*state;
-            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
-            *g += 1;
-            cv.notify_all();
-            Ok(())
-        },
-    )
+    l.func_wrap("bench", "signal", move |_: &mut Caller<'_, ()>, (): ()| {
+        let (lock, cv) = &*state;
+        let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *g += 1;
+        cv.notify_all();
+        Ok(())
+    })
     .unwrap();
     l
 }

@@ -1284,6 +1284,7 @@ pub akio_media::mp4::Limits::max_edits: usize
 pub akio_media::mp4::Limits::max_moov_bytes: u64
 pub akio_media::mp4::Limits::max_samples: u32
 pub akio_media::mp4::Limits::max_segments: usize
+pub akio_media::mp4::Limits::max_total_samples: u64
 pub akio_media::mp4::Limits::max_tracks: usize
 impl core::clone::Clone for akio_media::mp4::Limits
 pub fn akio_media::mp4::Limits::clone(&self) -> Self
@@ -2291,6 +2292,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtsp::client::RtspC
 impl core::panic::unwind_safe::UnwindSafe for akio_media::rtsp::client::RtspClient
 #[non_exhaustive] pub struct akio_media::rtsp::client::RtspClientConfig
 pub akio_media::rtsp::client::RtspClientConfig::addr: core::option::Option<core::net::socket_addr::SocketAddr>
+pub akio_media::rtsp::client::RtspClientConfig::allow_basic: bool
+pub akio_media::rtsp::client::RtspClientConfig::allow_cross_server_redirects: bool
 pub akio_media::rtsp::client::RtspClientConfig::connect_timeout: core::time::Duration
 pub akio_media::rtsp::client::RtspClientConfig::idle_timeout: core::time::Duration
 pub akio_media::rtsp::client::RtspClientConfig::keepalive: core::option::Option<core::time::Duration>
@@ -2710,6 +2713,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtsp::client::RtspC
 impl core::panic::unwind_safe::UnwindSafe for akio_media::rtsp::client::RtspClient
 #[non_exhaustive] pub struct akio_media::rtsp::RtspClientConfig
 pub akio_media::rtsp::RtspClientConfig::addr: core::option::Option<core::net::socket_addr::SocketAddr>
+pub akio_media::rtsp::RtspClientConfig::allow_basic: bool
+pub akio_media::rtsp::RtspClientConfig::allow_cross_server_redirects: bool
 pub akio_media::rtsp::RtspClientConfig::connect_timeout: core::time::Duration
 pub akio_media::rtsp::RtspClientConfig::idle_timeout: core::time::Duration
 pub akio_media::rtsp::RtspClientConfig::keepalive: core::option::Option<core::time::Duration>
@@ -2737,6 +2742,7 @@ impl core::marker::Unpin for akio_media::rtsp::client::RtspClientConfig
 impl core::panic::unwind_safe::RefUnwindSafe for akio_media::rtsp::client::RtspClientConfig
 impl core::panic::unwind_safe::UnwindSafe for akio_media::rtsp::client::RtspClientConfig
 #[non_exhaustive] pub struct akio_media::rtsp::RtspConfig
+pub akio_media::rtsp::RtspConfig::allow_basic: bool
 pub akio_media::rtsp::RtspConfig::credentials: core::option::Option<akio_media::rtsp::Credentials>
 pub akio_media::rtsp::RtspConfig::idle_timeout: core::option::Option<core::time::Duration>
 pub akio_media::rtsp::RtspConfig::max_write_queue: usize
@@ -3081,7 +3087,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_media::srt::Conn
 impl core::panic::unwind_safe::UnwindSafe for akio_media::srt::Conn
 pub struct akio_media::srt::Listener
 impl akio_media::srt::Listener
-pub fn akio_media::srt::Listener::handle(&mut self, &[u8], core::net::socket_addr::SocketAddr, std::time::Instant, &mut alloc::vec::Vec<alloc::vec::Vec<u8>>, impl core::ops::function::FnOnce(&akio_media::srt::Request) -> core::result::Result<akio_media::srt::Config, akio_media::srt::RejectReason>) -> core::option::Option<akio_media::srt::Conn>
+pub fn akio_media::srt::Listener::handle(&self, &[u8], core::net::socket_addr::SocketAddr, std::time::Instant, &mut alloc::vec::Vec<alloc::vec::Vec<u8>>, impl core::ops::function::FnOnce(&akio_media::srt::Request) -> core::result::Result<akio_media::srt::Config, akio_media::srt::RejectReason>) -> core::option::Option<akio_media::srt::Conn>
 pub fn akio_media::srt::Listener::new() -> akio_media::srt::Listener
 impl core::default::Default for akio_media::srt::Listener
 pub fn akio_media::srt::Listener::default() -> Self

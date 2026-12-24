@@ -837,30 +837,40 @@ fn proppatch_operation_count_is_bounded() {
     let sets = |n: usize| {
         let mut body = String::from(r#"<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:z">"#);
         for i in 0..n {
-            body.push_str(&format!("<D:set><D:prop><Z:s{i}>v</Z:s{i}></D:prop></D:set>"));
+            body.push_str(&format!(
+                "<D:set><D:prop><Z:s{i}>v</Z:s{i}></D:prop></D:set>"
+            ));
         }
         body.push_str("</D:propertyupdate>");
         body
     };
     // One operation over the request bound is refused before any property work.
     assert_eq!(
-        s.req("PROPPATCH", "/f", &[], removes(1025).as_bytes()).status,
+        s.req("PROPPATCH", "/f", &[], removes(1025).as_bytes())
+            .status,
         400
     );
     // The bound itself is served (removes of absent names are no-ops).
     assert_eq!(
-        s.req("PROPPATCH", "/f", &[], removes(1024).as_bytes()).status,
+        s.req("PROPPATCH", "/f", &[], removes(1024).as_bytes())
+            .status,
         207
     );
     // More sets than the resource holds fail atomically: 507, nothing stored.
-    assert_eq!(s.req("PROPPATCH", "/f", &[], sets(129).as_bytes()).status, 507);
+    assert_eq!(
+        s.req("PROPPATCH", "/f", &[], sets(129).as_bytes()).status,
+        507
+    );
     let pf = r#"<D:propfind xmlns:D="DAV:" xmlns:Z="urn:z"><D:prop><Z:s0/></D:prop></D:propfind>"#;
     let t = s
         .req("PROPFIND", "/f", &[("Depth", "0")], pf.as_bytes())
         .text();
     assert!(t.contains("404 Not Found"), "{t}");
     // Within-cap sets still succeed and are stored.
-    assert_eq!(s.req("PROPPATCH", "/f", &[], sets(128).as_bytes()).status, 207);
+    assert_eq!(
+        s.req("PROPPATCH", "/f", &[], sets(128).as_bytes()).status,
+        207
+    );
     let t = s
         .req("PROPFIND", "/f", &[("Depth", "0")], pf.as_bytes())
         .text();
@@ -1191,7 +1201,8 @@ fn version_selected_get_serves_active_content_with_safe_headers() {
     assert_eq!(s.req("VERSION-CONTROL", "/pic.svg", &[], b"").status, 200);
 
     // Label version 1 of /x.html so we also exercise Label-selected version GET.
-    let label_body = r#"<D:label xmlns:D="DAV:"><D:add><D:label-name>v1</D:label-name></D:add></D:label>"#;
+    let label_body =
+        r#"<D:label xmlns:D="DAV:"><D:add><D:label-name>v1</D:label-name></D:add></D:label>"#;
     assert_eq!(
         s.req("LABEL", "/x.html?version=1", &[], label_body.as_bytes())
             .status,
@@ -1379,7 +1390,9 @@ fn basic_auth_failed_attempts_are_rate_limited() {
     let s_off = Server::start(dav_off);
     for _ in 0..5 {
         assert_eq!(
-            s_off.req("GET", "/", &[("Authorization", &bad)], b"").status,
+            s_off
+                .req("GET", "/", &[("Authorization", &bad)], b"")
+                .status,
             401
         );
     }
@@ -1408,5 +1421,8 @@ fn get_collection_listing_respects_max_responses() {
     assert!(html.contains("f3.txt"), "{html}");
     assert!(!html.contains("f4.txt"), "{html}");
     assert!(!html.contains("f5.txt"), "{html}");
-    assert!(html.contains("Only the first 3 entries are listed."), "{html}");
+    assert!(
+        html.contains("Only the first 3 entries are listed."),
+        "{html}"
+    );
 }

@@ -25,6 +25,7 @@ pub akio_brotli::Error::BadPrefixCode
 pub akio_brotli::Error::BadWindow
 pub akio_brotli::Error::MissingDictionary
 pub akio_brotli::Error::TooLarge
+pub akio_brotli::Error::TooManyTables
 pub akio_brotli::Error::TrailingData
 pub akio_brotli::Error::Truncated
 pub akio_brotli::Error::WindowTooLarge

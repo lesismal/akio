@@ -720,13 +720,7 @@ impl VersionStore {
     }
 
     /// Adds, sets or removes `label` on version `n` of `h`.
-    pub(crate) fn label(
-        &self,
-        h: u64,
-        n: u32,
-        op: LabelOp,
-        label: &str,
-    ) -> Result<(), LabelError> {
+    pub(crate) fn label(&self, h: u64, n: u32, op: LabelOp, label: &str) -> Result<(), LabelError> {
         let mut m = lock(&self.model);
         let hist = m
             .histories
@@ -819,10 +813,7 @@ impl VersionStore {
         if !m.activities.contains_key(name) {
             return RemoveActivity::NotFound;
         }
-        let in_use = m
-            .vcrs
-            .values()
-            .any(|v| v.activity.as_deref() == Some(name))
+        let in_use = m.vcrs.values().any(|v| v.activity.as_deref() == Some(name))
             || m.working
                 .values()
                 .any(|w| w.activity.as_deref() == Some(name))
@@ -1187,7 +1178,13 @@ mod tests {
         let n = s.add(h, nv(Some("x".repeat(MAX_COMMENT_LEN)))).unwrap();
         assert_eq!(n, 2);
         assert_eq!(
-            s.history(h).unwrap().versions.last().unwrap().comment.as_deref(),
+            s.history(h)
+                .unwrap()
+                .versions
+                .last()
+                .unwrap()
+                .comment
+                .as_deref(),
             Some("x".repeat(MAX_COMMENT_LEN).as_str())
         );
     }
@@ -1313,12 +1310,12 @@ mod tests {
             }));
         }
         let mut numbers: Vec<u32> = all.into_iter().map(|t| t.join().unwrap()).collect();
-        numbers.sort();
+        numbers.sort_unstable();
         assert_eq!(numbers, (2..=threads as u32 + 1).collect::<Vec<_>>());
         let hist = s.history(h).unwrap();
         assert_eq!(hist.versions.len(), threads + 1);
         let mut ns: Vec<u32> = hist.versions.iter().map(|v| v.n).collect();
-        ns.sort();
+        ns.sort_unstable();
         assert_eq!(ns, (1..=threads as u32 + 1).collect::<Vec<_>>());
     }
 
@@ -1400,7 +1397,10 @@ mod tests {
 
         // Activity cannot be deleted while referenced, and binding a missing activity fails.
         assert_eq!(s.add_activity("act".into(), None), ActivityCreate::Created);
-        assert_eq!(s.checkout_vcr(&p("/src"), Some("missing".into())), Err(CheckoutError::MustBeActivity));
+        assert_eq!(
+            s.checkout_vcr(&p("/src"), Some("missing".into())),
+            Err(CheckoutError::MustBeActivity)
+        );
         assert_eq!(s.checkout_vcr(&p("/src"), Some("act".into())), Ok(()));
         assert_eq!(s.remove_activity("act"), RemoveActivity::InUse);
         assert!(matches!(

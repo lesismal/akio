@@ -282,9 +282,7 @@ impl Config {
             let f = parse::parse(&src, &name).map_err(invalid)?;
             for i in &f.imports {
                 if parse::has_control_char(i) {
-                    return Err(invalid(format!(
-                        "import {i:?} contains control characters"
-                    )));
+                    return Err(invalid(format!("import {i:?} contains control characters")));
                 }
                 if i.is_empty()
                     || i.contains('\\')

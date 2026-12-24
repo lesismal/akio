@@ -755,7 +755,7 @@ impl TrackerClient {
                     done(match r {
                         Ok(resp) => Ok(resp),
                         Err(e) => Err(TrackerError::Io(e.to_string())),
-                    })
+                    });
                 });
         });
     }
@@ -2412,7 +2412,7 @@ mod tests {
     /// the hook sees the same canonical IPv4 address the peer is recorded under.
     #[test]
     fn authorize_before_allow_and_canonical_remote() {
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::new(Mutex::new(Vec::new()));
         let captured = seen.clone();
         let s = TrackerServer::new(TrackerConfig {
             allow_fn: Some(Arc::new(|_| false)),
@@ -2475,7 +2475,7 @@ mod tests {
         // The attacker cannot stop the victim either.
         spoof.event = Event::Stopped;
         s.announce(attacker_ip, &spoof).unwrap();
-        let mut stopped = victim.clone();
+        let mut stopped = victim;
         stopped.event = Event::Stopped;
         s.announce(victim_ip, &stopped).unwrap();
         assert_eq!(s.stats(&ih).incomplete, 1, "the watcher is left");

@@ -64,13 +64,9 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mode = args.first().map(String::as_str).unwrap_or("state");
+    let mode = args.first().map_or("state", String::as_str);
     match mode {
-        "build" => build(
-            args.get(1)
-                .map(String::as_str)
-                .unwrap_or("/tmp/bt-state-bench"),
-        ),
+        "build" => build(args.get(1).map_or("/tmp/bt-state-bench", String::as_str)),
         "recheck" => recheck(),
         _ => state(),
     }
@@ -222,7 +218,7 @@ fn build(dir: &str) {
     });
     // A build stopped part way: the time from setting the flag to `Stopped`.
     let flag = Arc::new(AtomicBool::new(false));
-    let (d, f, fl) = (dir.to_path_buf(), files.clone(), flag.clone());
+    let (d, f, fl) = (dir.to_path_buf(), files, flag.clone());
     let h = std::thread::spawn(move || {
         Builder::new("b")
             .piece_length(PIECE as u32)
@@ -259,7 +255,7 @@ fn recheck() {
         let s = Instant::now();
         assert!(t.recheck());
         let deadline = Instant::now() + Duration::from_secs(60);
-        while t.stats().pieces_checked < before + pieces as u64 {
+        while t.stats().pieces_checked < before + pieces {
             assert!(Instant::now() < deadline, "recheck timed out");
             std::thread::sleep(Duration::from_micros(100));
         }

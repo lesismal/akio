@@ -366,11 +366,7 @@ impl Decoder {
 
     /// Like [`new`](Self::new), but allocates the `permessage-deflate` inflater lazily on the
     /// first compressed frame (`RSV1=1`) instead of on the handshake.
-    pub(crate) fn new_lazy(
-        role: Role,
-        max_message: usize,
-        pmd_no_ctx: Option<bool>,
-    ) -> Decoder {
+    pub(crate) fn new_lazy(role: Role, max_message: usize, pmd_no_ctx: Option<bool>) -> Decoder {
         Decoder {
             role,
             max_message,
@@ -1593,12 +1589,26 @@ mod tests {
     fn fragment_count_limit_and_global_mem_cleanup() {
         let mut d = Decoder::new_lazy(Role::Server, 16 << 20, Some(true));
         let mut start = Vec::new();
-        encode_frame_masked(Opcode::Binary, false, false, b"ab", [1, 2, 3, 4], &mut start);
+        encode_frame_masked(
+            Opcode::Binary,
+            false,
+            false,
+            b"ab",
+            [1, 2, 3, 4],
+            &mut start,
+        );
         d.decode_ref(&start, |_| true).unwrap();
         assert_eq!(d.charged, 2);
         assert!(GLOBAL_WS_MEM.load(Ordering::Relaxed) >= 2);
         let mut cont = Vec::new();
-        encode_frame_masked(Opcode::Continue, false, false, b"c", [1, 2, 3, 4], &mut cont);
+        encode_frame_masked(
+            Opcode::Continue,
+            false,
+            false,
+            b"c",
+            [1, 2, 3, 4],
+            &mut cont,
+        );
         let mut hit = None;
         for _ in 0..=MAX_WS_FRAGMENTS + 2 {
             if let Err(e) = d.decode_ref(&cont, |_| true) {

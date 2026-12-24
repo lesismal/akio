@@ -655,10 +655,9 @@ fn read(
             GLOBAL_METADATA => {
                 global.extend(parse_metadata(&content, GLOBAL_METADATA, &mut left)?);
             }
-            REPEAT_METADATA => repeats.push((
-                c.repeats,
-                parse_metadata(&content, c.repeats, &mut left)?,
-            )),
+            REPEAT_METADATA => {
+                repeats.push((c.repeats, parse_metadata(&content, c.repeats, &mut left)?));
+            }
             DATA | FIRST_PART => {
                 let res_data = if keep_content {
                     content.clone()

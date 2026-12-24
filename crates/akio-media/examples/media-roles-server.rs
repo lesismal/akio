@@ -80,7 +80,7 @@ fn main() -> std::io::Result<()> {
             if let Some(sp) = optional_port(3) {
                 engine = engine.listen(
                     Listener::tcp(format!("127.0.0.1:{sp}").parse().expect("addr"))
-                        .serve(serve(stats_app(hub.clone()))),
+                        .serve(serve(stats_app(hub))),
                 );
             }
         }
@@ -96,7 +96,7 @@ fn main() -> std::io::Result<()> {
             if let Some(sp) = optional_port(3) {
                 engine = engine.listen(
                     Listener::tcp(format!("127.0.0.1:{sp}").parse().expect("addr"))
-                        .serve(serve(stats_app(hub.clone()))),
+                        .serve(serve(stats_app(hub))),
                 );
             }
         }
@@ -107,7 +107,7 @@ fn main() -> std::io::Result<()> {
             cfg.target_duration = Duration::from_secs(1);
             cfg.part_duration = None;
             cfg.play_wait = Some(Duration::from_secs(10));
-            let hls = Hls::new(hub.clone(), cfg);
+            let hls = Hls::new(hub, cfg);
             let app = Router::new().get("/*path", MediaHttp::new().hls(hls));
             engine = engine.listen(
                 Listener::tcp(format!("127.0.0.1:{p}").parse().expect("addr")).serve(serve(app)),
@@ -125,7 +125,7 @@ fn main() -> std::io::Result<()> {
             if let Some(sp) = optional_port(3) {
                 engine = engine.listen(
                     Listener::tcp(format!("127.0.0.1:{sp}").parse().expect("addr"))
-                        .serve(serve(stats_app(hub.clone()))),
+                        .serve(serve(stats_app(hub))),
                 );
             }
         }
@@ -134,7 +134,7 @@ fn main() -> std::io::Result<()> {
             holders.push(hold_opus(&hub, "live/cam"));
             let mut cfg = WhipConfig::default();
             cfg.max_sessions = 0;
-            let srv = WhipServer::new(hub.clone(), Arc::new(MockEngine), cfg);
+            let srv = WhipServer::new(hub, Arc::new(MockEngine), cfg);
             let app = srv.routes(Router::new());
             engine = engine.listen(
                 Listener::tcp(format!("127.0.0.1:{p}").parse().expect("addr")).serve(serve(app)),

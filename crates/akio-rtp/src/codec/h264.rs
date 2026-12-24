@@ -290,7 +290,10 @@ mod tests {
     #[test]
     fn annexb_nals_iterates_lazily_over_edge_cases() {
         assert_eq!(annexb_nals(&[]).collect::<Vec<_>>(), Vec::<&[u8]>::new());
-        assert_eq!(annexb_nals(&[0, 0]).collect::<Vec<_>>(), Vec::<&[u8]>::new());
+        assert_eq!(
+            annexb_nals(&[0, 0]).collect::<Vec<_>>(),
+            Vec::<&[u8]>::new()
+        );
         assert_eq!(
             annexb_nals(&[0x65, 1, 2, 0]).collect::<Vec<_>>(),
             vec![&[0x65, 1, 2][..]]

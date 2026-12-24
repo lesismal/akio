@@ -243,11 +243,7 @@ impl Params {
         if self.names.is_empty() {
             return;
         }
-        if self
-            .extra
-            .as_deref()
-            .is_some_and(|e| e.matched.is_some())
-        {
+        if self.extra.as_deref().is_some_and(|e| e.matched.is_some()) {
             return;
         }
         self.extra
@@ -270,7 +266,11 @@ impl Params {
             let (a, b) = self.inline[i];
             usize::from(a)..usize::from(b)
         } else {
-            let (a, b) = self.extra.as_deref().expect("spilled parameter range").spill[i - il];
+            let (a, b) = self
+                .extra
+                .as_deref()
+                .expect("spilled parameter range")
+                .spill[i - il];
             a as usize..b as usize
         }
     }

@@ -726,8 +726,7 @@ impl Conn12 {
                             return Ok(());
                         };
                         let desc = AlertDescription::from_u8(*desc);
-                        let server_keyed =
-                            self.role == Role::Server && self.read_keys.is_some();
+                        let server_keyed = self.role == Role::Server && self.read_keys.is_some();
                         if *level != 2
                             || desc == AlertDescription::CloseNotify
                             || self.expect == Expect::ClientHello
@@ -2252,9 +2251,13 @@ mod tests {
         while s.poll_event().is_some() {}
 
         // Oversized epoch-0 CT_HANDSHAKE records (between MAX_PLAINTEXT + 1 and MAX_CIPHERTEXT).
-        for (i, len) in [MAX_PLAINTEXT + 1, MAX_PLAINTEXT + 512, record::MAX_CIPHERTEXT]
-            .into_iter()
-            .enumerate()
+        for (i, len) in [
+            MAX_PLAINTEXT + 1,
+            MAX_PLAINTEXT + 512,
+            record::MAX_CIPHERTEXT,
+        ]
+        .into_iter()
+        .enumerate()
         {
             let oversized = record(CT_HANDSHAKE, 100 + i as u64, &vec![0xaa; len]);
             assert!(c.handle_datagram(now, &oversized).is_ok());
@@ -2332,7 +2335,10 @@ mod tests {
         // Malformed pre-cookie ClientHello (empty body) and unsupported DTLS 1.0 ClientHello
         // are dropped without failing the server handshake or sending a fatal alert.
         let empty_ch = hs::encode_fragment(hs::CLIENT_HELLO, 0, 0, 0, &[]);
-        assert!(s.handle_datagram(now, &record(CT_HANDSHAKE, 10, &empty_ch)).is_ok());
+        assert!(
+            s.handle_datagram(now, &record(CT_HANDSHAKE, 10, &empty_ch))
+                .is_ok()
+        );
         assert_eq!(s.state, State::Handshake);
         assert!(s.poll_transmit().is_none());
 
@@ -2340,7 +2346,10 @@ mod tests {
         dtls10_body.extend_from_slice(&[0u8; 32]); // random
         dtls10_body.extend_from_slice(&[0, 0, 0, 2, 0xc0, 0x2b, 1, 0]); // sid, cookie, cs, comp
         let old_ch = hs::encode_fragment(hs::CLIENT_HELLO, 1, dtls10_body.len(), 0, &dtls10_body);
-        assert!(s.handle_datagram(now, &record(CT_HANDSHAKE, 11, &old_ch)).is_ok());
+        assert!(
+            s.handle_datagram(now, &record(CT_HANDSHAKE, 11, &old_ch))
+                .is_ok()
+        );
         assert_eq!(s.state, State::Handshake);
         assert!(s.poll_transmit().is_none());
     }

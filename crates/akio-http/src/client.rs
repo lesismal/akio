@@ -2640,47 +2640,46 @@ impl ClientConn {
                     let mut pos = 0usize;
                     let (status, version, reason, headers) = loop {
                         let mut storage = [http1::Header::EMPTY; 100];
-                        let r =
-                            match http1::parse_response(&self.buf[pos..], &mut storage, &mut self.head) {
-                                Ok(http1::Status::Complete(r)) => r,
-                                Ok(http1::Status::Partial) => {
-                                    let left = self.buf.len() - pos;
-                                    if pos > 0 {
-                                        if pos >= self.buf.len() {
-                                            self.buf.clear();
-                                        } else {
-                                            self.buf.drain(..pos);
-                                        }
-                                    }
-                                    if self.head_seen + left > max_head {
-                                        return self.fail(
-                                            c,
-                                            ClientError::TooLarge("response head too large"),
-                                        );
-                                    }
-                                    return;
-                                }
-                                Err(_) => {
-                                    if pos > 0 {
+                        let r = match http1::parse_response(
+                            &self.buf[pos..],
+                            &mut storage,
+                            &mut self.head,
+                        ) {
+                            Ok(http1::Status::Complete(r)) => r,
+                            Ok(http1::Status::Partial) => {
+                                let left = self.buf.len() - pos;
+                                if pos > 0 {
+                                    if pos >= self.buf.len() {
+                                        self.buf.clear();
+                                    } else {
                                         self.buf.drain(..pos);
                                     }
-                                    return self.fail(c, ClientError::Protocol("bad response head"));
                                 }
-                            };
+                                if self.head_seen + left > max_head {
+                                    return self
+                                        .fail(c, ClientError::TooLarge("response head too large"));
+                                }
+                                return;
+                            }
+                            Err(_) => {
+                                if pos > 0 {
+                                    self.buf.drain(..pos);
+                                }
+                                return self.fail(c, ClientError::Protocol("bad response head"));
+                            }
+                        };
                         let (n, status) = (r.len, r.code);
                         if self.head_seen + n > max_head {
                             if pos > 0 {
                                 self.buf.drain(..pos);
                             }
-                            return self
-                                .fail(c, ClientError::TooLarge("response head too large"));
+                            return self.fail(c, ClientError::TooLarge("response head too large"));
                         }
                         if (100..200).contains(&status) && status != 101 {
                             for h in r.headers {
                                 if std::str::from_utf8(h.value).is_err() {
                                     self.buf.drain(..pos + n);
-                                    return self
-                                        .fail(c, ClientError::Protocol("non-UTF-8 header"));
+                                    return self.fail(c, ClientError::Protocol("non-UTF-8 header"));
                                 }
                             }
                             pos += n;
@@ -2689,10 +2688,8 @@ impl ClientConn {
                             self.interim_seen = self.interim_seen.saturating_add(1);
                             if self.interim_seen > MAX_INTERIM_RESPONSES {
                                 self.buf.drain(..pos);
-                                return self.fail(
-                                    c,
-                                    ClientError::Protocol("too many interim responses"),
-                                );
+                                return self
+                                    .fail(c, ClientError::Protocol("too many interim responses"));
                             }
                             if status == 100 && self.held_body.is_some() {
                                 self.send_held(c);

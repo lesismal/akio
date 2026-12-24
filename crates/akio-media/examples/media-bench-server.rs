@@ -38,7 +38,7 @@ fn main() -> std::io::Result<()> {
     hls_cfg.part_duration = Some(Duration::from_millis(500));
     let hls = Hls::new(hub.clone(), hls_cfg);
     let media = MediaHttp::new()
-        .flv(HttpFlv::new(hub.clone(), HttpFlvConfig::default()))
+        .flv(HttpFlv::new(hub, HttpFlvConfig::default()))
         .hls(hls);
     let app = Router::new().get("/*path", media);
     let engine = Arc::new(

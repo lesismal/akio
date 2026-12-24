@@ -43,10 +43,7 @@ pub(crate) fn remote_addr_allowed(
         return false;
     }
     let ip = match addr.ip() {
-        IpAddr::V6(v6) => v6
-            .to_ipv4_mapped()
-            .map(IpAddr::V4)
-            .unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         IpAddr::V4(v4) => IpAddr::V4(v4),
     };
     match ip {
@@ -1027,7 +1024,7 @@ mod tests {
             assert!(sdp.contains(" 192.168.1.2 5000 typ host"), "{sdp:?}");
         }
         // Defensively reject an invalid hostname in `to_sdp` even if stored directly.
-        let mut raw = base.clone();
+        let mut raw = base;
         raw.hostname = Some("evil.local\r\na=injected".into());
         let sdp = raw.to_sdp();
         assert!(!sdp.contains('\r') && !sdp.contains('\n'), "{sdp:?}");

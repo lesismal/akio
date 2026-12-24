@@ -1873,9 +1873,7 @@ fn add_resolved_candidate_enforces_same_family_loopback_and_link_local() {
     rtc.ice
         .set_remote_credentials(Credentials::new("rufr", "rpwd01234567890123456789"));
 
-    let cand = |ip: &str| {
-        IceCandidate::host(format!("{ip}:6000").parse().unwrap())
-    };
+    let cand = |ip: &str| IceCandidate::host(format!("{ip}:6000").parse().unwrap());
     // Loopback, IPv4 link-local (despite IPv6 fe80::1 local), multicast, unspecified and
     // IPv4-mapped IPv6 must all be rejected.
     for denied in [
@@ -1984,7 +1982,7 @@ fn nack_does_not_retransmit_on_stopped_or_non_sending_line() {
     let seq = seq.expect("initial audio RTP packet must be transmitted");
 
     // Helper: invoke resend for the sent packet and count transmitted RTP datagrams.
-    let mut count_resends = |rtc: &mut Rtc, t: Instant| -> usize {
+    let count_resends = |rtc: &mut Rtc, t: Instant| -> usize {
         rtc.resend(t, ssrc, &[seq]);
         let mut n = 0;
         loop {

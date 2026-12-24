@@ -481,16 +481,18 @@ fn web_seed_refuses_cross_origin_redirect_and_follows_same_origin() {
     let internal_hits = Arc::new(AtomicUsize::new(0));
     let ih = internal_hits.clone();
     let internal_engine = Engine::builder()
-        .listen(Listener::tcp("127.0.0.1:0".parse().unwrap()).threads(1).serve(
-            akio_http::serve(move |ctx: &mut akio_http::Context| {
-                ih.fetch_add(1, Ordering::Relaxed);
-                ctx.respond(akio_http::Response::with_body(
-                    200,
-                    "text/plain",
-                    b"internal-secret".to_vec(),
-                ));
-            }),
-        ))
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse().unwrap())
+                .threads(1)
+                .serve(akio_http::serve(move |ctx: &mut akio_http::Context| {
+                    ih.fetch_add(1, Ordering::Relaxed);
+                    ctx.respond(akio_http::Response::with_body(
+                        200,
+                        "text/plain",
+                        b"internal-secret".to_vec(),
+                    ));
+                })),
+        )
         .build()
         .unwrap();
     internal_engine.start().unwrap();
@@ -498,24 +500,36 @@ fn web_seed_refuses_cross_origin_redirect_and_follows_same_origin() {
 
     let payload_for_srv = payload.clone();
     let origin_engine = Engine::builder()
-        .listen(Listener::tcp("127.0.0.1:0".parse().unwrap()).threads(1).serve(
-            akio_http::serve(move |ctx: &mut akio_http::Context| {
-                let resp = if ctx.path() == "/cross.bin" {
-                    akio_http::Response::new(302)
-                        .header("Location", format!("http://{internal_addr}/secret"))
-                } else if ctx.path() == "/same.bin" {
-                    akio_http::Response::new(302).header("Location", "/real.bin")
-                } else if ctx.path() == "/real.bin" {
-                    if let Some(r) = ctx
-                        .header("range")
-                        .and_then(|v| v.strip_prefix("bytes="))
-                    {
-                        if let Some((a, b)) = r.split_once('-') {
-                            let start: usize = a.parse().unwrap_or(0);
-                            let end: usize = b.parse().unwrap_or(payload_for_srv.len() - 1);
-                            let slice =
-                                payload_for_srv[start..=end.min(payload_for_srv.len() - 1)].to_vec();
-                            akio_http::Response::with_body(206, "application/octet-stream", slice)
+        .listen(
+            Listener::tcp("127.0.0.1:0".parse().unwrap())
+                .threads(1)
+                .serve(akio_http::serve(move |ctx: &mut akio_http::Context| {
+                    let resp = if ctx.path() == "/cross.bin" {
+                        akio_http::Response::new(302)
+                            .header("Location", format!("http://{internal_addr}/secret"))
+                    } else if ctx.path() == "/same.bin" {
+                        akio_http::Response::new(302).header("Location", "/real.bin")
+                    } else if ctx.path() == "/real.bin" {
+                        if let Some(r) = ctx.header("range").and_then(|v| v.strip_prefix("bytes="))
+                        {
+                            if let Some((a, b)) = r.split_once('-') {
+                                let start: usize = a.parse().unwrap_or(0);
+                                let end: usize = b.parse().unwrap_or(payload_for_srv.len() - 1);
+                                let slice = payload_for_srv
+                                    [start..=end.min(payload_for_srv.len() - 1)]
+                                    .to_vec();
+                                akio_http::Response::with_body(
+                                    206,
+                                    "application/octet-stream",
+                                    slice,
+                                )
+                            } else {
+                                akio_http::Response::with_body(
+                                    200,
+                                    "application/octet-stream",
+                                    payload_for_srv.clone(),
+                                )
+                            }
                         } else {
                             akio_http::Response::with_body(
                                 200,
@@ -524,18 +538,11 @@ fn web_seed_refuses_cross_origin_redirect_and_follows_same_origin() {
                             )
                         }
                     } else {
-                        akio_http::Response::with_body(
-                            200,
-                            "application/octet-stream",
-                            payload_for_srv.clone(),
-                        )
-                    }
-                } else {
-                    akio_http::Response::new(404)
-                };
-                ctx.respond(resp);
-            }),
-        ))
+                        akio_http::Response::new(404)
+                    };
+                    ctx.respond(resp);
+                })),
+        )
         .build()
         .unwrap();
     origin_engine.start().unwrap();
@@ -592,11 +599,11 @@ fn web_seed_refuses_cross_origin_redirect_and_follows_same_origin() {
 
 #[test]
 fn block_layer_hash_request_respects_choke_and_upload_budget() {
-    use std::io::{Read, Write};
-    use std::net::{Ipv4Addr, TcpStream};
     use akio_bittorrent::wire::{
         HANDSHAKE_LEN, Handshake, HashRequest, Message, Parser, allowed_fast_set,
     };
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpStream};
 
     // 16 pieces so some pieces are outside the 10-piece BEP 6 allowed-fast set.
     let payload = data(512 * 1024, 77);
@@ -632,9 +639,7 @@ fn block_layer_hash_request_respects_choke_and_upload_budget() {
     sock.read_exact(&mut hs_buf).unwrap();
 
     let mut parser = Parser::default();
-    let mut read_until = |sock: &mut TcpStream,
-                          pred: &dyn Fn(&Message) -> bool|
-     -> Message {
+    let mut read_until = |sock: &mut TcpStream, pred: &dyn Fn(&Message) -> bool| -> Message {
         let mut buf = [0u8; 4096];
         loop {
             while let Some(m) = parser.next_message().unwrap() {

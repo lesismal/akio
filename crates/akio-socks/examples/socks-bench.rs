@@ -228,11 +228,7 @@ fn run_tcp_bulk(
     let mib = moved / (1024.0 * 1024.0);
     let mib_s = mib / wall;
     let cpu_s = t1.saturating_sub(t0) as f64 / clk_tck();
-    let cpu_us_per_mib = if mib > 0.0 {
-        (cpu_s * 1e6) / mib
-    } else {
-        0.0
-    };
+    let cpu_us_per_mib = if mib > 0.0 { (cpu_s * 1e6) / mib } else { 0.0 };
     let proxy_cpus = cpu_s / wall;
     println!("result\ttcp_bulk\t{mib_s:.2}\t{cpu_us_per_mib:.2}\t{proxy_cpus:.2}");
     let _ = io::stdout().flush();

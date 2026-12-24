@@ -571,8 +571,8 @@ fn spoofed_oversized_or_malformed_epoch0_handshake_does_not_kill_connected_sessi
 
     // Malformed epoch-0 handshake records.
     for (i, payload) in [
-        vec![1, 0, 0, 10],                         // truncated handshake header
-        vec![20, 0, 0, 1, 0, 0, 0, 0, 5, 0, 0, 1, 0], // offset > length
+        vec![1, 0, 0, 10],                                 // truncated handshake header
+        vec![20, 0, 0, 1, 0, 0, 0, 0, 5, 0, 0, 1, 0],      // offset > length
         vec![255, 0, 0, 2, 0, 99, 0, 0, 0, 0, 0, 2, 0, 0], // bad msg type & future seq
     ]
     .into_iter()

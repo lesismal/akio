@@ -67,7 +67,7 @@ fn write_leb128(out: &mut Vec<u8>, mut v: usize) {
 
 /// Splits a temporal unit into OBUs, up to the end or the first malformed OBU (forbidden bit,
 /// truncated header or size). An OBU without `obu_size` runs to the end. A unit with more
-/// than [`MAX_OBUS`] OBUs yields none instead of an unbounded descriptor list.
+/// than `MAX_OBUS` OBUs yields none instead of an unbounded descriptor list.
 pub fn obus(data: &[u8]) -> Vec<Obu<'_>> {
     parse_obus(data).unwrap_or_default()
 }

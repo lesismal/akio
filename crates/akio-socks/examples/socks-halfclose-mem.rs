@@ -98,19 +98,17 @@ fn start_proxy(proto: &str, be: &str, threads: usize) -> (Arc<Engine>, SocketAdd
     let listener = Listener::tcp("127.0.0.1:0".parse().unwrap())
         .backend(backend(be))
         .threads(threads);
-    let e = Arc::new(
-        match proto {
-            "socks" => Engine::builder()
-                .listen(listener.serve(Socks::new(er.clone()).config(cfg)))
-                .build()
-                .unwrap(),
-            "connect" => Engine::builder()
-                .listen(listener.serve(akio_http::serve(connect_proxy_with(er.clone(), cfg))))
-                .build()
-                .unwrap(),
-            other => panic!("unknown proto {other}"),
-        },
-    );
+    let e = Arc::new(match proto {
+        "socks" => Engine::builder()
+            .listen(listener.serve(Socks::new(er.clone()).config(cfg)))
+            .build()
+            .unwrap(),
+        "connect" => Engine::builder()
+            .listen(listener.serve(akio_http::serve(connect_proxy_with(er.clone(), cfg))))
+            .build()
+            .unwrap(),
+        other => panic!("unknown proto {other}"),
+    });
     er.set(&e);
     e.start().unwrap();
     let addr = e.local_addrs()[0];

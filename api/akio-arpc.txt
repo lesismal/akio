@@ -366,6 +366,8 @@ impl !core::panic::unwind_safe::UnwindSafe for akio_arpc::Routes
 pub struct akio_arpc::Server
 impl akio_arpc::Server
 pub fn akio_arpc::Server::broadcast(&self, &str, &[u8])
+pub fn akio_arpc::Server::idle_timeout(self, core::option::Option<core::time::Duration>) -> akio_arpc::Server
+pub fn akio_arpc::Server::max_peers(self, usize) -> akio_arpc::Server
 pub fn akio_arpc::Server::new(alloc::rcs::arc::Arc<akio_arpc::Routes>) -> akio_arpc::Server
 pub fn akio_arpc::Server::peers(&self) -> alloc::vec::Vec<akio_arpc::Peer>
 impl akio_core::handler::Acceptor for akio_arpc::Server
@@ -434,6 +436,8 @@ impl core::marker::Unpin for akio_arpc::coder::Values
 impl core::panic::unwind_safe::RefUnwindSafe for akio_arpc::coder::Values
 impl core::panic::unwind_safe::UnwindSafe for akio_arpc::coder::Values
 pub const akio_arpc::DEFAULT_CALL_TIMEOUT: core::time::Duration
+pub const akio_arpc::DEFAULT_IDLE_TIMEOUT: core::time::Duration
+pub const akio_arpc::DEFAULT_MAX_PEERS: usize
 pub const akio_arpc::DEFAULT_MAX_PENDING_CALLS: usize
 pub const akio_arpc::DEFAULT_MAX_STREAMS_PER_CONN: usize
 pub const akio_arpc::METHOD_NOT_FOUND: &str

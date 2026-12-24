@@ -3117,7 +3117,7 @@ fn response_fields(
         ) {
             continue;
         }
-        hs.append(name, String::from_utf8_lossy(v).into_owned());
+        hs.append(name, String::from_utf8_lossy(v));
     }
     if trailers {
         return Ok((0, hs));
@@ -3191,7 +3191,10 @@ mod tests {
 
         let mut out = Vec::new();
         conn.abort_stream(&mut out, 1, ClientError::Timeout);
-        assert!(conn.streams.is_empty(), "pushed children must not be orphaned");
+        assert!(
+            conn.streams.is_empty(),
+            "pushed children must not be orphaned"
+        );
         // Expect 3 RST_STREAM frames (parent 1 + children 2 and 4), each 13 bytes.
         assert_eq!(out.len(), 3 * 13);
 
@@ -3311,7 +3314,10 @@ mod tests {
         client.request(req, move |r| {
             let _ = resp_tx.send(r);
         });
-        let resp = resp_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let resp = resp_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
         assert_eq!(resp.status, 200);
         assert!(start.elapsed() < Duration::from_secs(2));
         let cls = seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -3369,12 +3375,7 @@ mod tests {
     #[test]
     fn websocket_timeout_prunes_ws_wait_when_settings_withheld() {
         use super::*;
-        use std::{
-            io::Read,
-            net::TcpListener,
-            sync::mpsc,
-            time::Duration,
-        };
+        use std::{io::Read, net::TcpListener, sync::mpsc, time::Duration};
 
         struct NopWs;
         impl WsHandler for NopWs {}
@@ -3393,8 +3394,10 @@ mod tests {
 
         let e = Engine::builder().client_threads(1).build().unwrap();
         e.start().unwrap();
-        let mut opts = H2Options::default();
-        opts.max_pending_streams = 4;
+        let opts = H2Options {
+            max_pending_streams: 4,
+            ..Default::default()
+        };
         let (dial_tx, dial_rx) = mpsc::channel();
         H2Client::dial(&e, addr, None, opts, move |r| {
             let _ = dial_tx.send(r);
@@ -3405,8 +3408,10 @@ mod tests {
             .unwrap();
 
         let url = format!("ws://127.0.0.1:{}/ws", addr.port());
-        let mut ws_opts = H2WsOptions::default();
-        ws_opts.timeout = Duration::from_millis(30);
+        let ws_opts = H2WsOptions {
+            timeout: Duration::from_millis(30),
+            ..Default::default()
+        };
 
         // Repeat more times than max_pending_streams: each timed-out opener must be pruned
         // from `ws_wait` instead of accumulating until shutdown.

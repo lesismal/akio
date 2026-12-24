@@ -862,7 +862,12 @@ fn sdes_media_next_to_data_channels() {
 #[test]
 fn apply_plain_rejects_loopback_and_link_local_without_matching_local() {
     let now = Instant::now();
-    let (mut b, _) = peer(ConfigInner::default(), &["192.0.2.10:2000"], &["192.0.2.10:2001"], now);
+    let (mut b, _) = peer(
+        ConfigInner::default(),
+        &["192.0.2.10:2000"],
+        &["192.0.2.10:2001"],
+        now,
+    );
     let fp = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99";
     for (c_line, extra) in [
         ("c=IN IP4 127.0.0.1", "a=rtcp-mux\r\n"),
@@ -891,18 +896,8 @@ fn removing_transport_cancels_tentative_latch_and_unroutes_source() {
     cfg.ice = false;
     cfg.bundle = BundlePolicy::Disabled;
     cfg.latching = crate::Latching::Once;
-    let (mut a, _) = peer(
-        cfg.clone(),
-        &["10.0.0.1:1000", "10.0.0.1:1002"],
-        &[],
-        now,
-    );
-    let (mut b, _) = peer(
-        cfg,
-        &["10.0.0.2:2000", "10.0.0.2:2002"],
-        &[],
-        now,
-    );
+    let (mut a, _) = peer(cfg.clone(), &["10.0.0.1:1000", "10.0.0.1:1002"], &[], now);
+    let (mut b, _) = peer(cfg, &["10.0.0.2:2000", "10.0.0.2:2002"], &[], now);
     let mut ch = a.changes();
     let (m0, m1) = {
         let mut api = SdpChanges(&mut ch);

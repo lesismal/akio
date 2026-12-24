@@ -10,6 +10,8 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-24
+
 ### Security & Resilience: HttpArena 43/43 hardening
 
 - **akio-core, akio-http, akio-h3**: served cached static files (`Files`) via shared
@@ -155,8 +157,6 @@ All notable changes to `akio` are documented here. The format follows
   the same host. CI tool versions are pinned and every mutable container image of the
   interop, OTel and sanitizers suites is digest-pinned. Regression tests were added
   throughout; tests and clippy pass for the affected crates.
-
-## [1.0.0] - 2026-12-19
 
 ### Packaging: the engine is published as `akio-rs`
 

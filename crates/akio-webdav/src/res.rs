@@ -492,7 +492,9 @@ impl Inner {
             "creator-displayname" => val(escape(v.creator.as_deref().unwrap_or("")).into_owned()),
             "comment" => val(escape(v.comment.as_deref().unwrap_or("")).into_owned()),
             "getcontentlength" if !hist.collection => val(v.len.to_string()),
-            "getlastmodified" => unix_secs(v.created).map_or(Live::Absent, |s| val(format_http_date(s))),
+            "getlastmodified" => {
+                unix_secs(v.created).map_or(Live::Absent, |s| val(format_http_date(s)))
+            }
             "creationdate" => rfc3339(v.created).map_or(Live::Absent, val),
             "getcontenttype" if !hist.collection => {
                 // The content type of the file the version came from, by any of its names.
@@ -502,12 +504,18 @@ impl Inner {
                         .find(|(_, x)| x.history == h)
                         .map(|(p, _)| p.clone())
                 });
-                let ct = vcr_path
-                    .map_or_else(|| "application/octet-stream".to_owned(), |p| self.content_type(&p));
+                let ct = vcr_path.map_or_else(
+                    || "application/octet-stream".to_owned(),
+                    |p| self.content_type(&p),
+                );
                 val(escape(&ct).into_owned())
             }
             "getetag" => val(escape(&format!("\"v{h:x}-{n}\"")).into_owned()),
-            "predecessor-set" => val(v.preds.iter().map(|p| self.href_xml(&self.version_url(h, *p))).collect()),
+            "predecessor-set" => val(v
+                .preds
+                .iter()
+                .map(|p| self.href_xml(&self.version_url(h, *p)))
+                .collect()),
             "successor-set" => val(hist
                 .successors(n)
                 .into_iter()
@@ -1130,7 +1138,7 @@ impl Inner {
             Res::Vcc(v) => self
                 .versions
                 .vcc(*v)
-                .map_or_else(Vec::new, |vcc| vec![vcc.root.clone()]),
+                .map_or_else(Vec::new, |vcc| vec![vcc.root]),
             Res::Baseline(v, n) => {
                 let Some(vcc) = self.versions.vcc(*v) else {
                     return Vec::new();

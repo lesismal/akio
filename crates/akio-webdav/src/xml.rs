@@ -688,8 +688,7 @@ mod tests {
             el.attrs
                 .push((Name::new(format!("urn:ns{i}"), format!("k{i}")), "v".into()));
         }
-        el.attrs
-            .push((Name::new("urn:ns0", "again"), "v2".into()));
+        el.attrs.push((Name::new("urn:ns0", "again"), "v2".into()));
         let out = el.to_xml();
         assert!(out.contains("xmlns:a0=\"urn:ns0\" a0:k0=\"v\""));
         assert!(out.contains("a0:again=\"v2\""));

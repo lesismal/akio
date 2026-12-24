@@ -64,7 +64,7 @@ fn main() -> std::io::Result<()> {
             cfg.play_wait = Some(Duration::from_secs(10));
             cfg.prefix = "/hls".into();
             cfg.formats = vec![SegmentFormat::Fmp4];
-            let hls = Hls::new(hub.clone(), cfg);
+            let hls = Hls::new(hub, cfg);
             let app = Router::new().get("/*path", MediaHttp::new().hls(hls));
             engine = engine.listen(
                 Listener::tcp(format!("127.0.0.1:{p}").parse().expect("addr")).serve(serve(app)),
@@ -84,7 +84,7 @@ fn main() -> std::io::Result<()> {
             engine = engine.listen(
                 Listener::tcp(format!("127.0.0.1:{p}").parse().expect("addr")).serve(serve(app)),
             );
-            let h = hub.clone();
+            let h = hub;
             thread::spawn(move || {
                 thread::sleep(Duration::from_millis(delay_ms));
                 let _holder = hold_opus(&h, "live/cam");
@@ -108,7 +108,7 @@ fn main() -> std::io::Result<()> {
                 let sp: u16 = sp.parse().expect("a port");
                 engine = engine.listen(
                     Listener::tcp(format!("127.0.0.1:{sp}").parse().expect("addr"))
-                        .serve(serve(stats_app(hub.clone()))),
+                        .serve(serve(stats_app(hub))),
                 );
             }
         }

@@ -433,7 +433,9 @@ fn run_proxy(args: &[String]) {
                 .serve(serve_with(HttpConfig::default(), Router::new())),
         )
     } else {
-        Engine::builder().config(cfg.clone()).client_threads(threads)
+        Engine::builder()
+            .config(cfg.clone())
+            .client_threads(threads)
     };
     let client_engine = Arc::new(client_engine.build().expect("client engine"));
     client_engine.start().expect("client engine start");
@@ -691,9 +693,8 @@ fn read_response_body<R: BufRead>(
                 total += got as u64;
                 left -= got;
                 if pace_kib_s > 0 {
-                    let expected = Duration::from_secs_f64(
-                        (total as f64) / (pace_kib_s as f64 * 1024.0),
-                    );
+                    let expected =
+                        Duration::from_secs_f64((total as f64) / (pace_kib_s as f64 * 1024.0));
                     if let Some(wait) = expected.checked_sub(started.elapsed()) {
                         if wait >= Duration::from_millis(1) {
                             thread::sleep(wait);
@@ -789,7 +790,10 @@ fn run_client(args: &[String]) {
             let mut r = BufReader::new(s);
             let (st, _, small) = read_response_body(&mut r, 0, &mut scratch).expect("warmup resp");
             assert_eq!(st, 200);
-            assert_eq!(String::from_utf8_lossy(&small).trim(), body_bytes.to_string());
+            assert_eq!(
+                String::from_utf8_lossy(&small).trim(),
+                body_bytes.to_string()
+            );
         } else {
             let sized = i32::from(kind == "download-sized");
             let head = format!(

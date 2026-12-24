@@ -1230,7 +1230,10 @@ mod tests {
                 .crls(make_crls(&revoking_crl), policy)
                 .build()
                 .unwrap();
-            assert!(!handshake(&revoked), "revoked cert accepted under {policy:?}");
+            assert!(
+                !handshake(&revoked),
+                "revoked cert accepted under {policy:?}"
+            );
         }
         // Clean CRL passes under HardFail; empty CRL set fails under HardFail and passes SoftFail.
         let clean = tls::ClientConfig::builder()
@@ -1293,8 +1296,8 @@ mod tests {
             let close_alert = [21, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0];
             let bad_alert = [21, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2];
             let unexp_hs = [
-                22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 20, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-                2, 1, 2,
+                22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 20, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2,
+                1, 2,
             ];
             assert!(client.handle_datagram(now, &close_alert).is_ok());
             assert!(client.handle_datagram(now, &bad_alert).is_ok());
@@ -1302,7 +1305,10 @@ mod tests {
             if ver == akio_dtls::Version::Dtls13 {
                 assert!(client.handle_datagram(now, &fatal_alert).is_ok());
             }
-            assert!(!client.is_closed(), "{ver:?} closed during pending handshake");
+            assert!(
+                !client.is_closed(),
+                "{ver:?} closed during pending handshake"
+            );
 
             for _ in 0..16 {
                 while let Some(d) = client.poll_transmit() {

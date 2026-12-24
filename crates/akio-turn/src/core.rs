@@ -2618,6 +2618,7 @@ impl TurnCore {
     }
 
     /// A relay socket of a new allocation on `ip`, and the token of the port set aside with it.
+    #[allow(clippy::too_many_arguments)]
     fn open_for(
         &self,
         now: Instant,

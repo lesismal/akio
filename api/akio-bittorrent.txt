@@ -1592,6 +1592,7 @@ impl akio_bittorrent::tracker::TrackerClient
 pub fn akio_bittorrent::tracker::TrackerClient::announce(&self, &str, &akio_bittorrent::tracker::AnnounceRequest, impl core::ops::function::FnOnce(core::result::Result<akio_bittorrent::tracker::AnnounceResponse, akio_bittorrent::tracker::TrackerError>) + core::marker::Send + 'static)
 pub fn akio_bittorrent::tracker::TrackerClient::new(alloc::rcs::arc::Arc<akio::Engine>, core::time::Duration, u32) -> akio_bittorrent::tracker::TrackerClient
 pub fn akio_bittorrent::tracker::TrackerClient::scrape(&self, &str, &[akio_bittorrent::metainfo::InfoHash], impl core::ops::function::FnOnce(core::result::Result<std::collections::hash::map::HashMap<akio_bittorrent::metainfo::InfoHash, akio_bittorrent::tracker::ScrapeStats>, akio_bittorrent::tracker::TrackerError>) + core::marker::Send + 'static)
+pub fn akio_bittorrent::tracker::TrackerClient::set_filter(&self, core::option::Option<akio_bittorrent::client::PeerFilter>)
 impl core::clone::Clone for akio_bittorrent::tracker::TrackerClient
 pub fn akio_bittorrent::tracker::TrackerClient::clone(&self) -> Self
 impl core::fmt::Debug for akio_bittorrent::tracker::TrackerClient
@@ -1607,6 +1608,7 @@ pub akio_bittorrent::tracker::TrackerConfig::allow_fn: core::option::Option<akio
 pub akio_bittorrent::tracker::TrackerConfig::authorize: core::option::Option<akio_bittorrent::tracker::AuthorizeFn>
 pub akio_bittorrent::tracker::TrackerConfig::default_num_want: usize
 pub akio_bittorrent::tracker::TrackerConfig::interval: u32
+pub akio_bittorrent::tracker::TrackerConfig::max_auth_failures: usize
 pub akio_bittorrent::tracker::TrackerConfig::max_peers: usize
 pub akio_bittorrent::tracker::TrackerConfig::max_peers_per_swarm: usize
 pub akio_bittorrent::tracker::TrackerConfig::max_scrape: usize

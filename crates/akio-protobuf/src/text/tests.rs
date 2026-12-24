@@ -97,7 +97,7 @@ fn nested_any_expansion_stops_at_recursion_limit() {
         type_url: url.into(),
         value: Vec::new(),
     };
-    for _ in 0..RECURSION_LIMIT + 1 {
+    for _ in 0..=RECURSION_LIMIT {
         any = Any {
             type_url: url.into(),
             value: any.encode_to_vec(),

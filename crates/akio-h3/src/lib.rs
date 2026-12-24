@@ -2013,7 +2013,8 @@ impl Out {
     }
 
     fn held_bytes(&self) -> usize {
-        self.bytes.saturating_add(self.tail.as_ref().map_or(0, Bytes::len))
+        self.bytes
+            .saturating_add(self.tail.as_ref().map_or(0, Bytes::len))
     }
 }
 

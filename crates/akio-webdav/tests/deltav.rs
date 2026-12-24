@@ -1192,7 +1192,8 @@ fn checkout_set_hides_unreadable_vcrs() {
     let ann = basic("ann");
     let bob = basic("bob");
     assert_eq!(
-        s.req("MKCOL", "/pub", &[("Authorization", &ann)], "").status,
+        s.req("MKCOL", "/pub", &[("Authorization", &ann)], "")
+            .status,
         201
     );
     assert_eq!(
@@ -1233,7 +1234,8 @@ fn checkout_set_hides_unreadable_vcrs() {
     )
     .unwrap();
 
-    let vt = r#"<D:version-tree xmlns:D="DAV:"><D:prop><D:checkout-set/></D:prop></D:version-tree>"#;
+    let vt =
+        r#"<D:version-tree xmlns:D="DAV:"><D:prop><D:checkout-set/></D:prop></D:version-tree>"#;
     let r = s.req("REPORT", "/pub/f", &[("Authorization", &bob)], vt);
     assert_eq!(r.status, 207, "{}", r.body);
     assert!(
@@ -1274,7 +1276,10 @@ fn principal_property_search_requires_supported_report_and_root_read() {
     );
     dav.set_acl(
         "/mine",
-        vec![Ace::grant(Principal::User("bob".into()), &[Privilege::Read])],
+        vec![Ace::grant(
+            Principal::User("bob".into()),
+            &[Privilege::Read],
+        )],
     )
     .unwrap();
     let search = r#"<D:principal-property-search xmlns:D="DAV:">
@@ -1452,7 +1457,8 @@ fn workspace_checkout_set_omits_acl_hidden_descendants() {
         vec![Ace::deny(Principal::User("bob".into()), &[Privilege::Read])],
     )
     .unwrap();
-    let prop = r#"<D:propfind xmlns:D="DAV:"><D:prop><D:workspace-checkout-set/></D:prop></D:propfind>"#;
+    let prop =
+        r#"<D:propfind xmlns:D="DAV:"><D:prop><D:workspace-checkout-set/></D:prop></D:propfind>"#;
     let r = s.req(
         "PROPFIND",
         "/ws",
@@ -1470,7 +1476,11 @@ fn workspace_checkout_set_omits_acl_hidden_descendants() {
         prop,
     );
     assert_eq!(r.status, 207, "{}", r.body);
-    assert!(r.body.contains("/ws/pub") && r.body.contains("/ws/sec"), "{}", r.body);
+    assert!(
+        r.body.contains("/ws/pub") && r.body.contains("/ws/sec"),
+        "{}",
+        r.body
+    );
 }
 
 #[test]
@@ -1514,13 +1524,25 @@ fn version_controlled_binding_set_omits_acl_hidden_members() {
     let report = r#"<D:version-tree xmlns:D="DAV:"><D:prop><D:version-controlled-binding-set/></D:prop></D:version-tree>"#;
     let r = s.req("REPORT", "/coll", &[("Authorization", &bob)], report);
     assert_eq!(r.status, 207, "{}", r.body);
-    assert!(r.body.contains("<D:binding-name>pub</D:binding-name>"), "{}", r.body);
-    assert!(!r.body.contains("<D:binding-name>sec</D:binding-name>"), "{}", r.body);
+    assert!(
+        r.body.contains("<D:binding-name>pub</D:binding-name>"),
+        "{}",
+        r.body
+    );
+    assert!(
+        !r.body.contains("<D:binding-name>sec</D:binding-name>"),
+        "{}",
+        r.body
+    );
     assert!(!r.body.contains("/.webdav/history/2"), "{}", r.body);
     // ann still sees both bindings.
     let r = s.req("REPORT", "/coll", &[("Authorization", &ann)], report);
     assert_eq!(r.status, 207, "{}", r.body);
-    assert!(r.body.contains("<D:binding-name>sec</D:binding-name>"), "{}", r.body);
+    assert!(
+        r.body.contains("<D:binding-name>sec</D:binding-name>"),
+        "{}",
+        r.body
+    );
 }
 
 #[test]
@@ -1531,12 +1553,25 @@ fn version_tree_report_respects_max_responses() {
     for i in 2..=5 {
         assert_eq!(s.req("PUT", "/doc", &[], &format!("v{i}")).status, 204);
     }
-    let report = r#"<D:version-tree xmlns:D="DAV:"><D:prop><D:version-name/></D:prop></D:version-tree>"#;
+    let report =
+        r#"<D:version-tree xmlns:D="DAV:"><D:prop><D:version-name/></D:prop></D:version-tree>"#;
     let r = s.req("REPORT", "/doc", &[], report);
     assert_eq!(r.status, 207, "{}", r.body);
-    assert!(r.body.contains("<D:version-name>1</D:version-name>"), "{}", r.body);
-    assert!(r.body.contains("<D:version-name>3</D:version-name>"), "{}", r.body);
-    assert!(!r.body.contains("<D:version-name>4</D:version-name>"), "{}", r.body);
+    assert!(
+        r.body.contains("<D:version-name>1</D:version-name>"),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains("<D:version-name>3</D:version-name>"),
+        "{}",
+        r.body
+    );
+    assert!(
+        !r.body.contains("<D:version-name>4</D:version-name>"),
+        "{}",
+        r.body
+    );
     assert!(r.body.contains("507 Insufficient Storage"), "{}", r.body);
 }
 
@@ -1563,8 +1598,16 @@ fn concurrent_version_control_enforces_unique_history_per_workspace() {
         }
         let mut results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         results.sort_by_key(|r| r.status);
-        assert_eq!(results[0].status, 201, "round {round}: {:?}", results[0].body);
-        assert_eq!(results[1].status, 409, "round {round}: {:?}", results[1].body);
+        assert_eq!(
+            results[0].status, 201,
+            "round {round}: {:?}",
+            results[0].body
+        );
+        assert_eq!(
+            results[1].status, 409,
+            "round {round}: {:?}",
+            results[1].body
+        );
         assert!(
             results[1]
                 .body
@@ -1580,7 +1623,10 @@ fn delete_activity_refused_while_referenced() {
     let s = Server::start(WebDav::new(MemFs::new()));
     assert_eq!(s.req("PUT", "/f", &[], "v1").status, 201);
     assert_eq!(s.req("VERSION-CONTROL", "/f", &[], "").status, 200);
-    assert_eq!(s.req("MKACTIVITY", "/.webdav/activity/a1", &[], "").status, 201);
+    assert_eq!(
+        s.req("MKACTIVITY", "/.webdav/activity/a1", &[], "").status,
+        201
+    );
     let act_body = r#"<D:checkout xmlns:D="DAV:"><D:activity-set><D:href>/.webdav/activity/a1</D:href></D:activity-set></D:checkout>"#;
     assert_eq!(s.req("CHECKOUT", "/f", &[], act_body).status, 200);
     // Referenced by checked-out VCR: DELETE must be refused.
@@ -1594,7 +1640,10 @@ fn delete_activity_refused_while_referenced() {
     assert_eq!(r.status, 409, "{}", r.body);
     assert!(r.body.contains("activity-is-in-use"), "{}", r.body);
     // Activity referenced only by a working resource: refused while working exists, allowed after.
-    assert_eq!(s.req("MKACTIVITY", "/.webdav/activity/a2", &[], "").status, 201);
+    assert_eq!(
+        s.req("MKACTIVITY", "/.webdav/activity/a2", &[], "").status,
+        201
+    );
     let wk_body = r#"<D:checkout xmlns:D="DAV:"><D:activity-set><D:href>/.webdav/activity/a2</D:href></D:activity-set></D:checkout>"#;
     let r = s.req("CHECKOUT", "/.webdav/history/1/1", &[], wk_body);
     assert_eq!(r.status, 201, "{}", r.body);
@@ -1613,7 +1662,11 @@ fn expand_property_respects_hide_predicate() {
     assert_eq!(s.req("PUT", "/a", &[], "hello").status, 201);
     assert_eq!(s.req("VERSION-CONTROL", "/a", &[], "").status, 200);
     // Direct request to hidden /.webdav/history/1 returns 404.
-    assert_eq!(s.req("PROPFIND", "/.webdav/history/1", &[("Depth", "0")], "").status, 404);
+    assert_eq!(
+        s.req("PROPFIND", "/.webdav/history/1", &[("Depth", "0")], "")
+            .status,
+        404
+    );
     // DAV:expand-property on /a expanding version-history must not bypass hide().
     let expand = r#"<D:expand-property xmlns:D="DAV:">
         <D:property name="version-history">

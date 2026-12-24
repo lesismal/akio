@@ -25,10 +25,10 @@
 //! `units` are stops (running or queued withdrawals); `cpu-us` is this process's CPU per stop
 //! (all its threads, `/proc/self/task`); the witness is blocked, so it adds no CPU.
 
-#[path = "../tests/common/mod.rs"]
-mod test_common;
 #[path = "wasm_pool_common/mod.rs"]
 mod common;
+#[path = "../tests/common/mod.rs"]
+mod test_common;
 
 use std::{
     sync::{
@@ -388,7 +388,10 @@ fn main() {
             "--jobs" => jobs = args.next().and_then(|s| s.parse().ok()).expect("--jobs N"),
             "--queue" => queue = args.next().and_then(|s| s.parse().ok()).expect("--queue N"),
             "--interrupt" => {
-                interrupt = args.next().and_then(|s| s.parse().ok()).expect("--interrupt M");
+                interrupt = args
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .expect("--interrupt M");
             }
             _ => which.push(a),
         }

@@ -115,7 +115,7 @@ fn connect_from(at: SocketAddr, n: u64) -> std::io::Result<TcpStream> {
     let rc = unsafe {
         libc::bind(
             fd,
-            &local as *const libc::sockaddr_in as *const libc::sockaddr,
+            (&raw const local).cast::<libc::sockaddr>(),
             size_of::<libc::sockaddr_in>() as libc::socklen_t,
         )
     };
@@ -128,7 +128,7 @@ fn connect_from(at: SocketAddr, n: u64) -> std::io::Result<TcpStream> {
     let rc = unsafe {
         libc::connect(
             fd,
-            &remote as *const libc::sockaddr_in as *const libc::sockaddr,
+            (&raw const remote).cast::<libc::sockaddr>(),
             size_of::<libc::sockaddr_in>() as libc::socklen_t,
         )
     };

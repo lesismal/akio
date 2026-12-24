@@ -167,7 +167,8 @@ fn rs_matrix(data: usize, parity: usize) -> Option<Matrix> {
 fn rs_inverse(data: usize, parity: usize, m: &Matrix, rows: &[usize]) -> Option<Matrix> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<(usize, usize, Vec<usize>), Matrix>>> = OnceLock::new();
+    type InverseCache = Mutex<HashMap<(usize, usize, Vec<usize>), Matrix>>;
+    static CACHE: OnceLock<InverseCache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let key = (data, parity, rows.to_vec());
     if let Some(dec) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {

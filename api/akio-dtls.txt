@@ -417,6 +417,7 @@ impl akio_dtls::MemoryAntiReplay
 pub fn akio_dtls::MemoryAntiReplay::new(usize) -> akio_dtls::MemoryAntiReplay
 impl akio_dtls::AntiReplayStore for akio_dtls::MemoryAntiReplay
 pub fn akio_dtls::MemoryAntiReplay::check_and_insert(&self, &[u8], core::time::Duration) -> core::io::error::Result<bool>
+pub fn akio_dtls::MemoryAntiReplay::check_and_insert_for_ticket(&self, &[u8], &[u8], core::time::Duration) -> core::io::error::Result<bool>
 impl core::fmt::Debug for akio_dtls::MemoryAntiReplay
 pub fn akio_dtls::MemoryAntiReplay::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Send for akio_dtls::MemoryAntiReplay
@@ -495,7 +496,9 @@ impl core::panic::unwind_safe::UnwindSafe for akio_dtls::TicketKey
 pub const akio_dtls::SRTP_EXPORTER_LABEL: &str
 pub trait akio_dtls::AntiReplayStore: core::marker::Send + core::marker::Sync
 pub fn akio_dtls::AntiReplayStore::check_and_insert(&self, &[u8], core::time::Duration) -> core::io::error::Result<bool>
+pub fn akio_dtls::AntiReplayStore::check_and_insert_for_ticket(&self, &[u8], &[u8], core::time::Duration) -> core::io::error::Result<bool>
 impl akio_dtls::AntiReplayStore for akio_dtls::MemoryAntiReplay
 pub fn akio_dtls::MemoryAntiReplay::check_and_insert(&self, &[u8], core::time::Duration) -> core::io::error::Result<bool>
+pub fn akio_dtls::MemoryAntiReplay::check_and_insert_for_ticket(&self, &[u8], &[u8], core::time::Duration) -> core::io::error::Result<bool>
 pub fn akio_dtls::connection_id(&[u8], usize) -> core::option::Option<&[u8]>
 pub type akio_dtls::VerifyFn = (dyn core::ops::function::Fn(&[alloc::vec::Vec<u8>]) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync)

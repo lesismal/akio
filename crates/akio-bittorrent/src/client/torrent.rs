@@ -1184,11 +1184,11 @@ impl TorrentState {
     /// attacker as it (audit finding X-2302b4f4a1).
     fn replaces_matched_peer(
         existing_outgoing: bool,
-        existing_ip: std::net::IpAddr,
+        existing_ip: IpAddr,
         our_id: &PeerId,
         peer_id: &PeerId,
         outgoing: bool,
-        addr_ip: std::net::IpAddr,
+        addr_ip: IpAddr,
     ) -> bool {
         let came_back = existing_outgoing == outgoing && existing_ip == addr_ip;
         if came_back {
@@ -1198,6 +1198,7 @@ impl TorrentState {
         existing_outgoing != outgoing && keep_ours == outgoing && existing_ip == addr_ip
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_peer(
         &mut self,
         link: Link,
@@ -3718,20 +3719,40 @@ mod tests {
         let low = [1u8; 20];
         let high = [2u8; 20];
         // The peer come back: same direction, same host.
-        assert!(TorrentState::replaces_matched_peer(false, a, &low, &high, false, a));
-        assert!(TorrentState::replaces_matched_peer(true, a, &low, &high, true, a));
+        assert!(TorrentState::replaces_matched_peer(
+            false, a, &low, &high, false, a
+        ));
+        assert!(TorrentState::replaces_matched_peer(
+            true, a, &low, &high, true, a
+        ));
         // The simultaneous dial: opposite directions, same host, the lower peer ID's
         // side keeps the connection it started.
-        assert!(TorrentState::replaces_matched_peer(false, a, &low, &high, true, a));
-        assert!(!TorrentState::replaces_matched_peer(true, a, &low, &high, false, a));
+        assert!(TorrentState::replaces_matched_peer(
+            false, a, &low, &high, true, a
+        ));
+        assert!(!TorrentState::replaces_matched_peer(
+            true, a, &low, &high, false, a
+        ));
         // Same direction, different host: refused.
-        assert!(!TorrentState::replaces_matched_peer(true, a, &low, &high, true, b));
-        assert!(!TorrentState::replaces_matched_peer(false, a, &low, &high, false, b));
+        assert!(!TorrentState::replaces_matched_peer(
+            true, a, &low, &high, true, b
+        ));
+        assert!(!TorrentState::replaces_matched_peer(
+            false, a, &low, &high, false, b
+        ));
         // The impersonation (X-2302b4f4a1): opposite directions, different host —
         // refused whatever the ids say.
-        assert!(!TorrentState::replaces_matched_peer(true, a, &low, &high, false, b));
-        assert!(!TorrentState::replaces_matched_peer(false, a, &low, &high, true, b));
-        assert!(!TorrentState::replaces_matched_peer(true, a, &high, &low, false, b));
-        assert!(!TorrentState::replaces_matched_peer(false, a, &high, &low, true, b));
+        assert!(!TorrentState::replaces_matched_peer(
+            true, a, &low, &high, false, b
+        ));
+        assert!(!TorrentState::replaces_matched_peer(
+            false, a, &low, &high, true, b
+        ));
+        assert!(!TorrentState::replaces_matched_peer(
+            true, a, &high, &low, false, b
+        ));
+        assert!(!TorrentState::replaces_matched_peer(
+            false, a, &high, &low, true, b
+        ));
     }
 }

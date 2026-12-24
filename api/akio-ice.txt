@@ -298,6 +298,9 @@ pub struct akio_ice::IceAgent
 impl akio_ice::IceAgent
 pub fn akio_ice::IceAgent::add_local_candidate(&mut self, akio_ice::Candidate) -> bool
 pub fn akio_ice::IceAgent::add_remote_candidate(&mut self, akio_ice::Candidate)
+pub fn akio_ice::IceAgent::allow_link_local_remote(&self) -> bool
+pub fn akio_ice::IceAgent::allow_loopback_remote(&self) -> bool
+pub fn akio_ice::IceAgent::check_stun_integrity(&self, &akio_turn::stun::Message<'_>) -> bool
 pub fn akio_ice::IceAgent::close(&mut self)
 pub fn akio_ice::IceAgent::components(&self) -> u16
 pub fn akio_ice::IceAgent::controlling(&self) -> bool
@@ -320,6 +323,8 @@ pub fn akio_ice::IceAgent::selected_pair(&self) -> core::option::Option<(core::n
 pub fn akio_ice::IceAgent::selected_pair_of(&self, u16) -> core::option::Option<(core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr)>
 pub fn akio_ice::IceAgent::send_pair(&self) -> core::option::Option<(core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr)>
 pub fn akio_ice::IceAgent::send_pair_of(&self, u16) -> core::option::Option<(core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr)>
+pub fn akio_ice::IceAgent::set_allow_link_local_remote(&mut self, bool)
+pub fn akio_ice::IceAgent::set_allow_loopback_remote(&mut self, bool)
 pub fn akio_ice::IceAgent::set_controlling(&mut self, bool)
 pub fn akio_ice::IceAgent::set_fixed_pair(&mut self, u16, core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr) -> bool
 pub fn akio_ice::IceAgent::set_remote_credentials(&mut self, akio_ice::Credentials)
@@ -340,6 +345,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for akio_ice::IceAgent
 impl core::panic::unwind_safe::UnwindSafe for akio_ice::IceAgent
 pub struct akio_ice::IceConfig
 pub akio_ice::IceConfig::aggressive_nomination: bool
+pub akio_ice::IceConfig::allow_link_local_remote: bool
+pub akio_ice::IceConfig::allow_loopback_remote: bool
 pub akio_ice::IceConfig::check_max_sends: u32
 pub akio_ice::IceConfig::check_rto: core::time::Duration
 pub akio_ice::IceConfig::check_rto_max: core::time::Duration

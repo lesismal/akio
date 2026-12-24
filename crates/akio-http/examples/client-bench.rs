@@ -165,7 +165,6 @@ fn main() {
             Backend::Epoll
         }
     };
-    let mut tls_server: Option<TlsServerConfig> = None;
     let mut tls_client: Option<TlsClientConfig> = None;
     let server = if external.is_none() {
         let router = if body_bytes > 0 {
@@ -189,16 +188,13 @@ fn main() {
                 PrivateKey::from_pkcs8_der(ck.1.to_pkcs8_der()),
             );
             let sb = if h2 { sb.alpn(["h2", "http/1.1"]) } else { sb };
-            tls_server = Some(sb.build().expect("server cfg"));
+            let tls_server = sb.build().expect("server cfg");
             let mut roots = RootCerts::empty();
             roots.add(&cert).expect("root");
             let cb = TlsClientConfig::builder().roots(roots);
             let cb = if h2 { cb.alpn(["h2"]) } else { cb };
             tls_client = Some(cb.build().expect("client cfg"));
-            Engine::builder().listen(listener.serve(Tls::server(
-                tls_server.clone().expect("server cfg"),
-                serve(router),
-            )))
+            Engine::builder().listen(listener.serve(Tls::server(tls_server, serve(router))))
         } else {
             Engine::builder().listen(listener.serve(serve(router)))
         }

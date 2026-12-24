@@ -22,10 +22,10 @@
 //! count rows' warm-up is the pool and the held job; the accepts themselves are measured).
 //! The counting allocator is installed in every mode.
 
-#[path = "../tests/common/mod.rs"]
-mod test_common;
 #[path = "wasm_pool_common/mod.rs"]
 mod common;
+#[path = "../tests/common/mod.rs"]
+mod test_common;
 
 use std::{
     sync::{

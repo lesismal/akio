@@ -431,9 +431,10 @@ pub struct Packetizer {
 
 fn random_u32() -> u32 {
     let mut b = [0u8; 4];
-    if akio_crypto::rand::fill_random(&mut b).is_err() {
-        panic!("RTP packetizer requires an OS random source");
-    }
+    assert!(
+        !akio_crypto::rand::fill_random(&mut b).is_err(),
+        "RTP packetizer requires an OS random source"
+    );
     u32::from_be_bytes(b)
 }
 

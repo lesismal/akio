@@ -281,22 +281,37 @@ fn run_micro(args: &[String]) {
             };
             encode_frame_masked(op, idx == 7, false, &chunk, KEY, &mut wire);
             if idx == 3 {
-                encode_frame_masked(Opcode::Ping, true, false, b"ping-payload-16!", KEY, &mut wire);
+                encode_frame_masked(
+                    Opcode::Ping,
+                    true,
+                    false,
+                    b"ping-payload-16!",
+                    KEY,
+                    &mut wire,
+                );
             }
         }
         let mut dec = Decoder::new(Role::Server, 1 << 20, None);
-        measure("parse", "parse_srv_frag_8x1k", 8 * 1024, 1, min_ms, flt, || {
-            let mut got = 0usize;
-            dec.decode_ref(black_box(&wire), |ev| {
-                match ev {
-                    EventRef::Binary(b) | EventRef::Ping(b) => got += b.len(),
-                    _ => {}
-                }
-                true
-            })
-            .expect("decode");
-            got
-        });
+        measure(
+            "parse",
+            "parse_srv_frag_8x1k",
+            8 * 1024,
+            1,
+            min_ms,
+            flt,
+            || {
+                let mut got = 0usize;
+                dec.decode_ref(black_box(&wire), |ev| {
+                    match ev {
+                        EventRef::Binary(b) | EventRef::Ping(b) => got += b.len(),
+                        _ => {}
+                    }
+                    true
+                })
+                .expect("decode");
+                got
+            },
+        );
     }
 
     // Split reads across header + payload (7-byte chunks -> header split + non-zero mask_pos).
@@ -307,39 +322,62 @@ fn run_micro(args: &[String]) {
             encode_frame_masked(Opcode::Binary, true, false, &payload, KEY, &mut wire);
         }
         let mut dec = Decoder::new(Role::Server, 1 << 20, None);
-        measure("parse", "parse_srv_split_7b_64b", 64, 16, min_ms, flt, || {
-            let mut got = 0usize;
-            for piece in black_box(wire.as_slice()).chunks(7) {
-                dec.decode_ref(piece, |ev| {
-                    if let EventRef::Binary(b) = ev {
-                        got += b.len();
-                    }
-                    true
-                })
-                .expect("decode");
-            }
-            got
-        });
+        measure(
+            "parse",
+            "parse_srv_split_7b_64b",
+            64,
+            16,
+            min_ms,
+            flt,
+            || {
+                let mut got = 0usize;
+                for piece in black_box(wire.as_slice()).chunks(7) {
+                    dec.decode_ref(piece, |ev| {
+                        if let EventRef::Binary(b) = ev {
+                            got += b.len();
+                        }
+                        true
+                    })
+                    .expect("decode");
+                }
+                got
+            },
+        );
     }
 
     // Control frame (masked Ping 16B).
     {
         let mut wire = Vec::new();
         for _ in 0..64 {
-            encode_frame_masked(Opcode::Ping, true, false, b"0123456789abcdef", KEY, &mut wire);
+            encode_frame_masked(
+                Opcode::Ping,
+                true,
+                false,
+                b"0123456789abcdef",
+                KEY,
+                &mut wire,
+            );
         }
         let mut dec = Decoder::new(Role::Server, 1 << 20, None);
-        measure("parse", "parse_srv_ctrl_ping_16b", 16, 64, min_ms, flt, || {
-            let mut got = 0usize;
-            dec.decode_ref(black_box(&wire), |ev| {
-                if let EventRef::Ping(b) = ev {
-                    got += b.len();
-                }
-                true
-            })
-            .expect("decode");
-            got
-        });
+        measure(
+            "parse",
+            "parse_srv_ctrl_ping_16b",
+            16,
+            64,
+            min_ms,
+            flt,
+            || {
+                let mut got = 0usize;
+                dec.decode_ref(black_box(&wire), |ev| {
+                    if let EventRef::Ping(b) = ev {
+                        got += b.len();
+                    }
+                    true
+                })
+                .expect("decode");
+                got
+            },
+        );
     }
 
     // -------------------------------------------------------------------------
@@ -426,19 +464,27 @@ fn run_micro(args: &[String]) {
         let mut wire = Vec::new();
         encode_frame_masked(Opcode::Binary, true, false, &payload, KEY, &mut wire);
         let mut dec = Decoder::new(Role::Server, 1 << 20, None);
-        measure("mask", "mask_dec_split_pos_4k", size, 1, min_ms, flt, || {
-            let mut got = 0usize;
-            for piece in black_box(wire.as_slice()).chunks(503) {
-                dec.decode_ref(piece, |ev| {
-                    if let EventRef::Binary(b) = ev {
-                        got += b.len();
-                    }
-                    true
-                })
-                .expect("decode");
-            }
-            got
-        });
+        measure(
+            "mask",
+            "mask_dec_split_pos_4k",
+            size,
+            1,
+            min_ms,
+            flt,
+            || {
+                let mut got = 0usize;
+                for piece in black_box(wire.as_slice()).chunks(503) {
+                    dec.decode_ref(piece, |ev| {
+                        if let EventRef::Binary(b) = ev {
+                            got += b.len();
+                        }
+                        true
+                    })
+                    .expect("decode");
+                }
+                got
+            },
+        );
     }
 
     // -------------------------------------------------------------------------
@@ -545,17 +591,25 @@ fn run_micro(args: &[String]) {
             encode_frame_masked(Opcode::Text, true, false, &payload, k, &mut wire);
         }
         let mut dec = Decoder::new(Role::Server, 1 << 20, None);
-        measure("utf8", "utf8_srv_ascii_batch64_64b", 64, 64, min_ms, flt, || {
-            let mut got = 0usize;
-            dec.decode_ref(black_box(&wire), |ev| {
-                if let EventRef::Text(s) = ev {
-                    got += s.len();
-                }
-                true
-            })
-            .expect("decode");
-            got
-        });
+        measure(
+            "utf8",
+            "utf8_srv_ascii_batch64_64b",
+            64,
+            64,
+            min_ms,
+            flt,
+            || {
+                let mut got = 0usize;
+                dec.decode_ref(black_box(&wire), |ev| {
+                    if let EventRef::Text(s) = ev {
+                        got += s.len();
+                    }
+                    true
+                })
+                .expect("decode");
+                got
+            },
+        );
     }
 
     for &(label, size) in &[
@@ -595,17 +649,25 @@ fn run_micro(args: &[String]) {
             encode_frame_masked(op, idx == 7, false, &chunk, KEY, &mut wire);
         }
         let mut dec = Decoder::new(Role::Server, 1 << 20, None);
-        measure("utf8", "utf8_srv_frag_ascii_8x4k", 8 * 4096, 1, min_ms, flt, || {
-            let mut got = 0usize;
-            dec.decode_ref(black_box(&wire), |ev| {
-                if let EventRef::Text(s) = ev {
-                    got += s.len();
-                }
-                true
-            })
-            .expect("decode");
-            got
-        });
+        measure(
+            "utf8",
+            "utf8_srv_frag_ascii_8x4k",
+            8 * 4096,
+            1,
+            min_ms,
+            flt,
+            || {
+                let mut got = 0usize;
+                dec.decode_ref(black_box(&wire), |ev| {
+                    if let EventRef::Text(s) = ev {
+                        got += s.len();
+                    }
+                    true
+                })
+                .expect("decode");
+                got
+            },
+        );
     }
 
     // Incremental UTF-8: multi-byte text fragmented mid-codepoint across 8 frames (~8 KiB).
@@ -622,7 +684,14 @@ fn run_micro(args: &[String]) {
             } else {
                 Opcode::Continue
             };
-            encode_frame_masked(op, end == full.len(), false, &full[off..end], KEY, &mut wire);
+            encode_frame_masked(
+                op,
+                end == full.len(),
+                false,
+                &full[off..end],
+                KEY,
+                &mut wire,
+            );
             off = end;
             idx += 1;
         }
@@ -654,11 +723,19 @@ fn run_micro(args: &[String]) {
         payload[16 * 1024 - 2] = 0xff;
         let mut wire = Vec::new();
         encode_frame(Opcode::Text, true, false, &payload, &mut wire);
-        measure("utf8", "utf8_cli_invalid_late_16k", 16 * 1024, 1, min_ms, flt, || {
-            let mut dec = Decoder::new(Role::Client, 1 << 20, None);
-            let err = dec.decode_ref(black_box(&wire), |_| true).unwrap_err();
-            usize::from(err.code)
-        });
+        measure(
+            "utf8",
+            "utf8_cli_invalid_late_16k",
+            16 * 1024,
+            1,
+            min_ms,
+            flt,
+            || {
+                let mut dec = Decoder::new(Role::Client, 1 << 20, None);
+                let err = dec.decode_ref(black_box(&wire), |_| true).unwrap_err();
+                usize::from(err.code)
+            },
+        );
     }
 }
 

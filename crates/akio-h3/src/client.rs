@@ -160,9 +160,7 @@ impl std::fmt::Display for H3Error {
             H3Error::Timeout => f.write_str("timed out"),
             H3Error::Status(s) => write!(f, "WebSocket refused with status {s}"),
             H3Error::TooLarge(what) => write!(f, "too large: {what}"),
-            H3Error::TooManyQueued => {
-                f.write_str("too many requests queued while connecting")
-            }
+            H3Error::TooManyQueued => f.write_str("too many requests queued while connecting"),
         }
     }
 }
@@ -793,7 +791,16 @@ impl H3Client {
         match self.open_now(kind) {
             // A stream right away (the usual case): encoded with its id, nothing copied.
             Ok(id) => {
-                let wire = encode_with(&method, &self.authority, path, headers, &body, true, id, enc);
+                let wire = encode_with(
+                    &method,
+                    &self.authority,
+                    path,
+                    headers,
+                    &body,
+                    true,
+                    id,
+                    enc,
+                );
                 let _ = self.conn.send(id, wire);
                 let _ = self.conn.finish(id);
             }
@@ -862,13 +869,17 @@ impl H3Client {
     ) -> Encode {
         let (authority, path, headers) = (self.authority.clone(), path.to_owned(), headers.clone());
         Box::new(move |id, enc| match enc {
-            Some(enc) => encode_with(&method, &authority, &path, &headers, &body, strip_cl, id, enc),
+            Some(enc) => encode_with(
+                &method, &authority, &path, &headers, &body, strip_cl, id, enc,
+            ),
             None => {
                 let pseudo = pseudo(&method, &authority, &path);
                 let pseudo = pseudo_for(&method, &pseudo);
                 let len = (!body.is_empty()).then_some(body.len() as u64);
                 let mut wire = Vec::with_capacity(crate::head_hint(&headers) + body.len() + 64);
-                crate::put_head(&mut wire, None, pseudo, &headers, false, len, strip_cl, None);
+                crate::put_head(
+                    &mut wire, None, pseudo, &headers, false, len, strip_cl, None,
+                );
                 if !body.is_empty() {
                     frame::put_frame(&mut wire, frame::DATA, &body);
                 }

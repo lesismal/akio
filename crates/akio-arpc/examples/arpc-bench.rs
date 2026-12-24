@@ -98,8 +98,7 @@ fn issue_client(d: &Arc<ClientDriver>) {
             Ok(reply) => {
                 reply.len() == expected_len
                     && (expected_len == 0
-                        || (reply[0] == expected_first
-                            && reply[expected_len - 1] == expected_last))
+                        || (reply[0] == expected_first && reply[expected_len - 1] == expected_last))
             }
             Err(_) => false,
         };
@@ -138,11 +137,7 @@ fn run_client(args: &[String]) -> std::io::Result<()> {
     let expected_first = payload.first().copied().unwrap_or(0);
     let expected_last = payload.last().copied().unwrap_or(0);
 
-    let engine = Arc::new(
-        Engine::builder()
-            .client_threads(client_threads)
-            .build()?,
-    );
+    let engine = Arc::new(Engine::builder().client_threads(client_threads).build()?);
     engine.start()?;
 
     // Disable per-call default timers on the load generator so the client does not arm/cancel a

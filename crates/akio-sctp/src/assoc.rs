@@ -2122,7 +2122,9 @@ mod tests {
         assert!(a.peer_reqs.is_empty());
         let (_, chunk) = a.ctrl.pop_front().expect("a response chunk");
         match ReconfigParam::parse_all(&chunk[4..]).first().cloned() {
-            Some(ReconfigParam::Response { resp_seq, result, .. }) => {
+            Some(ReconfigParam::Response {
+                resp_seq, result, ..
+            }) => {
                 assert_eq!((resp_seq, result), (1, packet::RESULT_IN_PROGRESS));
             }
             other => panic!("unexpected response: {other:?}"),
@@ -2134,7 +2136,9 @@ mod tests {
         assert_eq!(a.peer_reqs.len(), 1);
         let (_, chunk) = a.ctrl.pop_front().expect("a response chunk");
         match ReconfigParam::parse_all(&chunk[4..]).first().cloned() {
-            Some(ReconfigParam::Response { resp_seq, result, .. }) => {
+            Some(ReconfigParam::Response {
+                resp_seq, result, ..
+            }) => {
                 assert_eq!((resp_seq, result), (1, packet::RESULT_PERFORMED));
             }
             other => panic!("unexpected response: {other:?}"),

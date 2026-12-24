@@ -285,6 +285,7 @@ impl core::marker::Unpin for akio_core::metrics::Sample
 impl core::panic::unwind_safe::RefUnwindSafe for akio_core::metrics::Sample
 impl core::panic::unwind_safe::UnwindSafe for akio_core::metrics::Sample
 pub const akio_core::metrics::DEFAULT_BUCKETS: [f64; 11]
+pub const akio_core::metrics::MAX_REGISTRY_ENTRIES: usize
 pub trait akio_core::metrics::Collector: core::marker::Send + core::marker::Sync
 pub fn akio_core::metrics::Collector::collect(&self, &mut akio_core::metrics::Families)
 impl akio_core::metrics::Collector for akio_core::metrics::Registry

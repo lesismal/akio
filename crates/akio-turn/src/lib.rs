@@ -94,10 +94,11 @@ pub use crate::core::{
 pub use crate::tcp::TcpPeer;
 
 pub(crate) fn fill_random(buf: &mut [u8]) {
-    if akio_crypto::rand::fill_random(buf).is_err() {
-        // Never fall back to a time-seeded stream for keys, nonces or transaction ids.
-        panic!("TURN requires an OS random source");
-    }
+    // Never fall back to a time-seeded stream for keys, nonces or transaction ids.
+    assert!(
+        !akio_crypto::rand::fill_random(buf).is_err(),
+        "TURN requires an OS random source"
+    );
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -230,7 +230,8 @@ fn build_request(mode: Mode) -> (Vec<u8>, usize) {
             1,
         ),
         Mode::Pipelined => {
-            let one = b"GET /plaintext HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+            let one =
+                b"GET /plaintext HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
             let mut out = Vec::with_capacity(one.len() * 16);
             for _ in 0..16 {
                 out.extend_from_slice(one);
@@ -243,8 +244,7 @@ fn build_request(mode: Mode) -> (Vec<u8>, usize) {
             1,
         ),
         Mode::Async => (
-            b"GET /delay/10 HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n"
-                .to_vec(),
+            b"GET /delay/10 HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n".to_vec(),
             1,
         ),
         Mode::Bulk => {

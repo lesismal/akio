@@ -272,9 +272,9 @@ impl FecPts {
                         }
                     }
                 }
-                let red_rtx = maps
-                    .iter()
-                    .find_map(|(rp, rn)| (rn == "rtx" && apt_is_red[usize::from(*rp)]).then_some(*rp));
+                let red_rtx = maps.iter().find_map(|(rp, rn)| {
+                    (rn == "rtx" && apt_is_red[usize::from(*rp)]).then_some(*rp)
+                });
                 FecPts {
                     red: Some(red),
                     red_rtx,

@@ -1849,7 +1849,13 @@ fn block_prefix_offsets_match_linear_across_widths_and_chunks() {
         (
             "u32",
             200,
-            |i| if i == 129 { 70_000 } else { 10 + (i % 97) as u32 },
+            |i| {
+                if i == 129 {
+                    70_000
+                } else {
+                    10 + (i % 97) as u32
+                }
+            },
             32,
         ),
         ("const", 200, |_| 37, 0),

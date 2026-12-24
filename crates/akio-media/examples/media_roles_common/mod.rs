@@ -17,15 +17,19 @@ use std::{
 };
 
 use akio_media::{
-    Codec, Hub, Packet, PeerInfo, Publisher, Tracks, Track,
+    Codec, Hub, Packet, PeerInfo, Publisher, Track, Tracks,
     av::MILLISECOND,
     flv::{Decoder, Demuxer, Event},
     whip::{Answer, OfferInfo, WebRtcEngine, WebRtcSession, WhipError},
 };
 
 /// The sample H.264 + AAC stream (the `h264_aac.flv` fixture): its tracks and media packets.
-pub fn h264_aac() -> (Tracks, Vec<Packet>) {
-    let flv = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/h264_aac.flv")).unwrap();
+pub(crate) fn h264_aac() -> (Tracks, Vec<Packet>) {
+    let flv = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/testdata/h264_aac.flv"
+    ))
+    .unwrap();
     let mut dec = Decoder::new();
     let (mut tracks, mut pkts) = (None, Vec::new());
     for t in Demuxer::new().feed(&flv).unwrap() {
@@ -41,13 +45,13 @@ pub fn h264_aac() -> (Tracks, Vec<Packet>) {
 }
 
 /// An Opus track for the WHEP/WHIP mock media engine.
-pub fn opus_tracks() -> Tracks {
+pub(crate) fn opus_tracks() -> Tracks {
     Arc::from(vec![Track::new(Codec::Opus, vec![])])
 }
 
 /// How a [`Producer`] writes its packets.
 #[derive(Clone, Copy)]
-pub enum Pace {
+pub(crate) enum Pace {
     /// No sleep: the source is as fast as the consumer takes it.
     Unpaced,
     /// Packet timestamps in real time (for the HLS/RTSP internal publisher).
@@ -57,13 +61,13 @@ pub enum Pace {
 }
 
 /// Publishes the sample in a loop on `path` until dropped (the stream is live while it lives).
-pub struct Producer {
+pub(crate) struct Producer {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl Producer {
-    pub fn spawn(hub: Hub, path: &str, pace: Pace) -> Producer {
+    pub(crate) fn spawn(hub: Hub, path: &str, pace: Pace) -> Producer {
         let (tracks, pkts) = h264_aac();
         let publisher = hub.publish(path, tracks, PeerInfo::default()).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -83,7 +87,7 @@ impl Producer {
                     match pace {
                         Pace::Unpaced => {}
                         Pace::PerSecond(rate) if rate > 0 => {
-                            let target = Duration::from_secs_f64(n as f64 / rate as f64);
+                            let target = Duration::from_secs_f64(n as f64 / f64::from(rate));
                             let wait = target.saturating_sub(t0.elapsed());
                             if !wait.is_zero() {
                                 thread::sleep(wait);
@@ -92,7 +96,8 @@ impl Producer {
                         Pace::PerSecond(_) => {}
                         Pace::RealTime => {
                             let at = pkt.dts - first + round * span;
-                            let wait = Duration::from_nanos(at.max(0) as u64).saturating_sub(t0.elapsed());
+                            let wait =
+                                Duration::from_nanos(at.max(0) as u64).saturating_sub(t0.elapsed());
                             if !wait.is_zero() {
                                 thread::sleep(wait);
                             }
@@ -124,18 +129,20 @@ impl Drop for Producer {
 }
 
 /// Publishes an Opus stream that just stays live (the WHEP/WHIP offers need a publisher).
-pub struct Holder {
+pub(crate) struct Holder {
     _publisher: Publisher,
 }
 
-pub fn hold_opus(hub: &Hub, path: &str) -> Holder {
+pub(crate) fn hold_opus(hub: &Hub, path: &str) -> Holder {
     Holder {
-        _publisher: hub.publish(path, opus_tracks(), PeerInfo::default()).unwrap(),
+        _publisher: hub
+            .publish(path, opus_tracks(), PeerInfo::default())
+            .unwrap(),
     }
 }
 
 /// The `packets_in` of every stream whose path starts with `prefix`.
-pub fn sum_packets(hub: &Hub, prefix: &str) -> u64 {
+pub(crate) fn sum_packets(hub: &Hub, prefix: &str) -> u64 {
     hub.streams()
         .iter()
         .filter(|s| s.path.starts_with(prefix))
@@ -144,13 +151,13 @@ pub fn sum_packets(hub: &Hub, prefix: &str) -> u64 {
 }
 
 /// utime + stime of another process (all its threads), in clock ticks.
-pub fn proc_ticks(pid: u32) -> u64 {
+pub(crate) fn proc_ticks(pid: u32) -> u64 {
     let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     ticks_of(&s)
 }
 
 /// utime + stime of every thread of this process, in clock ticks.
-pub fn self_ticks() -> u64 {
+pub(crate) fn self_ticks() -> u64 {
     let mut sum = 0u64;
     if let Ok(tasks) = std::fs::read_dir("/proc/self/task") {
         for t in tasks.flatten() {
@@ -162,13 +169,16 @@ pub fn self_ticks() -> u64 {
 }
 
 fn ticks_of(stat: &str) -> u64 {
-    let after = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
-    let f: Vec<u64> = after.split_whitespace().map(|x| x.parse().unwrap_or(0)).collect();
+    let after = stat.rsplit_once(')').map_or("", |(_, r)| r);
+    let f: Vec<u64> = after
+        .split_whitespace()
+        .map(|x| x.parse().unwrap_or(0))
+        .collect();
     f.get(11).copied().unwrap_or(0) + f.get(12).copied().unwrap_or(0)
 }
 
 /// Microseconds of CPU per unit (USER_HZ = 100).
-pub fn us_per(units: u64, ticks: u64) -> f64 {
+pub(crate) fn us_per(units: u64, ticks: u64) -> f64 {
     if units == 0 {
         0.0
     } else {
@@ -176,7 +186,7 @@ pub fn us_per(units: u64, ticks: u64) -> f64 {
     }
 }
 
-pub fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) -> bool {
+pub(crate) fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + Duration::from_secs(secs);
     while !f() {
         if Instant::now() >= end {
@@ -190,7 +200,7 @@ pub fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) -> bool {
 
 /// The `/stats` text the server examples answer: one line per hub stream,
 /// `path<TAB>packets_in<TAB>publishing<TAB>subscribers`.
-pub fn parse_stats(body: &str) -> HashMap<String, (u64, bool, usize)> {
+pub(crate) fn parse_stats(body: &str) -> HashMap<String, (u64, bool, usize)> {
     let mut map = HashMap::new();
     for line in body.lines() {
         let p: Vec<&str> = line.split('\t').collect();
@@ -209,14 +219,14 @@ pub fn parse_stats(body: &str) -> HashMap<String, (u64, bool, usize)> {
 }
 
 /// A small HTTP/1.1 keep-alive client for the benchmark loads.
-pub struct HttpClient {
+pub(crate) struct HttpClient {
     addr: SocketAddr,
     stream: Option<TcpStream>,
     buf: Vec<u8>,
 }
 
 impl HttpClient {
-    pub fn new(addr: SocketAddr) -> HttpClient {
+    pub(crate) fn new(addr: SocketAddr) -> HttpClient {
         HttpClient {
             addr,
             stream: None,
@@ -233,7 +243,7 @@ impl HttpClient {
         Ok(())
     }
 
-    pub fn request(
+    pub(crate) fn request(
         &mut self,
         method: &str,
         path: &str,
@@ -341,14 +351,14 @@ impl HttpClient {
 }
 
 /// One-shot HTTP GET (a fresh connection, `Connection: close`).
-pub fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<(u16, Vec<u8>)> {
+pub(crate) fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<(u16, Vec<u8>)> {
     let mut c = HttpClient::new(addr);
     let r = c.request("GET", path, None, &[])?;
     Ok(r)
 }
 
 /// The server's stream table (`/stats`).
-pub fn stats(addr: SocketAddr) -> std::io::Result<HashMap<String, (u64, bool, usize)>> {
+pub(crate) fn stats(addr: SocketAddr) -> std::io::Result<HashMap<String, (u64, bool, usize)>> {
     let (status, body) = http_get(addr, "/stats")?;
     if status != 200 {
         return Err(std::io::Error::new(
@@ -360,7 +370,7 @@ pub fn stats(addr: SocketAddr) -> std::io::Result<HashMap<String, (u64, bool, us
 }
 
 /// The non-comment URIs of an HLS playlist.
-pub fn playlist_uris(body: &str) -> Vec<String> {
+pub(crate) fn playlist_uris(body: &str) -> Vec<String> {
     body.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -369,7 +379,7 @@ pub fn playlist_uris(body: &str) -> Vec<String> {
 }
 
 /// Resolves a playlist URI against the playlist's path.
-pub fn resolve_uri(playlist: &str, uri: &str) -> String {
+pub(crate) fn resolve_uri(playlist: &str, uri: &str) -> String {
     if uri.starts_with('/') {
         uri.to_owned()
     } else {
@@ -381,7 +391,7 @@ pub fn resolve_uri(playlist: &str, uri: &str) -> String {
 }
 
 /// A minimal RTSP/1.0 client: DESCRIBE requests on one keep-alive connection.
-pub struct RtspClient {
+pub(crate) struct RtspClient {
     addr: SocketAddr,
     stream: Option<TcpStream>,
     buf: Vec<u8>,
@@ -389,7 +399,7 @@ pub struct RtspClient {
 }
 
 impl RtspClient {
-    pub fn new(addr: SocketAddr) -> RtspClient {
+    pub(crate) fn new(addr: SocketAddr) -> RtspClient {
         RtspClient {
             addr,
             stream: None,
@@ -408,7 +418,7 @@ impl RtspClient {
     }
 
     /// Sends `DESCRIBE <uri>` and returns the RTSP status code.
-    pub fn describe(&mut self, uri: &str) -> std::io::Result<u16> {
+    pub(crate) fn describe(&mut self, uri: &str) -> std::io::Result<u16> {
         for attempt in 0..2 {
             if self.stream.is_none() {
                 self.connect()?;
@@ -480,13 +490,13 @@ impl RtspClient {
 }
 
 /// The H.264/Opus WHEP test offer (no candidates: the engine here is a mock).
-pub const OFFER: &str = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n";
+pub(crate) const OFFER: &str = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n";
 
 /// A mock WebRTC engine: the WHEP offer path (SDP parse, hub publish check, wait bookkeeping,
 /// answer write) is the real `WhipServer`; only the media engine is a stub.
-pub struct MockEngine;
+pub(crate) struct MockEngine;
 
-pub struct MockSession;
+pub(crate) struct MockSession;
 
 impl WebRtcSession for MockSession {
     fn trickle(&mut self, _fragment: &str) -> Result<(), WhipError> {
@@ -512,16 +522,16 @@ impl WebRtcEngine for MockEngine {
 }
 
 /// An atomically counted error/event counter for the load modes.
-pub struct Counter(AtomicU64);
+pub(crate) struct Counter(AtomicU64);
 
 impl Counter {
-    pub fn new() -> Counter {
+    pub(crate) fn new() -> Counter {
         Counter(AtomicU64::new(0))
     }
-    pub fn add(&self, n: u64) {
+    pub(crate) fn add(&self, n: u64) {
         self.0.fetch_add(n, Ordering::Relaxed);
     }
-    pub fn get(&self) -> u64 {
+    pub(crate) fn get(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }
 }

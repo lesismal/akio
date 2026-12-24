@@ -217,8 +217,7 @@ thread_local! {
 /// nonce (a process-local counter would repeat across processes sharing the key and after a
 /// fork).
 fn random(b: &mut [u8]) -> bool {
-    let ok = NONCE_CACHE.with(|c| c.borrow_mut().fill(b));
-    ok
+    NONCE_CACHE.with(|c| c.borrow_mut().fill(b))
 }
 
 /// kcp-go's CFB: keystream from the encrypted IV, each full ciphertext block encrypted into the

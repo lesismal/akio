@@ -258,7 +258,14 @@ fn write_short_seq(
 const SHORT_MATCH_MAX: usize = 15 + MIN_MATCH + 255;
 
 trait EncSink {
-    fn write_seq(&mut self, src: &[u8], lit_start: usize, lit_end: usize, offset: usize, match_len: usize);
+    fn write_seq(
+        &mut self,
+        src: &[u8],
+        lit_start: usize,
+        lit_end: usize,
+        offset: usize,
+        match_len: usize,
+    );
 }
 
 struct SliceEnc<'a> {
@@ -268,7 +275,14 @@ struct SliceEnc<'a> {
 
 impl EncSink for SliceEnc<'_> {
     #[inline(always)]
-    fn write_seq(&mut self, src: &[u8], lit_start: usize, lit_end: usize, offset: usize, match_len: usize) {
+    fn write_seq(
+        &mut self,
+        src: &[u8],
+        lit_start: usize,
+        lit_end: usize,
+        offset: usize,
+        match_len: usize,
+    ) {
         let lit_len = lit_end - lit_start;
         if lit_len <= 16
             && match_len < SHORT_MATCH_MAX
@@ -278,7 +292,13 @@ impl EncSink for SliceEnc<'_> {
             self.d = write_short_seq(self.dst, self.d, src, lit_start, lit_len, offset, match_len);
             return;
         }
-        self.d = sequence_slice(self.dst, self.d, &src[lit_start..lit_end], offset, match_len);
+        self.d = sequence_slice(
+            self.dst,
+            self.d,
+            &src[lit_start..lit_end],
+            offset,
+            match_len,
+        );
     }
 }
 
@@ -321,7 +341,15 @@ impl EncSink for StackEnc<'_> {
             && lit_start + 16 <= src.len()
             && self.d + 32 <= self.buf.len()
         {
-            self.d = write_short_seq(&mut self.buf, self.d, src, lit_start, lit_len, offset, match_len);
+            self.d = write_short_seq(
+                &mut self.buf,
+                self.d,
+                src,
+                lit_start,
+                lit_len,
+                offset,
+                match_len,
+            );
             return;
         }
         self.write_seq_slow(src, lit_start, lit_end, offset, match_len);
@@ -344,7 +372,13 @@ impl StackEnc<'_> {
             self.flush();
         }
         if need <= self.buf.len() {
-            self.d = sequence_slice(&mut self.buf, self.d, &src[lit_start..lit_end], offset, match_len);
+            self.d = sequence_slice(
+                &mut self.buf,
+                self.d,
+                &src[lit_start..lit_end],
+                offset,
+                match_len,
+            );
             return;
         }
         let ml = match_len.saturating_sub(MIN_MATCH);

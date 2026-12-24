@@ -25,9 +25,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use akio_bittorrent::metainfo::InfoHash;
-use akio_bittorrent::tracker::{
-    AllowFn, AuthorizeFn, TrackerAuth, TrackerConfig, TrackerServer,
-};
+use akio_bittorrent::tracker::{AllowFn, AuthorizeFn, TrackerAuth, TrackerConfig, TrackerServer};
 
 fn info_hash() -> [u8; 20] {
     let mut h = [0x11u8; 20];

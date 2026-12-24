@@ -44,10 +44,12 @@ pub struct Request {
     pub latency: Duration,
 }
 
+type KekCache = HashMap<(String, [u8; 8], usize), Vec<u8>>;
+
 /// The listener half of the handshake (sans-IO).
 pub struct Listener {
     secret: [u8; 32],
-    keks: Mutex<HashMap<(String, [u8; 8], usize), Vec<u8>>>,
+    keks: Mutex<KekCache>,
     /// Recently accepted conclusions by source address and caller socket ID, so a replay
     /// within the cookie validity window cannot recreate an ended session.
     recent: Mutex<HashMap<(SocketAddr, u32), Instant>>,
@@ -566,8 +568,8 @@ mod tests {
         let now = Instant::now();
         let from: SocketAddr = "127.0.0.1:9000".parse().unwrap();
         let other: SocketAddr = "127.0.0.1:9002".parse().unwrap();
-        let mut l = Listener::new();
-        let c = conclusion(&mut l, from, now, Config::default());
+        let l = Listener::new();
+        let c = conclusion(&l, from, now, Config::default());
         assert!(l.authenticated_request(&c, from, now).is_some());
         assert!(
             l.authenticated_request(&c, other, now).is_none(),
@@ -591,8 +593,8 @@ mod tests {
     fn failed_conclusions_lock_out_the_source() {
         let now = Instant::now();
         let from: SocketAddr = "127.0.0.1:9001".parse().unwrap();
-        let mut l = Listener::new();
-        let c = conclusion(&mut l, from, now, Config::default());
+        let l = Listener::new();
+        let c = conclusion(&l, from, now, Config::default());
         assert!(
             l.handle(&c, from, now, &mut Vec::new(), |_| Ok(Config::default()))
                 .is_some()
@@ -605,7 +607,7 @@ mod tests {
             );
             assert!(out.is_empty());
         }
-        let fresh = conclusion(&mut l, from, now, Config::default());
+        let fresh = conclusion(&l, from, now, Config::default());
         let mut out = Vec::new();
         assert!(
             l.handle(&fresh, from, now, &mut out, |_| Ok(Config::default()))
@@ -615,7 +617,7 @@ mod tests {
         assert!(out.is_empty());
 
         let after = now + AUTH_LOCKOUT;
-        let fresh = conclusion(&mut l, from, after, Config::default());
+        let fresh = conclusion(&l, from, after, Config::default());
         assert!(
             l.handle(&fresh, from, after, &mut Vec::new(), |_| Ok(
                 Config::default()

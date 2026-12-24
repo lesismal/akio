@@ -208,6 +208,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_wasm::JobError
 #[non_exhaustive] pub enum akio_wasm::Limit
 pub akio_wasm::Limit::BrTableTargets
 pub akio_wasm::Limit::DataSegments
+pub akio_wasm::Limit::ElemItems
 pub akio_wasm::Limit::ElemSegments
 pub akio_wasm::Limit::Exports
 pub akio_wasm::Limit::Funcs
@@ -486,9 +487,9 @@ pub fn akio_wasm::Caller<'_, S>::write_u32(&mut self, u32, u32) -> core::result:
 pub fn akio_wasm::Caller<'_, S>::write_u64(&mut self, u32, u64) -> core::result::Result<(), akio_wasm::Trap>
 impl<S> core::fmt::Debug for akio_wasm::Caller<'_, S>
 pub fn akio_wasm::Caller<'_, S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a, S> core::marker::Send for akio_wasm::Caller<'a, S> where &'a mut akio_wasm::Store<S>: core::marker::Send
-impl<'a, S> core::marker::Sync for akio_wasm::Caller<'a, S> where &'a mut akio_wasm::Store<S>: core::marker::Sync
-impl<'a, S> core::marker::Unpin for akio_wasm::Caller<'a, S> where &'a mut akio_wasm::Store<S>: core::marker::Unpin
+impl<'a, S> core::marker::Send for akio_wasm::Caller<'a, S> where &'a mut StoreInner<S>: core::marker::Send, &'a CallCtx<'a, S>: core::marker::Send
+impl<'a, S> core::marker::Sync for akio_wasm::Caller<'a, S> where &'a mut StoreInner<S>: core::marker::Sync, &'a CallCtx<'a, S>: core::marker::Sync
+impl<'a, S> core::marker::Unpin for akio_wasm::Caller<'a, S> where &'a mut StoreInner<S>: core::marker::Unpin, &'a CallCtx<'a, S>: core::marker::Unpin
 impl<'a, S> !core::panic::unwind_safe::RefUnwindSafe for akio_wasm::Caller<'a, S>
 impl<'a, S> !core::panic::unwind_safe::UnwindSafe for akio_wasm::Caller<'a, S>
 pub struct akio_wasm::Error
@@ -679,6 +680,8 @@ impl core::panic::unwind_safe::UnwindSafe for akio_wasm::InstanceId
 pub akio_wasm::InstanceLimits::max_call_depth: u32
 pub akio_wasm::InstanceLimits::max_memory: usize
 pub akio_wasm::InstanceLimits::max_table_elements: u32
+pub akio_wasm::InstanceLimits::max_total_elem_items: u64
+pub akio_wasm::InstanceLimits::max_total_table_elements: u64
 pub akio_wasm::InstanceLimits::max_value_stack: u32
 impl core::clone::Clone for akio_wasm::InstanceLimits
 pub fn akio_wasm::InstanceLimits::clone(&self) -> Self
@@ -841,6 +844,7 @@ impl core::panic::unwind_safe::UnwindSafe for akio_wasm::Module
 #[non_exhaustive] pub struct akio_wasm::ModuleLimits
 pub akio_wasm::ModuleLimits::max_br_table_targets: u32
 pub akio_wasm::ModuleLimits::max_data_segments: u32
+pub akio_wasm::ModuleLimits::max_elem_items: u32
 pub akio_wasm::ModuleLimits::max_elem_segments: u32
 pub akio_wasm::ModuleLimits::max_exports: u32
 pub akio_wasm::ModuleLimits::max_funcs: u32
@@ -1002,9 +1006,9 @@ impl<S> akio_wasm::Store<S>
 pub fn akio_wasm::Store<S>::typed_func<P: akio_wasm::WasmParams, R: akio_wasm::WasmResults>(&self, akio_wasm::Func) -> core::result::Result<akio_wasm::TypedFunc<P, R>, akio_wasm::Trap>
 impl<S> core::fmt::Debug for akio_wasm::Store<S>
 pub fn akio_wasm::Store<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<S> core::marker::Send for akio_wasm::Store<S> where alloc::vec::Vec<HostFn<S>>: core::marker::Send, S: core::marker::Send
-impl<S> core::marker::Sync for akio_wasm::Store<S> where alloc::vec::Vec<HostFn<S>>: core::marker::Sync, S: core::marker::Sync
-impl<S> core::marker::Unpin for akio_wasm::Store<S> where alloc::vec::Vec<HostFn<S>>: core::marker::Unpin, S: core::marker::Unpin
+impl<S> core::marker::Send for akio_wasm::Store<S> where StoreInner<S>: core::marker::Send, alloc::vec::Vec<HostFn<S>>: core::marker::Send
+impl<S> core::marker::Sync for akio_wasm::Store<S> where StoreInner<S>: core::marker::Sync, alloc::vec::Vec<HostFn<S>>: core::marker::Sync
+impl<S> core::marker::Unpin for akio_wasm::Store<S> where StoreInner<S>: core::marker::Unpin, alloc::vec::Vec<HostFn<S>>: core::marker::Unpin
 impl<S> !core::panic::unwind_safe::RefUnwindSafe for akio_wasm::Store<S>
 impl<S> !core::panic::unwind_safe::UnwindSafe for akio_wasm::Store<S>
 pub struct akio_wasm::Table

@@ -596,7 +596,11 @@ impl Handshake {
 
     /// Parses one message from `buf` starting at `off`: `None` when incomplete, else the
     /// bytes it took (counted from `off`) and the reply it completed, if any.
-    fn step(&mut self, off: usize, out: &mut Vec<u8>) -> io::Result<Option<(usize, Option<Reply>)>> {
+    fn step(
+        &mut self,
+        off: usize,
+        out: &mut Vec<u8>,
+    ) -> io::Result<Option<(usize, Option<Reply>)>> {
         let b = &self.buf[off..];
         match self.st {
             St::Start | St::Done => Ok(None),

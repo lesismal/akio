@@ -69,8 +69,9 @@ fn main() -> std::io::Result<()> {
 
 ## 状态
 
-里程碑 M0–M5 已完成，生产可观测性（M6）已就绪；DPDK、混沌测试以及 M7 协议（流媒体、WebRTC、
-BitTorrent）尚未完成。Linux 是第一等平台；macOS 用于开发；不支持 Windows。计划与进度：
+里程碑 M0–M12 已全部完成（核心引擎、epoll/kqueue/io_uring、TLS、HTTP/1–3、WebSocket、gRPC、
+arpc、代理、KCP、eBPF、DPDK、可观测性、混沌测试、流媒体、WebRTC/TURN、BitTorrent、WebDAV、
+WebAssembly 与零第三方依赖）。Linux 是第一等平台；macOS 用于开发；不支持 Windows。计划与进度：
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)、[docs/DEV-PLAN.zh-CN.md](docs/DEV-PLAN.zh-CN.md)，
 设计决策见 [docs/adr](docs/adr/README.zh-CN.md)。
 

@@ -1478,7 +1478,7 @@ fn master_wait(
     query: String,
     d: Detached,
     deadline: Instant,
-    slot: MasterWait,
+    _slot: MasterWait,
 ) {
     crate::timer::after(Duration::from_millis(50), move || {
         let Some(inner) = hls.upgrade() else {
@@ -1490,7 +1490,7 @@ fn master_wait(
         match h.master_playlist(&name, &m, format, &query, late) {
             Some(body) => d.respond(h.master_response(body)),
             None if late => d.respond(Response::text(503, "no rendition is ready")),
-            None => master_wait(hls, name, m, format, query, d, deadline, slot),
+            None => master_wait(hls, name, m, format, query, d, deadline, _slot),
         }
     });
 }
@@ -4000,13 +4000,7 @@ mod tests {
         // advancing dts by 200ms (> part_duration).
         let key = pkts.iter().find(|p| p.keyframe).expect("keyframe").clone();
         let non_key = pkts.iter().find(|p| !p.keyframe).unwrap_or(&key).clone();
-        s.on_packet(&Arc::new(Packet::new(
-            key.track,
-            0,
-            0,
-            true,
-            key.data,
-        )));
+        s.on_packet(&Arc::new(Packet::new(key.track, 0, 0, true, key.data)));
         for i in 1..=(MAX_PARTS_PER_SEGMENT + 5) {
             let t = (i as i64) * 200 * (SECOND / 1000);
             s.on_packet(&Arc::new(Packet::new(

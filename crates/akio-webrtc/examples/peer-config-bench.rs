@@ -50,7 +50,10 @@ const WARM: Duration = Duration::from_secs(1);
 
 /// The stream's codecs: what an SFU answers a publisher and its viewers with.
 fn picked() -> RtcConfig {
-    rtc_config().clear_codecs().enable_opus(true).enable_vp8(true)
+    rtc_config()
+        .clear_codecs()
+        .enable_opus(true)
+        .enable_vp8(true)
 }
 
 /// The server's I/O thread: noted by its handler on its first media byte.
@@ -143,7 +146,7 @@ fn main() {
             std::hint::black_box(&answer);
             p.close();
         }
-        let us = t0.elapsed().as_secs_f64() * 1e6 / peers as f64;
+        let us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(peers);
         println!("BENCH accept {path} {round} {us:.1}");
     }
 
@@ -175,8 +178,8 @@ fn main() {
             )
             .unwrap();
         cp.accept_answer(&answer).unwrap();
-        let _ = rx.recv_timeout(T).expect("warm-up client connected");
-        let _ = srx.recv_timeout(T).expect("warm-up server connected");
+        let () = rx.recv_timeout(T).expect("warm-up client connected");
+        let () = srx.recv_timeout(T).expect("warm-up server connected");
         cp.close();
         sp.close();
         ce.close();

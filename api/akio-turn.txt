@@ -549,6 +549,7 @@ pub akio_turn::TurnConfig::copy_ttl: bool
 pub akio_turn::TurnConfig::default_lifetime: core::time::Duration
 pub akio_turn::TurnConfig::max_allocations: usize
 pub akio_turn::TurnConfig::max_allocations_per_user: usize
+pub akio_turn::TurnConfig::max_auth_failures: usize
 pub akio_turn::TurnConfig::max_channels: usize
 pub akio_turn::TurnConfig::max_lifetime: core::time::Duration
 pub akio_turn::TurnConfig::max_permissions: usize
@@ -673,6 +674,7 @@ pub akio_turn::TurnLimits::channel_lifetime: core::time::Duration
 pub akio_turn::TurnLimits::default_lifetime: core::time::Duration
 pub akio_turn::TurnLimits::max_allocations: usize
 pub akio_turn::TurnLimits::max_allocations_per_user: usize
+pub akio_turn::TurnLimits::max_auth_failures: usize
 pub akio_turn::TurnLimits::max_channels: usize
 pub akio_turn::TurnLimits::max_lifetime: core::time::Duration
 pub akio_turn::TurnLimits::max_permissions: usize

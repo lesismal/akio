@@ -54,6 +54,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::ErrorRespons
 pub fn akio_grpc::reflection::v1::ErrorResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::ErrorResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::ErrorResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::ErrorResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::ErrorResponse
 pub const akio_grpc::reflection::v1::ErrorResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::ErrorResponse
@@ -80,6 +81,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::ExtensionNum
 pub fn akio_grpc::reflection::v1::ExtensionNumberResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::ExtensionNumberResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::ExtensionNumberResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::ExtensionNumberResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::ExtensionNumberResponse
 pub const akio_grpc::reflection::v1::ExtensionNumberResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::ExtensionNumberResponse
@@ -106,6 +108,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::ExtensionReq
 pub fn akio_grpc::reflection::v1::ExtensionRequest::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::ExtensionRequest::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::ExtensionRequest::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::ExtensionRequest::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::ExtensionRequest
 pub const akio_grpc::reflection::v1::ExtensionRequest::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::ExtensionRequest
@@ -131,6 +134,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::FileDescript
 pub fn akio_grpc::reflection::v1::FileDescriptorResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::FileDescriptorResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::FileDescriptorResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::FileDescriptorResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::FileDescriptorResponse
 pub const akio_grpc::reflection::v1::FileDescriptorResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::FileDescriptorResponse
@@ -156,6 +160,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::ListServiceR
 pub fn akio_grpc::reflection::v1::ListServiceResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::ListServiceResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::ListServiceResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::ListServiceResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::ListServiceResponse
 pub const akio_grpc::reflection::v1::ListServiceResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::ListServiceResponse
@@ -182,6 +187,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::ServerReflec
 pub fn akio_grpc::reflection::v1::ServerReflectionRequest::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::ServerReflectionRequest::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::ServerReflectionRequest::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::ServerReflectionRequest::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::ServerReflectionRequest
 pub const akio_grpc::reflection::v1::ServerReflectionRequest::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::ServerReflectionRequest
@@ -209,6 +215,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::ServerReflec
 pub fn akio_grpc::reflection::v1::ServerReflectionResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::ServerReflectionResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::ServerReflectionResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::ServerReflectionResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::ServerReflectionResponse
 pub const akio_grpc::reflection::v1::ServerReflectionResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::ServerReflectionResponse
@@ -234,6 +241,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1::ServiceRespo
 pub fn akio_grpc::reflection::v1::ServiceResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1::ServiceResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1::ServiceResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1::ServiceResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1::ServiceResponse
 pub const akio_grpc::reflection::v1::ServiceResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1::ServiceResponse
@@ -302,6 +310,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::ErrorRe
 pub fn akio_grpc::reflection::v1alpha::ErrorResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::ErrorResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::ErrorResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::ErrorResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::ErrorResponse
 pub const akio_grpc::reflection::v1alpha::ErrorResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::ErrorResponse
@@ -328,6 +337,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::Extensi
 pub fn akio_grpc::reflection::v1alpha::ExtensionNumberResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::ExtensionNumberResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::ExtensionNumberResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::ExtensionNumberResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::ExtensionNumberResponse
 pub const akio_grpc::reflection::v1alpha::ExtensionNumberResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::ExtensionNumberResponse
@@ -354,6 +364,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::Extensi
 pub fn akio_grpc::reflection::v1alpha::ExtensionRequest::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::ExtensionRequest::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::ExtensionRequest::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::ExtensionRequest::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::ExtensionRequest
 pub const akio_grpc::reflection::v1alpha::ExtensionRequest::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::ExtensionRequest
@@ -379,6 +390,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::FileDes
 pub fn akio_grpc::reflection::v1alpha::FileDescriptorResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::FileDescriptorResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::FileDescriptorResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::FileDescriptorResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::FileDescriptorResponse
 pub const akio_grpc::reflection::v1alpha::FileDescriptorResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::FileDescriptorResponse
@@ -404,6 +416,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::ListSer
 pub fn akio_grpc::reflection::v1alpha::ListServiceResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::ListServiceResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::ListServiceResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::ListServiceResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::ListServiceResponse
 pub const akio_grpc::reflection::v1alpha::ListServiceResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::ListServiceResponse
@@ -430,6 +443,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::ServerR
 pub fn akio_grpc::reflection::v1alpha::ServerReflectionRequest::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::ServerReflectionRequest::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::ServerReflectionRequest::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::ServerReflectionRequest::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::ServerReflectionRequest
 pub const akio_grpc::reflection::v1alpha::ServerReflectionRequest::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::ServerReflectionRequest
@@ -457,6 +471,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::ServerR
 pub fn akio_grpc::reflection::v1alpha::ServerReflectionResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::ServerReflectionResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::ServerReflectionResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::ServerReflectionResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::ServerReflectionResponse
 pub const akio_grpc::reflection::v1alpha::ServerReflectionResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::ServerReflectionResponse
@@ -482,6 +497,7 @@ impl akio_protobuf::message::Message for akio_grpc::reflection::v1alpha::Service
 pub fn akio_grpc::reflection::v1alpha::ServiceResponse::encode_raw(&self, &mut alloc::vec::Vec<u8>)
 pub fn akio_grpc::reflection::v1alpha::ServiceResponse::encoded_len(&self) -> usize
 pub fn akio_grpc::reflection::v1alpha::ServiceResponse::merge_field(&mut self, u32, akio_protobuf::encoding::WireType, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
+pub fn akio_grpc::reflection::v1alpha::ServiceResponse::merge_from(&mut self, &mut akio_protobuf::encoding::Reader<'_>) -> core::result::Result<(), akio_protobuf::error::DecodeError>
 impl akio_protobuf::message::Name for akio_grpc::reflection::v1alpha::ServiceResponse
 pub const akio_grpc::reflection::v1alpha::ServiceResponse::FULL_NAME: &'static str
 impl akio_protobuf::reflect::ReflectMessage for akio_grpc::reflection::v1alpha::ServiceResponse

@@ -498,7 +498,9 @@ fn peer_allowed_receives_canonical_ip_for_ipv4_mapped_peer() {
     );
     core.handle_client(now, CLIENT, &perm, &mut env);
     assert_eq!(env.code(), Some(403));
-    assert!(lock(&seen_ips)
-        .iter()
-        .all(|ip| *ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
+    assert!(
+        lock(&seen_ips)
+            .iter()
+            .all(|ip| *ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+    );
 }

@@ -104,8 +104,11 @@ fn serve<A: Acceptor>(
         // TCP echo runs; absent in the pre-feature tree, whose idle timeout did not exist.
         .config({
             let mut c = akio::Config::default();
-            if let Some(ms) = std::env::var("AKIO_IDLE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
-                c.idle_timeout = Some(std::time::Duration::from_millis(ms));
+            if let Some(ms) = std::env::var("AKIO_IDLE_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                c.idle_timeout = Some(Duration::from_millis(ms));
             }
             c
         })

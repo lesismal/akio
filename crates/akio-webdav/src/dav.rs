@@ -23,7 +23,7 @@ use crate::lock::{
     Cond, Lock, LockError, LockSystem, Locks, MemLocks, NewLock, parse_if, parse_timeout,
 };
 use crate::path::{DavPath, PathError, normalize_prefix, uri_path};
-use crate::props::{Patch, PropStore, MAX_PROPPATCH_OPS};
+use crate::props::{MAX_PROPPATCH_OPS, Patch, PropStore};
 use crate::region::{Region, Regions};
 use crate::run::{Given, Runner, busy};
 use crate::search::{self, Select, Subject};
@@ -260,7 +260,12 @@ fn note_auth_failure<K: Eq + std::hash::Hash + Clone>(
 }
 
 impl AuthLimiter {
-    fn retry_after(&mut self, now: Instant, peer: Option<IpAddr>, user: Option<&str>) -> Option<Duration> {
+    fn retry_after(
+        &mut self,
+        now: Instant,
+        peer: Option<IpAddr>,
+        user: Option<&str>,
+    ) -> Option<Duration> {
         let mut wait: Option<Duration> = None;
         if let Some(ip) = peer {
             if let Some(d) = self.sources.get_mut(&ip).and_then(|s| s.retry_after(now)) {
@@ -275,7 +280,13 @@ impl AuthLimiter {
         wait
     }
 
-    fn note_failure(&mut self, now: Instant, peer: Option<IpAddr>, user: Option<&str>, threshold: usize) {
+    fn note_failure(
+        &mut self,
+        now: Instant,
+        peer: Option<IpAddr>,
+        user: Option<&str>,
+        threshold: usize,
+    ) {
         if let Some(ip) = peer {
             note_auth_failure(&mut self.sources, ip, now, threshold);
         }
@@ -1329,7 +1340,8 @@ impl Inner {
             if let Some(d) = wait {
                 let secs = d.as_secs().max(1);
                 return Err(Box::new(
-                    Response::text(429, "Too Many Requests").header("retry-after", secs.to_string()),
+                    Response::text(429, "Too Many Requests")
+                        .header("retry-after", secs.to_string()),
                 ));
             }
         }
@@ -1938,9 +1950,7 @@ impl Inner {
         let write = self.need(call, path, Privilege::WriteContent);
         let bind = self.need_parent(call, path, Privilege::Bind);
         let existing = self.meta(path).map_err(refuse)?;
-        if let Err(r) = if existing.is_some() { write } else { bind } {
-            return Err(r);
-        }
+        if existing.is_some() { write } else { bind }?;
         if existing.as_ref().is_some_and(|m| m.is_dir) {
             return Err(Box::new(status(405).header("allow", ALLOW)));
         }
@@ -3319,8 +3329,14 @@ mod tests {
         let t1 = t0 + AUTH_FAIL_BACKOFF;
         assert!(lim.retry_after(t1, Some(ip1), Some("ann")).is_none());
         lim.note_failure(t1, Some(ip1), Some("ann"), 3);
-        assert!(lim.retry_after(t1 + AUTH_FAIL_BACKOFF, Some(ip1), Some("ann")).is_some());
-        assert!(lim.retry_after(t1 + AUTH_FAIL_BACKOFF * 2, Some(ip1), Some("ann")).is_none());
+        assert!(
+            lim.retry_after(t1 + AUTH_FAIL_BACKOFF, Some(ip1), Some("ann"))
+                .is_some()
+        );
+        assert!(
+            lim.retry_after(t1 + AUTH_FAIL_BACKOFF * 2, Some(ip1), Some("ann"))
+                .is_none()
+        );
         // Success clears both source and username failure state.
         lim.note_success(Some(ip1), "ann");
         assert!(lim.retry_after(t1, Some(ip1), Some("ann")).is_none());

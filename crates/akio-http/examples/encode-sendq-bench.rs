@@ -11,12 +11,7 @@
 //!   `/plaintext` (`Context::text`, ADR-242 fast path) and `/hdr` (`Context::respond(Response)`
 //!   with one extra header, ADR-223 `Response::encode` path).
 
-use std::{
-    io::Write,
-    net::SocketAddr,
-    sync::Arc,
-    time::Instant,
-};
+use std::{io::Write, net::SocketAddr, sync::Arc, time::Instant};
 
 use akio::{Backend, Engine, Listener};
 use akio_core::{Acceptor, Config, Conn, ConnInner, Handler, LoopLink, Task};
@@ -140,7 +135,12 @@ fn run_inproc(into_queue: bool, rounds: u32, variant: &str) {
     );
 }
 
-fn run_server(addr: SocketAddr, threads: usize, mode: &str, into_queue: bool) -> std::io::Result<()> {
+fn run_server(
+    addr: SocketAddr,
+    threads: usize,
+    mode: &str,
+    into_queue: bool,
+) -> std::io::Result<()> {
     let mut cfg = HttpConfig::default();
     cfg.encode_into_send_queue = into_queue;
     let app = router();
@@ -149,8 +149,11 @@ fn run_server(addr: SocketAddr, threads: usize, mode: &str, into_queue: bool) ->
         "ws" => Engine::builder()
             .io_threads(threads)
             .listen(l.backend(Backend::Epoll).serve(serve_with(cfg, app))),
-        "epoll" => Engine::builder()
-            .listen(l.backend(Backend::Epoll).threads(threads).serve(serve_with(cfg, app))),
+        "epoll" => Engine::builder().listen(
+            l.backend(Backend::Epoll)
+                .threads(threads)
+                .serve(serve_with(cfg, app)),
+        ),
         "uring" => Engine::builder().listen(
             l.backend(Backend::IoUring(Default::default()))
                 .threads(threads)

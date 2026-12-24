@@ -379,6 +379,7 @@ pub fn akio_webdav::WebDav::hide(self, impl core::ops::function::Fn(&str) -> boo
 pub fn akio_webdav::WebDav::listing(self, bool) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::lock_system(self, alloc::rcs::arc::Arc<dyn akio_webdav::LockSystem>) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::lock_timeouts(self, core::time::Duration, core::time::Duration) -> akio_webdav::WebDav
+pub fn akio_webdav::WebDav::max_auth_failures(self, usize) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::max_propfind_responses(self, usize) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::max_put_bytes(self, u64) -> akio_webdav::WebDav
 pub fn akio_webdav::WebDav::max_xml_bytes(self, u64) -> akio_webdav::WebDav

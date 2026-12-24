@@ -1930,8 +1930,8 @@ mod tests {
         e.wait();
 
         // Idle timeout: a silent TCP connection is closed and removed from `peers`.
-        let server = Server::new(Arc::new(Routes::new()))
-            .idle_timeout(Some(Duration::from_millis(80)));
+        let server =
+            Server::new(Arc::new(Routes::new())).idle_timeout(Some(Duration::from_millis(80)));
         let e = engine(server.clone());
         let addr = e.local_addrs()[0];
         let mut silent = TcpStream::connect(addr).expect("connect silent");

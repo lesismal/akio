@@ -150,10 +150,7 @@ impl PropStore {
             if let (Some(v), Some(nk)) = (st.map.get(&k).cloned(), from.rebase(&k, to)) {
                 let add = list_bytes(&v);
                 let replaced = st.map.get(&nk).map_or(0, |old| list_bytes(old));
-                let next_total = st
-                    .total_bytes
-                    .saturating_sub(replaced)
-                    .saturating_add(add);
+                let next_total = st.total_bytes.saturating_sub(replaced).saturating_add(add);
                 if next_total > MAX_TOTAL_PROP_BYTES {
                     continue;
                 }
@@ -176,10 +173,7 @@ impl PropStore {
         for (k, v) in saved {
             let add = list_bytes(&v);
             let replaced = st.map.insert(k, v).map_or(0, |old| list_bytes(&old));
-            st.total_bytes = st
-                .total_bytes
-                .saturating_sub(replaced)
-                .saturating_add(add);
+            st.total_bytes = st.total_bytes.saturating_sub(replaced).saturating_add(add);
         }
     }
 
@@ -241,7 +235,7 @@ mod tests {
         assert!(s.get(&p("/e")).is_empty() && s.get(&p("/e/b")).is_empty());
         s.patch(&p("/c"), vec![Patch::Remove(Name::new("urn:t", "x"))])
             .unwrap();
-        assert!(s.inner().map.get(&p("/c")).is_none());
+        assert!(!s.inner().map.contains_key(&p("/c")));
     }
 
     #[test]
@@ -263,7 +257,10 @@ mod tests {
 
         // Exceeding the per-resource byte cap fails atomically.
         let big = "x".repeat(MAX_PROP_BYTES_PER_RESOURCE + 1);
-        assert!(s.patch(&p("/b"), vec![Patch::Set(el("big", &big))]).is_err());
+        assert!(
+            s.patch(&p("/b"), vec![Patch::Set(el("big", &big))])
+                .is_err()
+        );
         assert!(s.get(&p("/b")).is_empty());
     }
 

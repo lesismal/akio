@@ -6,6 +6,11 @@
 密码学 CPU 加速、deflate、QUIC 节拍器、TLS 记录路径、h2 与 HTTP/1）跑的一次完整测试。下面所有表格
 都来自这一次测试；此前各领域的优化前后数字压缩在[历史](#历史)一节。
 
+最新官方 HttpArena 9 框架横向对比（覆盖 `akio-steal`、`akio-evloop`、`akio-uring` 及 `aegon`、
+`viltrum`、`ntex`、`dusty`、`actix`、`fib`）与三模式 43/43 `/resilience` 抗压复测报告见
+[bench/results/httparena-2026-12-22/report.md](../bench/results/httparena-2026-12-22/report.md) 与
+[resilience-report.md](../bench/results/httparena-2026-12-22/resilience-report.md)。
+
 ## 主机与方法
 
 - **主机**：AMD Ryzen 7 7800X3D（Zen 4，8 核 16 线程，最高 5.05 GHz，AES-NI、SHA-NI、PCLMULQDQ、

@@ -50,7 +50,8 @@ impl Inflater {
             return Ok(Vec::new()); // lenient: an empty compressed payload is an empty message
         }
         let limit = max.saturating_add(1);
-        let mut out: Vec<u8> = Vec::with_capacity(data.len().clamp(256, 64 << 10).min(max.max(256)));
+        let mut out: Vec<u8> =
+            Vec::with_capacity(data.len().clamp(256, 64 << 10).min(max.max(256)));
         let mut done = false;
         for part in [data, &TAIL[..]] {
             if done {
