@@ -175,7 +175,7 @@ pub fn enable_recv_ttl(fd: RawFd) -> bool {
 ///
 /// Each slot receives into the free tail of its own slab (`akio_buf::slab`, two slot sizes
 /// long). A datagram is either read in place ([`get`](Self::get)) or cut off the slab and handed
-/// out ([`take`](Self::take)), after which the slot goes on receiving into what is left of its
+/// out (`take`), after which the slot goes on receiving into what is left of its
 /// slab, and into a fresh (or freed) one once less than a slot size is left. Small datagrams
 /// thus pack densely: a handed-out datagram keeps only its slab, not a whole batch, alive.
 pub struct RecvBatch {
@@ -328,7 +328,7 @@ impl RecvBatch {
     /// Datagram `i` of the last `recv` and its sender. The last element is the GRO segment size
     /// when the kernel coalesced several datagrams into this one (split it into pieces of that
     /// size, the last possibly shorter), else 0. `None` past the last datagram, for one that has
-    /// no readable sender, and for one already handed out by [`take`](Self::take).
+    /// no readable sender, and for one already handed out by `take`.
     pub fn get(&self, i: usize) -> Option<(&[u8], SocketAddr, usize)> {
         if i >= self.got || self.taken[i] {
             return None;

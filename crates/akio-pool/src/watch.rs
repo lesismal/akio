@@ -55,7 +55,7 @@ static AUTO_SAMPLE: AtomicBool = AtomicBool::new(true);
 /// On, a pool whose backlog passes half of `queue_capacity` (or that refuses work, or hits the
 /// stand-in limit) is watched by the pressure watcher thread, which samples it every
 /// [`sample_interval`], logs its pressure and lets it go once it has stayed calm for 2 s (see
-/// the [crate docs](crate)); no thread runs while every pool is calm. It takes effect at once:
+/// the `akio-pool` crate docs); no thread runs while every pool is calm. It takes effect at once:
 /// switched off, the watcher lets every pool go at its next look, without a summary, and exits,
 /// and a submission past the line reads the switch and nothing more; switched back on, a pool is
 /// watched at its next submission past the line.

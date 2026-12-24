@@ -208,7 +208,7 @@ pub struct PoolConfig {
     /// Jobs that may wait, new work and resumed work together; beyond it [`Pool::try_execute`]
     /// rejects ([`Pool::resume`] does not). Past half of it the pool is watched and its
     /// pressure logged, unless [`set_auto_sample`] switched that off (see the
-    /// [crate docs](crate)).
+    /// `akio-pool` crate docs).
     pub queue_capacity: usize,
     /// How long a thread above `min_threads` may sit idle before it exits.
     pub keep_alive: Duration,

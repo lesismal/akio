@@ -39,7 +39,7 @@
 //!
 //! * **OTLP** (`POST /v1/metrics`, `/v1/traces`, `/v1/logs`, or the gRPC `Export` methods):
 //!   counters as cumulative monotonic sums, gauges, histograms with explicit bounds and
-//!   exemplars ([`ExemplarHistogram`](akio_core::metrics::ExemplarHistogram));
+//!   exemplars (`akio_core::metrics::ExemplarHistogram`);
 //!   spans with their W3C ids, kind, status, fields as attributes, events and links, one
 //!   instrumentation scope per span target; log records with severity, body, key-values,
 //!   source location and the ids of the span current where they were logged.
@@ -487,7 +487,7 @@ impl ExporterBuilder {
     }
 
     /// With [`logs`](Self::logs): also hands records up to `level` to `logger` (an
-    /// [`FmtLogger`](akio_log::FmtLogger) on stderr, say), which filters them further with its
+    /// `akio_log::FmtLogger` on stderr, say), which filters them further with its
     /// own `enabled`.
     pub fn forward_logs(
         mut self,

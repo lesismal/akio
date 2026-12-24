@@ -1741,7 +1741,7 @@ impl Context {
 
     /// The context of this request's span (akio-log spans, `akio_http::request`), when request
     /// spans are enabled: pass it to an outgoing request's `traceparent`
-    /// ([`SpanContext::to_traceparent`](akio_log::span::SpanContext::to_traceparent)) or enter
+    /// (`akio_log::span::SpanContext::to_traceparent`) or enter
     /// it on another thread. While the handler runs, the span is also the thread's current one.
     pub fn span_context(&self) -> Option<akio_log::span::SpanContext> {
         self.fin.span.context()

@@ -1948,7 +1948,7 @@ impl UdpGroup {
 
     /// Binds `addr` for a connectionless datagram listener (ADR-065): `threads` loops (one
     /// elsewhere than Linux, as for [`bind`](Self::bind)), each with its own `SO_REUSEPORT`
-    /// socket on Linux served by a [`DatagramsHandler`](akio_core::DatagramsHandler) from
+    /// socket on Linux served by a `akio_core::DatagramsHandler` from
     /// `factory`. No peer table: `Config::udp_max_peers` and `udp_idle_timeout` do not apply.
     pub fn bind_datagrams(
         addr: SocketAddr,

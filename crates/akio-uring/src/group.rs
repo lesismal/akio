@@ -475,7 +475,7 @@ impl UringGroup {
 
     /// Binds `addr` for a connectionless datagram listener (ADR-065): `threads` rings, each
     /// polling its own `SO_REUSEPORT` UDP socket served by a
-    /// [`DatagramsHandler`](akio_core::DatagramsHandler) from `factory`. Readiness comes from
+    /// `akio_core::DatagramsHandler` from `factory`. Readiness comes from
     /// the ring (a one-shot `POLL_ADD`), the datagrams move with `recvmmsg` / `sendmmsg` as on
     /// epoll. The thread count is fixed (`Group::set_threads` is refused).
     pub fn bind_datagrams(

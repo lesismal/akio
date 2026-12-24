@@ -12,8 +12,8 @@
 //! [`TunServer::start`] (or `akio::Engine::serve_tun`, which shares the engine's logical pool and
 //! telemetry) serves it. Each queue is one connection like a dialed UDP socket's: the
 //! [`Acceptor`]'s handler gets every packet read from the device as a borrowed `&[u8]` in
-//! [`Handler::on_data`](akio_core::Handler::on_data), on that queue's I/O thread, and
-//! [`Conn::send`](akio_core::Conn::send) writes one packet to the device from any thread without
+//! `akio_core::Handler::on_data`, on that queue's I/O thread, and
+//! `akio_core::Conn::send` writes one packet to the device from any thread without
 //! blocking. Sends go through the connection's queue, bounded by `Config::max_queued_bytes`
 //! (past it `send` fails with `Overloaded`, and the packet is the caller's to drop, as IP
 //! allows), with `on_drain` when it empties and `hold_reads` to pause the device's reads (rules 7
