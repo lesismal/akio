@@ -80,7 +80,7 @@ platform; macOS is for development; Windows is not supported. Plan and progress:
 [docs/adr](docs/adr/README.md).
 
 The current version is `1.0.0`. `akio` follows semver as described in
-[docs/api-stability.md](docs/api-stability.md) (covered crates, MSRV 1.86, platform tiers) and
+[docs/api-stability.md](docs/api-stability.md) (covered crates, MSRV 1.88, platform tiers) and
 [docs/deprecation.md](docs/deprecation.md); changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Building the docs

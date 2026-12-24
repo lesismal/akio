@@ -76,7 +76,7 @@ WebAssembly 与零第三方依赖）。Linux 是第一等平台；macOS 用于�
 设计决策见 [docs/adr](docs/adr/README.zh-CN.md)。
 
 当前版本为 `1.0.0`。akio 遵循 semver，具体见
-[docs/api-stability.zh-CN.md](docs/api-stability.zh-CN.md)（受保护的 crate、MSRV 1.86、平台级别）
+[docs/api-stability.zh-CN.md](docs/api-stability.zh-CN.md)（受保护的 crate、MSRV 1.88、平台级别）
 与 [docs/deprecation.zh-CN.md](docs/deprecation.zh-CN.md)；变更记录见
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)。
 
