@@ -944,14 +944,21 @@ fn control_frame_floods_are_cut_off_past_the_budget() {
     let mut h2 = H2Config::default();
     h2.max_control_frames = 10;
     let e = start_with(h2);
-    // PRIORITY frames: ten are fine, the eleventh is not.
+    // PRIORITY frames + PING: ten control frames are fine, the eleventh is not.
     let mut p = Peer::open(&e, &[]);
-    for i in 0..10u32 {
+    for i in 0..9u32 {
         p.send(PRIORITY, 0, 101 + 2 * i, &[0, 0, 0, 0, 16]);
     }
     p.send(PING, 0, 0, b"still ok");
     assert_eq!(p.until(|f| f.ty == PING).payload, b"still ok");
     p.send(PRIORITY, 0, 99, &[0, 0, 0, 0, 16]);
+    assert_eq!(p.goaway(), ENHANCE);
+
+    // PING flood (CVE-2019-9512).
+    let mut p = Peer::open(&e, &[]);
+    for _ in 0..11 {
+        p.send(PING, 0, 0, b"12345678");
+    }
     assert_eq!(p.goaway(), ENHANCE);
 
     // Empty DATA frames without END_STREAM.

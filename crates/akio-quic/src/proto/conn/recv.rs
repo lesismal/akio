@@ -581,6 +581,13 @@ impl Connection {
             Frame::Ack { ranges, delay, ecn } => self.on_ack(now, sid, ranges, delay, ecn)?,
             Frame::Crypto { offset, data } => {
                 let sp = &mut self.spaces[sid as usize];
+                let end = offset.saturating_add(data.len() as u64);
+                if end.saturating_sub(sp.crypto_recv.read_offset()) > MAX_CRYPTO_BUFFER {
+                    return Err(TransportError::new(
+                        code::CRYPTO_BUFFER_EXCEEDED,
+                        "CRYPTO data beyond buffer limit",
+                    ));
+                }
                 sp.crypto_recv.insert(offset, payload.slice(data), false)?;
                 if sp.crypto_recv.buffered() > MAX_CRYPTO_BUFFER
                     || sp.crypto_recv.fragments() > max_fragments(MAX_CRYPTO_BUFFER)
@@ -644,11 +651,16 @@ impl Connection {
             }
             Frame::MaxStreamData { id, max } => self.on_max_stream_data(id, max)?,
             Frame::MaxStreams { bidi, max } => self.on_max_streams(bidi, max)?,
-            Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {
-                if let Frame::StreamDataBlocked { id, .. } = f {
-                    self.check_stream_id(id, false)?;
+            Frame::DataBlocked(_) => {}
+            Frame::StreamDataBlocked { id, .. } => {
+                self.check_stream_id(id, false)?;
+            }
+            Frame::StreamsBlocked { max, .. } => {
+                if max > 1 << 60 {
+                    return Err(TransportError::new(
+                        code::STREAM_LIMIT_ERROR,
+                        "STREAMS_BLOCKED above 2^60",
+                    ));
                 }
             }
             Frame::NewConnectionId {
@@ -1531,5 +1543,63 @@ mod tests {
             .is_ok()
         );
         assert!(c.poll_event().is_none());
+    }
+
+    #[test]
+    fn crypto_offset_beyond_buffer_limit_is_crypto_buffer_exceeded() {
+        let (mut sim, tls) = Sim::default_pair(14);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let c = sim.sconn();
+        let from = c.path.remote;
+        let payload = Bytes::from_static(b"x");
+        let off = c.spaces[SpaceId::Data as usize].crypto_recv.read_offset() + MAX_CRYPTO_BUFFER;
+        let err = c
+            .on_frame(
+                Instant::now(),
+                SpaceId::Data,
+                from,
+                &payload,
+                Frame::Crypto {
+                    offset: off,
+                    data: 0..1,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code, code::CRYPTO_BUFFER_EXCEEDED);
+    }
+
+    #[test]
+    fn streams_blocked_above_2_60_is_stream_limit_error() {
+        let (mut sim, tls) = Sim::default_pair(15);
+        sim.handshake(&tls, ConnConfig::new(TransportConfig::default(), true));
+        let c = sim.sconn();
+        let from = c.path.remote;
+        let empty = Bytes::new();
+        assert!(
+            c.on_frame(
+                Instant::now(),
+                SpaceId::Data,
+                from,
+                &empty,
+                Frame::StreamsBlocked {
+                    bidi: true,
+                    max: 1 << 60,
+                },
+            )
+            .is_ok()
+        );
+        let err = c
+            .on_frame(
+                Instant::now(),
+                SpaceId::Data,
+                from,
+                &empty,
+                Frame::StreamsBlocked {
+                    bidi: true,
+                    max: (1 << 60) + 1,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code, code::STREAM_LIMIT_ERROR);
     }
 }

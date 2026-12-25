@@ -1459,7 +1459,11 @@ impl WsSession {
                 EventRef::Text(t) => handler.on_message_ref(sender, MessageRef::Text(t)),
                 EventRef::Binary(b) => handler.on_message_ref(sender, MessageRef::Binary(b)),
                 EventRef::Ping(p) => {
-                    let _ = sender.pong(p);
+                    if let Err(Error::Overloaded) = sender.pong(p) {
+                        sender.abort();
+                        *ended = true;
+                        handler.on_close(Some(1006), "outbound queue overloaded");
+                    }
                 }
                 EventRef::Pong(p) => handler.on_pong(sender, p),
                 EventRef::Close { code, reason } => {
@@ -1571,5 +1575,53 @@ mod tests {
         }
         assert_ne!(a.next_key().unwrap(), b.next_key().unwrap());
         assert!(MaskGen::failed().next_key().is_err());
+    }
+
+    #[test]
+    fn ping_flood_aborts_on_overloaded_send_queue() {
+        struct OverloadedLink {
+            aborted: Arc<AtomicBool>,
+        }
+        impl WsLink for OverloadedLink {
+            fn send(&self, _: Vec<u8>) -> Result<()> {
+                Err(Error::Overloaded)
+            }
+            fn close_after_send(&self) {}
+            fn close(&self) {}
+            fn abort(&self) {
+                self.aborted.store(true, Ordering::Release);
+            }
+            fn is_open(&self) -> bool {
+                !self.aborted.load(Ordering::Acquire)
+            }
+            fn queued_bytes(&self) -> usize {
+                0
+            }
+        }
+        struct TrackClose(Arc<Mutex<Option<u16>>>);
+        impl WsHandler for TrackClose {
+            fn on_message(&mut self, _: &WsSender, _: Message) {}
+            fn on_close(&mut self, code: Option<u16>, _: &str) {
+                *self.0.lock().unwrap() = code;
+            }
+        }
+        let aborted = Arc::new(AtomicBool::new(false));
+        let closed = Arc::new(Mutex::new(None));
+        let link = Arc::new(OverloadedLink {
+            aborted: aborted.clone(),
+        });
+        let mut sess = WsSession::with_link(
+            link,
+            &WsConfig::default(),
+            None,
+            Box::new(TrackClose(closed.clone())),
+        );
+        sess.open();
+        let mut ping = Vec::new();
+        encode_frame_masked(Opcode::Ping, true, false, b"hi", [1, 2, 3, 4], &mut ping);
+        sess.on_data(&ping);
+        assert!(aborted.load(Ordering::Acquire));
+        assert_eq!(*closed.lock().unwrap(), Some(1006));
+        assert!(sess.ended);
     }
 }

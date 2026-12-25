@@ -446,6 +446,10 @@ pub(crate) struct Peer {
     enc_capacity: u64,
     /// The table got inserts during the last call: blocked streams may go on.
     pub(crate) inserted: bool,
+    /// Largest push ID accepted by the client (`MAX_PUSH_ID`, RFC 9114 §7.2.7).
+    max_push_id: Option<u64>,
+    /// Most recent `GOAWAY` identifier received from the peer (RFC 9114 §5.2).
+    peer_goaway: Option<u64>,
 }
 
 impl Peer {
@@ -464,6 +468,8 @@ impl Peer {
             enc: None,
             enc_capacity: cfg.qpack_encoder_capacity as u64,
             inserted: false,
+            max_push_id: None,
+            peer_goaway: None,
         }
     }
 
@@ -582,8 +588,48 @@ pub(crate) fn on_uni(
                     }
                     frame::PUSH_PROMISE => return Err(code::FRAME_UNEXPECTED),
                     t if h2_only(t) => return Err(code::FRAME_UNEXPECTED),
-                    frame::MAX_PUSH_ID if !server => return Err(code::FRAME_UNEXPECTED),
-                    _ => {} // GOAWAY, MAX_PUSH_ID, CANCEL_PUSH, unknown
+                    frame::MAX_PUSH_ID => {
+                        if !server {
+                            return Err(code::FRAME_UNEXPECTED);
+                        }
+                        let Some((id, n)) = frame::get_varint(&p) else {
+                            return Err(code::FRAME_ERROR);
+                        };
+                        if n != p.len() {
+                            return Err(code::FRAME_ERROR);
+                        }
+                        if peer.max_push_id.is_some_and(|prev| id < prev) {
+                            return Err(code::ID_ERROR);
+                        }
+                        peer.max_push_id = Some(id);
+                    }
+                    frame::CANCEL_PUSH => {
+                        let Some((id, n)) = frame::get_varint(&p) else {
+                            return Err(code::FRAME_ERROR);
+                        };
+                        if n != p.len() {
+                            return Err(code::FRAME_ERROR);
+                        }
+                        if server && peer.max_push_id.is_none_or(|max| id > max) {
+                            return Err(code::ID_ERROR);
+                        }
+                    }
+                    frame::GOAWAY => {
+                        let Some((id, n)) = frame::get_varint(&p) else {
+                            return Err(code::FRAME_ERROR);
+                        };
+                        if n != p.len() {
+                            return Err(code::FRAME_ERROR);
+                        }
+                        if !server && id % 4 != 0 {
+                            return Err(code::ID_ERROR);
+                        }
+                        if peer.peer_goaway.is_some_and(|prev| id > prev) {
+                            return Err(code::ID_ERROR);
+                        }
+                        peer.peer_goaway = Some(id);
+                    }
+                    _ => {} // unknown frame types are ignored
                 }
             }
             if fin {
@@ -1181,7 +1227,7 @@ pub(crate) fn read_req(
                                 *head = Some(Ok((request, head_only)));
                             }
                         }
-                        None => *head = Some(Err(())),
+                        None => return Err(Fail::Stream(code::MESSAGE_ERROR)),
                     }
                 } else if trailers.is_none() {
                     let mut t = Headers::with_capacity(fields.len(), fields.bytes());
@@ -1194,6 +1240,9 @@ pub(crate) fn read_req(
             Piece::Data(p) => {
                 if head.is_none() || trailers.is_some() {
                     return Err(Fail::Conn(code::FRAME_UNEXPECTED));
+                }
+                if p.is_empty() {
+                    return Ok(());
                 }
                 *len += p.len() as u64;
                 if sink.is_none() && !*decided {
@@ -1241,7 +1290,6 @@ pub(crate) fn read_req(
             || Fail::Status(413),
             |ty, p| match ty {
                 frame::HEADERS => on_piece(Piece::Headers(p)),
-                frame::DATA if p.is_empty() => Ok(()),
                 frame::DATA => on_piece(Piece::Data(p)),
                 t => on_piece(Piece::Skip(t)),
             },
@@ -1388,21 +1436,29 @@ fn request_head(fields: &FieldBuf, peer: SocketAddr) -> Option<(Request, bool)> 
             return None;
         }
     }
-    let method = Method::parse(method?);
+    let raw_method = method?;
+    if raw_method.is_empty()
+        || !raw_method
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+    {
+        return None;
+    }
+    let method = Method::parse(raw_method);
     if protocol.is_some() {
         // Extended CONNECT: every pseudo-header field.
         if method != Method::Connect
-            || scheme.is_none()
+            || scheme.is_none_or(str::is_empty)
             || path.is_none_or(str::is_empty)
-            || authority.is_none()
+            || authority.is_none_or(str::is_empty)
         {
             return None;
         }
     } else if method == Method::Connect {
-        if scheme.is_some() || path.is_some() || authority.is_none() {
+        if scheme.is_some() || path.is_some() || authority.is_none_or(str::is_empty) {
             return None;
         }
-    } else if scheme.is_none() || path.is_none_or(str::is_empty) {
+    } else if scheme.is_none_or(str::is_empty) || path.is_none_or(str::is_empty) {
         return None;
     }
     // `:path` is in origin form, or `*` for `OPTIONS` (RFC 9114 §4.3.1): an absolute URI or
@@ -1417,7 +1473,12 @@ fn request_head(fields: &FieldBuf, peer: SocketAddr) -> Option<(Request, bool)> 
     let mut headers =
         akio_http::transport::request_headers(fields.regular() + 1, fields.bytes() + 4);
     header_list(fs, &mut headers)?;
+    let http_scheme =
+        scheme.is_some_and(|s| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"));
     if let Some(a) = authority {
+        if http_scheme && a.is_empty() {
+            return None;
+        }
         if let Some(h) = headers.get("host") {
             if !h.eq_ignore_ascii_case(a) {
                 return None;
@@ -1425,6 +1486,8 @@ fn request_head(fields: &FieldBuf, peer: SocketAddr) -> Option<(Request, bool)> 
         } else {
             headers.append("host", a);
         }
+    } else if http_scheme && headers.get("host").is_none_or(str::is_empty) {
+        return None;
     }
     let head_only = method == Method::Head;
     let target = path.or(authority).unwrap_or_default();
@@ -2981,16 +3044,45 @@ mod tests {
                 (":authority", "a"),
                 (":path", "chat"),
             ],
+            // RFC 9114 §4.3.1: http/https requests must have :authority or Host (non-empty).
+            vec![(":method", "GET"), (":scheme", "https"), (":path", "/")],
+            vec![
+                (":method", "GET"),
+                (":scheme", "https"),
+                (":authority", ""),
+                (":path", "/"),
+            ],
+            vec![
+                (":method", "GET"),
+                (":scheme", "https"),
+                (":path", "/"),
+                ("host", ""),
+            ],
         ] {
             assert!(head(&bad).is_none(), "{bad:?}");
         }
-        let (r, _) = head(&[(":method", "OPTIONS"), (":scheme", "https"), (":path", "*")]).unwrap();
+        let (r, _) = head(&[
+            (":method", "GET"),
+            (":scheme", "https"),
+            (":path", "/"),
+            ("host", "a.example"),
+        ])
+        .unwrap();
+        assert_eq!(r.headers.get("host"), Some("a.example"));
+        let (r, _) = head(&[
+            (":method", "OPTIONS"),
+            (":scheme", "https"),
+            (":authority", "a.example"),
+            (":path", "*"),
+        ])
+        .unwrap();
         assert_eq!(r.target, "*");
         let (r, _) = head(&[(":method", "CONNECT"), (":authority", "h:443")]).unwrap();
         assert_eq!(r.target, "h:443");
         let (r, head_only) = head(&[
             (":method", "HEAD"),
             (":scheme", "https"),
+            (":authority", "a.example"),
             (":path", "/"),
             ("content-length", "2"),
         ])
@@ -3083,5 +3175,142 @@ mod tests {
 
         outs.clear();
         assert_eq!(outs.total_bytes(), 0);
+    }
+
+    #[test]
+    fn control_stream_validates_push_and_goaway_frames() {
+        let open_ctrl = |server: bool| {
+            let mut u = Uni::Unknown(Reader::default());
+            let mut peer = Peer::new(&H3Config::default());
+            let mut stop = |_: StreamId, _: u32| {};
+            let side = if server {
+                akio_quic::Side::Client
+            } else {
+                akio_quic::Side::Server
+            };
+            let id = StreamId::new(side, Dir::Uni, 0);
+            let mut init = Vec::new();
+            frame::put_varint(&mut init, frame::STREAM_CONTROL);
+            frame::put_frame(&mut init, frame::SETTINGS, &[]);
+            on_uni(&mut u, &mut peer, &mut stop, id, &init, false, server).unwrap();
+            (u, peer, id)
+        };
+        let feed_frame =
+            |u: &mut Uni, peer: &mut Peer, id: StreamId, server: bool, ty: u64, payload: &[u8]| {
+                let mut buf = Vec::new();
+                frame::put_frame(&mut buf, ty, payload);
+                let mut stop = |_: StreamId, _: u32| {};
+                on_uni(u, peer, &mut stop, id, &buf, false, server)
+            };
+
+        // CANCEL_PUSH before MAX_PUSH_ID is H3_ID_ERROR.
+        let (mut u, mut peer, id) = open_ctrl(true);
+        assert_eq!(
+            feed_frame(&mut u, &mut peer, id, true, frame::CANCEL_PUSH, &[0]),
+            Err(code::ID_ERROR)
+        );
+
+        // MAX_PUSH_ID accepts monotonic increases, rejects decreases and trailing octets.
+        let (mut u, mut peer, id) = open_ctrl(true);
+        assert_eq!(
+            feed_frame(&mut u, &mut peer, id, true, frame::MAX_PUSH_ID, &[5, 0]),
+            Err(code::FRAME_ERROR)
+        );
+        assert!(feed_frame(&mut u, &mut peer, id, true, frame::MAX_PUSH_ID, &[5]).is_ok());
+        assert!(feed_frame(&mut u, &mut peer, id, true, frame::CANCEL_PUSH, &[5]).is_ok());
+        assert_eq!(
+            feed_frame(&mut u, &mut peer, id, true, frame::CANCEL_PUSH, &[6]),
+            Err(code::ID_ERROR)
+        );
+        assert_eq!(
+            feed_frame(&mut u, &mut peer, id, true, frame::MAX_PUSH_ID, &[4]),
+            Err(code::ID_ERROR)
+        );
+
+        // GOAWAY must not increase and must not have trailing octets.
+        let (mut u, mut peer, id) = open_ctrl(true);
+        assert_eq!(
+            feed_frame(&mut u, &mut peer, id, true, frame::GOAWAY, &[4, 0]),
+            Err(code::FRAME_ERROR)
+        );
+        assert!(feed_frame(&mut u, &mut peer, id, true, frame::GOAWAY, &[8]).is_ok());
+        assert!(feed_frame(&mut u, &mut peer, id, true, frame::GOAWAY, &[4]).is_ok());
+        assert_eq!(
+            feed_frame(&mut u, &mut peer, id, true, frame::GOAWAY, &[8]),
+            Err(code::ID_ERROR)
+        );
+    }
+
+    #[test]
+    fn data_before_headers_and_missing_pseudo_headers_fail_immediately() {
+        struct NopHost;
+        impl Host for NopHost {
+            fn streams(&self, _: &Request) -> bool {
+                false
+            }
+            fn start(&mut self, _: Request, _: bool) -> Body {
+                Body::Discard
+            }
+            fn refuse(&mut self) {}
+        }
+        let cfg = H3Config::default();
+        let peer: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let mut fields = FieldBuf::default();
+        let mut dec = DecTable::new(0);
+        let mut blocked = 0usize;
+
+        // Empty DATA frame before HEADERS is H3_FRAME_UNEXPECTED both with and without FIN.
+        let mut empty_data = Vec::new();
+        frame::put_frame(&mut empty_data, frame::DATA, &[]);
+        for fin in [false, true] {
+            let mut req = Req::default();
+            let mut q = Qd {
+                dec: &mut dec,
+                blocked: &mut blocked,
+                max_blocked: 0,
+                stream: 0,
+            };
+            let res = read_req(
+                &mut req,
+                &cfg,
+                peer,
+                &mut fields,
+                &mut q,
+                &mut NopHost,
+                &empty_data,
+                fin,
+            );
+            assert!(
+                matches!(res, Err(Fail::Conn(code::FRAME_UNEXPECTED))),
+                "fin={fin}: expected FRAME_UNEXPECTED"
+            );
+        }
+
+        // HEADERS missing mandatory pseudo-headers fails immediately (even without FIN).
+        let mut hpayload = Vec::new();
+        qpack::encode(
+            [(":method", "GET"), (":scheme", "https"), (":path", "/")].into_iter(),
+            &mut hpayload,
+        );
+        let mut headers_frame = Vec::new();
+        frame::put_frame(&mut headers_frame, frame::HEADERS, &hpayload);
+        let mut req = Req::default();
+        let mut q = Qd {
+            dec: &mut dec,
+            blocked: &mut blocked,
+            max_blocked: 0,
+            stream: 4,
+        };
+        let res = read_req(
+            &mut req,
+            &cfg,
+            peer,
+            &mut fields,
+            &mut q,
+            &mut NopHost,
+            &headers_frame,
+            false,
+        );
+        assert!(matches!(res, Err(Fail::Stream(code::MESSAGE_ERROR))));
     }
 }

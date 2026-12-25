@@ -124,10 +124,10 @@ pub struct H2Config {
     /// Connection and stream counters to update (see [`H2Stats`]); `None` (the default) counts
     /// nothing.
     pub stats: Option<H2Stats>,
-    /// Frames that make no progress (`PRIORITY`, `SETTINGS`, empty `DATA` without
+    /// Frames that make no progress (`PRIORITY`, `SETTINGS`, `PING`, empty `DATA` without
     /// `END_STREAM`, empty `CONTINUATION`) the peer may send per
     /// [`reset_window`](Self::reset_window); past it the connection is closed with
-    /// `GOAWAY ENHANCE_YOUR_CALM` (CVE-2019-9518 and friends). Default 1000.
+    /// `GOAWAY ENHANCE_YOUR_CALM` (CVE-2019-9512, CVE-2019-9518 and friends). Default 1000.
     pub max_control_frames: u32,
     /// The window [`max_resets`](Self::max_resets) and
     /// [`max_control_frames`](Self::max_control_frames) are counted over. Default 30 s.
@@ -1446,6 +1446,7 @@ impl Core {
                     return Err(Fail::Conn(err::FRAME_SIZE));
                 }
                 if flags & flag::ACK == 0 {
+                    self.charge(false)?;
                     frame(&mut self.out, ty::PING, flag::ACK, 0, payload);
                 }
             }

@@ -233,11 +233,17 @@ pub(crate) struct ChunkDecoder {
     trailer_cr: bool,
     /// Bytes in the trailer line being read (0 at the start of a line).
     trailer_line: usize,
+    /// Tiny chunks (`0 < size < TINY_CHUNK_BYTES`) seen in this body.
+    tiny_chunks: u32,
 }
 
 const MAX_TRAILER_BYTES: usize = 8 << 10;
 /// The longest chunk extension taken (`;name=value` after a chunk size).
 const MAX_CHUNK_EXT_BYTES: u16 = 4 << 10;
+/// Chunks strictly smaller than this count toward [`MAX_TINY_CHUNKS`].
+const TINY_CHUNK_BYTES: u64 = 64;
+/// Most tiny chunks accepted in one chunked body before rejecting a tiny-chunk flood.
+const MAX_TINY_CHUNKS: u32 = 1024;
 
 /// Whether `s` is a token (RFC 9110 §5.6.2): a method or a field name, safe to write into a
 /// request line or head.
@@ -267,6 +273,7 @@ impl ChunkDecoder {
             trailer: Vec::new(),
             trailer_cr: false,
             trailer_line: 0,
+            tiny_chunks: 0,
         }
     }
 
@@ -349,6 +356,12 @@ impl ChunkDecoder {
                     if self.size == 0 {
                         self.st = St::Trailer;
                     } else {
+                        if self.size < TINY_CHUNK_BYTES {
+                            self.tiny_chunks = self.tiny_chunks.saturating_add(1);
+                            if self.tiny_chunks > MAX_TINY_CHUNKS {
+                                return Err(ChunkError::Bad);
+                            }
+                        }
                         self.st = St::Data(self.size);
                     }
                     self.size = 0;
@@ -702,5 +715,28 @@ mod tests {
             ParseError::TooManyHeaders
         );
         same_in_pieces(&found[1..]);
+    }
+
+    #[test]
+    fn tiny_chunk_flood_is_rejected() {
+        let mut dec = ChunkDecoder::new();
+        let mut out = Vec::new();
+        let mut flood = Vec::new();
+        for _ in 0..=MAX_TINY_CHUNKS {
+            flood.extend_from_slice(b"1\r\na\r\n");
+        }
+        flood.extend_from_slice(b"0\r\n\r\n");
+        assert_eq!(dec.feed(&flood, &mut out, 1 << 20), Err(ChunkError::Bad));
+
+        // Normal >=64B chunks are not counted as tiny chunks.
+        let mut dec = ChunkDecoder::new();
+        let mut out = Vec::new();
+        let chunk = format!("40\r\n{}\r\n", "a".repeat(64));
+        for _ in 0..1500 {
+            dec.feed(chunk.as_bytes(), &mut out, 1 << 20).unwrap();
+        }
+        dec.feed(b"0\r\n\r\n", &mut out, 1 << 20).unwrap();
+        assert!(dec.is_done());
+        assert_eq!(out.len(), 1500 * 64);
     }
 }

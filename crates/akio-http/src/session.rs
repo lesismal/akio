@@ -1201,13 +1201,22 @@ fn framing(req: &mut Request, early: bool, draining: bool) -> Result<Framing, u1
     let h = &req.headers;
     // One pass over the fields for everything framing needs (a lookup per header name
     // cost ~4% of pipelined throughput).
-    let (mut hosts, mut close, mut keep, mut te, mut te_n, mut expect, mut upgrade) =
-        (0u32, false, false, None, 0, None, false);
+    let (mut hosts, mut host_bad, mut close, mut keep, mut te, mut te_n, mut expect, mut upgrade) =
+        (0u32, false, false, false, None, 0, None, false);
     // Content-Length: every value must parse and agree.
     let (mut cl, mut cl_bad) = (None::<usize>, false);
     for (n, v) in h.iter() {
         match n.len() {
-            4 if n.eq_ignore_ascii_case("host") => hosts += 1,
+            4 if n.eq_ignore_ascii_case("host") => {
+                hosts += 1;
+                // RFC 9110 §7.2: Host is `uri-host [ ":" port ]`, never userinfo, path,
+                // comma-separated list, or embedded whitespace.
+                if v.bytes()
+                    .any(|b| matches!(b, b'@' | b'/' | b',' | b' ' | b'\t'))
+                {
+                    host_bad = true;
+                }
+            }
             6 if n.eq_ignore_ascii_case("expect") => {
                 expect = expect.or(Some(v));
             }
@@ -1230,9 +1239,9 @@ fn framing(req: &mut Request, early: bool, draining: bool) -> Result<Framing, u1
             _ => {}
         }
     }
-    // RFC 9112 §3.2: no Host in HTTP/1.1, or more than one in any version, is a 400 (an
+    // RFC 9112 §3.2: no Host in HTTP/1.1, more than one, or a malformed value is a 400 (an
     // intermediary behind this server could route by either one).
-    if (req.version == Version::Http11 && hosts == 0) || hosts > 1 {
+    if (req.version == Version::Http11 && hosts == 0) || hosts > 1 || host_bad {
         return Err(400);
     }
     let keep_alive = !draining
@@ -1563,5 +1572,28 @@ mod size_tests {
         assert_eq!(seen, Some("203.0.113.42:54321".parse().unwrap()));
         e.shutdown();
         e.wait();
+    }
+
+    #[test]
+    fn invalid_host_headers_are_rejected() {
+        use super::framing;
+        use crate::{Method, Request, Version};
+        let check = |host: &str| {
+            let mut req = Request::new(Method::Get, "/");
+            req.version = Version::Http11;
+            req.headers.append("Host", host);
+            framing(&mut req, false, false).map(|_| ())
+        };
+        assert_eq!(check("example.com"), Ok(()));
+        assert_eq!(check("example.com:8080"), Ok(()));
+        assert_eq!(check("[::1]:8080"), Ok(()));
+        for bad in [
+            "user@example.com",
+            "example.com/path",
+            "a.example,b.example",
+            "a.example b.example",
+        ] {
+            assert_eq!(check(bad), Err(400), "{bad:?}");
+        }
     }
 }

@@ -232,6 +232,9 @@ fn pieces<E, T: FnMut() -> E, F: FnMut(Piece<'_>) -> Result<(), E>>(
             DATA => {
                 pos += a + c;
                 (*left, *skip) = (len, false);
+                if len == 0 || pos == b.len() {
+                    f(Piece::Data(&[]))?;
+                }
             }
             HEADERS => {
                 if len > max {

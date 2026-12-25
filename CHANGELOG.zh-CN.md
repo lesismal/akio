@@ -10,6 +10,23 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 修复
+
+- **akio-quic**：对 `CRYPTO` 帧的偏移跨度执行 `MAX_CRYPTO_BUFFER` 上限检查
+  （`CRYPTO_BUFFER_EXCEEDED`，RFC 9000 §7.5），并校验超过 `2^60` 的 `STREAMS_BLOCKED`
+  （`STREAM_LIMIT_ERROR`，RFC 9000 §19.14）。
+- **akio-h3**：在控制流上严格校验 `MAX_PUSH_ID`、`CANCEL_PUSH` 与 `GOAWAY` 帧的负载长度及
+  单调性/合法范围（`H3_FRAME_ERROR` / `H3_ID_ERROR`，RFC 9114 §5.2、§7.1、§7.2.3、§7.2.7），
+  修复在 `HEADERS` 之前收到空或提前的 `DATA` 帧未返回 `H3_FRAME_UNEXPECTED` 的问题
+  （RFC 9114 §4.1），并对缺失/空必填伪头（含 `http`/`https` 请求缺少 `:authority`/`Host`）
+  立即返回 `H3_MESSAGE_ERROR`（RFC 9114 §4.3.1），`h3spec` 达成 85/85 全通过。
+- **akio-http**：将不带 `ACK` 的 HTTP/2 `PING` 帧计入 `H2Config::max_control_frames`
+  预算（抵御 CVE-2019-9512 `ping-flood`），在 HTTP/1.1 分块解码器中限制单请求体极小分块数量
+  （`< 64 B` 上限 1024 个，抵御 `tiny-chunk-flood`），并直接拒绝含 `@`、`/`、`,` 或空白字符
+  的非法 `Host` 头（返回 `400`）。
+- **akio-ws**：当对端 `Ping` 触发的自动 `Pong` 回复遇到 `Error::Overloaded` 时立即中止连接，
+  防止不读取响应的 `ws-pong-flood` 对端持续占满发送队列。
+
 ## [1.0.0] - 2026-12-24
 
 ### 安全与抗压：HttpArena 43/43 抗压加固

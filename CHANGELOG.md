@@ -10,6 +10,25 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **akio-quic**: enforced `MAX_CRYPTO_BUFFER` on the `CRYPTO` frame offset span
+  (`CRYPTO_BUFFER_EXCEEDED`, RFC 9000 §7.5) and validated `STREAMS_BLOCKED` limits
+  above `2^60` (`STREAM_LIMIT_ERROR`, RFC 9000 §19.14).
+- **akio-h3**: validated `MAX_PUSH_ID`, `CANCEL_PUSH` and `GOAWAY` frame payloads and
+  monotonicity on the control stream (`H3_FRAME_ERROR` / `H3_ID_ERROR`, RFC 9114 §5.2,
+  §7.1, §7.2.3, §7.2.7), rejected empty or early `DATA` frames before `HEADERS`
+  (`H3_FRAME_UNEXPECTED`, RFC 9114 §4.1), and rejected missing/empty mandatory
+  pseudo-headers including `:authority`/`Host` on `http`/`https` requests immediately
+  (`H3_MESSAGE_ERROR`, RFC 9114 §4.3.1), achieving 85/85 on `h3spec`.
+- **akio-http**: charged HTTP/2 `PING` frames without `ACK` against
+  `H2Config::max_control_frames` (CVE-2019-9512 `ping-flood`), bounded tiny HTTP/1.1
+  chunks (`< 64 B`, max 1024 per body) to stop `tiny-chunk-flood`, and rejected
+  malformed HTTP/1.1 `Host` values containing `@`, `/`, `,` or whitespace with `400`.
+- **akio-ws**: aborted connections immediately when automatic `Pong` replies to peer
+  `Ping` frames hit `Error::Overloaded`, preventing stalled `ws-pong-flood` peers from
+  pinning outbound buffers.
+
 ## [1.0.0] - 2026-12-24
 
 ### Security & Resilience: HttpArena 43/43 hardening
