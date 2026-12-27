@@ -12,7 +12,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc, Mutex, OnceLock, RwLock, Weak,
-        atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant, SystemTime},
@@ -750,6 +750,27 @@ pub struct ReloadReport {
     pub ignored: Vec<&'static str>,
 }
 
+/// Number of cache-line-aligned shards for open-connection accounting.
+const CONN_SHARDS: usize = 64;
+
+#[repr(align(64))]
+#[derive(Default)]
+struct ConnShard {
+    open: AtomicIsize,
+    accepted: AtomicIsize,
+}
+
+static NEXT_CONN_SHARD: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static CONN_SHARD_IDX: usize = NEXT_CONN_SHARD.fetch_add(1, Ordering::Relaxed) & (CONN_SHARDS - 1);
+}
+
+#[inline]
+fn conn_shard_idx() -> usize {
+    CONN_SHARD_IDX.try_with(|&i| i).unwrap_or(0)
+}
+
 /// Observability hub and live settings of one engine. See the [module docs](self).
 pub struct Telemetry {
     live: Live,
@@ -759,10 +780,11 @@ pub struct Telemetry {
     /// Counters of the threads that left `loops` (`unregister_loops`), kept in the totals.
     gone: Mutex<LoopCounters>,
     slow: Mutex<VecDeque<SlowRecord>>,
-    open: AtomicUsize,
-    /// Of `open`, the accepted TCP connections: kept separately so the accepted limit can be
-    /// checked against a single counter (a concurrent non-accepted open must not hide one).
-    accepted_open: AtomicUsize,
+    /// Per-thread sharded open-connection counts (avoids 64-core cache-line bouncing on
+    /// short-lived connection bursts when no connection limit is active).
+    conn_shards: Box<[ConnShard]>,
+    /// Serializes limit checks only when `max_connections` or `max_accepted_connections` is set.
+    limit_guard: Mutex<()>,
     pool: Mutex<Weak<Pool>>,
     started: Instant,
     log_level: Mutex<Option<akio_log::LevelFilter>>,
@@ -790,8 +812,8 @@ impl Default for Telemetry {
             loops: Mutex::new(Vec::new()),
             gone: Mutex::new(LoopCounters::default()),
             slow: Mutex::new(VecDeque::new()),
-            open: AtomicUsize::new(0),
-            accepted_open: AtomicUsize::new(0),
+            conn_shards: (0..CONN_SHARDS).map(|_| ConnShard::default()).collect(),
+            limit_guard: Mutex::new(()),
             pool: Mutex::new(Weak::new()),
             started: Instant::now(),
             log_level: Mutex::new(None),
@@ -1014,24 +1036,32 @@ impl Telemetry {
     #[doc(hidden)]
     #[inline]
     pub fn conn_opened(&self, limited: bool) -> bool {
+        let shard = &self.conn_shards[conn_shard_idx()];
         if !limited {
-            self.open.fetch_add(1, Ordering::Relaxed);
+            shard.open.fetch_add(1, Ordering::Relaxed);
             return true;
         }
-        let n = self.open.fetch_add(1, Ordering::Relaxed);
-        let max = self.live.max_connections();
-        if max != 0 && n >= max {
-            self.open.fetch_sub(1, Ordering::Relaxed);
+        let max_all = self.live.max_connections();
+        let max_acc = self.live.max_accepted_connections();
+        if max_all == 0 && max_acc == 0 {
+            shard.open.fetch_add(1, Ordering::Relaxed);
+            shard.accepted.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        self.conn_opened_limited(shard, max_all, max_acc)
+    }
+
+    #[cold]
+    fn conn_opened_limited(&self, shard: &ConnShard, max_all: usize, max_acc: usize) -> bool {
+        let _g = lock(&self.limit_guard);
+        if max_all != 0 && self.open_connections() >= max_all {
             return false;
         }
-        // ADR-173: the accepted ones alone, checked against their own counter.
-        let accepted = self.accepted_open.fetch_add(1, Ordering::Relaxed);
-        let max = self.live.max_accepted_connections();
-        if max != 0 && accepted >= max {
-            self.accepted_open.fetch_sub(1, Ordering::Relaxed);
-            self.open.fetch_sub(1, Ordering::Relaxed);
+        if max_acc != 0 && self.open_accepted() >= max_acc {
             return false;
         }
+        shard.open.fetch_add(1, Ordering::Relaxed);
+        shard.accepted.fetch_add(1, Ordering::Relaxed);
         true
     }
 
@@ -1040,15 +1070,21 @@ impl Telemetry {
     #[doc(hidden)]
     #[inline]
     pub fn conn_closed(&self, accepted: bool) {
-        self.open.fetch_sub(1, Ordering::Relaxed);
+        let shard = &self.conn_shards[conn_shard_idx()];
+        shard.open.fetch_sub(1, Ordering::Relaxed);
         if accepted {
-            self.accepted_open.fetch_sub(1, Ordering::Relaxed);
+            shard.accepted.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
     /// Connections open right now (all listeners, dialed ones and UDP peers included).
     pub fn open_connections(&self) -> usize {
-        self.open.load(Ordering::Relaxed)
+        let sum: isize = self
+            .conn_shards
+            .iter()
+            .map(|s| s.open.load(Ordering::Relaxed))
+            .sum();
+        usize::try_from(sum.max(0)).unwrap_or(0)
     }
 
     /// Accepted TCP connections open right now, on every TCP listener of the engine (Unix-domain
@@ -1059,7 +1095,12 @@ impl Telemetry {
     /// engine. Two counters read without a lock: exact when no connection opens or closes
     /// during the call, off by those that do otherwise.
     pub fn open_accepted(&self) -> usize {
-        self.accepted_open.load(Ordering::Relaxed)
+        let sum: isize = self
+            .conn_shards
+            .iter()
+            .map(|s| s.accepted.load(Ordering::Relaxed))
+            .sum();
+        usize::try_from(sum.max(0)).unwrap_or(0)
     }
 
     /// Bytes queued for sending across the engine's I/O threads (the sum of their

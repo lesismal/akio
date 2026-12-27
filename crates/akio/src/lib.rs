@@ -58,7 +58,7 @@ pub use akio_log as log;
 pub use akio_dpdk as dpdk;
 
 use akio_core::{
-    AcceptFilter, DatagramsFactory, Group, ListenSocket, datagrams_factory,
+    AcceptFilter, DatagramsFactory, Group, ListenSocket, TcpListenOptions, datagrams_factory,
     telemetry::log_or_stderr,
 };
 /// TUN devices (cargo feature `tun`, Linux and macOS): layer-3 virtual interfaces served on I/O
@@ -362,6 +362,9 @@ pub struct Listener {
     /// Told of every connection accepted, and of every one closed (akit A232, ADR-180).
     on_accept: Option<akio_core::ConnHook>,
     on_close: Option<akio_core::ConnHook>,
+    /// Per-listener TCP socket options (`SO_SNDBUF`, `SO_RCVBUF`, `TCP_USER_TIMEOUT`) applied to
+    /// every bound listening socket so `SO_REUSEPORT` is preserved.
+    tcp_opts: TcpListenOptions,
 }
 
 /// Where a Unix-domain listener's socket comes from (ADR-121).
@@ -398,6 +401,7 @@ impl Listener {
             unix_mode: None,
             on_accept: None,
             on_close: None,
+            tcp_opts: TcpListenOptions::default(),
         }
     }
 
@@ -459,6 +463,39 @@ impl Listener {
     #[must_use]
     pub fn unix_mode(mut self, mode: u32) -> Self {
         self.unix_mode = Some(mode);
+        self
+    }
+
+    /// Sets `SO_SNDBUF` on every listening socket bound for this [`Listener::tcp`] listener
+    /// (preserving `SO_REUSEPORT` on Linux), so accepted connections inherit a bounded kernel send
+    /// buffer instead of growing up to `tcp_wmem[2]`.
+    ///
+    /// Fails with `InvalidInput` on non-TCP or inherited listeners (`udp`, `unix`, `tcp_from_std`).
+    #[must_use]
+    pub fn send_buffer(mut self, bytes: usize) -> Self {
+        self.tcp_opts.send_buffer = Some(bytes);
+        self
+    }
+
+    /// Sets `SO_RCVBUF` on every listening socket bound for this [`Listener::tcp`] listener
+    /// before `listen(2)` (preserving `SO_REUSEPORT` on Linux), so accepted connections inherit a
+    /// bounded kernel receive buffer.
+    ///
+    /// Fails with `InvalidInput` on non-TCP or inherited listeners (`udp`, `unix`, `tcp_from_std`).
+    #[must_use]
+    pub fn recv_buffer(mut self, bytes: usize) -> Self {
+        self.tcp_opts.recv_buffer = Some(bytes);
+        self
+    }
+
+    /// Sets `TCP_USER_TIMEOUT` on every listening socket bound for this [`Listener::tcp`] listener
+    /// (Linux; preserving `SO_REUSEPORT`), so accepted connections inherit the kernel retransmit /
+    /// `FIN-WAIT-1` timeout. On non-Linux platforms binding returns `Unsupported`.
+    ///
+    /// Fails with `InvalidInput` on non-TCP or inherited listeners (`udp`, `unix`, `tcp_from_std`).
+    #[must_use]
+    pub fn tcp_user_timeout(mut self, timeout: Duration) -> Self {
+        self.tcp_opts.tcp_user_timeout = Some(timeout);
         self
     }
 
@@ -872,6 +909,12 @@ fn bind_shared(
             "unix_mode applies to a Unix-domain listener akio binds (Listener::unix)",
         ));
     }
+    if !l.tcp_opts.is_empty() && (l.unix.is_some() || l.inherited.is_some() || l.udp) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "send_buffer / recv_buffer / tcp_user_timeout apply to TCP listeners akio binds (Listener::tcp)",
+        ));
+    }
     let acceptor = l.acceptor.ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "listener without .serve(..)")
     })?;
@@ -890,7 +933,8 @@ fn bind_shared(
             ListenSocket::Unix(std::net::TcpListener::from(std::os::fd::OwnedFd::from(u)))
         }
         (None, Some(inherited)) => ListenSocket::Inherited(inherited),
-        (None, None) => ListenSocket::Bind(l.addr),
+        (None, None) if l.tcp_opts.is_empty() => ListenSocket::Bind(l.addr),
+        (None, None) => ListenSocket::BindWith(l.addr, l.tcp_opts),
     };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let key = shared::ShareKey {
@@ -1002,6 +1046,12 @@ fn bind_work_stealing(
             "unix_mode applies to a Unix-domain listener akio binds (Listener::unix)",
         ));
     }
+    if !l.tcp_opts.is_empty() && (l.unix.is_some() || l.inherited.is_some() || l.udp) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "send_buffer / recv_buffer / tcp_user_timeout apply to TCP listeners akio binds (Listener::tcp)",
+        ));
+    }
     let acceptor = l.acceptor.ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "listener without .serve(..)")
     })?;
@@ -1023,9 +1073,12 @@ fn bind_work_stealing(
             (None, Some(listener)) => {
                 akio_epoll::WorkStealingGroup::bind_listener(listener, acceptor, rc, cfg, pool)?
             }
-            (None, None) => {
+            (None, None) if l.tcp_opts.is_empty() => {
                 akio_epoll::WorkStealingGroup::bind(Some((l.addr, acceptor)), rc, cfg, pool)?
             }
+            (None, None) => akio_epoll::WorkStealingGroup::bind_with_options(
+                l.addr, l.tcp_opts, acceptor, rc, cfg, pool,
+            )?,
         }))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -1051,6 +1104,12 @@ fn bind_group(l: Listener, cfg: &Config, pool: &Arc<Pool>) -> io::Result<(Box<dy
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "unix_mode applies to a Unix-domain listener akio binds (Listener::unix)",
+        ));
+    }
+    if !l.tcp_opts.is_empty() && (l.unix.is_some() || l.inherited.is_some() || l.udp) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "send_buffer / recv_buffer / tcp_user_timeout apply to TCP listeners akio binds (Listener::tcp)",
         ));
     }
     let acceptor = l.acceptor.ok_or_else(|| {
@@ -1104,17 +1163,29 @@ fn bind_group(l: Listener, cfg: &Config, pool: &Arc<Pool>) -> io::Result<(Box<dy
         let g = bind_inherited(listener, false, acceptor, &l.backend, threads, cfg, pool)?;
         return Ok((g, Kind::Tcp));
     }
+    let tcp_opts = l.tcp_opts;
     let epoll = |acceptor| -> io::Result<Box<dyn Group>> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        return Ok(Box::new(akio_epoll::EpollGroup::bind(
-            Some((l.addr, acceptor)),
-            threads,
-            cfg.clone(),
-            pool.clone(),
-        )?));
+        return Ok(Box::new(if tcp_opts.is_empty() {
+            akio_epoll::EpollGroup::bind(
+                Some((l.addr, acceptor)),
+                threads,
+                cfg.clone(),
+                pool.clone(),
+            )?
+        } else {
+            akio_epoll::EpollGroup::bind_with_options(
+                l.addr,
+                tcp_opts,
+                acceptor,
+                threads,
+                cfg.clone(),
+                pool.clone(),
+            )?
+        }));
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
-            let _ = acceptor;
+            let _ = (acceptor, tcp_opts);
             Err(unsupported("the epoll/kqueue backend on this platform"))
         }
     };
@@ -1125,16 +1196,31 @@ fn bind_group(l: Listener, cfg: &Config, pool: &Arc<Pool>) -> io::Result<(Box<dy
         Backend::IoUring(u) => {
             #[cfg(target_os = "linux")]
             match uring_probe() {
-                Ok(()) => Box::new(akio_uring::UringGroup::bind(
-                    Some((l.addr, acceptor)),
-                    threads,
-                    cfg.clone(),
-                    pool.clone(),
-                    akio_uring::UringOptions {
-                        entries: u.entries,
-                        sqpoll: u.sqpoll,
-                    },
-                )?),
+                Ok(()) => Box::new(if tcp_opts.is_empty() {
+                    akio_uring::UringGroup::bind(
+                        Some((l.addr, acceptor)),
+                        threads,
+                        cfg.clone(),
+                        pool.clone(),
+                        akio_uring::UringOptions {
+                            entries: u.entries,
+                            sqpoll: u.sqpoll,
+                        },
+                    )?
+                } else {
+                    akio_uring::UringGroup::bind_with_options(
+                        l.addr,
+                        tcp_opts,
+                        acceptor,
+                        threads,
+                        cfg.clone(),
+                        pool.clone(),
+                        akio_uring::UringOptions {
+                            entries: u.entries,
+                            sqpoll: u.sqpoll,
+                        },
+                    )?
+                }),
                 Err(why) if u.strict => {
                     return Err(unsupported(&format!("the io_uring backend ({why})")));
                 }
@@ -2880,5 +2966,62 @@ impl Engine {
             Ok(stream) => g.dial_stream(stream, addr, Arc::new(acceptor), Box::new(on_error)),
             Err(e) => on_error(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod listen_option_tests {
+    use super::*;
+
+    struct Noop;
+    impl Handler for Noop {
+        fn on_data(&mut self, _: &Conn<Self>, _: &[u8]) {}
+    }
+
+    #[test]
+    fn tcp_listener_buffer_and_timeout_options() {
+        let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        #[allow(unused_mut)]
+        let mut l = Listener::tcp(addr)
+            .send_buffer(16 << 10)
+            .recv_buffer(16 << 10);
+        #[cfg(target_os = "linux")]
+        {
+            l = l.tcp_user_timeout(Duration::from_secs(2));
+        }
+        let engine = Engine::builder()
+            .io_threads(2)
+            .listen(l.serve(fn_acceptor(|_| Noop)))
+            .build()
+            .unwrap();
+        assert_ne!(engine.local_addrs()[0].port(), 0);
+
+        // Non-Linux returns Unsupported for tcp_user_timeout.
+        #[cfg(not(target_os = "linux"))]
+        {
+            let err = Engine::builder()
+                .io_threads(1)
+                .listen(
+                    Listener::tcp(addr)
+                        .tcp_user_timeout(Duration::from_secs(2))
+                        .serve(fn_acceptor(|_| Noop)),
+                )
+                .build()
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        }
+
+        // Inherited listeners reject send_buffer / recv_buffer / tcp_user_timeout.
+        let std_l = std::net::TcpListener::bind(addr).unwrap();
+        let err = Engine::builder()
+            .io_threads(1)
+            .listen(
+                Listener::tcp_from_std(std_l)
+                    .send_buffer(8192)
+                    .serve(fn_acceptor(|_| Noop)),
+            )
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 }

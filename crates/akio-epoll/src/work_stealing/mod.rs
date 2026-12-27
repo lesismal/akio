@@ -22,6 +22,7 @@ use std::{
 
 use akio_core::{
     AcceptFilter, Config, DynAcceptor, FilterCell, Group, ListenSocket, LoopMeta, LoopStats, Pool,
+    TcpListenOptions,
 };
 use akio_sys::Poller;
 
@@ -188,13 +189,27 @@ fn bind_socks(
         v.insert(0, first);
         Ok(v)
     };
+    let bind_one = |addr: SocketAddr, reuseport: bool, opts: TcpListenOptions| {
+        akio_sys::listen_with_options(
+            addr,
+            reuseport,
+            backlog,
+            opts.send_buffer,
+            opts.recv_buffer,
+            opts.tcp_user_timeout,
+        )
+    };
     match socket {
-        ListenSocket::Bind(a) if cfg!(target_os = "linux") => {
-            let first = akio_sys::listen(a, true, backlog)?;
+        ListenSocket::Bind(a) | ListenSocket::BindWith(a, _) if cfg!(target_os = "linux") => {
+            let opts = match socket {
+                ListenSocket::BindWith(_, o) => o,
+                _ => TcpListenOptions::default(),
+            };
+            let first = bind_one(a, true, opts)?;
             let addr = first.local_addr()?;
             let mut socks = vec![first];
             for _ in 1..workers.max(pollers) {
-                socks.push(akio_sys::listen(addr, true, backlog)?);
+                socks.push(bind_one(addr, true, opts)?);
             }
             Ok(Bound {
                 addr,
@@ -204,7 +219,16 @@ fn bind_socks(
             })
         }
         ListenSocket::Bind(a) => {
-            let first = akio_sys::listen(a, false, backlog)?;
+            let first = bind_one(a, false, TcpListenOptions::default())?;
+            Ok(Bound {
+                addr: first.local_addr()?,
+                unix: false,
+                reuseport: false,
+                socks: clones(first)?,
+            })
+        }
+        ListenSocket::BindWith(a, opts) => {
+            let first = bind_one(a, false, opts)?;
             Ok(Bound {
                 addr: first.local_addr()?,
                 unix: false,
@@ -260,6 +284,20 @@ impl WorkStealingGroup {
             Some((a, acc)) => Self::one(ListenSocket::Bind(a), acc, rc, cfg, pool),
             None => Self::assemble(rc, None, false, false, cfg, pool),
         }
+    }
+
+    /// Like [`bind`](Self::bind), applying per-listener TCP socket options to every bound
+    /// socket (preserving `SO_REUSEPORT` on Linux). Backend-facing.
+    #[doc(hidden)]
+    pub fn bind_with_options(
+        addr: SocketAddr,
+        opts: TcpListenOptions,
+        acceptor: Arc<dyn DynAcceptor>,
+        rc: WorkStealingConfig,
+        cfg: Config,
+        pool: Arc<Pool>,
+    ) -> io::Result<WorkStealingGroup> {
+        Self::one(ListenSocket::BindWith(addr, opts), acceptor, rc, cfg, pool)
     }
 
     /// Serves an already bound and listening socket: every poller polls a clone of it.

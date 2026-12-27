@@ -613,12 +613,38 @@ impl Request {
     }
 
     /// The value of query parameter `key` (not percent-decoded).
+    #[inline]
     pub fn query_param(&self, key: &str) -> Option<&str> {
-        self.query()?
-            .split('&')
-            .filter_map(|kv| kv.split_once('=').or(Some((kv, ""))))
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v)
+        let q = self.query()?;
+        let bytes = q.as_bytes();
+        let kb = key.as_bytes();
+        let mut i = 0;
+        let len = bytes.len();
+        loop {
+            let start = i;
+            let mut eq = None;
+            while i < len {
+                let b = bytes[i];
+                if b == b'&' {
+                    break;
+                }
+                if b == b'=' && eq.is_none() {
+                    eq = Some(i);
+                }
+                i += 1;
+            }
+            let (k_end, v_start) = match eq {
+                Some(e) => (e, e + 1),
+                None => (i, i),
+            };
+            if &bytes[start..k_end] == kb {
+                return Some(&q[v_start..i]);
+            }
+            if i >= len {
+                return None;
+            }
+            i += 1;
+        }
     }
 }
 

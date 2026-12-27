@@ -32,9 +32,13 @@ const NONE: u64 = 0;
 /// The connection is gone: the sweeper drops the watch.
 const GONE: u64 = u64::MAX;
 
-const SHARDS: usize = 16;
+const SHARDS: usize = 64;
 const MIN_TICK_MS: u64 = 5;
 const MAX_TICK_MS: u64 = 1000;
+
+/// Cache-line-padded registry shard so concurrent registrations across cores do not false-share.
+#[repr(align(128))]
+struct Shard(Mutex<Vec<Arc<dyn Entry>>>);
 
 /// A handler whose deadlines are watched.
 pub(crate) trait OnDeadline: Handler + Sized {
@@ -59,7 +63,11 @@ impl<H: OnDeadline> Watch<H> {
         let reg = registry();
         let ms = u64::try_from(shortest.as_millis()).unwrap_or(u64::MAX);
         let tick = (ms / 8).clamp(MIN_TICK_MS, MAX_TICK_MS);
-        if reg.tick.fetch_min(tick, Ordering::Relaxed) > tick {
+        // Relaxed read first: avoids a process-wide atomic RMW on every accepted connection once
+        // the sweeper is already ticking at or below `tick`.
+        if reg.tick.load(Ordering::Relaxed) > tick
+            && reg.tick.fetch_min(tick, Ordering::Relaxed) > tick
+        {
             // A shorter tick: the sweeper may be asleep for the longer one, its clock as stale.
             // Bring the clock up to date now and wake it, so deadlines armed from here on count
             // from the time they are armed (ADR-108: a client's 300 ms header timeout armed
@@ -69,10 +77,18 @@ impl<H: OnDeadline> Watch<H> {
                 t.unpark();
             }
         }
-        reg.shards[(c.id() as usize) % SHARDS]
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(w.clone());
+        {
+            let mut q = reg.shards[(c.id() as usize) & (SHARDS - 1)]
+                .0
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            // Opportunistically trim already-closed watches from the tail in O(1) amortized time
+            // so short-lived connection bursts do not pile up dead entries between sweeps.
+            while q.last().is_some_and(|e| e.is_gone()) {
+                q.pop();
+            }
+            q.push(w.clone());
+        }
         reg.start();
         w
     }
@@ -116,9 +132,16 @@ impl<H> Watch<H> {
 trait Entry: Send + Sync {
     /// Checks the deadline against `now`; `false` drops the entry.
     fn poll(&self, now: u64) -> bool;
+    /// True once the connection released this watch.
+    fn is_gone(&self) -> bool;
 }
 
 impl<H: OnDeadline> Entry for Watch<H> {
+    #[inline]
+    fn is_gone(&self) -> bool {
+        self.deadline.load(Ordering::Relaxed) == GONE
+    }
+
     fn poll(&self, now: u64) -> bool {
         let d = self.deadline.load(Ordering::Relaxed);
         if d == GONE {
@@ -145,7 +168,7 @@ impl<H: OnDeadline> Entry for Watch<H> {
 }
 
 struct Registry {
-    shards: [Mutex<Vec<Arc<dyn Entry>>>; SHARDS],
+    shards: [Shard; SHARDS],
     /// Milliseconds since `epoch`, advanced by the sweeper once per tick.
     now: AtomicU64,
     tick: AtomicU64,
@@ -158,7 +181,7 @@ struct Registry {
 fn registry() -> &'static Registry {
     static REG: OnceLock<Registry> = OnceLock::new();
     REG.get_or_init(|| Registry {
-        shards: std::array::from_fn(|_| Mutex::new(Vec::new())),
+        shards: std::array::from_fn(|_| Shard(Mutex::new(Vec::new()))),
         now: AtomicU64::new(1),
         tick: AtomicU64::new(MAX_TICK_MS),
         epoch: Instant::now(),
@@ -187,7 +210,7 @@ impl Registry {
                     for s in &self.shards {
                         // Polling never blocks (a pool submission at most), so holding the
                         // shard lock across the scan only delays registrations briefly.
-                        s.lock()
+                        s.0.lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .retain(|e| e.poll(now));
                     }

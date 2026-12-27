@@ -12,7 +12,7 @@ use std::{
 
 use akio_core::{
     AcceptFilter, Config, Countdown, DynAcceptor, FilterCell, Group, ListenSocket, LoopMeta,
-    LoopStats, Pool,
+    LoopStats, Pool, TcpListenOptions,
 };
 use akio_sys::Poller;
 
@@ -48,7 +48,10 @@ pub struct EpollGroup {
 enum Listening {
     /// One `SO_REUSEPORT` socket per loop index (Linux), bound for indices `0..bound` so far;
     /// each lives in exactly one active loop (or is on its way between two).
-    ReusePort { bound: usize },
+    ReusePort {
+        bound: usize,
+        opts: TcpListenOptions,
+    },
     /// Clones of one socket (elsewhere, an inherited socket or a Unix-domain one); the group
     /// keeps one to clone for loops it adds, until the listener is removed or shutdown.
     Shared(Option<TcpListener>),
@@ -121,24 +124,49 @@ impl Bound {
             v.insert(0, l);
             Ok((v, base))
         };
+        let bind_one = |addr: SocketAddr, reuseport: bool, opts: TcpListenOptions| {
+            akio_sys::listen_with_options(
+                addr,
+                reuseport,
+                backlog,
+                opts.send_buffer,
+                opts.recv_buffer,
+                opts.tcp_user_timeout,
+            )
+        };
         match socket {
-            ListenSocket::Bind(a) if cfg!(target_os = "linux") => {
+            ListenSocket::Bind(a) | ListenSocket::BindWith(a, _) if cfg!(target_os = "linux") => {
+                let opts = match socket {
+                    ListenSocket::BindWith(_, o) => o,
+                    _ => TcpListenOptions::default(),
+                };
                 // One listener per loop: a `SO_REUSEPORT` group.
-                let first = akio_sys::listen(a, true, backlog)?;
+                let first = bind_one(a, true, opts)?;
                 let addr = first.local_addr()?;
                 let mut socks = vec![first];
                 for _ in 1..n {
-                    socks.push(akio_sys::listen(addr, true, backlog)?);
+                    socks.push(bind_one(addr, true, opts)?);
                 }
                 Ok(Bound {
                     addr,
                     unix: false,
-                    listening: Listening::ReusePort { bound: n },
+                    listening: Listening::ReusePort { bound: n, opts },
                     socks,
                 })
             }
             ListenSocket::Bind(a) => {
-                let first = akio_sys::listen(a, false, backlog)?;
+                let first = bind_one(a, false, TcpListenOptions::default())?;
+                let addr = first.local_addr()?;
+                let (socks, base) = clones(first)?;
+                Ok(Bound {
+                    addr,
+                    unix: false,
+                    listening: Listening::Shared(Some(base)),
+                    socks,
+                })
+            }
+            ListenSocket::BindWith(a, opts) => {
+                let first = bind_one(a, false, opts)?;
                 let addr = first.local_addr()?;
                 let (socks, base) = clones(first)?;
                 Ok(Bound {
@@ -207,6 +235,26 @@ impl EpollGroup {
             Some((a, acc)) => Self::one(ListenSocket::Bind(a), acc, threads, cfg, pool),
             None => Self::assemble(threads, None, false, false, cfg, pool),
         }
+    }
+
+    /// Like [`bind`](Self::bind), applying per-listener TCP socket options to every bound
+    /// socket (preserving `SO_REUSEPORT` on Linux). Backend-facing.
+    #[doc(hidden)]
+    pub fn bind_with_options(
+        addr: SocketAddr,
+        opts: TcpListenOptions,
+        acceptor: Arc<dyn DynAcceptor>,
+        threads: usize,
+        cfg: Config,
+        pool: Arc<Pool>,
+    ) -> io::Result<EpollGroup> {
+        Self::one(
+            ListenSocket::BindWith(addr, opts),
+            acceptor,
+            threads,
+            cfg,
+            pool,
+        )
     }
 
     /// Serves an already bound and listening socket (one inherited from a supervisor process,
@@ -443,7 +491,7 @@ impl EpollGroup {
             let had: Vec<bool> = st
                 .listeners
                 .iter()
-                .map(|l| matches!(l.listening, Listening::ReusePort { bound } if i < bound))
+                .map(|l| matches!(l.listening, Listening::ReusePort { bound, .. } if i < bound))
                 .collect();
             // Sockets loop `i` gets now: new `SO_REUSEPORT` ones and clones.
             let mut own = Vec::new();
@@ -452,8 +500,15 @@ impl EpollGroup {
                     continue;
                 }
                 match &mut l.listening {
-                    Listening::ReusePort { bound } if i >= *bound => {
-                        let sock = akio_sys::listen(l.ear.addr, true, backlog)?;
+                    Listening::ReusePort { bound, opts } if i >= *bound => {
+                        let sock = akio_sys::listen_with_options(
+                            l.ear.addr,
+                            true,
+                            backlog,
+                            opts.send_buffer,
+                            opts.recv_buffer,
+                            opts.tcp_user_timeout,
+                        )?;
                         // Like the listener's other sockets (ADR-219).
                         if l.ear.nodelay && !akio_sys::set_listener_nodelay(&sock) {
                             return Err(io::Error::last_os_error());

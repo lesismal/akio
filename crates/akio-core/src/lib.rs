@@ -72,7 +72,7 @@ pub use datagrams::{DatagramSender, Datagrams, DatagramsHandler, DatagramsIter, 
 pub use dial::DialOptions;
 pub use error::{Error, Result};
 #[doc(hidden)]
-pub use group::{AcceptFilter, FilterCell, FilterView, Group, ListenSocket};
+pub use group::{AcceptFilter, FilterCell, FilterView, Group, ListenSocket, TcpListenOptions};
 #[doc(hidden)]
 pub use group::{Countdown, CountdownToken};
 pub use group::{IcmpError, IcmpHandler, UdpBinding, UdpStats};

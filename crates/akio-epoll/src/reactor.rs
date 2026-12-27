@@ -33,11 +33,28 @@ const EIO: i32 = 5;
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(FIRST_CONN);
+const CONN_ID_BLOCK: u64 = 4096;
 static NEXT_LOOP_UID: AtomicUsize = AtomicUsize::new(1);
 
 thread_local! {
     /// Uid of the loop running on this thread (0 = not a loop thread).
     static CURRENT_LOOP: Cell<usize> = const { Cell::new(0) };
+    static LOCAL_CONN_ID: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+#[inline]
+fn next_conn_id() -> u64 {
+    LOCAL_CONN_ID
+        .try_with(|c| {
+            let (mut next, mut end) = c.get();
+            if next == end {
+                next = NEXT_CONN_ID.fetch_add(CONN_ID_BLOCK, Ordering::Relaxed);
+                end = next + CONN_ID_BLOCK;
+            }
+            c.set((next + 1, end));
+            next
+        })
+        .unwrap_or_else(|_| NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Whether the calling thread runs an I/O loop of this backend.
@@ -793,13 +810,14 @@ impl Loop {
                 // jobs (ADR-216). What they send is drained at once, not after the batch.
                 if (i + 1) % TIMER_CHECK_EVENTS == 0
                     && i + 1 < events.len()
-                    && akio_core::timer::fire() > 0
+                    && akio_core::timer::fire_budget(64).0 > 0
                 {
                     self.drain_cmds();
                 }
             }
             // Loop timers (ADR-103) before the commands: what they send posts wakes here.
-            akio_core::timer::fire();
+            // Budgeted so large synchronized timer waves interleave with non-blocking polls.
+            akio_core::timer::fire_budget(64);
             self.drain_cmds();
             self.fire_timers();
             self.resume_accept();
@@ -1665,7 +1683,7 @@ impl Loop {
             akio_log::debug!(target: "akio", peer:% = peer; "connection refused: max_connections reached");
             return; // dropping the stream closes it
         }
-        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_conn_id();
         let fd = stream.as_raw_fd();
         let inner = ConnInner::new(
             id,
@@ -1741,7 +1759,7 @@ impl Loop {
                 io::Error::new(io::ErrorKind::ConnectionAborted, "engine shutting down"),
             );
         }
-        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_conn_id();
         if let Err(e) = self.poller.add(stream.as_raw_fd(), id, false, true) {
             return call_on_error(on_error, e);
         }

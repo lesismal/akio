@@ -45,7 +45,20 @@ use akio_sys::{Event, Poller, Waker};
 use super::conn::RConn;
 use super::poller::{ListenJob, PollerShared, RLoop};
 
-/// Empty passes over every queue before a worker parks.
+/// Cache-line-padded wrapper (128 bytes covers adjacent-line prefetchers on x86_64/arm64) so
+/// hot per-worker and pool-wide atomics never false-share across cores.
+#[repr(align(128))]
+struct CachePadded<T>(T);
+
+impl<T> std::ops::Deref for CachePadded<T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+/// Target total shard probes per idle spin when `AKIO_WORK_STEALING_SPIN` is unset.
 const SPIN: usize = 64;
 /// Driver mode: rounds a busy worker runs between two non-blocking polls of the drivers
 /// (Tokio's `event_interval`).
@@ -53,12 +66,11 @@ const POLL_INTERVAL: u32 = 61;
 /// Driver mode: how long the watch (one parked worker) sleeps before it looks at the drivers.
 const WATCH: Duration = Duration::from_millis(10);
 
-/// `SPIN`, or `AKIO_WORK_STEALING_SPIN` (diagnostic knob).
-fn spin_limit() -> usize {
+/// `AKIO_WORK_STEALING_SPIN` override, if set (diagnostic knob).
+fn spin_override() -> Option<usize> {
     std::env::var("AKIO_WORK_STEALING_SPIN")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(SPIN)
 }
 
 /// `POLL_INTERVAL`, or `AKIO_WORK_STEALING_POLL_INTERVAL` (diagnostic knob).
@@ -97,6 +109,7 @@ impl Job {
     }
 }
 
+#[repr(align(128))]
 struct Shard {
     q: Mutex<VecDeque<Job>>,
     /// `q.len()`, readable without the lock (emptiness checks of stealers and parkers).
@@ -117,7 +130,7 @@ impl Shard {
     }
 
     fn pop(&self) -> Option<Job> {
-        if self.len.load(Ordering::SeqCst) == 0 {
+        if self.len.load(Ordering::Relaxed) == 0 {
             return None;
         }
         let mut q = self.q.lock().unwrap_or_else(|p| p.into_inner());
@@ -126,24 +139,29 @@ impl Shard {
         c
     }
 
-    /// Takes half of the queue (at least one): the first to run now, the rest into `into`.
-    fn steal_half(&self, into: &Shard) -> Option<Job> {
-        if self.len.load(Ordering::SeqCst) == 0 {
+    /// Takes half of the queue (at least one): the first to run now, the rest into `into`,
+    /// reusing `scratch` so stealing allocates nothing on the heap.
+    fn steal_half(&self, into: &Shard, scratch: &mut Vec<Job>) -> Option<Job> {
+        if self.len.load(Ordering::Relaxed) == 0 {
             return None;
         }
-        let mut taken = {
+        scratch.clear();
+        {
             let mut q = self.q.lock().unwrap_or_else(|p| p.into_inner());
             let n = q.len().div_ceil(2);
-            let taken: VecDeque<Job> = q.drain(..n).collect();
+            if n == 0 {
+                return None;
+            }
+            scratch.extend(q.drain(..n));
             self.len.store(q.len(), Ordering::SeqCst);
-            taken
-        };
+        }
         super::trace::count(&super::trace::C.steals);
-        super::trace::add(&super::trace::C.stolen_jobs, taken.len() as u64);
-        let first = taken.pop_front();
-        if !taken.is_empty() {
+        super::trace::add(&super::trace::C.stolen_jobs, scratch.len() as u64);
+        let mut it = scratch.drain(..);
+        let first = it.next();
+        if it.len() > 0 {
             let mut q = into.q.lock().unwrap_or_else(|p| p.into_inner());
-            q.extend(taken);
+            q.extend(it);
             into.len.store(q.len(), Ordering::SeqCst);
         }
         first
@@ -162,6 +180,7 @@ impl Shard {
 }
 
 /// A poller driven by the workers (driver mode).
+#[repr(align(128))]
 pub(crate) struct Driver {
     /// `None` once the pool stopped: dropping the loop releases its sockets, its poller and
     /// the `Arc`s it holds back to this pool.
@@ -187,8 +206,10 @@ struct Hub {
     poller: Mutex<Poller>,
     /// Interrupts one waiter (a job was queued while every idle worker waits in the hub).
     waker: Waker,
-    /// Waiters and the deadline they share, updated together.
-    waiters: Mutex<usize>,
+    /// Count of workers currently waiting in the hub (atomic fast path; `until_lock` is only
+    /// taken on `0 <-> 1` transitions or when lowering `until`).
+    waiters: CachePadded<AtomicUsize>,
+    until_lock: Mutex<()>,
     /// The tick the waiters wait until (`u64::MAX`: no limit, 0: nobody waits); the drivers
     /// wake themselves (and so a waiter) for a timer due earlier.
     until: Arc<AtomicU64>,
@@ -200,17 +221,19 @@ const HUB_WAKER: u64 = u64::MAX;
 pub(crate) struct Workers {
     uid: usize,
     shards: Box<[Shard]>,
-    rr: AtomicUsize,
-    spinning: AtomicUsize,
-    sleeping: AtomicUsize,
+    rr: CachePadded<AtomicUsize>,
+    spinning: CachePadded<AtomicUsize>,
+    sleeping: CachePadded<AtomicUsize>,
     /// Workers blocked in a driver's `epoll_wait`.
-    in_poll: AtomicUsize,
+    in_poll: CachePadded<AtomicUsize>,
     /// Driver mode: a parked worker keeps watch (parks with a timeout).
-    watch: AtomicBool,
-    stop: AtomicBool,
+    watch: CachePadded<AtomicBool>,
+    stop: CachePadded<AtomicBool>,
     handles: Mutex<Vec<JoinHandle<()>>>,
     stats: Vec<Arc<LoopStats>>,
     spin: usize,
+    /// Maximum workers allowed to spin concurrently (prevents 64-core spin storms).
+    max_spinners: usize,
     interval: u32,
     /// Driver mode: the pollers the workers drive (empty with dedicated pollers). Set once
     /// before the workers start, cleared when they stop (it holds `Arc`s back to this pool).
@@ -264,18 +287,19 @@ impl Workers {
                     thread: OnceLock::new(),
                 })
                 .collect(),
-            rr: AtomicUsize::new(0),
-            spinning: AtomicUsize::new(0),
-            sleeping: AtomicUsize::new(0),
-            in_poll: AtomicUsize::new(0),
-            watch: AtomicBool::new(false),
-            stop: AtomicBool::new(false),
+            rr: CachePadded(AtomicUsize::new(0)),
+            spinning: CachePadded(AtomicUsize::new(0)),
+            sleeping: CachePadded(AtomicUsize::new(0)),
+            in_poll: CachePadded(AtomicUsize::new(0)),
+            watch: CachePadded(AtomicBool::new(false)),
+            stop: CachePadded(AtomicBool::new(false)),
             handles: Mutex::new(Vec::new()),
             stats,
             spin: {
                 let _ = super::trace::on();
-                spin_limit()
+                spin_override().unwrap_or_else(|| (SPIN / n).clamp(2, 16))
             },
+            max_spinners: (n / 2).clamp(1, 4),
             interval: poll_interval(),
             drivers: Mutex::new(Vec::new()),
             driven: OnceLock::new(),
@@ -307,7 +331,8 @@ impl Workers {
             let _ = self.hub.set(Hub {
                 poller: Mutex::new(poller),
                 waker,
-                waiters: Mutex::new(0),
+                waiters: CachePadded(AtomicUsize::new(0)),
+                until_lock: Mutex::new(()),
                 until,
             });
         }
@@ -473,13 +498,13 @@ impl Workers {
 
     /// The next job: from the own queue, else stolen (with half of the victim's queue). The
     /// flag says it was stolen.
-    fn find(&self, me: usize) -> Option<(Job, bool)> {
+    fn find(&self, me: usize, steal_buf: &mut Vec<Job>) -> Option<(Job, bool)> {
         if let Some(c) = self.shards[me].pop() {
             return Some((c, false));
         }
         let n = self.shards.len();
         for k in 1..n {
-            if let Some(c) = self.shards[(me + k) % n].steal_half(&self.shards[me]) {
+            if let Some(c) = self.shards[(me + k) % n].steal_half(&self.shards[me], steal_buf) {
                 return Some((c, true));
             }
         }
@@ -706,14 +731,11 @@ impl Workers {
         if live == 0 {
             return false;
         }
-        {
-            let mut w = hub.waiters.lock().unwrap_or_else(|p| p.into_inner());
-            if *w == 0 {
-                // Announce before reading the deadlines: a timer armed meanwhile either is
-                // seen below or sees this and wakes its driver.
-                hub.until.store(u64::MAX, Ordering::SeqCst);
-            }
-            *w += 1;
+        if hub.waiters.fetch_add(1, Ordering::SeqCst) == 0 {
+            // Announce before reading the deadlines: a timer armed meanwhile either is
+            // seen below or sees this and wakes its driver.
+            let _g = hub.until_lock.lock().unwrap_or_else(|p| p.into_inner());
+            hub.until.store(u64::MAX, Ordering::SeqCst);
         }
         self.shards[me].idle.store(true, Ordering::SeqCst);
         self.in_poll.fetch_add(1, Ordering::SeqCst);
@@ -723,10 +745,13 @@ impl Workers {
             .map(|d| d.shared.poll_deadline())
             .min()
             .unwrap_or(u64::MAX);
-        {
-            let _w = hub.waiters.lock().unwrap_or_else(|p| p.into_inner());
+        let target = deadline.max(1);
+        let cur = hub.until.load(Ordering::SeqCst);
+        if cur == 0 || target < cur {
+            let _g = hub.until_lock.lock().unwrap_or_else(|p| p.into_inner());
             let cur = hub.until.load(Ordering::SeqCst);
-            hub.until.store(cur.min(deadline).max(1), Ordering::SeqCst);
+            let next = if cur == 0 { target } else { cur.min(target) };
+            hub.until.store(next, Ordering::SeqCst);
         }
         let now = drivers[0].shared.tick();
         let mut timeout = akio_core::timer::poll_timeout(None);
@@ -750,10 +775,9 @@ impl Workers {
         }
         self.in_poll.fetch_sub(1, Ordering::SeqCst);
         self.shards[me].idle.store(false, Ordering::SeqCst);
-        {
-            let mut w = hub.waiters.lock().unwrap_or_else(|p| p.into_inner());
-            *w -= 1;
-            if *w == 0 {
+        if hub.waiters.fetch_sub(1, Ordering::SeqCst) == 1 {
+            let _g = hub.until_lock.lock().unwrap_or_else(|p| p.into_inner());
+            if hub.waiters.load(Ordering::SeqCst) == 0 {
                 hub.until.store(0, Ordering::SeqCst);
             }
         }
@@ -855,9 +879,10 @@ impl Workers {
         };
         // The driver this worker tries first next time (workers start spread over them).
         let mut next_driver = me;
+        let mut steal_buf: Vec<Job> = Vec::new();
         loop {
-            akio_core::timer::fire();
-            if let Some((job, stolen)) = self.find(me) {
+            akio_core::timer::fire_budget(64);
+            if let Some((job, stolen)) = self.find(me, &mut steal_buf) {
                 if stolen {
                     self.found_by_search(me);
                 }
@@ -901,23 +926,28 @@ impl Workers {
                 continue;
             }
             // Spin a little: under load, more work arrives within microseconds, and a park /
-            // unpark pair costs more than that.
-            let t_spin = super::trace::enabled().then(std::time::Instant::now);
-            self.spinning.fetch_add(1, Ordering::SeqCst);
+            // unpark pair costs more than that. Cap concurrent spinners to `max_spinners` so
+            // high-core hosts do not burn dozens of cores spinning under moderate load.
             let mut found = None;
-            for _ in 0..self.spin {
-                if let Some((c, _)) = self.find(me) {
-                    found = Some(c);
-                    break;
+            if self.spin > 0 && self.spinning.load(Ordering::Relaxed) < self.max_spinners {
+                let prev = self.spinning.fetch_add(1, Ordering::SeqCst);
+                if prev < self.max_spinners {
+                    let t_spin = super::trace::enabled().then(std::time::Instant::now);
+                    for _ in 0..self.spin {
+                        if let Some((c, _)) = self.find(me, &mut steal_buf) {
+                            found = Some(c);
+                            break;
+                        }
+                        std::hint::spin_loop();
+                    }
+                    if let Some(t) = t_spin {
+                        super::trace::add(
+                            &super::trace::C.idle_spin_us,
+                            t.elapsed().as_micros() as u64,
+                        );
+                    }
                 }
-                std::hint::spin_loop();
-            }
-            self.spinning.fetch_sub(1, Ordering::SeqCst);
-            if let Some(t) = t_spin {
-                super::trace::add(
-                    &super::trace::C.idle_spin_us,
-                    t.elapsed().as_micros() as u64,
-                );
+                self.spinning.fetch_sub(1, Ordering::SeqCst);
             }
             if let Some(job) = found {
                 self.found_by_search(me);

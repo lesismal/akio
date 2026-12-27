@@ -42,7 +42,28 @@ const HANDSHAKE_TIMER: u64 = 1 << 61;
 const NOT_WAITING: u64 = 0;
 
 /// Connection ids, shared with the per-thread loops so ids stay unique per process.
+/// Claimed in thread-local blocks to avoid a global atomic RMW per accepted connection.
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1 << 40);
+const CONN_ID_BLOCK: u64 = 4096;
+
+thread_local! {
+    static LOCAL_CONN_ID: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[inline]
+fn next_conn_id() -> u64 {
+    LOCAL_CONN_ID
+        .try_with(|c| {
+            let (mut next, mut end) = c.get();
+            if next == end {
+                next = NEXT_CONN_ID.fetch_add(CONN_ID_BLOCK, Ordering::Relaxed);
+                end = next + CONN_ID_BLOCK;
+            }
+            c.set((next + 1, end));
+            next
+        })
+        .unwrap_or_else(|_| NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed))
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -97,6 +118,7 @@ impl TableInner {
     }
 }
 
+#[repr(align(128))]
 struct TableShard {
     inner: Mutex<TableInner>,
     /// The earliest timer deadline in this shard (`u64::MAX`: none), readable without the lock.
@@ -301,7 +323,7 @@ impl PollerShared {
             akio_log::debug!(target: "akio", peer:% = peer; "connection refused: max_connections reached");
             return;
         }
-        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_conn_id();
         let fd = stream.as_raw_fd();
         let now = self.tick();
         let c = RConn::new(
@@ -1086,7 +1108,7 @@ impl RLoop {
                 "engine shutting down",
             ));
         }
-        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_conn_id();
         if let Err(e) = self.poller.add(stream.as_raw_fd(), id, false, true) {
             return on_error(e);
         }

@@ -831,10 +831,19 @@ impl ReqCell {
         let a = match self {
             ReqCell::Shared(a) => return a.clone(),
             ReqCell::Own(r) => Arc::new(std::mem::replace(r, Request::new(Method::Get, ""))),
-            ReqCell::Boxed(Some(r)) => {
-                Arc::new(std::mem::replace(&mut **r, Request::new(Method::Get, "")))
-            }
-            ReqCell::Boxed(None) => Arc::new(Request::new(Method::Get, "")),
+            ReqCell::Boxed(slot) => match slot.take() {
+                Some(mut r) => {
+                    let req = std::mem::replace(&mut *r, Request::new(Method::Get, ""));
+                    // Keep the empty Box shell for this thread's next HTTP/1 request instead of
+                    // dropping it when `self` becomes `Shared`.
+                    let _ = SPARE_H1_REQUEST.try_with(|c| {
+                        let prev = c.take();
+                        c.set(Some(prev.unwrap_or(r)));
+                    });
+                    Arc::new(req)
+                }
+                None => Arc::new(Request::new(Method::Get, "")),
+            },
         };
         *self = ReqCell::Shared(a.clone());
         a
@@ -2800,9 +2809,39 @@ impl Detached {
     /// Sends the response. Safe from any thread.
     pub fn respond(mut self, resp: Response) {
         let end = std::mem::take(&mut self.end);
-        let mut req = ReqSrc::Arc(&self.req);
-        let mut fin = self.fin.take().map_or_else(Finish::new, |f| *f);
-        self.responder.send(resp, &mut fin, &mut req, end);
+        match self.fin.take() {
+            None => {
+                // Fast path: no filters, extra headers, timing, span, observer, or async hooks.
+                self.responder.deliver(resp, &self.req, end);
+            }
+            Some(mut fin) => {
+                let mut req = ReqSrc::Arc(&self.req);
+                self.responder.send(resp, &mut fin, &mut req, end);
+            }
+        }
+        // Recycle the request's target/header storage onto this thread's spare buffers when
+        // nothing else shares it (the common case for `ctx.after` / delayed responses).
+        if let Ok(mut r) = Arc::try_unwrap(self.req) {
+            let _ = SPARE_H1_REQUEST.try_with(|c| {
+                if let Some(mut spare) = c.take() {
+                    if spare.target.capacity() == 0 && r.target.capacity() <= SPARE_TARGET_MAX {
+                        r.target.clear();
+                        spare.target = r.target;
+                    }
+                    if spare.headers.is_empty() {
+                        r.headers.clear_for_reuse();
+                        spare.headers = r.headers;
+                    }
+                    c.set(Some(spare));
+                } else {
+                    if r.target.capacity() <= SPARE_TARGET_MAX && r.target.capacity() != 0 {
+                        r.target.clear();
+                        SPARE_TARGET.set(r.target);
+                    }
+                    r.headers.recycle(Spare::Req);
+                }
+            });
+        }
     }
 
     /// Starts a streamed response, as [`Context::stream_response`] does, from any thread.

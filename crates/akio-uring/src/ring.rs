@@ -31,6 +31,10 @@ pub(crate) const SETUP_SQ_AFF: u32 = 1 << 2;
 pub(crate) const SETUP_CQSIZE: u32 = 1 << 3;
 pub(crate) const SETUP_R_DISABLED: u32 = 1 << 6;
 pub(crate) const SETUP_COOP_TASKRUN: u32 = 1 << 8;
+/// `IORING_SETUP_TASKRUN_FLAG` (5.19+): sets `IORING_SQ_TASKRUN` in the SQ ring flags when
+/// deferred task work is pending, so non-blocking polls know when `IORING_ENTER_GETEVENTS` is
+/// required to run it.
+pub(crate) const SETUP_TASKRUN_FLAG: u32 = 1 << 9;
 pub(crate) const SETUP_SINGLE_ISSUER: u32 = 1 << 12;
 pub(crate) const SETUP_DEFER_TASKRUN: u32 = 1 << 13;
 const SETUP_IOPOLL: u32 = 1 << 0;
@@ -749,6 +753,29 @@ impl Ring {
     /// Submits the queued entries.
     pub(crate) fn submit(&self) -> io::Result<usize> {
         self.submit_and_wait(0)
+    }
+
+    /// Non-blocking poll: submits any queued entries and flushes deferred task work / CQ overflow
+    /// without blocking (`min_complete = 0`). Skips the syscall when nothing is queued and no
+    /// deferred task work or CQ overflow is pending.
+    pub(crate) fn submit_and_poll(&self) -> io::Result<usize> {
+        let sqf = self.sq_flags();
+        let overflow = sqf & SQ_CQ_OVERFLOW != 0;
+        let taskrun = sqf & SQ_TASKRUN != 0;
+        let has_taskrun_flag = self.flags & SETUP_TASKRUN_FLAG != 0;
+        let defer_without_flag = self.flags & SETUP_DEFER_TASKRUN != 0 && !has_taskrun_flag;
+        if self.sq_len() == 0 && !overflow && !taskrun && !defer_without_flag {
+            return Ok(0);
+        }
+        let extra = if defer_without_flag {
+            ENTER_GETEVENTS
+        } else {
+            0
+        };
+        match self.enter_flags(0, extra) {
+            Some(flags) => self.enter(0, flags, ptr::null(), 0),
+            None => Ok(self.sq_len() as usize),
+        }
     }
 
     /// Submits the queued entries and waits for `want` completions.

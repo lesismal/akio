@@ -103,10 +103,27 @@ pub(crate) const BUF_COUNT: u16 = 1024;
 const MAX_BUF: usize = 16 << 10;
 
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(16);
+const CONN_ID_BLOCK: u64 = 4096;
 static NEXT_LOOP_UID: AtomicUsize = AtomicUsize::new(1);
 
 thread_local! {
     static CURRENT_LOOP: Cell<usize> = const { Cell::new(0) };
+    static LOCAL_CONN_ID: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+#[inline]
+fn next_conn_id() -> u64 {
+    LOCAL_CONN_ID
+        .try_with(|c| {
+            let (mut next, mut end) = c.get();
+            if next == end {
+                next = NEXT_CONN_ID.fetch_add(CONN_ID_BLOCK, Ordering::Relaxed);
+                end = next + CONN_ID_BLOCK;
+            }
+            c.set((next + 1, end));
+            next
+        })
+        .unwrap_or_else(|_| NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Marks a wheel entry as a write-timeout check (connection ids never reach bit 63).
@@ -117,6 +134,8 @@ const CONNECT_TIMER: u64 = 1 << 62;
 const HANDSHAKE_TIMER: u64 = 1 << 61;
 /// Within one batch of completions, due loop timers are checked after every this many (ADR-216).
 const TIMER_CHECK_EVENTS: usize = 64;
+/// Maximum due loop timers run in one pass before polling for ready completions.
+const TIMER_BATCH_MAX: usize = 64;
 /// Command batches above this capacity are not kept for reuse after a burst.
 const MAX_SPARE_CMDS: usize = 1024;
 
@@ -269,6 +288,7 @@ fn make_ring_sized(entries: u32, sqpoll: bool, sq_cpu: Option<usize>) -> io::Res
     }
     let fast = ring::SETUP_CQSIZE
         | ring::SETUP_COOP_TASKRUN
+        | ring::SETUP_TASKRUN_FLAG
         | ring::SETUP_SINGLE_ISSUER
         | ring::SETUP_DEFER_TASKRUN
         | ring::SETUP_R_DISABLED;
@@ -281,7 +301,7 @@ fn make_ring_sized(entries: u32, sqpoll: bool, sq_cpu: Option<usize>) -> io::Res
     }
     if let Ok(r) = Ring::new(
         entries,
-        ring::SETUP_CQSIZE | ring::SETUP_COOP_TASKRUN,
+        ring::SETUP_CQSIZE | ring::SETUP_COOP_TASKRUN | ring::SETUP_TASKRUN_FLAG,
         cq,
         0,
     ) {
@@ -1693,6 +1713,7 @@ impl Loop {
             }
             let timeout = akio_core::timer::poll_timeout(timeout);
             let res = match timeout {
+                Some(t) if t.is_zero() => self.ring.submit_and_poll(),
                 Some(t) => self.ring.submit_with_timeout(1, t),
                 None => self.ring.submit_and_wait(1),
             };
@@ -1733,7 +1754,7 @@ impl Loop {
                 // they send is submitted at once rather than after the batch.
                 if (i + 1) % TIMER_CHECK_EVENTS == 0
                     && i + 1 < cqes.len()
-                    && akio_core::timer::fire() > 0
+                    && akio_core::timer::fire_budget(TIMER_BATCH_MAX).0 > 0
                 {
                     self.drain_cmds();
                     self.submit_sends();
@@ -1742,7 +1763,8 @@ impl Loop {
             }
             self.cqes = cqes;
             // Loop timers (ADR-103) before the commands: what they send posts wakes here.
-            akio_core::timer::fire();
+            // Budgeted so large synchronized timer waves interleave with non-blocking polls.
+            akio_core::timer::fire_budget(TIMER_BATCH_MAX);
             self.drain_cmds();
             self.fire_timers();
             if self.retiring && self.draining.is_none() && self.retire_step() {
@@ -2343,7 +2365,7 @@ impl Loop {
             akio_log::debug!(target: "akio", peer:% = peer; "connection refused: max_connections reached");
             return None; // dropping the stream closes it
         }
-        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_conn_id();
         let fd = stream.as_raw_fd();
         let inner = ConnInner::new(
             id,
@@ -2438,7 +2460,7 @@ impl Loop {
                 io::Error::new(io::ErrorKind::ConnectionAborted, "engine shutting down"),
             );
         }
-        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_conn_id();
         let e = Sqe::poll_add(stream.as_raw_fd(), ffi::POLLOUT as u32).user_data(ud(id, OP_POLL));
         self.push(e);
         self.slots.insert(

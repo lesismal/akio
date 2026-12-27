@@ -48,6 +48,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -83,14 +84,21 @@ pub const MAX_DELAY: Duration = Duration::from_millis(u32::MAX as u64);
 
 type Job = Box<dyn FnOnce()>;
 
-/// A loop's wheel: ticks are milliseconds since `epoch`.
+/// Tick resolution of a loop's timer wheel (250 µs: 4 ticks/ms, ~70 min per 4-level span
+/// before the overflow list). Finer ticks reduce quantization overshoot and split synchronized
+/// bursts into smaller waves.
+const TICK_NS: u64 = 250_000;
+
+/// A loop's wheel: ticks are [`TICK_NS`] nanoseconds since `epoch`.
 struct LoopTimers {
     /// Distinguishes this installation from any other (a loop that exited, another thread).
     uid: u64,
     epoch: Instant,
     wheel: Wheel<Job>,
     /// Jobs taken off the wheel and not run yet (kept to reuse the allocation).
-    due: Vec<Job>,
+    due: VecDeque<Job>,
+    /// Reusable chunk buffer drained from `due` when firing with a budget.
+    batch: Vec<Job>,
 }
 
 static NEXT_UID: AtomicU64 = AtomicU64::new(1);
@@ -161,12 +169,15 @@ pub fn after(delay: Duration, f: impl FnOnce() + 'static) -> Result<Timer> {
             let now = t.epoch.elapsed();
             if t.wheel.is_empty() {
                 // An idle wheel's clock is not advanced; catch it up first, or the next
-                // `advance` would step through every millisecond since it was last used.
-                t.wheel.advance(now.as_millis() as u64, |_| {});
+                // `advance` would step through every tick since it was last used.
+                let now_tick = (now.as_nanos() / u128::from(TICK_NS)) as u64;
+                t.wheel.advance(now_tick, |_| {});
             }
             // The first tick at or after `now + delay`: never early.
             let at = now + delay.min(MAX_DELAY);
-            let tick = at.as_millis() as u64 + u64::from(at.subsec_nanos() % 1_000_000 != 0);
+            let at_ns = at.as_nanos();
+            let tick =
+                (at_ns / u128::from(TICK_NS)) as u64 + u64::from(at_ns % u128::from(TICK_NS) != 0);
             let id = t.wheel.schedule(tick, job);
             Ok(Timer { uid: t.uid, id })
         })
@@ -187,7 +198,8 @@ pub fn install() {
             uid,
             epoch: Instant::now(),
             wheel: Wheel::new(0),
-            due: Vec::new(),
+            due: VecDeque::new(),
+            batch: Vec::new(),
         })
     });
     UID.with(|u| u.set(uid));
@@ -204,7 +216,8 @@ pub fn uninstall() {
 }
 
 /// Backends: how long the loop may sleep before the next timer is due (`None`: no timer).
-/// Rounded up to whole milliseconds, so a poll never wakes before the tick it waits for.
+/// Returns [`Duration::ZERO`] when previously collected due timers are waiting for their turn
+/// (see [`fire_budget`]), and otherwise the exact remaining duration until the next tick.
 #[doc(hidden)]
 pub fn next_wait() -> Option<Duration> {
     if UID.with(Cell::get) == 0 {
@@ -213,10 +226,14 @@ pub fn next_wait() -> Option<Duration> {
     TIMERS.with(|t| {
         let t = t.try_borrow().ok()?;
         let t = t.as_ref()?;
+        if !t.due.is_empty() {
+            return Some(Duration::ZERO);
+        }
         let next = t.wheel.next_deadline()?;
-        let left = Duration::from_millis(next).saturating_sub(t.epoch.elapsed());
-        Some(Duration::from_millis(
-            left.as_millis() as u64 + u64::from(left.subsec_nanos() % 1_000_000 != 0),
+        let target_ns = u128::from(next).saturating_mul(u128::from(TICK_NS));
+        let left_ns = target_ns.saturating_sub(t.epoch.elapsed().as_nanos());
+        Some(Duration::from_nanos(
+            u64::try_from(left_ns).unwrap_or(u64::MAX),
         ))
     })
 }
@@ -225,40 +242,58 @@ pub fn next_wait() -> Option<Duration> {
 /// A timer's panic is caught and logged; the others still run.
 #[doc(hidden)]
 pub fn fire() -> usize {
-    if UID.with(Cell::get) == 0 {
-        return 0;
+    fire_budget(usize::MAX).0
+}
+
+/// Backends: runs at most `max` due timers on the calling loop thread, returning
+/// `(ran, more_due)`. Leaving excess due timers queued lets an event loop interleave
+/// non-blocking I/O polling with large synchronized timer waves instead of stalling incoming
+/// requests while thousands of timers run back to back.
+#[doc(hidden)]
+pub fn fire_budget(max: usize) -> (usize, bool) {
+    if UID.with(Cell::get) == 0 || max == 0 {
+        return (0, false);
     }
-    let mut due = TIMERS.with(|t| {
+    let (mut batch, more) = TIMERS.with(|t| {
         let mut g = t.borrow_mut();
         let Some(t) = g.as_mut() else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
-        if t.wheel.is_empty() {
-            return Vec::new();
+        if !t.wheel.is_empty() {
+            let now = (t.epoch.elapsed().as_nanos() / u128::from(TICK_NS)) as u64;
+            let due = &mut t.due;
+            t.wheel.advance(now, |j| due.push_back(j));
         }
-        let now = t.epoch.elapsed().as_millis() as u64;
-        let due = &mut t.due;
-        t.wheel.advance(now, |j| due.push(j));
-        // The buffer stays with the wheel when nothing was due (most calls): taking it every
-        // time freed it on every empty call and grew it again on the next busy one.
         if t.due.is_empty() {
-            Vec::new()
-        } else {
-            std::mem::take(&mut t.due)
+            return (Vec::new(), false);
         }
+        let take = t.due.len().min(max);
+        let mut batch = std::mem::take(&mut t.batch);
+        batch.clear();
+        batch.reserve(take);
+        for _ in 0..take {
+            if let Some(j) = t.due.pop_front() {
+                batch.push(j);
+            }
+        }
+        if t.due.is_empty() && t.due.capacity() > 4096 {
+            t.due.shrink_to(1024);
+        }
+        let more = !t.due.is_empty();
+        (batch, more)
     });
-    let n = due.len();
+    let n = batch.len();
     if n == 0 {
-        return 0;
+        return (0, more);
     }
     // Run with the wheel released: a job may set or cancel timers. A job's panic is caught,
     // so the batch always ends here.
-    let batch = BATCHES.with(|b| {
+    let batch_id = BATCHES.with(|b| {
         b.set(b.get().wrapping_add(1).max(1));
         b.get()
     });
-    let outer = FIRING.with(|f| f.replace(batch));
-    for job in due.drain(..) {
+    let outer = FIRING.with(|f| f.replace(batch_id));
+    for job in batch.drain(..) {
         if catch_unwind(AssertUnwindSafe(job)).is_err() {
             crate::telemetry::log_or_stderr(
                 akio_log::Level::Error,
@@ -269,12 +304,12 @@ pub fn fire() -> usize {
     FIRING.with(|f| f.set(outer));
     TIMERS.with(|t| {
         if let Some(t) = t.borrow_mut().as_mut() {
-            if t.due.capacity() < due.capacity() && due.capacity() <= 4096 {
-                t.due = due;
+            if t.batch.capacity() < batch.capacity() && batch.capacity() <= 4096 {
+                t.batch = batch;
             }
         }
     });
-    n
+    (n, more)
 }
 
 /// The timeout a loop should poll with: the shorter of its own `timeout` and [`next_wait`].
@@ -435,6 +470,34 @@ mod tests {
             let _ = after(Duration::from_secs(3600), move || drop(f)).unwrap();
             uninstall();
             assert!(dropped.get());
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn fire_budget_splits_due_wave_and_reports_zero_wait() {
+        std::thread::spawn(|| {
+            install();
+            let ran = Rc::new(Cell::new(0usize));
+            for _ in 0..10 {
+                let r = ran.clone();
+                let _ = after(Duration::ZERO, move || r.set(r.get() + 1)).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            let (n1, more1) = fire_budget(4);
+            assert_eq!(n1, 4);
+            assert!(more1);
+            assert_eq!(next_wait(), Some(Duration::ZERO));
+            let (n2, more2) = fire_budget(4);
+            assert_eq!(n2, 4);
+            assert!(more2);
+            let (n3, more3) = fire_budget(4);
+            assert_eq!(n3, 2);
+            assert!(!more3);
+            assert_eq!(ran.get(), 10);
+            assert_eq!(next_wait(), None);
+            uninstall();
         })
         .join()
         .unwrap();

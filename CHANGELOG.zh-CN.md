@@ -10,6 +10,31 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增
+
+- **akio-sys、akio-core、akio-epoll、akio-uring、akio**：新增
+  `Listener::send_buffer`、`Listener::recv_buffer` 与 `Listener::tcp_user_timeout`
+  （底层由 `akio_sys::listen_with_options` 与 `akio_sys::set_tcp_user_timeout` 支持），
+  使启用 `SO_REUSEPORT` 的每循环监听套接字可直接配置收发缓冲区与 `TCP_USER_TIMEOUT`，
+  无需再退回单描述符 `Listener::tcp_from_std`。
+
+### 性能优化
+
+- **akio-uring**：在启用 `COOP_TASKRUN`/`DEFER_TASKRUN` 时一并开启
+  `IORING_SETUP_TASKRUN_FLAG`，并新增零超时非阻塞轮询 `submit_and_poll()`，使延迟接收
+  task work 在分批定时器回调之间立即执行（`async-8k` `/delay/10` 吞吐 `+34.8%`，
+  p50 `16.2ms -> 12.2ms`，p99 `17.8ms -> 13.8ms`）。
+- **akio-core**：将循环定时器时间轮粒度提升至 `250 µs` 并返回纳秒级精确 `next_wait()`、
+  新增分批触发 `fire_budget()`；将 `Telemetry` 无连接上限快路径拆分为 64 个缓存行对齐分片。
+- **akio-epoll**：为 work-stealing 的 `Shard`、`Driver`、`TableShard`、`Hub::waiters`
+  及池级热点原子变量增加 128 字节对齐；限制并发空闲自旋线程数（`(n / 2).clamp(1, 4)`）
+  并按 worker 数缩放默认自旋轮数（`(64 / n).clamp(2, 16)`）；复用 `steal_buf` 消除每次
+  窃取的 `VecDeque` 堆分配；用 `AtomicUsize` 快路径替代每次 `hub_wait` 的 3 次全局锁；
+  在 `akio-epoll` 与 `akio-uring` 中将连接 ID 分配改为线程局部 4096 批量预分配。
+- **akio-http**：在 `DeadlineRegistry::register` 中以 `Relaxed` 读前置守卫 `fetch_min`，
+  并将分片扩至 64 个 128 字节对齐分片且在注册时做 O(1) 尾部清理；用字节循环重写
+  `Request::query_param`；在 `Detached::respond` 中复用 `ReqCell` 与 `Request` 缓冲。
+
 ### 修复
 
 - **akio-quic**：对 `CRYPTO` 帧的偏移跨度执行 `MAX_CRYPTO_BUFFER` 上限检查

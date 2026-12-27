@@ -123,6 +123,7 @@ pub const IFNAMSIZ: usize = 16;
 pub const IPPROTO_TCP: c_int = 6;
 pub const TCP_NODELAY: c_int = 1;
 pub const TCP_INFO: c_int = 11;
+pub const TCP_USER_TIMEOUT: c_int = 18;
 pub const TCP_ULP: c_int = 31;
 
 // ---- kernel TLS (linux/tls.h) --------------------------------------------------------------

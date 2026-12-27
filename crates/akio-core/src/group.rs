@@ -147,6 +147,29 @@ fn filter_allows(filter: Option<&AcceptFilter>, peer: &SocketAddr) -> bool {
     }
 }
 
+/// Per-listener socket options applied to every bound TCP listening socket (including every
+/// `SO_REUSEPORT` socket on Linux) before `listen(2)`. `#[doc(hidden)]`: backend-facing.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TcpListenOptions {
+    /// `SO_SNDBUF`, when set.
+    pub send_buffer: Option<usize>,
+    /// `SO_RCVBUF`, when set.
+    pub recv_buffer: Option<usize>,
+    /// `TCP_USER_TIMEOUT` (Linux), when set.
+    pub tcp_user_timeout: Option<Duration>,
+}
+
+impl TcpListenOptions {
+    /// Whether no option is set.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.send_buffer.is_none()
+            && self.recv_buffer.is_none()
+            && self.tcp_user_timeout.is_none()
+    }
+}
+
 /// Where a listener added to a shared group ([`Group::add_listener`], ADR-130) gets its
 /// sockets. `#[doc(hidden)]`: backend-facing.
 #[doc(hidden)]
@@ -155,6 +178,8 @@ pub enum ListenSocket {
     /// Bound at this address: on Linux one `SO_REUSEPORT` socket per I/O thread, elsewhere
     /// clones of one socket.
     Bind(SocketAddr),
+    /// Like [`Bind`](Self::Bind), applying per-listener TCP socket options to every bound socket.
+    BindWith(SocketAddr, TcpListenOptions),
     /// An already bound and listening socket (one inherited from a supervisor, say), cloned
     /// for every I/O thread.
     Inherited(std::net::TcpListener),

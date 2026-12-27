@@ -141,6 +141,20 @@ pub(crate) fn setsockopt_int(
 /// Binds and listens on `addr` with `SO_REUSEADDR`, and `SO_REUSEPORT` when `reuseport` is set.
 /// The returned listener is non-blocking.
 pub fn listen(addr: SocketAddr, reuseport: bool, backlog: i32) -> io::Result<TcpListener> {
+    listen_with_options(addr, reuseport, backlog, None, None, None)
+}
+
+/// Like [`listen`], additionally applying optional socket buffer sizes (`SO_SNDBUF`,
+/// `SO_RCVBUF`) and `TCP_USER_TIMEOUT` (Linux) before `listen(2)` so accepted connections
+/// inherit them without giving up `SO_REUSEPORT`.
+pub fn listen_with_options(
+    addr: SocketAddr,
+    reuseport: bool,
+    backlog: i32,
+    send_buf: Option<usize>,
+    recv_buf: Option<usize>,
+    tcp_user_timeout: Option<std::time::Duration>,
+) -> io::Result<TcpListener> {
     let fd = socket(&addr)?;
     let raw = std::os::fd::AsRawFd::as_raw_fd(&fd);
     setsockopt_int(raw, ffi::SOL_SOCKET, ffi::SO_REUSEADDR, 1)?;
@@ -150,12 +164,42 @@ pub fn listen(addr: SocketAddr, reuseport: bool, backlog: i32) -> io::Result<Tcp
     if let SocketAddr::V6(_) = addr {
         setsockopt_int(raw, ffi::IPPROTO_IPV6, ffi::IPV6_V6ONLY, 0).ok();
     }
+    if send_buf.is_some() || recv_buf.is_some() {
+        set_buffer_sizes(&fd, send_buf, recv_buf)?;
+    }
+    if let Some(t) = tcp_user_timeout {
+        set_tcp_user_timeout(&fd, t)?;
+    }
     let (ss, len) = sockaddr(&addr);
     // SAFETY: `ss` is a valid sockaddr of `len` bytes.
     cvt(unsafe { ffi::bind(raw, (&raw const ss).cast::<ffi::sockaddr>(), len) })?;
     // SAFETY: plain syscall on an owned fd.
     cvt(unsafe { ffi::listen(raw, backlog) })?;
     Ok(TcpListener::from(fd))
+}
+
+/// Sets `TCP_USER_TIMEOUT` on `socket` (Linux; returns `Unsupported` elsewhere): how long
+/// transmitted data may remain unacknowledged (or a connection stay stalled in `FIN-WAIT-1`)
+/// before the kernel forcibly closes it. Set on a listening socket, Linux inherits it on
+/// accepted connections.
+pub fn set_tcp_user_timeout(
+    socket: &impl std::os::fd::AsFd,
+    timeout: std::time::Duration,
+) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&socket.as_fd());
+        let ms = ffi::c_int::try_from(timeout.as_millis()).unwrap_or(ffi::c_int::MAX);
+        setsockopt_int(fd, ffi::IPPROTO_TCP, ffi::TCP_USER_TIMEOUT, ms)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (socket, timeout);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "TCP_USER_TIMEOUT is only supported on Linux",
+        ))
+    }
 }
 
 /// Calls `listen(2)` again on a listening socket with a new `backlog`: Linux and macOS update
@@ -966,5 +1010,19 @@ mod tests {
             "the client sent {sent} bytes to a peer that read none"
         );
         drop(a);
+    }
+
+    #[test]
+    fn listen_with_options_sets_buffers_and_user_timeout() {
+        let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let l = listen_with_options(addr, false, 128, Some(16 << 10), Some(16 << 10), None)
+            .unwrap();
+        let (snd, rcv) = buffer_sizes(&l).unwrap();
+        assert!(snd > 0 && rcv > 0);
+        let res = set_tcp_user_timeout(&l, std::time::Duration::from_secs(2));
+        #[cfg(target_os = "linux")]
+        res.unwrap();
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(res.unwrap_err().kind(), io::ErrorKind::Unsupported);
     }
 }

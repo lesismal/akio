@@ -10,6 +10,34 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **akio-sys, akio-core, akio-epoll, akio-uring, akio**: added
+  `Listener::send_buffer`, `Listener::recv_buffer`, and `Listener::tcp_user_timeout`
+  (backed by `akio_sys::listen_with_options` and `akio_sys::set_tcp_user_timeout`) so
+  per-loop `SO_REUSEPORT` listeners can configure socket buffers and `TCP_USER_TIMEOUT`
+  without falling back to a single shared descriptor via `Listener::tcp_from_std`.
+
+### Performance
+
+- **akio-uring**: enabled `IORING_SETUP_TASKRUN_FLAG` alongside `COOP_TASKRUN` and
+  `DEFER_TASKRUN` and added non-blocking `submit_and_poll()` for zero-timeout polls so
+  deferred receive task work runs between budgeted timer batches (`+34.8%` on
+  `async-8k` `/delay/10`, p50 `16.2ms -> 12.2ms`, p99 `17.8ms -> 13.8ms`).
+- **akio-core**: upgraded loop timer wheels to `250 µs` ticks with exact nanosecond
+  `next_wait()` and budgeted `fire_budget()`, and sharded `Telemetry` connection
+  counters across 64 cache-line-padded shards on the unlimited fast path.
+- **akio-epoll**: padded work-stealing `Shard`, `Driver`, `TableShard`, `Hub::waiters`,
+  and pool atomics to 128 bytes; capped concurrent idle spinners (`(n / 2).clamp(1, 4)`)
+  and scaled default spin passes with worker count (`(64 / n).clamp(2, 16)`); eliminated
+  per-steal `VecDeque` allocation; replaced 3× `hub.waiters` mutex acquisitions per wait
+  with an `AtomicUsize` fast path; batched connection-ID allocation in thread-local
+  4096-ID blocks across `akio-epoll` and `akio-uring`.
+- **akio-http**: guarded `DeadlineRegistry::register` `fetch_min` with a relaxed load
+  check and expanded to 64 cache-line-padded shards with O(1) tail pruning; replaced
+  `Request::query_param` string splitting with a byte scan; recycled `ReqCell` and
+  `Request` buffers on `Detached::respond`.
+
 ### Fixed
 
 - **akio-quic**: enforced `MAX_CRYPTO_BUFFER` on the `CRYPTO` frame offset span
