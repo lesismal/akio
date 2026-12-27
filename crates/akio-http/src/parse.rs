@@ -235,6 +235,10 @@ pub(crate) struct ChunkDecoder {
     trailer_line: usize,
     /// Tiny chunks (`0 < size < TINY_CHUNK_BYTES`) seen in this body.
     tiny_chunks: u32,
+    /// Non-zero chunks seen in this body.
+    chunks: usize,
+    /// Maximum non-zero chunks allowed (0 = unlimited).
+    max_chunks: usize,
 }
 
 const MAX_TRAILER_BYTES: usize = 8 << 10;
@@ -265,6 +269,10 @@ pub(crate) fn content_length(v: &str) -> Option<u64> {
 
 impl ChunkDecoder {
     pub(crate) fn new() -> ChunkDecoder {
+        ChunkDecoder::with_max_chunks(0)
+    }
+
+    pub(crate) fn with_max_chunks(max_chunks: usize) -> ChunkDecoder {
         ChunkDecoder {
             st: St::Size,
             size: 0,
@@ -274,6 +282,8 @@ impl ChunkDecoder {
             trailer_cr: false,
             trailer_line: 0,
             tiny_chunks: 0,
+            chunks: 0,
+            max_chunks,
         }
     }
 
@@ -356,6 +366,10 @@ impl ChunkDecoder {
                     if self.size == 0 {
                         self.st = St::Trailer;
                     } else {
+                        self.chunks = self.chunks.saturating_add(1);
+                        if self.max_chunks > 0 && self.chunks > self.max_chunks {
+                            return Err(ChunkError::TooLarge);
+                        }
                         if self.size < TINY_CHUNK_BYTES {
                             self.tiny_chunks = self.tiny_chunks.saturating_add(1);
                             if self.tiny_chunks > MAX_TINY_CHUNKS {
@@ -738,5 +752,26 @@ mod tests {
         dec.feed(b"0\r\n\r\n", &mut out, 1 << 20).unwrap();
         assert!(dec.is_done());
         assert_eq!(out.len(), 1500 * 64);
+    }
+
+    #[test]
+    fn max_chunks_limit_returns_too_large() {
+        let mut dec = ChunkDecoder::with_max_chunks(3);
+        let mut out = Vec::new();
+        dec.feed(b"1\r\na\r\n1\r\nb\r\n1\r\nc\r\n0\r\n\r\n", &mut out, 1024)
+            .unwrap();
+        assert!(dec.is_done());
+        assert_eq!(out, b"abc");
+
+        let mut dec = ChunkDecoder::with_max_chunks(3);
+        let mut out = Vec::new();
+        assert_eq!(
+            dec.feed(
+                b"1\r\na\r\n1\r\nb\r\n1\r\nc\r\n1\r\nd\r\n0\r\n\r\n",
+                &mut out,
+                1024
+            ),
+            Err(ChunkError::TooLarge)
+        );
     }
 }

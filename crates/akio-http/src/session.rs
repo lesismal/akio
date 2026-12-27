@@ -32,6 +32,11 @@ pub struct HttpConfig {
     pub max_header_bytes: usize,
     /// Largest request body accepted; else 413. Bodies are buffered in memory.
     pub max_body_bytes: usize,
+    /// Maximum number of non-zero chunks accepted in one HTTP/1 chunked request body (`0` =
+    /// unlimited, the default; akit A334). Past it, buffered bodies are answered `413`, and
+    /// streamed bodies receive [`BodyEvent::TooLarge`] (answered `413` if unanswered) and close
+    /// the connection.
+    pub max_chunks: usize,
     /// HTTP/2 settings, or `None` to serve HTTP/1 only. HTTP/2 is detected from the client
     /// preface (prior knowledge, and TLS with ALPN `h2`) or an `Upgrade: h2c` request.
     pub h2: Option<H2Config>,
@@ -104,6 +109,7 @@ impl Default for HttpConfig {
         HttpConfig {
             max_header_bytes: 64 << 10,
             max_body_bytes: 1 << 20,
+            max_chunks: 0,
             h2: Some(H2Config::default()),
             http1: true,
             head_timeout: Some(Duration::from_secs(10)),
@@ -863,7 +869,20 @@ impl<S: Service> Session<S> {
                         }
                         dec.is_done()
                     }
-                    Err(_) => {
+                    Err(ChunkError::TooLarge) => {
+                        if !scratch.is_empty() {
+                            ctx.deliver(BodyEvent::Chunk(scratch));
+                        }
+                        ctx.deliver(BodyEvent::TooLarge);
+                        let State::Stream { ctx, gone, .. } =
+                            std::mem::replace(&mut self.state, State::Closed)
+                        else {
+                            unreachable!()
+                        };
+                        stop_body(c, ctx, gone);
+                        return Break(src.len());
+                    }
+                    Err(ChunkError::Bad) => {
                         // Framing error mid-stream: the request cannot be answered
                         // normally any more.
                         self.state = State::Closed;
@@ -917,7 +936,7 @@ impl<S: Service> Session<S> {
 
     /// Validates a head, decides how the body is framed, and either dispatches or waits for it.
     fn on_head(&mut self, c: &Conn<Self>, mut req: Head, early: bool) {
-        let f = match framing(&mut req, early, self.draining) {
+        let f = match framing(&mut req, early, self.draining, self.cfg.max_chunks) {
             Ok(f) => f,
             Err(status) => return self.fail(c, status),
         };
@@ -1190,7 +1209,12 @@ struct Framing {
 /// absolute form. Apart from [`Session`]: nothing here depends on the service, so it is compiled
 /// once, not once per service type (M13-T17).
 #[inline(never)]
-fn framing(req: &mut Request, early: bool, draining: bool) -> Result<Framing, u16> {
+fn framing(
+    req: &mut Request,
+    early: bool,
+    draining: bool,
+    max_chunks: usize,
+) -> Result<Framing, u16> {
     // A client-supplied field is never the marker: the server sets that itself.
     req.headers.remove("early-data");
     if early {
@@ -1259,7 +1283,9 @@ fn framing(req: &mut Request, early: bool, draining: bool) -> Result<Framing, u1
             if !last.eq_ignore_ascii_case("chunked") || te_n > 1 {
                 return Err(501);
             }
-            Some(Kind::Chunked(Box::new(ChunkDecoder::new())))
+            Some(Kind::Chunked(Box::new(ChunkDecoder::with_max_chunks(
+                max_chunks,
+            ))))
         }
         (None, false) => {
             if cl_bad {
@@ -1582,7 +1608,7 @@ mod size_tests {
             let mut req = Request::new(Method::Get, "/");
             req.version = Version::Http11;
             req.headers.append("Host", host);
-            framing(&mut req, false, false).map(|_| ())
+            framing(&mut req, false, false, 0).map(|_| ())
         };
         assert_eq!(check("example.com"), Ok(()));
         assert_eq!(check("example.com:8080"), Ok(()));

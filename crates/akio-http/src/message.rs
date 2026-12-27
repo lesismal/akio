@@ -797,8 +797,17 @@ impl Response {
 
     /// In-memory body slice (from `shared` if set, else `body`).
     #[inline]
-    pub(crate) fn body_bytes(&self) -> &[u8] {
+    pub fn body_bytes(&self) -> &[u8] {
         self.shared.as_deref().unwrap_or(&self.body)
+    }
+
+    /// Replaces the response's in-memory body, clearing any shared static buffer or file body
+    /// (akit A335).
+    #[inline]
+    pub fn set_body(&mut self, body: Vec<u8>) {
+        self.shared = None;
+        self.file = None;
+        self.body = body;
     }
 
     /// A `text/plain; charset=utf-8` response.
@@ -1629,6 +1638,19 @@ mod tests {
         assert!(s.contains("Connection: close\r\n"));
         assert!(s.contains("Content-Length: 2\r\n"));
         assert!(s.ends_with("\r\n\r\n"), "HEAD has no body");
+    }
+
+    #[test]
+    fn response_body_bytes_and_set_body_clear_shared() {
+        let mut r = Response::new(200);
+        r.shared = Some(akio_buf::SharedBuf::from(b"cached static body".to_vec()));
+        assert_eq!(r.body_bytes(), b"cached static body");
+        assert_eq!(r.body_len(), 18);
+
+        r.set_body(b"compressed".to_vec());
+        assert!(r.shared.is_none());
+        assert_eq!(r.body_bytes(), b"compressed");
+        assert_eq!(r.body_len(), 10);
     }
 }
 

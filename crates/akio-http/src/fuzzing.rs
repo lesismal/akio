@@ -313,6 +313,7 @@ fn session_config() -> HttpConfig {
     HttpConfig {
         max_header_bytes: 8 << 10,
         max_body_bytes: 64 << 10,
+        max_chunks: 0,
         h2: Some(H2Config {
             max_concurrent_streams: 16,
             initial_window: 1 << 16,
@@ -324,6 +325,8 @@ fn session_config() -> HttpConfig {
             max_resets: 100,
             max_control_frames: 1000,
             reset_window: std::time::Duration::from_secs(30),
+            reset_burst: 0,
+            reset_rate: 0.0,
             stats: None,
             enable_connect_protocol: true,
             handlers_on_logical_pool: false,

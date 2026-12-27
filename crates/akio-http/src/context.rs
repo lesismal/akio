@@ -1537,6 +1537,9 @@ impl Context {
         if self.body_stopped {
             return;
         }
+        if matches!(ev, BodyEvent::TooLarge) {
+            return self.refuse_body();
+        }
         if let BodyEvent::Chunk(d) = &ev {
             self.body_seen = self.body_seen.saturating_add(d.len() as u64);
             if self.body_seen > self.body_max {
@@ -2417,6 +2420,7 @@ struct RelaySt {
     /// Body bytes, and the body's end with its trailers, the resumed context has not had yet.
     buf: Vec<u8>,
     end: Option<Headers>,
+    too_large: bool,
     /// The resumed context, installed and idle.
     ctx: Option<Box<Context>>,
     /// A sink that was being called when the request suspended inside it: it goes to the
@@ -2497,8 +2501,7 @@ impl Relay {
         match ev {
             BodyEvent::Chunk(d) => st.buf.extend_from_slice(d),
             BodyEvent::End(t) => st.end = Some(t.clone()),
-            // Not fed by the server: the resumed context refuses the body itself.
-            BodyEvent::TooLarge => {}
+            BodyEvent::TooLarge => st.too_large = true,
         }
     }
 
@@ -2558,7 +2561,7 @@ impl Relay {
     /// then parks it for the next piece; or, the body ended, answers it if it did not.
     fn drain(&self, mut ctx: Box<Context>, first: Option<BodyEvent<'_>>) {
         if let Some(ev) = first {
-            let end = matches!(ev, BodyEvent::End(_));
+            let end = matches!(ev, BodyEvent::End(_) | BodyEvent::TooLarge);
             self.attach_pending(&mut ctx);
             ctx.deliver(ev);
             if end {
@@ -2566,7 +2569,7 @@ impl Relay {
             }
         }
         loop {
-            let (buf, end) = {
+            let (buf, end, too_large) = {
                 let mut st = lock_relay(&self.st);
                 if st.done {
                     st.busy = false;
@@ -2578,15 +2581,23 @@ impl Relay {
                         ctx.sink = Some(sink);
                     }
                 }
-                if st.buf.is_empty() && st.end.is_none() {
+                if st.buf.is_empty() && st.end.is_none() && !st.too_large {
                     st.ctx = Some(ctx);
                     st.busy = false;
                     return;
                 }
-                (std::mem::take(&mut st.buf), st.end.take())
+                (
+                    std::mem::take(&mut st.buf),
+                    st.end.take(),
+                    std::mem::take(&mut st.too_large),
+                )
             };
             if !buf.is_empty() {
                 ctx.deliver(BodyEvent::Chunk(&buf));
+            }
+            if too_large {
+                ctx.deliver(BodyEvent::TooLarge);
+                return self.finish(ctx);
             }
             if let Some(t) = end {
                 ctx.deliver(BodyEvent::End(&t));

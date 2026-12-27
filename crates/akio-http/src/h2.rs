@@ -132,6 +132,15 @@ pub struct H2Config {
     /// The window [`max_resets`](Self::max_resets) and
     /// [`max_control_frames`](Self::max_control_frames) are counted over. Default 30 s.
     pub reset_window: Duration,
+    /// Token-bucket capacity for stream resets when [`reset_rate`](Self::reset_rate) is positive
+    /// (akit A334). When `0`, falls back to `max_resets.max(1)`. Default `0`.
+    pub reset_burst: u32,
+    /// Token-bucket refill rate in stream resets per second (akit A334). When positive and finite,
+    /// stream resets are governed by a token bucket of capacity [`reset_burst`](Self::reset_burst)
+    /// refilling at `reset_rate` tokens/s instead of the fixed [`max_resets`](Self::max_resets) /
+    /// [`reset_window`](Self::reset_window) counter; once empty, the connection is closed with
+    /// `GOAWAY ENHANCE_YOUR_CALM`. Default `0.0` (uses the fixed window).
+    pub reset_rate: f64,
     /// Advertise `SETTINGS_ENABLE_CONNECT_PROTOCOL` and accept extended CONNECT (RFC 8441):
     /// WebSocket over HTTP/2 through `Context::upgrade_websocket`, which a
     /// [`Router`](crate::Router) answers with the path's GET route. A request for another
@@ -163,6 +172,8 @@ impl Default for H2Config {
             max_resets: 100,
             max_control_frames: 1000,
             reset_window: Duration::from_secs(30),
+            reset_burst: 0,
+            reset_rate: 0.0,
             stats: None,
             enable_connect_protocol: true,
             handlers_on_logical_pool: false,
@@ -520,6 +531,9 @@ struct Core {
     budget_start: Option<Instant>,
     resets: u32,
     control: u32,
+    /// Token-bucket state for stream resets when `cfg.reset_rate > 0.0`.
+    reset_tokens: f64,
+    reset_refill_at: Option<Instant>,
     /// Offset of the buffer `next_frame` is looking at within the whole buffer being parsed.
     at: usize,
     /// A stream finished since the last read (the idle period restarts from it).
@@ -816,6 +830,25 @@ impl Core {
     /// error once it is exhausted.
     fn charge(&mut self, reset: bool) -> R<()> {
         let now = Instant::now();
+        if reset && self.cfg.reset_rate > 0.0 && self.cfg.reset_rate.is_finite() {
+            let burst = if self.cfg.reset_burst > 0 {
+                self.cfg.reset_burst
+            } else {
+                self.cfg.max_resets.max(1)
+            } as f64;
+            if let Some(last) = self.reset_refill_at {
+                let elapsed = now.duration_since(last).as_secs_f64();
+                self.reset_tokens = (self.reset_tokens + elapsed * self.cfg.reset_rate).min(burst);
+            } else {
+                self.reset_tokens = burst;
+            }
+            self.reset_refill_at = Some(now);
+            if self.reset_tokens < 1.0 {
+                return Err(Fail::Conn(err::ENHANCE));
+            }
+            self.reset_tokens -= 1.0;
+            return Ok(());
+        }
         if self
             .budget_start
             .is_none_or(|t| now.duration_since(t) >= self.cfg.reset_window)
@@ -2877,6 +2910,8 @@ impl<S: Service> H2Session<S> {
                 budget_start: None,
                 resets: 0,
                 control: 0,
+                reset_tokens: 0.0,
+                reset_refill_at: None,
                 at: 0,
                 finished: false,
             });
@@ -3604,6 +3639,68 @@ mod tests {
                 c.global_stalled, 0,
                 "global stalled charge released on conn_error"
             );
+        }
+        drop(sess);
+        e.shutdown();
+        e.wait();
+    }
+
+    #[test]
+    fn reset_token_bucket_limits_burst() {
+        struct Nop;
+        impl akio_core::Handler for Nop {
+            fn on_data(&mut self, _c: &akio_core::Conn<Self>, _data: &[u8]) {}
+        }
+        let e = akio::Engine::builder().client_threads(1).build().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _accept = std::thread::spawn(move || {
+            let (_s, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        e.start().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        e.dial(
+            addr,
+            akio_core::fn_acceptor(move |c: &akio_core::Conn<Nop>| {
+                let _ = tx.send(c.inner().clone());
+                Nop
+            }),
+            |_| {},
+        );
+        let conn = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let svc = Arc::new(|ctx: &mut Context| ctx.text(200, "ok"));
+        let cfg = H2Config {
+            reset_burst: 2,
+            reset_rate: 0.001,
+            ..H2Config::default()
+        };
+        let sess = H2Session::new(conn, cfg, svc, addr, &[], None, false, None);
+        let mut wire = Vec::new();
+        let mut enc = Encoder::new();
+        let hblock = enc.encode([
+            (&b":method"[..], &b"POST"[..]),
+            (&b":path"[..], &b"/"[..]),
+            (&b":scheme"[..], &b"http"[..]),
+            (&b":authority"[..], &b"example"[..]),
+        ]);
+        // Open 3 streams and immediately RST_STREAM each: burst=2 allows 2, 3rd triggers GOAWAY.
+        for i in 0..3u32 {
+            let sid = 1 + i * 2;
+            frame(&mut wire, ty::HEADERS, flag::END_HEADERS, sid, &hblock);
+            frame(
+                &mut wire,
+                ty::RST_STREAM,
+                0,
+                sid,
+                &err::CANCEL.to_be_bytes(),
+            );
+        }
+        sess.on_data(&wire);
+        {
+            let c = lock(&sess.core);
+            assert!(c.dead, "3rd reset past burst=2 must close connection");
+            assert!(c.goaway_sent, "GOAWAY ENHANCE_YOUR_CALM must be sent");
         }
         drop(sess);
         e.shutdown();
