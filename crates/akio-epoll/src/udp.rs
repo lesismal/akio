@@ -499,7 +499,7 @@ impl UdpLoop {
         loop {
             // Commands posted to itself after the last drain (by callbacks run from timers,
             // retiring or draining): handled before blocking, since nothing would wake it.
-            if self.shared.self_posted() {
+            if self.shared.has_cmds() {
                 self.drain_cmds();
             }
             let mut timeout = self.draining.map(|_| Duration::from_millis(50));

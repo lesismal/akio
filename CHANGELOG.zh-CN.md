@@ -23,7 +23,10 @@ akio 的所有重要变更都记录在这里。格式遵循
 - **akio-uring**：在启用 `COOP_TASKRUN`/`DEFER_TASKRUN` 时一并开启
   `IORING_SETUP_TASKRUN_FLAG`，并新增零超时非阻塞轮询 `submit_and_poll()`，使延迟接收
   task work 在分批定时器回调之间立即执行（`async-8k` `/delay/10` 吞吐 `+34.8%`，
-  p50 `16.2ms -> 12.2ms`，p99 `17.8ms -> 13.8ms`）。
+  p50 `16.2ms -> 12.2ms`，p99 `17.8ms -> 13.8ms`）；对单 CQE 批自适应走 `uncork_flush()`
+  直写以避免轻中载下的二次 `io_uring_enter` 与 2 次连接锁（`lat-10k` CPU `-8.0%`、
+  `lat-250k` CPU `-4.3%`），将提供缓冲计数合并到单遍 CQE 遍历中，并在 `akio-uring` 与
+  `akio-epoll` 中加入无锁 `has_cmds` 快路径及复用 `clock_tick()` 跳过无到期定时器的扫描。
 - **akio-core**：将循环定时器时间轮粒度提升至 `250 µs` 并返回纳秒级精确 `next_wait()`、
   新增分批触发 `fire_budget()`；将 `Telemetry` 无连接上限快路径拆分为 64 个缓存行对齐分片。
 - **akio-epoll**：为 work-stealing 的 `Shard`、`Driver`、`TableShard`、`Hub::waiters`

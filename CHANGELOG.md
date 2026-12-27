@@ -23,7 +23,12 @@ All notable changes to `akio` are documented here. The format follows
 - **akio-uring**: enabled `IORING_SETUP_TASKRUN_FLAG` alongside `COOP_TASKRUN` and
   `DEFER_TASKRUN` and added non-blocking `submit_and_poll()` for zero-timeout polls so
   deferred receive task work runs between budgeted timer batches (`+34.8%` on
-  `async-8k` `/delay/10`, p50 `16.2ms -> 12.2ms`, p99 `17.8ms -> 13.8ms`).
+  `async-8k` `/delay/10`, p50 `16.2ms -> 12.2ms`, p99 `17.8ms -> 13.8ms`); flushed
+  single-CQE responses directly via `uncork_flush()` to avoid a redundant second
+  `io_uring_enter` and two extra connection locks on light/moderate loads (`-8.0%` CPU
+  on `lat-10k`, `-4.3%` CPU on `lat-250k`), merged provided-buffer counting into the
+  single CQE pass, and added a lock-free `has_cmds` fast path plus cached `clock_tick()`
+  timer checks across `akio-uring` and `akio-epoll`.
 - **akio-core**: upgraded loop timer wheels to `250 µs` ticks with exact nanosecond
   `next_wait()` and budgeted `fire_budget()`, and sharded `Telemetry` connection
   counters across 64 cache-line-padded shards on the unlimited fast path.

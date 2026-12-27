@@ -350,6 +350,8 @@ pub(crate) struct LoopShared {
     state: AtomicU8,
     waker: Waker,
     cmds: Mutex<Vec<Cmd>>,
+    /// Lock-free emptiness hint set under `cmds` on push and cleared under `cmds` on drain.
+    has_cmds: AtomicBool,
     wake_pending: AtomicBool,
     /// The loop posted to itself since its last drain (written and read on the loop's thread
     /// only): it drains again before it blocks.
@@ -381,6 +383,7 @@ impl LoopShared {
             state: AtomicU8::new(ACTIVE),
             waker: Waker::new(poller, WAKER)?,
             cmds: Mutex::new(Vec::new()),
+            has_cmds: AtomicBool::new(false),
             wake_pending: AtomicBool::new(false),
             self_posted: AtomicBool::new(false),
             pool,
@@ -399,10 +402,11 @@ impl LoopShared {
     }
 
     pub(crate) fn post(&self, cmd: Cmd) {
-        self.cmds
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(cmd);
+        {
+            let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
+            q.push(cmd);
+            self.has_cmds.store(true, Ordering::Release);
+        }
         if CURRENT_LOOP.with(Cell::get) == self.uid {
             // From the loop's own thread no wakeup is needed, but the post may come after the
             // loop's drain (a callback run from its timers posting for another connection):
@@ -424,6 +428,7 @@ impl LoopShared {
             return;
         }
         q.push(cmd);
+        self.has_cmds.store(true, Ordering::Release);
         drop(q);
         if CURRENT_LOOP.with(Cell::get) == self.uid {
             self.self_posted.store(true, Ordering::Relaxed);
@@ -468,7 +473,9 @@ impl LoopShared {
     pub(crate) fn take(&self) -> Vec<Cmd> {
         self.wake_pending.store(false, Ordering::Release);
         self.self_posted.store(false, Ordering::Relaxed);
-        std::mem::take(&mut *self.cmds.lock().unwrap_or_else(|p| p.into_inner()))
+        let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
+        self.has_cmds.store(false, Ordering::Relaxed);
+        std::mem::take(&mut *q)
     }
 
     /// Swaps the queued commands into `batch` (which must be empty), leaving `batch`'s
@@ -476,17 +483,19 @@ impl LoopShared {
     /// and forth instead of allocating one after every drain.
     pub(crate) fn take_into(&self, batch: &mut Vec<Cmd>) {
         debug_assert!(batch.is_empty());
+        if !self.has_cmds.load(Ordering::Acquire) {
+            return;
+        }
         self.wake_pending.store(false, Ordering::Release);
         self.self_posted.store(false, Ordering::Relaxed);
-        std::mem::swap(
-            &mut *self.cmds.lock().unwrap_or_else(|p| p.into_inner()),
-            batch,
-        );
+        let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
+        self.has_cmds.store(false, Ordering::Relaxed);
+        std::mem::swap(&mut *q, batch);
     }
 
-    /// Loop side: commands the loop posted to itself are queued since its last drain.
-    pub(crate) fn self_posted(&self) -> bool {
-        self.self_posted.load(Ordering::Relaxed)
+    /// Loop side: commands are queued since the last drain (either self-posted or from peers).
+    pub(crate) fn has_cmds(&self) -> bool {
+        self.has_cmds.load(Ordering::Acquire) || self.self_posted.load(Ordering::Relaxed)
     }
 }
 
@@ -772,7 +781,7 @@ impl Loop {
         loop {
             // Commands posted to itself after the last drain (by callbacks run from timers,
             // retiring or draining): handled before blocking, since nothing would wake it.
-            if self.shared.self_posted() {
+            if self.shared.has_cmds() {
                 self.drain_cmds();
             }
             let mut timeout = (self.draining.is_some()
@@ -783,7 +792,7 @@ impl Loop {
             .then_some(Duration::from_millis(50));
             if let Some(next) = self.wheel.next_deadline() {
                 // Round up: waking a hair late is fine, spinning on a not-yet-due tick is not.
-                let wait = Duration::from_millis(next.saturating_sub(self.tick()) + 1);
+                let wait = Duration::from_millis(next.saturating_sub(self.clock_tick()) + 1);
                 timeout = Some(timeout.map_or(wait, |t| t.min(wait)));
             }
             if let Some(t) = self.accept_paused_until {
@@ -884,6 +893,11 @@ impl Loop {
 
     fn tick(&self) -> u64 {
         self.epoch.elapsed().as_millis() as u64
+    }
+
+    #[inline]
+    fn clock_tick(&self) -> u64 {
+        self.clock.saturating_duration_since(self.epoch).as_millis() as u64
     }
 
     fn arm_idle(&mut self, id: u64, at: u64) -> Option<TimerId> {
@@ -1046,11 +1060,14 @@ impl Loop {
     }
 
     fn fire_timers(&mut self) {
-        let idle = self.cfg.telemetry.live().idle_ms();
-        if self.wheel.is_empty() {
+        let Some(next) = self.wheel.next_deadline() else {
+            return;
+        };
+        let now = self.clock_tick();
+        if now < next {
             return;
         }
-        let now = self.tick();
+        let idle = self.cfg.telemetry.live().idle_ms();
         let mut due = Vec::new();
         self.wheel.advance(now, |id| due.push(id));
         for id in due {

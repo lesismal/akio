@@ -27,3 +27,23 @@
 3. **`akio-epoll` (`work_stealing` & `eventloops`)**: added 128-byte `CachePadded` alignment to `Shard`, `Driver`, `Hub::waiters`, `TableShard`, and `Workers` hot atomics; capped concurrent idle spinners (`(n / 2).clamp(1, 4)`) and worker-scaled default spin passes (`(64 / n).clamp(2, 16)`) to prevent 64-core spin storms; replaced per-steal `VecDeque` allocation with reusable `steal_buf`; replaced 3× `hub.waiters` mutex locks per `hub_wait` with an `AtomicUsize` fast path; batched connection ID allocation in 4096-ID thread-local blocks; wired `fire_budget(64)` into `epoll-eventloops` and `work_stealing`.
 4. **`akio-http`**: guarded `DeadlineRegistry::register` `tick.fetch_min` with a relaxed load check and expanded to 64 128-byte-padded shards with O(1) tail pruning; replaced `Request::query_param` UTF-8 split with a byte loop; recycled `ReqCell` shell and `Request` allocations on `Detached::respond`.
 5. **`akio-sys` & `akio-rs`**: added `set_tcp_user_timeout`, `listen_with_options`, and `Listener::{send_buffer, recv_buffer, tcp_user_timeout}` so per-loop `SO_REUSEPORT` listeners can configure socket buffer sizes and `TCP_USER_TIMEOUT` without falling back to single-FD `Listener::tcp_from_std`.
+
+## Round 3 Follow-Up: Low-Batch `io_uring` & Event-Loop Overhead (`ur-r2` vs `ur-r3` vs `tokio`)
+
+Profiling `lat-250k` after Rounds 1–2 showed that single-CQE iterations in `akio-uring` still queued an `OP_SEND` SQE (triggering a second `io_uring_enter` plus two extra `ConnInner` locks per request), while both `akio-uring` and `akio-epoll` unconditionally locked `LoopShared::cmds` and called `Instant::now()` 3× per loop iteration.
+
+Round 3 added:
+- Adaptive direct `uncork_flush()` on single-CQE batches (`cqes.len() == 1`) in `akio-uring` (preserving batched `OP_SEND` for multi-CQE batches).
+- Lock-free `LoopShared::has_cmds` fast path in `akio-uring` and `akio-epoll` (`take_into` skips `cmds.lock()` when empty).
+- Single `Instant::now()` (`clock_tick()`) reused across `fire_timers()` (with early `now < next` exit) and poll timeout calculation, plus single-pass provided-buffer accounting in `akio-uring`.
+
+### 2-Round Alternating Quiet A/B (`gpu51`, Mean of Round 1 & Round 2)
+
+| Profile | `ur-r2` (`dc4b315e6`) | `ur-r3` (after Round 3) | `tokio` (`target-cpu=native`) | Change (`r2 -> r3` / `r3 vs tokio`) |
+|---|---:|---:|---:|---|
+| `baseline` (`1024c`) | 1.245M (p99 `911µs`) | **1.25M (p99 `907µs`)** | 1.175M (p99 `1.01ms`) | **`+6.4%` vs `tokio`** |
+| `limited-conn` (`1024c, r=10`) | 818.4K (p99 `1.83ms`, 700.4% CPU) | **818.0K (p99 `1.76ms`, 697.5% CPU)** | 820.5K (p99 `3.09ms`, 705.9% CPU) | **p99 `-43%` vs `tokio`, lower CPU** |
+| `async-8k` (`/delay/10, 8000c`) | 670.7K (p99 `13.80ms`, 456.6% CPU) | **673.6K (p99 `13.70ms`, 453.4% CPU)** | 612.3K (p99 `15.10ms`, 391.6% CPU) | **`+10.0%` vs `tokio`, lower p99** |
+| `lat-250k` (`512c, 250k/s`) | 214.6% CPU | **205.4% CPU (`-4.3%`)** | 193.1% CPU | gap vs `tokio` halved (`+11.1% -> +6.4%`) |
+| `lat-10k` (`512c, 10k/s`) | 10.60% CPU (p50 `73µs`) | **9.75% CPU (`-8.0%`, p50 `72µs`)** | 9.20% CPU (p50 `72µs`) | gap vs `tokio` cut `+15.2% -> +6.0%` |
+

@@ -993,6 +993,8 @@ pub(crate) struct LoopShared {
     state: AtomicU8,
     waker: EventFd,
     cmds: Mutex<Vec<Cmd>>,
+    /// Lock-free emptiness hint set under `cmds` on push and cleared under `cmds` on drain.
+    has_cmds: AtomicBool,
     wake_pending: AtomicBool,
     /// The loop posted to itself since its last drain (written and read on the loop's thread
     /// only): it drains again before it blocks.
@@ -1022,6 +1024,7 @@ impl LoopShared {
             state: AtomicU8::new(ACTIVE),
             waker: EventFd::new()?,
             cmds: Mutex::new(Vec::new()),
+            has_cmds: AtomicBool::new(false),
             wake_pending: AtomicBool::new(false),
             self_posted: AtomicBool::new(false),
             pool,
@@ -1040,10 +1043,11 @@ impl LoopShared {
     }
 
     pub(crate) fn post(&self, cmd: Cmd) {
-        self.cmds
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(cmd);
+        {
+            let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
+            q.push(cmd);
+            self.has_cmds.store(true, Ordering::Release);
+        }
         if CURRENT_LOOP.with(Cell::get) == self.uid {
             // From the loop's own thread no wake-up is needed, but the post may come after the
             // loop's drain (a callback run from its timers posting for another connection):
@@ -1078,7 +1082,9 @@ impl LoopShared {
     fn take(&self) -> Vec<Cmd> {
         self.wake_pending.store(false, Ordering::Release);
         self.self_posted.store(false, Ordering::Relaxed);
-        std::mem::take(&mut *self.cmds.lock().unwrap_or_else(|p| p.into_inner()))
+        let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
+        self.has_cmds.store(false, Ordering::Relaxed);
+        std::mem::take(&mut *q)
     }
 
     /// Swaps the queued commands into `batch` (which must be empty), leaving `batch`'s
@@ -1086,17 +1092,19 @@ impl LoopShared {
     /// and forth instead of allocating one after every drain.
     fn take_into(&self, batch: &mut Vec<Cmd>) {
         debug_assert!(batch.is_empty());
+        if !self.has_cmds.load(Ordering::Acquire) {
+            return;
+        }
         self.wake_pending.store(false, Ordering::Release);
         self.self_posted.store(false, Ordering::Relaxed);
-        std::mem::swap(
-            &mut *self.cmds.lock().unwrap_or_else(|p| p.into_inner()),
-            batch,
-        );
+        let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
+        self.has_cmds.store(false, Ordering::Relaxed);
+        std::mem::swap(&mut *q, batch);
     }
 
-    /// Loop side: commands the loop posted to itself are queued since its last drain.
-    pub(crate) fn self_posted(&self) -> bool {
-        self.self_posted.load(Ordering::Relaxed)
+    /// Loop side: commands are queued since the last drain (either self-posted or from peers).
+    pub(crate) fn has_cmds(&self) -> bool {
+        self.has_cmds.load(Ordering::Acquire) || self.self_posted.load(Ordering::Relaxed)
     }
 }
 
@@ -1397,7 +1405,10 @@ fn reads_paused(lc: &LoopConn, high: usize) -> bool {
             && lc.q_hint.get().unwrap_or_else(|| lc.inner.queued_bytes()) >= high)
 }
 
-/// Runs `on_data` with `data`, then flushes what it queued.
+/// Runs `on_data` with `data`, then flushes what it queued. When `direct_send` is true
+/// (single-CQE low-batch iterations), writes directly to the socket in one lock instead of
+/// queuing a ring `OP_SEND` that would force a second `io_uring_enter` for its completion.
+#[allow(clippy::too_many_arguments)]
 fn feed(
     lc: &mut LoopConn,
     data: &[u8],
@@ -1406,6 +1417,7 @@ fn feed(
     st: &LoopStats,
     clock: &mut Instant,
     rs: &mut RingSend,
+    direct_send: bool,
 ) -> Done {
     lc.inner.set_corked(true);
     let r = catch_unwind(AssertUnwindSafe(|| lc.handler.on_data(data)));
@@ -1417,7 +1429,12 @@ fn feed(
     if r.is_err() {
         return Done::Panic;
     }
-    match lc.inner.uncork_flush_ring(rs) {
+    let res = if direct_send {
+        lc.inner.uncork_flush()
+    } else {
+        lc.inner.uncork_flush_ring(rs)
+    };
+    match res {
         Ok(q) => {
             lc.q_hint = QHint::some(q);
             Done::No
@@ -1630,6 +1647,11 @@ impl Loop {
         self.epoch.elapsed().as_millis() as u64
     }
 
+    #[inline]
+    fn clock_tick(&self) -> u64 {
+        self.clock.saturating_duration_since(self.epoch).as_millis() as u64
+    }
+
     pub(crate) fn run(&mut self) {
         akio_core::timer::install();
         if catch_unwind(AssertUnwindSafe(|| self.run_inner())).is_err() {
@@ -1682,9 +1704,9 @@ impl Loop {
             return;
         }
         loop {
-            // Commands posted to itself after the last drain (by callbacks run from timers,
-            // retiring or draining): handled before blocking, since nothing would wake it.
-            if self.shared.self_posted() {
+            // Commands posted after the last drain (by callbacks run from timers, retiring,
+            // draining, or another thread): handled before blocking, since nothing would wake it.
+            if self.shared.has_cmds() {
                 self.drain_cmds();
             }
             self.submit_sends();
@@ -1704,7 +1726,7 @@ impl Loop {
                 || self.ears.iter().flatten().any(|e| e.kill.is_some()))
             .then_some(Duration::from_millis(50));
             if let Some(next) = self.wheel.next_deadline() {
-                let wait = Duration::from_millis(next.saturating_sub(self.tick()) + 1);
+                let wait = Duration::from_millis(next.saturating_sub(self.clock_tick()) + 1);
                 timeout = Some(timeout.map_or(wait, |t| t.min(wait)));
             }
             if let Some(t) = self.accept_retry_at {
@@ -1731,24 +1753,19 @@ impl Loop {
             cqes.clear();
             self.ring.reap_into(&mut cqes);
             self.shared.stats.events.add_local(cqes.len() as u64);
-            if !cqes.is_empty() {
-                // How deep this batch reached into the provided buffers (ADR-233).
-                let op = recv_op(self.bufs.bgid);
-                let used = cqes
-                    .iter()
-                    .filter(|&&(data, _, flags)| {
-                        // Buffers used up: an incremental ring's pieces count when the last
-                        // one comes.
-                        data & 0xf == op
-                            && cqe_buffer(flags).is_some()
-                            && !ring::cqe_buf_more(flags)
-                    })
-                    .count();
-                self.bufs.note_batch(used);
-            }
             self.clock = Instant::now();
+            let direct_send = cqes.len() == 1;
+            let recv_tag = recv_op(self.bufs.bgid);
+            let mut used_bufs = 0usize;
+            let mut saw_recv = false;
             for (i, &(data, res, flags)) in cqes.iter().enumerate() {
-                self.on_cqe(data, res, flags);
+                if data & 0xf == recv_tag {
+                    saw_recv = true;
+                    if cqe_buffer(flags).is_some() && !ring::cqe_buf_more(flags) {
+                        used_bufs += 1;
+                    }
+                }
+                self.on_cqe(data, res, flags, direct_send);
                 // A large batch takes milliseconds: loop timers due meanwhile run within it,
                 // every `TIMER_CHECK_EVENTS` completions, as on the epoll loop (ADR-216). What
                 // they send is submitted at once rather than after the batch.
@@ -1760,6 +1777,10 @@ impl Loop {
                     self.submit_sends();
                     let _ = self.ring.submit();
                 }
+            }
+            if saw_recv {
+                // How deep this batch reached into the provided buffers (ADR-233).
+                self.bufs.note_batch(used_bufs);
             }
             self.cqes = cqes;
             // Loop timers (ADR-103) before the commands: what they send posts wakes here.
@@ -1865,7 +1886,7 @@ impl Loop {
             let mut cqes = Vec::new();
             self.ring.reap_into(&mut cqes);
             for (data, res, flags) in cqes {
-                self.on_cqe(data, res, flags);
+                self.on_cqe(data, res, flags, false);
             }
         }
     }
@@ -1927,7 +1948,7 @@ impl Loop {
 
     // ---- completions ----------------------------------------------------------------------
 
-    fn on_cqe(&mut self, data: u64, res: i32, flags: u32) {
+    fn on_cqe(&mut self, data: u64, res: i32, flags: u32, direct_send: bool) {
         if !cqe_more(flags) {
             self.inflight = self.inflight.saturating_sub(1);
         }
@@ -1935,8 +1956,8 @@ impl Loop {
         match op {
             OP_WAKE => self.wake_armed = false,
             OP_ACCEPT => self.on_accept(Sock::of_id(id), res, flags),
-            OP_RECV => self.on_recv(id, 0, res, flags),
-            OP_RECV1 => self.on_recv(id, 1, res, flags),
+            OP_RECV => self.on_recv(id, 0, res, flags, direct_send),
+            OP_RECV1 => self.on_recv(id, 1, res, flags, direct_send),
             OP_POLL => self.on_poll(id),
             OP_RESET => self.on_reset_watch(id),
             OP_DGRAM => self.on_dgram(id as usize, res),
@@ -2103,7 +2124,7 @@ impl Loop {
         }
     }
 
-    fn on_recv(&mut self, id: u64, bgid: u16, res: i32, flags: u32) {
+    fn on_recv(&mut self, id: u64, bgid: u16, res: i32, flags: u32, direct_send: bool) {
         let bid = cqe_buffer(flags);
         if res == -ffi::ENOBUFS {
             // The ring ran dry: more buffers into circulation (ADR-233).
@@ -2156,7 +2177,16 @@ impl Loop {
                             self.held_in.entry(id).or_default().extend_from_slice(data);
                             lc.set(F_HELD_IN, true);
                         } else {
-                            done = feed(lc, data, id, &self.cfg, st, &mut self.clock, &mut self.rs);
+                            done = feed(
+                                lc,
+                                data,
+                                id,
+                                &self.cfg,
+                                st,
+                                &mut self.clock,
+                                &mut self.rs,
+                                direct_send,
+                            );
                             fed = true;
                         }
                     }
@@ -2199,6 +2229,7 @@ impl Loop {
                                 st,
                                 &mut self.clock,
                                 &mut self.rs,
+                                direct_send,
                             );
                             fed = true;
                         }
@@ -2267,6 +2298,7 @@ impl Loop {
                     &self.shared.stats,
                     &mut self.clock,
                     &mut self.rs,
+                    false,
                 );
                 fed = true;
                 off = end;
@@ -3503,11 +3535,14 @@ impl Loop {
     }
 
     fn fire_timers(&mut self) {
-        let idle = self.cfg.telemetry.live().idle_ms();
-        if self.wheel.is_empty() {
+        let Some(next) = self.wheel.next_deadline() else {
+            return;
+        };
+        let now = self.clock_tick();
+        if now < next {
             return;
         }
-        let now = self.tick();
+        let idle = self.cfg.telemetry.live().idle_ms();
         let mut due = Vec::new();
         self.wheel.advance(now, |id| due.push(id));
         for id in due {
