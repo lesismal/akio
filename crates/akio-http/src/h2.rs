@@ -831,11 +831,11 @@ impl Core {
     fn charge(&mut self, reset: bool) -> R<()> {
         let now = Instant::now();
         if reset && self.cfg.reset_rate > 0.0 && self.cfg.reset_rate.is_finite() {
-            let burst = if self.cfg.reset_burst > 0 {
+            let burst = f64::from(if self.cfg.reset_burst > 0 {
                 self.cfg.reset_burst
             } else {
                 self.cfg.max_resets.max(1)
-            } as f64;
+            });
             if let Some(last) = self.reset_refill_at {
                 let elapsed = now.duration_since(last).as_secs_f64();
                 self.reset_tokens = (self.reset_tokens + elapsed * self.cfg.reset_rate).min(burst);

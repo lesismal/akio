@@ -10,6 +10,8 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
 ### 新增
 
 - **akio-sys、akio-core、akio-epoll、akio-uring、akio**：新增
@@ -17,6 +19,11 @@ akio 的所有重要变更都记录在这里。格式遵循
   （底层由 `akio_sys::listen_with_options` 与 `akio_sys::set_tcp_user_timeout` 支持），
   使启用 `SO_REUSEPORT` 的每循环监听套接字可直接配置收发缓冲区与 `TCP_USER_TIMEOUT`，
   无需再退回单描述符 `Listener::tcp_from_std`。
+- **akio-http**：新增 `HttpConfig::max_chunks` 以限制单个 HTTP/1 分块请求体的非零分块总数
+  （超限返回 `413` / 投递 `BodyEvent::TooLarge`），新增 `H2Config::reset_burst` 与
+  `H2Config::reset_rate` 以令牌桶方式对 HTTP/2 流重置进行限速（超限回复
+  `GOAWAY ENHANCE_YOUR_CALM`），并公开 `Response::body_bytes` 与 `Response::set_body`
+  用于读取或替换内存响应体（同步清理已绑定的 `SharedBuf` / `FileBody`）。
 
 ### 性能优化
 
@@ -6630,6 +6637,7 @@ DynHandler}` 再导出、`akio_http::transport`、`akio_ws::WsSession`、
 `akio-timer`、`akio-pool`、`akio-epoll` 和 `akio-uring` 是内部 crate，自身不作 semver 承诺
 （见 docs/api-stability.zh-CN.md）。
 
-[Unreleased]: https://github.com/lesismal/akio/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/lesismal/akio/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/lesismal/akio/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lesismal/akio/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/lesismal/akio/releases/tag/v1.0.0-rc.1

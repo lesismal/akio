@@ -3289,7 +3289,7 @@ mod tests {
         // HEADERS missing mandatory pseudo-headers fails immediately (even without FIN).
         let mut hpayload = Vec::new();
         qpack::encode(
-            [(":method", "GET"), (":scheme", "https"), (":path", "/")].into_iter(),
+            [(":method", "GET"), (":scheme", "https"), (":path", "/")],
             &mut hpayload,
         );
         let mut headers_frame = Vec::new();

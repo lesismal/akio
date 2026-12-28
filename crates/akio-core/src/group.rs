@@ -164,9 +164,7 @@ impl TcpListenOptions {
     /// Whether no option is set.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.send_buffer.is_none()
-            && self.recv_buffer.is_none()
-            && self.tcp_user_timeout.is_none()
+        self.send_buffer.is_none() && self.recv_buffer.is_none() && self.tcp_user_timeout.is_none()
     }
 }
 

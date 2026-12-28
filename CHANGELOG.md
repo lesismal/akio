@@ -10,6 +10,8 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
 ### Added
 
 - **akio-sys, akio-core, akio-epoll, akio-uring, akio**: added
@@ -17,6 +19,11 @@ All notable changes to `akio` are documented here. The format follows
   (backed by `akio_sys::listen_with_options` and `akio_sys::set_tcp_user_timeout`) so
   per-loop `SO_REUSEPORT` listeners can configure socket buffers and `TCP_USER_TIMEOUT`
   without falling back to a single shared descriptor via `Listener::tcp_from_std`.
+- **akio-http**: added `HttpConfig::max_chunks` to bound total non-zero chunks per
+  HTTP/1 chunked request body (`413` / `BodyEvent::TooLarge`), `H2Config::reset_burst`
+  and `H2Config::reset_rate` for token-bucket HTTP/2 stream-reset rate limiting
+  (`GOAWAY ENHANCE_YOUR_CALM`), and `Response::body_bytes` / `Response::set_body` for
+  reading or replacing in-memory responses (clearing any `SharedBuf` / `FileBody`).
 
 ### Performance
 
@@ -8122,6 +8129,7 @@ Versioning: all crates are at `1.0.0-rc.1` and depend on each other with exact (
 `akio-sys`, `akio-buf`, `akio-timer`, `akio-pool`, `akio-epoll` and `akio-uring` are internal
 crates without a semver promise of their own (see docs/api-stability.md).
 
-[Unreleased]: https://github.com/lesismal/akio/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/lesismal/akio/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/lesismal/akio/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lesismal/akio/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/lesismal/akio/releases/tag/v1.0.0-rc.1

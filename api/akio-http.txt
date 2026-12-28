@@ -801,6 +801,7 @@ pub akio_http::message::Response::headers: akio_http::message::Headers
 pub akio_http::message::Response::status: u16
 pub akio_http::message::Response::trailers: core::option::Option<akio_http::message::Headers>
 impl akio_http::message::Response
+pub fn akio_http::message::Response::body_bytes(&self) -> &[u8]
 pub fn akio_http::message::Response::body_len(&self) -> u64
 pub fn akio_http::message::Response::date_header(&self) -> bool
 pub fn akio_http::message::Response::from_file(u16, &str, akio_http::message::FileBody) -> akio_http::message::Response
@@ -808,6 +809,7 @@ pub fn akio_http::message::Response::header(self, &str, impl core::convert::AsRe
 pub fn akio_http::message::Response::is_streaming(&self) -> bool
 pub fn akio_http::message::Response::keep_until_sent(&mut self, impl core::any::Any + core::marker::Send + core::marker::Sync)
 pub fn akio_http::message::Response::new(u16) -> akio_http::message::Response
+pub fn akio_http::message::Response::set_body(&mut self, alloc::vec::Vec<u8>)
 pub fn akio_http::message::Response::set_date_header(&mut self, bool)
 pub fn akio_http::message::Response::set_stream_coding(&mut self, core::option::Option<akio_http::Coding>)
 pub fn akio_http::message::Response::stream_coding(&self) -> core::option::Option<akio_http::Coding>
@@ -1368,6 +1370,8 @@ pub akio_http::H2Config::max_control_frames: u32
 pub akio_http::H2Config::max_header_list: u32
 pub akio_http::H2Config::max_pending_bytes: usize
 pub akio_http::H2Config::max_resets: u32
+pub akio_http::H2Config::reset_burst: u32
+pub akio_http::H2Config::reset_rate: f64
 pub akio_http::H2Config::reset_window: core::time::Duration
 pub akio_http::H2Config::stats: core::option::Option<akio_http::observe::H2Stats>
 impl core::clone::Clone for akio_http::H2Config
@@ -1451,6 +1455,7 @@ pub akio_http::HttpConfig::http1: bool
 pub akio_http::HttpConfig::idle_drain_grace: core::time::Duration
 pub akio_http::HttpConfig::keep_alive_timeout: core::option::Option<core::time::Duration>
 pub akio_http::HttpConfig::max_body_bytes: usize
+pub akio_http::HttpConfig::max_chunks: usize
 pub akio_http::HttpConfig::max_header_bytes: usize
 impl core::clone::Clone for akio_http::HttpConfig
 pub fn akio_http::HttpConfig::clone(&self) -> Self
@@ -1496,6 +1501,7 @@ pub akio_http::Response::headers: akio_http::message::Headers
 pub akio_http::Response::status: u16
 pub akio_http::Response::trailers: core::option::Option<akio_http::message::Headers>
 impl akio_http::message::Response
+pub fn akio_http::message::Response::body_bytes(&self) -> &[u8]
 pub fn akio_http::message::Response::body_len(&self) -> u64
 pub fn akio_http::message::Response::date_header(&self) -> bool
 pub fn akio_http::message::Response::from_file(u16, &str, akio_http::message::FileBody) -> akio_http::message::Response
@@ -1503,6 +1509,7 @@ pub fn akio_http::message::Response::header(self, &str, impl core::convert::AsRe
 pub fn akio_http::message::Response::is_streaming(&self) -> bool
 pub fn akio_http::message::Response::keep_until_sent(&mut self, impl core::any::Any + core::marker::Send + core::marker::Sync)
 pub fn akio_http::message::Response::new(u16) -> akio_http::message::Response
+pub fn akio_http::message::Response::set_body(&mut self, alloc::vec::Vec<u8>)
 pub fn akio_http::message::Response::set_date_header(&mut self, bool)
 pub fn akio_http::message::Response::set_stream_coding(&mut self, core::option::Option<akio_http::Coding>)
 pub fn akio_http::message::Response::stream_coding(&self) -> core::option::Option<akio_http::Coding>

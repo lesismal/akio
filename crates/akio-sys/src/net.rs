@@ -1015,8 +1015,8 @@ mod tests {
     #[test]
     fn listen_with_options_sets_buffers_and_user_timeout() {
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let l = listen_with_options(addr, false, 128, Some(16 << 10), Some(16 << 10), None)
-            .unwrap();
+        let l =
+            listen_with_options(addr, false, 128, Some(16 << 10), Some(16 << 10), None).unwrap();
         let (snd, rcv) = buffer_sizes(&l).unwrap();
         assert!(snd > 0 && rcv > 0);
         let res = set_tcp_user_timeout(&l, std::time::Duration::from_secs(2));
