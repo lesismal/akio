@@ -405,7 +405,7 @@ impl LoopShared {
         {
             let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
             q.push(cmd);
-            self.has_cmds.store(true, Ordering::Release);
+            self.has_cmds.store(true, Ordering::SeqCst);
         }
         if CURRENT_LOOP.with(Cell::get) == self.uid {
             // From the loop's own thread no wakeup is needed, but the post may come after the
@@ -413,7 +413,7 @@ impl LoopShared {
             // the loop drains again before it blocks, or the command would wait for whatever
             // wakes it next, on an idle loop never.
             self.self_posted.store(true, Ordering::Relaxed);
-        } else if !self.wake_pending.swap(true, Ordering::AcqRel) {
+        } else if !self.wake_pending.swap(true, Ordering::SeqCst) {
             self.waker.wake();
         }
     }
@@ -428,11 +428,11 @@ impl LoopShared {
             return;
         }
         q.push(cmd);
-        self.has_cmds.store(true, Ordering::Release);
+        self.has_cmds.store(true, Ordering::SeqCst);
         drop(q);
         if CURRENT_LOOP.with(Cell::get) == self.uid {
             self.self_posted.store(true, Ordering::Relaxed);
-        } else if !self.wake_pending.swap(true, Ordering::AcqRel) {
+        } else if !self.wake_pending.swap(true, Ordering::SeqCst) {
             self.waker.wake();
         }
     }
@@ -471,7 +471,7 @@ impl LoopShared {
     }
 
     pub(crate) fn take(&self) -> Vec<Cmd> {
-        self.wake_pending.store(false, Ordering::Release);
+        self.wake_pending.store(false, Ordering::SeqCst);
         self.self_posted.store(false, Ordering::Relaxed);
         let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
         self.has_cmds.store(false, Ordering::Relaxed);
@@ -484,9 +484,18 @@ impl LoopShared {
     pub(crate) fn take_into(&self, batch: &mut Vec<Cmd>) {
         debug_assert!(batch.is_empty());
         if !self.has_cmds.load(Ordering::Acquire) {
-            return;
+            if !self.wake_pending.load(Ordering::Acquire) {
+                return;
+            }
+            // A waker can fire after the command that triggered it was already drained; clear
+            // `wake_pending` before re-checking `has_cmds` (SeqCst pair with `post`'s
+            // `has_cmds.store` -> `wake_pending.swap`) so future posters still wake the loop.
+            self.wake_pending.store(false, Ordering::SeqCst);
+            if !self.has_cmds.load(Ordering::SeqCst) {
+                return;
+            }
         }
-        self.wake_pending.store(false, Ordering::Release);
+        self.wake_pending.store(false, Ordering::SeqCst);
         self.self_posted.store(false, Ordering::Relaxed);
         let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
         self.has_cmds.store(false, Ordering::Relaxed);
@@ -2127,5 +2136,27 @@ mod tests {
             );
         }));
         assert!(r.is_ok(), "the callback panic must not unwind the loop");
+    }
+
+    #[test]
+    fn take_into_clears_stale_wake_pending() {
+        let poller = Poller::new().unwrap();
+        let pool = Pool::new(akio_core::PoolConfig::default());
+        let cfg = Config::default();
+        let meta = akio_core::LoopMeta::new("test", None, 0);
+        let sh = LoopShared::new(&poller, pool, &cfg, meta).unwrap();
+
+        // Simulate a poster preempted between unlocking `cmds` and setting `wake_pending`:
+        // the loop drains `cmds` (clearing `has_cmds`), then the poster sets `wake_pending`
+        // and triggers the waker. The loop's next `take_into` sees `has_cmds == false` and
+        // must still clear `wake_pending` so subsequent posts wake the poller.
+        sh.wake_pending.store(true, Ordering::Release);
+        let mut batch = Vec::new();
+        sh.take_into(&mut batch);
+        assert!(batch.is_empty());
+        assert!(
+            !sh.wake_pending.load(Ordering::Acquire),
+            "take_into left wake_pending wedged at true"
+        );
     }
 }

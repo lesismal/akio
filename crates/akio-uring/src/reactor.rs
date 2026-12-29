@@ -1046,7 +1046,7 @@ impl LoopShared {
         {
             let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
             q.push(cmd);
-            self.has_cmds.store(true, Ordering::Release);
+            self.has_cmds.store(true, Ordering::SeqCst);
         }
         if CURRENT_LOOP.with(Cell::get) == self.uid {
             // From the loop's own thread no wake-up is needed, but the post may come after the
@@ -1054,7 +1054,7 @@ impl LoopShared {
             // the loop drains again before it blocks, or the command would wait for whatever
             // wakes it next, on an idle loop never.
             self.self_posted.store(true, Ordering::Relaxed);
-        } else if !self.wake_pending.swap(true, Ordering::AcqRel) {
+        } else if !self.wake_pending.swap(true, Ordering::SeqCst) {
             self.waker.wake();
         }
     }
@@ -1080,7 +1080,7 @@ impl LoopShared {
     }
 
     fn take(&self) -> Vec<Cmd> {
-        self.wake_pending.store(false, Ordering::Release);
+        self.wake_pending.store(false, Ordering::SeqCst);
         self.self_posted.store(false, Ordering::Relaxed);
         let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
         self.has_cmds.store(false, Ordering::Relaxed);
@@ -1093,9 +1093,18 @@ impl LoopShared {
     fn take_into(&self, batch: &mut Vec<Cmd>) {
         debug_assert!(batch.is_empty());
         if !self.has_cmds.load(Ordering::Acquire) {
-            return;
+            if !self.wake_pending.load(Ordering::Acquire) {
+                return;
+            }
+            // A waker can fire after the command that triggered it was already drained; clear
+            // `wake_pending` before re-checking `has_cmds` (SeqCst pair with `post`'s
+            // `has_cmds.store` -> `wake_pending.swap`) so future posters still wake the loop.
+            self.wake_pending.store(false, Ordering::SeqCst);
+            if !self.has_cmds.load(Ordering::SeqCst) {
+                return;
+            }
         }
-        self.wake_pending.store(false, Ordering::Release);
+        self.wake_pending.store(false, Ordering::SeqCst);
         self.self_posted.store(false, Ordering::Relaxed);
         let mut q = self.cmds.lock().unwrap_or_else(|p| p.into_inner());
         self.has_cmds.store(false, Ordering::Relaxed);
