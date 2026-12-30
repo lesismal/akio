@@ -292,6 +292,7 @@ fn a_zero_byte_completion_is_an_error() {
 
 #[cfg(unix)]
 #[test]
+#[cfg_attr(miri, ignore = "calls Linux sendfile syscall")]
 fn a_file_goes_out_with_sendfile_between_ring_sends() {
     let (c, _link, mut peer) = conn(true);
     let path = std::env::temp_dir().join(format!("akio-ring-send-{}", std::process::id()));
