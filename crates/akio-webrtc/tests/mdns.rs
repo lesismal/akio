@@ -886,6 +886,8 @@ fn ipv4_queries_are_placed_on_the_interface_they_arrived_on() {
     // Linux does (as a host with two interfaces on one prefix may).
     let ask = |from: Ipv4Addr, out: u32| -> std::io::Result<Option<SocketAddr>> {
         let s = akio_sys::listen_udp((from, PORT).into(), true)?;
+        // RFC 6762 §11: mDNS sources must send with TTL 255.
+        s.set_multicast_ttl_v4(255)?;
         akio_sys::send_to_on(&s, &q, MULTICAST_V4, out)?;
         let mut answered = None;
         recv_v4_within(&raw, Duration::from_millis(1500), |src, m| {

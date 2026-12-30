@@ -362,12 +362,20 @@ pub mod http {
                     }
                 }
                 "port" => port = Some(txt.parse().map_err(|_| "invalid port")?),
-                "key" if !txt.is_empty() => {
-                    // Our client writes the key in hex; other clients send decimal.
+                "key" if !raw.is_empty() => {
+                    // Our client writes the key in hex; some clients send decimal, and others
+                    // (e.g. aria2) send arbitrary opaque bytes/strings per BEP 3.
                     req.key = txt
                         .parse::<u32>()
                         .or_else(|_| u32::from_str_radix(txt.trim_start_matches("0x"), 16))
-                        .map_err(|_| "invalid number")?;
+                        .unwrap_or_else(|_| {
+                            let mut h: u32 = 0x811c_9dc5;
+                            for &b in &raw {
+                                h ^= u32::from(b);
+                                h = h.wrapping_mul(0x0100_0193);
+                            }
+                            h.max(1)
+                        });
                 }
                 "uploaded" if !txt.is_empty() => req.uploaded = num(&txt)?,
                 "downloaded" if !txt.is_empty() => req.downloaded = num(&txt)?,

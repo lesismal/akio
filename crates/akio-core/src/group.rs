@@ -656,12 +656,12 @@ impl UdpBinding {
     pub fn send_to(&self, data: &[u8], addr: SocketAddr) -> io::Result<()> {
         // macOS: not while `send_to_on` has switched the multicast interface (akio-sys).
         let _g = akio_sys::multicast_send_guard(&addr);
-        let mut retried = false;
+        let mut retries = 0u8;
         loop {
             match self.sock.send_to(data, addr) {
                 Ok(_) => return Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if !retried && self.pending_icmp(&e) => retried = true,
+                Err(e) if retries < 8 && self.pending_icmp(&e) => retries += 1,
                 Err(e) => return Err(e),
             }
         }
