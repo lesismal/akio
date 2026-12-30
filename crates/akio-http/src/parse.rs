@@ -677,14 +677,21 @@ mod tests {
             }
             Ok(None)
         };
-        for at in 1..head.len() {
+        let step = if cfg!(miri) {
+            (head.len() / 16).max(1)
+        } else {
+            1
+        };
+        for at in (1..head.len()).step_by(step) {
             assert_eq!(
                 fed(&mut [at, head.len()].into_iter()),
                 once,
                 "split at {at}"
             );
         }
-        assert_eq!(fed(&mut (1..=head.len())), once, "one byte at a time");
+        if !cfg!(miri) {
+            assert_eq!(fed(&mut (1..=head.len())), once, "one byte at a time");
+        }
     }
 
     /// A head of more fields than the 32 tried first is parsed, or refused past the limit,

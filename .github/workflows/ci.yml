@@ -204,7 +204,7 @@ jobs:
     # too slow under Miri (akio-ws's large deflate round trips, exhaustive split loops,
     # akio-ebpf's interpreter sweeps).
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       # rust-toolchain.toml pins stable; override it for this job.
       RUSTUP_TOOLCHAIN: nightly
