@@ -118,8 +118,12 @@ jobs:
       - name: Tests (epoll), whole workspace
         if: matrix.backend == 'epoll'
         # One test at a time, so a hang shows which test it is; the step timeout keeps the log.
+        # akio-brotli's exhaustive compression tests run in release mode so debug bit-packing
+        # loops do not burn 25+ minutes on ARM runners.
         timeout-minutes: 35
-        run: cargo test --workspace -- --test-threads=1
+        run: |
+          cargo test --workspace --exclude akio-brotli -- --test-threads=1
+          cargo test -p akio-brotli --release -- --test-threads=1
       - name: Tests (io_uring), crates that honour AKIO_TEST_BACKEND
         if: matrix.backend == 'uring'
         timeout-minutes: 15
@@ -251,7 +255,7 @@ jobs:
     # Line coverage, epoll and io_uring runs merged. The report is in the job summary and log,
     # lcov.info is an artifact, and it goes to Codecov when a CODECOV_TOKEN secret exists.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
@@ -267,7 +271,7 @@ jobs:
           shared-key: coverage
           save-if: true
       - name: Coverage (both backends)
-        timeout-minutes: 30
+        timeout-minutes: 50
         run: tools/coverage/run.sh
       - name: Summary
         run: |

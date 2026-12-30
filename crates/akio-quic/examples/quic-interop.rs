@@ -24,7 +24,7 @@
 //! in that version. `alpn P` uses ALPN `P` instead of `echo`, and `handshake-only` (client)
 //! stops after the handshake: a check against servers of another protocol (ngtcp2's HTTP/3).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -82,6 +82,31 @@ impl QuicHandler for Hq {
 #[derive(Default)]
 struct Echo {
     early_seen: bool,
+    pending: HashMap<StreamId, (VecDeque<Bytes>, bool)>,
+}
+impl Echo {
+    fn drain(&mut self, c: &Connection, id: StreamId) {
+        let Some((q, fin)) = self.pending.get_mut(&id) else {
+            return;
+        };
+        while let Some(chunk) = q.front().cloned() {
+            match c.send(id, chunk) {
+                Ok(()) => {
+                    q.pop_front();
+                }
+                Err(akio_quic::Error::Overloaded) => return,
+                Err(_) => {
+                    self.pending.remove(&id);
+                    return;
+                }
+            }
+        }
+        let send_fin = *fin;
+        self.pending.remove(&id);
+        if send_fin {
+            let _ = c.finish(id);
+        }
+    }
 }
 impl QuicHandler for Echo {
     fn on_connected(&mut self, c: &Connection) {
@@ -92,10 +117,32 @@ impl QuicHandler for Echo {
             self.early_seen = true;
             println!("0-RTT stream from {}", c.remote_addr());
         }
-        let _ = c.send(id, data);
+        if let Some((q, pending_fin)) = self.pending.get_mut(&id) {
+            if !data.is_empty() {
+                q.push_back(data);
+            }
+            *pending_fin |= fin;
+            self.drain(c, id);
+            return;
+        }
+        if !data.is_empty() {
+            match c.send(id, data.clone()) {
+                Ok(()) => {}
+                Err(akio_quic::Error::Overloaded) => {
+                    let mut q = VecDeque::new();
+                    q.push_back(data);
+                    self.pending.insert(id, (q, fin));
+                    return;
+                }
+                Err(_) => return,
+            }
+        }
         if fin {
             let _ = c.finish(id);
         }
+    }
+    fn on_stream_writable(&mut self, c: &Connection, id: StreamId) {
+        self.drain(c, id);
     }
     fn on_datagram(&mut self, c: &Connection, data: Bytes) {
         let _ = c.send_datagram(data);

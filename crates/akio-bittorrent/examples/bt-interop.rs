@@ -122,6 +122,7 @@ fn client(dir: &str, listen: &str, o: &Opts) -> Client {
     c.dht = !o.no_dht;
     c.dht_bootstrap = o.bootstrap.clone();
     c.lsd = o.lsd;
+    c.filter = Some(Arc::new(|_| true));
     c.rate_limits = RateLimits::new(o.up_limit, o.down_limit);
     c.on_event = Some(Arc::new(|ih, e| match e {
         TorrentEvent::PieceVerified(_) => {}

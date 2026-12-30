@@ -519,20 +519,10 @@ impl WhipServer {
             state: Mutex::new(WaitState::default()),
             auth,
         });
-        {
-            let mut map = lock(&self.0.waiters);
-            let closed = self.0.closed.load(Ordering::Acquire);
-            if closed || map.len() >= cfg.max_play_waiters {
-                drop(map);
-                let e = if closed {
-                    HubError::Closed
-                } else {
-                    HubError::Limit
-                };
-                return d.respond(self.error_response(&WhipError::Hub(e)));
-            }
-            map.insert(id, w.clone());
-        }
+        let path = info.path.clone();
+        let mut opts = SubscribeOptions::new(info.peer.clone());
+        opts.start_wait = Some(cfg.play_wait);
+        opts.no_gop_cache = true;
         // A client that goes away frees its place (and its subscription) at once.
         let (srv, weak) = (Arc::downgrade(&self.0), Arc::downgrade(&w));
         d.on_gone(move || {
@@ -540,11 +530,27 @@ impl WhipServer {
                 drop(WhipServer(srv).finish(&w));
             }
         });
-        let path = info.path.clone();
-        let mut opts = SubscribeOptions::new(info.peer.clone());
-        opts.start_wait = Some(cfg.play_wait);
-        opts.no_gop_cache = true;
+        // Store the detached request before making `w` visible in `waiters`, so a concurrent
+        // `close_all()` always finds `held` populated and answers it with 503.
         lock(&w.state).held = Some((d, info));
+        {
+            let mut map = lock(&self.0.waiters);
+            let closed = self.0.closed.load(Ordering::Acquire);
+            if closed || map.len() >= cfg.max_play_waiters {
+                drop(map);
+                let held = lock(&w.state).held.take();
+                if let Some((d, _)) = held {
+                    let e = if closed {
+                        HubError::Closed
+                    } else {
+                        HubError::Limit
+                    };
+                    d.respond(self.error_response(&WhipError::Hub(e)));
+                }
+                return;
+            }
+            map.insert(id, w.clone());
+        }
         let sink = WaitSink {
             srv: Arc::downgrade(&self.0),
             waiter: Arc::downgrade(&w),

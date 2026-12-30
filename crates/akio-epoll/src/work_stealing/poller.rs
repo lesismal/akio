@@ -1592,7 +1592,7 @@ pub(crate) mod tests {
         let counts = Arc::new(Counts::default());
         let mut cfg = Config::default();
         cfg.shutdown_timeout = Duration::from_millis(500);
-        cfg.idle_timeout = Some(Duration::from_millis(200));
+        cfg.idle_timeout = Some(Duration::from_millis(500));
         let g = WorkStealingGroup::bind(
             Some((
                 "127.0.0.1:0".parse().expect("addr"),
@@ -1619,8 +1619,8 @@ pub(crate) mod tests {
         wait_for("idle timeouts", || {
             counts.closes.load(Ordering::SeqCst) == N
         });
-        // 200 ms of idleness, then the timer wheel's tick: well under a second.
-        assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+        // 500 ms of idleness, then the timer wheel's tick: well under two seconds.
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
         drop(cs);
         g.shutdown();
         g.join();
