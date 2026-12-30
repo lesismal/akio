@@ -95,6 +95,10 @@ fn rejects_bad_json() {
 /// X-886befd4e1: the value count is bounded, so a body of tiny elements cannot
 /// amplify into an unbounded allocation (array elements and object members alike).
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "parses 65,536 JSON values six times; too slow under Miri"
+)]
 fn tree_parse_bounds_the_value_count() {
     let at_limit = format!("[{}]", vec!["1"; 65_536].join(","));
     assert!(tree::parse(&at_limit).is_ok());
