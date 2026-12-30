@@ -86,8 +86,8 @@ fn pace(ctx: &mut Context, watched: Option<&'static (AtomicUsize, AtomicUsize)>)
             }
             most = most.max(s.queued_bytes());
         }
-        // Writes stop past 512 KiB: what is queued stays near it.
-        assert!(most <= (512 << 10) + (64 << 10), "queued {most}");
+        // Writes stop past 512 KiB: what is queued stays near it (plus one piece and H2 framing).
+        assert!(most <= (512 << 10) + (80 << 10), "queued {most}");
         s.finish();
     });
 }

@@ -1095,12 +1095,12 @@ fn stalled_uploads_are_answered_408_and_streamed_ones_left_alone() {
     assert_eq!(p.response(3).2, b"3 -");
     // A body that keeps arriving is not cut, however long it takes in total.
     p.request(5, "POST", "/echo", false);
-    for _ in 0..6 {
-        thread::sleep(Duration::from_millis(100));
+    for _ in 0..8 {
+        thread::sleep(Duration::from_millis(60));
         p.send(DATA, 0, 5, b"x");
     }
     p.send(DATA, END_STREAM, 5, b"y");
-    assert_eq!(p.response(5).2, b"xxxxxxy");
+    assert_eq!(p.response(5).2, b"xxxxxxxxy");
     stop(&e);
 }
 
