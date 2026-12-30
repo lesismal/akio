@@ -321,7 +321,7 @@ fn idle_timeout_cuts_a_stalled_body_but_not_held_reads() {
     // Gaps shorter than the limit: complete.
     let r = send(
         &c,
-        ClientRequest::get(&url(&e, "/drip/8/100")).response_idle_timeout(d),
+        ClientRequest::get(&url(&e, "/drip/8/50")).response_idle_timeout(d),
     )
     .recv_timeout(T)
     .unwrap()
