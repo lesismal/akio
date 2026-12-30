@@ -516,7 +516,10 @@ mod tests {
         for i in 0..100 {
             f.log(&Record::new(Level::Info, "t", format_args!("line {i}")));
         }
-        assert!(t0.elapsed() < Duration::from_secs(1), "never blocked");
+        assert!(
+            t0.elapsed() < Duration::from_secs(if cfg!(miri) { 30 } else { 1 }),
+            "never blocked"
+        );
         // The writer holds at most one batch; the queue at most 8 lines.
         let dropped = f.dropped();
         assert!(

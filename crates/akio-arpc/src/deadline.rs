@@ -405,7 +405,8 @@ mod tests {
         let s = Service::new(); // private instance: other tests share the global one
         let held = Arc::new(());
         let far = Instant::now() + Duration::from_secs(24 * 3600);
-        for _ in 0..100_000 {
+        let n = if cfg!(miri) { 200 } else { 100_000 };
+        for _ in 0..n {
             let h = held.clone();
             let t = s.schedule(far, Box::new(move || drop(h)));
             s.cancel(&t);
