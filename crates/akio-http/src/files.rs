@@ -3172,8 +3172,9 @@ mod tests {
     #[test]
     fn shards_hold_their_bounds_under_concurrent_fills() {
         let dir = scratch("concurrent");
+        let nfiles = if cfg!(miri) { 24 } else { 400 };
         let paths: Arc<Vec<PathBuf>> = Arc::new(
-            (0..400)
+            (0..nfiles)
                 .map(|i| {
                     let p = dir.join(format!("f{i}.bin"));
                     // Small files in memory, and every fifth one large, kept open.
@@ -3189,12 +3190,14 @@ mod tests {
             .max_cache_bytes(256 << 10)
             .max_open_files(8);
         assert_eq!(f.inner.shards.len(), 8);
-        let threads: Vec<_> = (0..8u64)
+        let nthreads = if cfg!(miri) { 2u64 } else { 8 };
+        let iters = if cfg!(miri) { 40 } else { 2_000 };
+        let threads: Vec<_> = (0..nthreads)
             .map(|t| {
                 let (inner, paths) = (f.inner.clone(), paths.clone());
                 std::thread::spawn(move || {
                     let mut x = t + 1;
-                    for _ in 0..2_000 {
+                    for _ in 0..iters {
                         x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                         let p = &paths[(x >> 33) as usize % paths.len()];
                         let md = fs::metadata(p).unwrap();
