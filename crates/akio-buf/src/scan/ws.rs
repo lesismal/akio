@@ -1237,22 +1237,25 @@ mod tests {
 
         // All 65,536 2-byte pairs at boundaries 0, 15, 31, 32, 63 (and at the very end of a
         // 32-byte and 34-byte buffer so trailing incomplete pairs are checked too).
-        for &(len, pos) in &[
-            (32usize, 30),
-            (32, 31 - 1),
-            (34, 31),
-            (66, 31),
-            (66, 63),
-            (20, 15),
-        ] {
-            let mut buf = vec![b'a'; len];
-            for b0 in 0..=255u8 {
-                buf[pos] = b0;
-                for b1 in 0..=255u8 {
-                    buf[pos + 1] = b1;
-                    let got = utf8_valid_prefix(&buf);
-                    let want = std_utf8_prefix(&buf);
-                    assert_eq!(got, want, "2-byte ({b0:#x}, {b1:#x}) len={len} pos={pos}");
+        // Too slow under the Miri interpreter (~400k iterations); covered natively.
+        if !cfg!(miri) {
+            for &(len, pos) in &[
+                (32usize, 30),
+                (32, 31 - 1),
+                (34, 31),
+                (66, 31),
+                (66, 63),
+                (20, 15),
+            ] {
+                let mut buf = vec![b'a'; len];
+                for b0 in 0..=255u8 {
+                    buf[pos] = b0;
+                    for b1 in 0..=255u8 {
+                        buf[pos + 1] = b1;
+                        let got = utf8_valid_prefix(&buf);
+                        let want = std_utf8_prefix(&buf);
+                        assert_eq!(got, want, "2-byte ({b0:#x}, {b1:#x}) len={len} pos={pos}");
+                    }
                 }
             }
         }
@@ -1340,7 +1343,8 @@ mod tests {
             x
         };
         let alphabet: &[&str] = &["a", "Z", "0", " ", "é", "Ж", "中", "€", "🚀", "😀"];
-        for case in 0..500 {
+        let cases = if cfg!(miri) { 20 } else { 500 };
+        for case in 0..cases {
             let target_len = (next() as usize) % 512;
             let mut buf = Vec::with_capacity(target_len + 8);
             // Alternate ASCII runs (long enough to hit 128B fast-skip) and multi-byte chars.

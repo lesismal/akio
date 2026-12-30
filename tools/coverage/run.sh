@@ -13,7 +13,8 @@ IGNORE='(/tests/|/examples/|/benches/|tools/)'
 
 cargo llvm-cov clean --workspace
 echo "== tests, epoll/kqueue backend"
-cargo llvm-cov --no-report --workspace -- --test-threads=1
+cargo llvm-cov --no-report --workspace --exclude akio-brotli -- --test-threads=1
+cargo llvm-cov --no-report -p akio-brotli --release -- --test-threads=1
 if [ "$(uname -s)" = Linux ]; then
   # The crates whose tests honour AKIO_TEST_BACKEND.
   echo "== tests, io_uring backend"

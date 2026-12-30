@@ -1,1 +1,4 @@
 # ThreadSanitizer suppressions (tools/sanitizers/README.md). Every entry needs a reason.
+
+# Process-lifetime global watchdog thread for `akio-pool`; intentionally never joined on exit.
+thread:akio_pool::watch::register

@@ -1162,7 +1162,16 @@ fn slow_readers_hold_no_worker_of_a_given_pool() {
     std::thread::sleep(Duration::from_millis(300));
     let t0 = std::time::Instant::now();
     assert_eq!(s.req("PUT", "/other", &[], b"x").status, 201);
-    assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+    let scale: u64 = std::env::var("AKIO_TEST_TIMEOUT_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(1);
+    assert!(
+        t0.elapsed() < Duration::from_secs(scale),
+        "{:?}",
+        t0.elapsed()
+    );
     for mut c in slow {
         c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut all = Vec::new();
