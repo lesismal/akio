@@ -1,1 +1,6 @@
 # LeakSanitizer suppressions (tools/sanitizers/README.md). Every entry needs a reason.
+
+# `#[should_panic]` tests in akio-http::json intentionally unwind without freeing test strings.
+leak:akio_http::json::tests::
+# Shared work-stealing group state referenced by process-lifetime test engines.
+leak:WorkStealingGroup::shared

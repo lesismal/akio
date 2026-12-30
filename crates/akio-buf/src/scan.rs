@@ -406,9 +406,20 @@ mod tests {
     /// vector paths agree with the byte loop.
     #[test]
     fn every_byte_every_position() {
-        for len in [0usize, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100] {
-            for pos in 0..len {
-                for c in 0..=255u8 {
+        let lens: &[usize] = if cfg!(miri) {
+            &[0, 1, 16, 33]
+        } else {
+            &[0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100]
+        };
+        let bytes: Vec<u8> = if cfg!(miri) {
+            vec![0, b'\t', b'\n', b'\r', b' ', b'!', b'a', 0x7e, 0x7f, 0xff]
+        } else {
+            (0..=255u8).collect()
+        };
+        for &len in lens {
+            let pos_step = if cfg!(miri) { (len / 4).max(1) } else { 1 };
+            for pos in (0..len).step_by(pos_step) {
+                for &c in &bytes {
                     let mut b = vec![b'a'; len];
                     b[pos] = c;
                     let mut v = vec![b' '; len];
@@ -432,9 +443,20 @@ mod tests {
     /// position.
     #[test]
     fn strings() {
-        for len in [0usize, 1, 16, 17, 40, 64, 65, 130] {
-            for pos in 0..len {
-                for c in 0..=255u8 {
+        let lens: &[usize] = if cfg!(miri) {
+            &[0, 1, 17, 40]
+        } else {
+            &[0, 1, 16, 17, 40, 64, 65, 130]
+        };
+        let bytes: Vec<u8> = if cfg!(miri) {
+            vec![0, b'\t', b'\n', b' ', b'!', b'a', 0x7e, 0x7f, 0x80, 0xff]
+        } else {
+            (0..=255u8).collect()
+        };
+        for &len in lens {
+            let pos_step = if cfg!(miri) { (len / 4).max(1) } else { 1 };
+            for pos in (0..len).step_by(pos_step) {
+                for &c in &bytes {
                     let mut b = vec![b'a'; len];
                     b[pos] = c;
                     let tok = tchar_str(&b, 0);
@@ -465,9 +487,11 @@ mod tests {
     /// Two stopping bytes: the first one wins, on every path.
     #[test]
     fn first_of_two() {
-        for len in [40usize, 70, 130] {
-            for p in 0..len {
-                for q in p..len {
+        let lens: &[usize] = if cfg!(miri) { &[40] } else { &[40, 70, 130] };
+        let step = if cfg!(miri) { 7 } else { 1 };
+        for &len in lens {
+            for p in (0..len).step_by(step) {
+                for q in (p..len).step_by(step) {
                     let mut b = vec![b'x'; len];
                     b[p] = b' ';
                     b[q] = 0x7f;

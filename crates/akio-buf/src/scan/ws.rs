@@ -1089,8 +1089,14 @@ mod tests {
     #[test]
     fn unmask_all_lengths_alignments_and_positions() {
         let mask = [0x37, 0xfa, 0x21, 0x3d];
-        let mut lengths: Vec<usize> = (0..=260).collect();
-        lengths.extend([511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097, 65_536]);
+        let mut lengths: Vec<usize> = if cfg!(miri) {
+            vec![0, 1, 7, 15, 16, 17, 31, 32, 33, 64, 65, 129]
+        } else {
+            let mut v: Vec<usize> = (0..=260).collect();
+            v.extend([511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097, 65_536]);
+            v
+        };
+        let _ = &mut lengths;
 
         let max_len = *lengths.last().unwrap();
         let backing: Vec<u8> = (0..max_len + 32)
@@ -1179,9 +1185,14 @@ mod tests {
     fn fused_unmask_text_every_position() {
         let mask = [0x91, 0x22, 0x83, 0x44];
         let mut dst = Vec::new();
-        for len in [
-            0usize, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 260,
-        ] {
+        let lens: &[usize] = if cfg!(miri) {
+            &[0, 1, 16, 33, 65]
+        } else {
+            &[
+                0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 260,
+            ]
+        };
+        for &len in lens {
             // Pure ASCII
             let plain = vec![b'x'; len];
             let masked = naive_unmask(&plain, mask, 0);

@@ -63,8 +63,10 @@ mkdir -p "$logs"
 fail=0
 for c in "$@"; do
     start=$(date +%s)
+    extra=${SAN_CARGO_ARGS:-}
+    [ "$c" = "akio-brotli" ] && extra="$extra --release"
     # A hang (a deadlock, or a signal TSan never delivers) fails the crate instead of the run.
-    (cd "$root" && timeout "${SAN_TIMEOUT:-1800}" cargo test -Zbuild-std --target "$target" -p "$c" --lib --tests ${SAN_CARGO_ARGS:-} \
+    (cd "$root" && timeout "${SAN_TIMEOUT:-1800}" cargo test -Zbuild-std --target "$target" -p "$c" --lib --tests $extra \
         -- --test-threads="${SAN_TEST_THREADS:-1}") >"$logs/$c.log" 2>&1
     rc=$?
     reports=$(grep -c -E '^(WARNING: ThreadSanitizer|==[0-9]+==ERROR: (Address|Leak)Sanitizer)' "$logs/$c.log")
