@@ -1526,7 +1526,8 @@ mod tests {
         // 1) Identical refs across many chunks hit the memo cache: lookup is called only once.
         let hash = [0x77u8; 32];
         let mut cw = ContainerWriter::new(Level::new(1));
-        for _ in 0..50 {
+        let chunks = if cfg!(miri) { 4 } else { 50 };
+        for _ in 0..chunks {
             cw.add_with_shared_dictionary("", &prefix[..128], &shared, &hash);
         }
         let packed = cw.finish();
@@ -1536,7 +1537,7 @@ mod tests {
             (h == &hash).then(|| ser.clone())
         })
         .unwrap();
-        assert_eq!(res.len(), 50);
+        assert_eq!(res.len(), chunks);
         assert_eq!(lookups, 1);
 
         // 2) Distinct compound ref lists referencing the same large resource are bounded by budget.

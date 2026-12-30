@@ -1040,12 +1040,14 @@ mod tests {
     #[test]
     fn codes_round_trip() {
         let mut x = 99u64;
-        for round in 0..300 {
+        let rounds = if cfg!(miri) { 10 } else { 300 };
+        let max_n = if cfg!(miri) { 256 } else { 5000 };
+        for round in 0..rounds {
             x ^= x << 13;
             x ^= x >> 7;
             x ^= x << 17;
             let alphabet = 2 + (x % 255) as usize;
-            let n = 6 + (x >> 9) as usize % 5000;
+            let n = 6 + (x >> 9) as usize % max_n;
             let skew = 1 + (x >> 20) % 6;
             let data: Vec<u8> = (0..n)
                 .map(|i| {

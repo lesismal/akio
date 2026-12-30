@@ -61,6 +61,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "large level-11 compression corpus is too slow under Miri"
+    )]
     fn bmi2_and_portable_agree() {
         for data in inputs() {
             for level in [0, 1, 5, 11] {

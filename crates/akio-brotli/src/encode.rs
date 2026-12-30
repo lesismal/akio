@@ -3448,7 +3448,8 @@ mod tests {
     /// tables and the order of the specification give.
     #[test]
     fn command_codes_match_the_tables() {
-        for n in 0..100_000usize {
+        let max_n = if cfg!(miri) { 1024 } else { 100_000 };
+        for n in 0..max_n {
             let ic = INS_BASE.partition_point(|&b| b as usize <= n) - 1;
             assert_eq!(ins_code(n), ic, "insert {n}");
             let cc = COPY_BASE.partition_point(|&b| b as usize <= n).max(1) - 1;
@@ -3475,7 +3476,8 @@ mod tests {
         }
         // Short distance codes: the first match in the order of section 4.
         let mut x = 0x9E37_79B9u32;
-        for _ in 0..200_000 {
+        let short_iters = if cfg!(miri) { 500 } else { 200_000 };
+        for _ in 0..short_iters {
             x ^= x << 13;
             x ^= x >> 17;
             x ^= x << 5;
@@ -3517,7 +3519,8 @@ mod tests {
         };
         let mut runs = Vec::new();
         let mut good = Vec::new();
-        for case in 0..20_000 {
+        let cases = if cfg!(miri) { 60 } else { 20_000 };
+        for case in 0..cases {
             let size = [8, 26, 64, 74, 256, 704][case % 6];
             let density = 1 + rnd(100);
             let mut h: Vec<u32> = (0..size)
@@ -3562,6 +3565,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "allocates 64 MiB dictionary, too slow under Miri")]
     fn dictionary_distances_fit_the_distance_alphabet() {
         // A raw dictionary larger than the largest distance the distance symbols can code.
         let dict = 1usize << 26;
@@ -3574,6 +3578,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "compresses 100 KiB up to level 11, too slow under Miri"
+    )]
     fn block_types() {
         let data = interleaved(100_000);
         for level in [4, 5, 9, 10, 11] {

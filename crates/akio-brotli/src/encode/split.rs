@@ -1015,7 +1015,7 @@ mod tests {
 
     #[test]
     fn clustering_many_histograms_stays_bounded() {
-        let n = 2048;
+        let n = if cfg!(miri) { 64 } else { 2048 };
         let mut input = Vec::with_capacity(n);
         for i in 0..n {
             let mut h = Histo::new(16);

@@ -277,6 +277,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "wall-clock timer ordering is non-deterministic under Miri"
+    )]
     fn fires_in_order_and_cancel_frees_the_entry() {
         let (tx, rx) = mpsc::channel();
         let now = Instant::now();
@@ -308,8 +312,9 @@ mod tests {
         Timer::at(t0 + Duration::from_millis(10), move || {
             let _ = tx.send(());
         });
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(t0.elapsed() < Duration::from_secs(1));
+        rx.recv_timeout(Duration::from_secs(if cfg!(miri) { 10 } else { 2 }))
+            .unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(if cfg!(miri) { 5 } else { 1 }));
         far.cancel();
     }
 

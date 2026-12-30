@@ -2702,7 +2702,8 @@ mod tests {
     #[test]
     fn settings_duplicates_are_found_in_linear_time() {
         let mut p = Vec::new();
-        for id in 0..20_000u64 {
+        let n = if cfg!(miri) { 200 } else { 20_000 };
+        for id in 0..n {
             // Reserved identifiers (0x1f * N + 0x21), all distinct.
             frame::put_varint(&mut p, 0x1f * id + 0x21);
             frame::put_varint(&mut p, 0);
@@ -2770,6 +2771,7 @@ mod tests {
     /// A file body is read as the client takes it: a client that goes away midway leaves at
     /// most the stream's send buffer and a piece or two read ahead of what it acknowledged.
     #[test]
+    #[cfg_attr(miri, ignore = "uses real UDP sockets")]
     fn file_reads_follow_the_peer() {
         use std::sync::atomic::AtomicU64;
         let _one = lock(&FILE_TESTS);
@@ -2828,6 +2830,7 @@ mod tests {
     /// resumed work, which is not turned away, never done on the thread that found the pool
     /// busy (the connection's I/O thread), and the response goes on once the thread is free.
     #[test]
+    #[cfg_attr(miri, ignore = "uses real UDP sockets")]
     fn file_reads_wait_for_a_full_pool() {
         use std::sync::atomic::AtomicU64;
         use std::time::{Duration, Instant};

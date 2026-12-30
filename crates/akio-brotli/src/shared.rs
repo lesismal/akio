@@ -1186,7 +1186,8 @@ mod tests {
     #[test]
     fn random_dictionaries() {
         let (mut valid, mut words) = (0, 0);
-        for seed in 1..3000u64 {
+        let seeds = if cfg!(miri) { 10u64 } else { 3000 };
+        for seed in 1..seeds {
             let mut s = Source::seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
             let spec = random_spec(&mut s);
             let dict = SharedDictionary::new(&spec.serialize()).expect("parses");
@@ -1198,7 +1199,7 @@ mod tests {
                     valid += 1;
                     // The encoder finds the words (its own references), and its stream
                     // decodes.
-                    if seed % 3 == 0 {
+                    if !cfg!(miri) && seed % 3 == 0 {
                         let q = 10 + (seed / 3 % 2) as u32;
                         let packed = compress_with_shared_dictionary(Level::new(q), &w, &dict);
                         let back = decompress_with_shared_dictionary(&packed, w.len(), &dict);
@@ -1209,7 +1210,11 @@ mod tests {
                 None => assert!(got.is_err(), "seed {seed}"),
             }
         }
-        assert!(valid > 1000, "{valid}");
-        assert!(words > 100, "{words}");
+        if cfg!(miri) {
+            assert!(valid > 0, "{valid}");
+        } else {
+            assert!(valid > 1000, "{valid}");
+            assert!(words > 100, "{words}");
+        }
     }
 }

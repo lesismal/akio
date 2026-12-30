@@ -1744,6 +1744,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn calls_time_out_by_default_and_finished_calls_leave_no_timer() {
         assert_eq!(Routes::new().call_timeout, Some(DEFAULT_CALL_TIMEOUT));
         let server = Server::new(Arc::new(
@@ -1803,6 +1804,7 @@ mod tests {
     /// on the deadline thread and `.wait()` waited for a deadline only that thread could fire,
     /// stalling every deadline in the process).
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn done_at_timeout_may_make_a_blocking_call() {
         let server = Server::new(Arc::new(
             Routes::new().handle("/never", |ctx| drop(ctx.detach())),
@@ -1828,6 +1830,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn peer_opened_streams_are_capped() {
         let server = Server::new(Arc::new(
             Routes::new()
@@ -1893,6 +1896,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn server_caps_peers_and_closes_silent_connections() {
         use std::io::Read;
         use std::net::TcpStream;

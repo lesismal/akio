@@ -1449,6 +1449,7 @@ mod tests {
     /// Calls that finish before their deadline leave no timer behind, on either side, and
     /// a long-deadline flood does not grow the timer table.
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn finished_calls_leave_no_deadline_timer() {
         let (e, c) = setup(GrpcServer::new().unary("/t.S/Echo", |_md, req, sink| {
             sink.send(&req);
@@ -1477,6 +1478,7 @@ mod tests {
 
     /// The server shortens a client's deadline to `max_deadline`.
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn peer_deadlines_are_clamped() {
         let held = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::new(Mutex::new(None));
@@ -1505,6 +1507,7 @@ mod tests {
     /// The client ends a call at its deadline even if the server never answers (and ignores
     /// `grpc-timeout`); unary calls get the client's default deadline.
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn client_enforces_deadlines() {
         struct Silent(Mutex<Vec<akio_http::Detached>>);
         impl Service for Silent {
@@ -1559,6 +1562,7 @@ mod tests {
     /// and the inner call waited for a deadline only that thread could fire: every gRPC
     /// deadline in the process stalled).
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn done_at_deadline_may_make_a_blocking_call() {
         struct Silent(Mutex<Vec<akio_http::Detached>>);
         impl Service for Silent {
@@ -1595,6 +1599,7 @@ mod tests {
     /// through the pool), and with no deadline `collect` ends, `UNAVAILABLE`, when the
     /// connection goes, rather than wait for ever.
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn collect_without_deadline_ends_when_the_connection_goes() {
         use std::{io::Write, net::TcpStream, sync::mpsc};
 
@@ -1700,6 +1705,7 @@ mod tests {
 
     /// `client_stream` requests and `collect` responses are gathered up to their limits.
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn gathered_messages_are_bounded() {
         let server = GrpcServer::new()
             .max_collect_bytes(1000)

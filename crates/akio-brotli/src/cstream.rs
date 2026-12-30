@@ -271,11 +271,22 @@ mod tests {
     /// insert-and-copy and distance codes here), and decodes.
     #[test]
     fn small_meta_blocks_send_kept_codes_again() {
-        for q in [1u32, 4, 5, 9, 11] {
+        let levels: &[u32] = if cfg!(miri) {
+            &[1, 4]
+        } else {
+            &[1, 4, 5, 9, 11]
+        };
+        for &q in levels {
             let mut c = Compressor::new(Level::new(q)).window_bits(18);
             let mut out = Vec::new();
             let mut want = Vec::new();
-            let n = if q == 11 { 200 } else { 1000 };
+            let n = if cfg!(miri) {
+                12
+            } else if q == 11 {
+                200
+            } else {
+                1000
+            };
             for i in 0..n {
                 let e = format!(
                     "event: tick\nid: {i}\ndata: {{\"seq\":{i},\"price\":{}.{:02}}}\n\n",
@@ -297,6 +308,10 @@ mod tests {
 
     /// The match tables grow with the stream, up to the level's size within the window.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "flushes 768 KiB across levels 4/5/9, too slow under Miri"
+    )]
     fn tables_grow_with_the_stream() {
         let event = b"event: tick\ndata: {\"seq\":1,\"price\":101.25}\n\n";
         // (level, window bits, bytes after one event, bytes after many)
