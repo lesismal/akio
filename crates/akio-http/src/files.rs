@@ -3296,6 +3296,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "File::set_modified is not supported under Miri")]
     fn open_file_cache_notices_a_file_renamed_over_the_cached_one() {
         let dir = scratch("rename");
         let p = dir.join("a.bin");
@@ -3418,6 +3419,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses OS filesystem watcher (inotify/kqueue)")]
     fn watched_entries_live_until_a_change() {
         let dir = scratch("watch");
         let sub = dir.join("a").join("b");
@@ -3484,6 +3486,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses OS filesystem watcher (inotify/kqueue)")]
     fn watch_limits_overflow_and_in_flight_changes_fall_back() {
         let dir = scratch("watchlimits");
         fs::create_dir_all(dir.join("d")).unwrap();
@@ -3537,6 +3540,7 @@ mod tests {
     /// files keep the interval rule (macOS watches the file itself).
     #[cfg(target_os = "linux")]
     #[test]
+    #[cfg_attr(miri, ignore = "uses OS filesystem watcher (inotify/kqueue)")]
     fn linked_files_are_not_vouched_for_on_linux() {
         let dir = scratch("watchlinks");
         let p = dir.join("x.txt");

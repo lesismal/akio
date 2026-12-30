@@ -3168,6 +3168,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn too_many_interim_1xx_responses_are_rejected_without_quadratic_draining() {
         use std::{
             io::{Read, Write},
@@ -3252,6 +3253,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn content_length_preallocation_is_capped_before_body_arrives() {
         use std::{
             io::{Read, Write},

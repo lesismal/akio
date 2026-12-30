@@ -3459,6 +3459,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn batched_stream_writes_and_response_headers_respect_pending_byte_limits() {
         use std::sync::{Arc, Mutex};
 
@@ -3580,6 +3581,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn zero_window_stall_triggers_goaway_and_releases_global_budget() {
         struct Nop;
         impl akio_core::Handler for Nop {
@@ -3646,6 +3648,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn reset_token_bucket_limits_burst() {
         struct Nop;
         impl akio_core::Handler for Nop {

@@ -646,15 +646,24 @@ mod tests {
             })
             .collect();
         // Short, long (past the 32 KiB window, so the tables slide), then short again.
-        let bodies: [Vec<u8>; 5] = [
-            json[..300].to_vec(),
-            json.clone(),
-            json.repeat(20),
-            b"abc".repeat(50),
-            json[..4000].to_vec(),
-        ];
+        let bodies: Vec<Vec<u8>> = if cfg!(miri) {
+            vec![json[..300].to_vec(), b"abc".repeat(50)]
+        } else {
+            vec![
+                json[..300].to_vec(),
+                json.clone(),
+                json.repeat(20),
+                b"abc".repeat(50),
+                json[..4000].to_vec(),
+            ]
+        };
+        let levels: &[u32] = if cfg!(miri) {
+            &[1, 6]
+        } else {
+            &[1, 2, 5, 6, 9]
+        };
         for format in [Format::Gzip, Format::Zlib] {
-            for level in [1, 2, 5, 6, 9] {
+            for &level in levels {
                 let level = Level::new(level);
                 for _ in 0..2 {
                     for b in &bodies {
@@ -669,7 +678,7 @@ mod tests {
             }
         }
         // One kept compressor per format and level.
-        assert_eq!(DEFLATERS.with(|d| d.borrow().len()), 10);
+        assert_eq!(DEFLATERS.with(|d| d.borrow().len()), 2 * levels.len());
     }
 
     #[test]

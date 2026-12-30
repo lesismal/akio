@@ -1415,6 +1415,7 @@ mod size_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn pipelined_ws_and_raw_takeovers_do_not_overtake_pending_ordered_responses() {
         use std::{
             io::{Read, Write},
@@ -1545,6 +1546,7 @@ mod size_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn h1_websocket_inherits_proxy_protocol_client_addr() {
         use std::{
             io::{Read, Write},

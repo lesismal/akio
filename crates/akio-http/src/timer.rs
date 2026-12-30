@@ -359,14 +359,15 @@ mod tests {
         let held = Arc::new(());
         let ran = Arc::new(AtomicUsize::new(0));
         let mut keys = Vec::new();
-        for _ in 0..10_000 {
+        let n = if cfg!(miri) { 200 } else { 10_000 };
+        for _ in 0..n {
             let (h, r) = (held.clone(), ran.clone());
             keys.push(after(Duration::from_secs(3600), move || {
                 drop(h);
                 r.fetch_add(1, Ordering::SeqCst);
             }));
         }
-        assert_eq!(Arc::strong_count(&held), 10_001);
+        assert_eq!(Arc::strong_count(&held), n + 1);
         for k in keys {
             cancel(k);
         }

@@ -3222,6 +3222,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn h2client_whole_body_strips_caller_content_length_and_reads_tiny_frames_linearly() {
         use super::*;
         use std::{
@@ -3373,6 +3374,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn websocket_timeout_prunes_ws_wait_when_settings_withheld() {
         use super::*;
         use std::{io::Read, net::TcpListener, sync::mpsc, time::Duration};
@@ -3445,6 +3447,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real TCP sockets")]
     fn dial_blocking_closes_late_connection_after_timeout() {
         use super::*;
         use akio::tls::{Certificate, PrivateKey, RootCerts, ServerConfig, Tls};
