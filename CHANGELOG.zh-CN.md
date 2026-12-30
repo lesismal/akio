@@ -10,6 +10,14 @@ akio 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-30
+
+### 修复
+
+- **akio-epoll、akio-uring**：修复 `LoopShared::take_into` 在 `has_cmds` 为 `false`
+  提前返回时未清理 `wake_pending` 的 lost-wakeup 竞态，并与 `post`/`post_if_running`
+  以 `SeqCst` 配对，避免跨线程唤醒被永久卡住导致请求超时。
+
 ## [1.1.0] - 2026-12-29
 
 ### 新增
@@ -6637,7 +6645,8 @@ DynHandler}` 再导出、`akio_http::transport`、`akio_ws::WsSession`、
 `akio-timer`、`akio-pool`、`akio-epoll` 和 `akio-uring` 是内部 crate，自身不作 semver 承诺
 （见 docs/api-stability.zh-CN.md）。
 
-[Unreleased]: https://github.com/lesismal/akio/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/lesismal/akio/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/lesismal/akio/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/lesismal/akio/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lesismal/akio/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/lesismal/akio/releases/tag/v1.0.0-rc.1

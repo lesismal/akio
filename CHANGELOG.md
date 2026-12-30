@@ -10,6 +10,15 @@ All notable changes to `akio` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-30
+
+### Fixed
+
+- **akio-epoll, akio-uring**: cleared stale `wake_pending` in `LoopShared::take_into` with
+  `SeqCst` pairing against `post`/`post_if_running` so a waker firing after a command was
+  already drained can no longer leave `wake_pending` wedged at `true` and stall subsequent
+  cross-thread wakes.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
@@ -8129,7 +8138,8 @@ Versioning: all crates are at `1.0.0-rc.1` and depend on each other with exact (
 `akio-sys`, `akio-buf`, `akio-timer`, `akio-pool`, `akio-epoll` and `akio-uring` are internal
 crates without a semver promise of their own (see docs/api-stability.md).
 
-[Unreleased]: https://github.com/lesismal/akio/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/lesismal/akio/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/lesismal/akio/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/lesismal/akio/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lesismal/akio/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/lesismal/akio/releases/tag/v1.0.0-rc.1
