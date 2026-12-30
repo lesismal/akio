@@ -163,18 +163,21 @@ mod tests {
         let mut e = StreamEncoder::new(c);
         let mut wire = Vec::new();
         let mut want = Vec::new();
-        for i in 0..200 {
+        let events = if cfg!(miri) { 10 } else { 200 };
+        let step = if cfg!(miri) { 5 } else { 50 };
+        for i in 0..events {
             let ev = format!("event: tick\ndata: {{\"seq\":{i}}}\n\n");
             want.extend_from_slice(ev.as_bytes());
             wire.extend_from_slice(e.encode(ev.as_bytes(), false));
             // Everything so far decodes from what was written so far.
-            if i % 50 == 0 {
+            if i % step == 0 {
                 assert_eq!(decode(&wire), want, "{c:?} after event {i}");
             }
         }
         // A large write that compresses poorly, then the end.
         let mut x = 1u32;
-        let big: Vec<u8> = (0..300_000)
+        let big_len = if cfg!(miri) { KEEP_OUT + 1024 } else { 300_000 };
+        let big: Vec<u8> = (0..big_len)
             .map(|_| {
                 x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                 (x >> 24) as u8

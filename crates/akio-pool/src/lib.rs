@@ -1299,6 +1299,8 @@ mod tests {
     /// wake-up because a thread is spinning or busy).
     #[test]
     fn no_job_is_stranded_under_many_producers() {
+        let iters = if cfg!(miri) { 100 } else { 20_000 };
+        let pause_every = if cfg!(miri) { 25 } else { 1000 };
         for max in [1, 2, 4] {
             let p = Pool::new(cfg(0, max, 1 << 20));
             let done = Arc::new(AtomicUsize::new(0));
@@ -1306,7 +1308,7 @@ mod tests {
                 .map(|k| {
                     let (p, done) = (p.clone(), done.clone());
                     thread::spawn(move || {
-                        for i in 0..20_000 {
+                        for i in 0..iters {
                             let d = done.clone();
                             if (i + k) % 7 == 0 {
                                 let mut b: Vec<Job> = (0..3)
@@ -1326,7 +1328,7 @@ mod tests {
                                 .ok()
                                 .unwrap();
                             }
-                            if i % 1000 == 0 {
+                            if i % pause_every == 0 {
                                 // Let the pool drain and its threads go to sleep now and then.
                                 thread::sleep(Duration::from_micros(300));
                             }
@@ -1336,7 +1338,7 @@ mod tests {
                 .collect();
             let mut want = 0;
             for k in 0..4 {
-                want += (0..20_000)
+                want += (0..iters)
                     .map(|i| if (i + k) % 7 == 0 { 3 } else { 1 })
                     .sum::<usize>();
             }
