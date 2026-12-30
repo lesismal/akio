@@ -386,7 +386,9 @@ mod tests {
             assert!(on_loop());
             let log = Rc::new(RefCell::new(Vec::new()));
             let start = Instant::now();
+            let scale = if cfg!(miri) { 10 } else { 1 };
             for (i, ms) in [30u64, 5, 15, 0].into_iter().enumerate() {
+                let ms = ms * scale;
                 let log = log.clone();
                 let _ = after(Duration::from_millis(ms), move || {
                     assert!(start.elapsed() >= Duration::from_millis(ms));

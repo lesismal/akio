@@ -1187,6 +1187,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "fills MAX_REGISTRY_ENTRIES; too slow under Miri")]
     fn registry_bounds_entries_and_reports_drops() {
         let r = Registry::new();
         for i in 0..MAX_REGISTRY_ENTRIES {

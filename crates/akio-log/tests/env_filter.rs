@@ -60,6 +60,7 @@ fn run(value: Option<&str>) -> (String, Vec<String>) {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "spawns subprocesses")]
 fn env_directives() {
     if std::env::var_os(CASE).is_some() {
         return child();

@@ -868,6 +868,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real UDP socket syscalls")]
     fn queue_limit_below_at_and_above() {
         let (mut r, rx) = replies(0);
         let to = rx.local_addr().unwrap();
@@ -938,6 +939,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses real UDP socket syscalls")]
     fn runs_to_one_address_stay_in_order() {
         let (mut r, rx) = replies(1 << 20);
         let to = rx.local_addr().unwrap();

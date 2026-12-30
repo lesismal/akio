@@ -54,6 +54,10 @@ fn env_off(name: &str) -> bool {
 }
 
 fn probe(opt: ffi::c_int) -> bool {
+    if cfg!(miri) {
+        let _ = opt;
+        return false;
+    }
     // SAFETY: plain syscalls on a socket we create and close here.
     unsafe {
         let fd = ffi::socket(ffi::AF_INET, ffi::SOCK_DGRAM | ffi::SOCK_CLOEXEC, 0);

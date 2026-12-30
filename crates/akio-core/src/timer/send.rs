@@ -208,7 +208,9 @@ mod tests {
         let s = Service::new(16, "akio-timer-test");
         let (tx, rx) = mpsc::channel();
         let start = Instant::now();
+        let scale = if cfg!(miri) { 10 } else { 1 };
         for (i, ms) in [60u64, 10, 30, 0].into_iter().enumerate() {
+            let ms = ms * scale;
             let tx = tx.clone();
             let _ = Service::after(
                 &s,
@@ -234,7 +236,7 @@ mod tests {
         let h = hits.clone();
         let t = Service::after(
             &s,
-            Duration::from_millis(50),
+            Duration::from_millis(if cfg!(miri) { 500 } else { 50 }),
             Box::new(move || {
                 h.fetch_add(1, Ordering::SeqCst);
             }),

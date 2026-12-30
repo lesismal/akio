@@ -235,6 +235,7 @@ fn errors_have_positions() {
 /// message elements cannot amplify the allocation without limit, as on the binary
 /// and JSON paths.
 #[test]
+#[cfg_attr(miri, ignore = "parses 65,536 values twice; too slow under Miri")]
 fn text_parse_bounds_the_value_count() {
     let lv = well_known::descriptor_pool()
         .get_message_by_name("google.protobuf.ListValue")

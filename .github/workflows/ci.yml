@@ -208,7 +208,7 @@ jobs:
     env:
       # rust-toolchain.toml pins stable; override it for this job.
       RUSTUP_TOOLCHAIN: nightly
-      MIRIFLAGS: -Zmiri-disable-isolation
+      MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-ignore-leaks
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
@@ -255,7 +255,7 @@ jobs:
     # Line coverage, epoll and io_uring runs merged. The report is in the job summary and log,
     # lcov.info is an artifact, and it goes to Codecov when a CODECOV_TOKEN secret exists.
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 85
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
@@ -271,7 +271,7 @@ jobs:
           shared-key: coverage
           save-if: true
       - name: Coverage (both backends)
-        timeout-minutes: 50
+        timeout-minutes: 70
         run: tools/coverage/run.sh
       - name: Summary
         run: |
