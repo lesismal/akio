@@ -4,7 +4,7 @@
 # default the one next to the main checkout of this repository).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-FIB=${FIB_DIR:-$(cd "$(git -C "$ROOT" rev-parse --git-common-dir)/../.." && pwd)/fib}
+FIB=${FIB_DIR:-$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)/../.." && pwd)/fib}
 OUT=${TMPDIR:-/tmp}/akio-arpc-interop
 mkdir -p "$OUT"
 cd "$ROOT" && cargo build -q --release -p akio-arpc --example arpc-interop

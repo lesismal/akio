@@ -49,6 +49,7 @@ func main() {
 			DNSNames: []string{"localhost"}}
 		der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 		config := http3.DefaultConfig()
+		config.StreamRequestBody = false
 		config.TLSConfig = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS13}
 		handler := http3.NewHandlerWithConfig(config, fibhttp.HandlerFunc(func(c *fibhttp.Context) {
 			if c.Request.URL.Path == "/echo" {

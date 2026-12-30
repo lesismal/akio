@@ -10,8 +10,14 @@ use crate::deflate::Inflater;
 /// uncompressed frames take the `whole_message` fast path and never touch this counter.
 static GLOBAL_WS_MEM: AtomicUsize = AtomicUsize::new(0);
 const GLOBAL_WS_MEM_LIMIT: usize = 128 << 20;
-/// Maximum continuation frames allowed in a single fragmented WebSocket message.
+/// Maximum tiny (`< 64` byte) continuation frames allowed in a single fragmented WebSocket
+/// message (`ws-fragment-bomb`).
 const MAX_WS_FRAGMENTS: u32 = 4096;
+/// Payload size below which a continuation frame counts toward [`MAX_WS_FRAGMENTS`].
+const MAX_WS_TINY_FRAGMENT_BYTES: u64 = 64;
+/// Absolute ceiling on continuation frames in a single fragmented WebSocket message (high enough
+/// for Autobahn 9.3.1 / 9.4.1: 4 MiB split into 64-byte frames = 65,536 fragments).
+const MAX_WS_TOTAL_FRAGMENTS: u32 = 131_072;
 
 /// Frame opcodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +217,8 @@ pub struct Decoder {
     partial: Option<Partial>,
     /// Number of continuation frames received for the current fragmented message.
     fragments: u32,
+    /// Number of tiny (`< 64` byte) continuation frames in the current fragmented message.
+    tiny_fragments: u32,
     /// Bytes currently charged by `self.partial` to [`GLOBAL_WS_MEM`].
     charged: usize,
     /// Payload of the control frame being read.
@@ -355,6 +363,7 @@ impl Decoder {
             hdr_len: 0,
             partial: None,
             fragments: 0,
+            tiny_fragments: 0,
             charged: 0,
             control: Vec::new(),
             pmd_no_ctx: None,
@@ -375,6 +384,7 @@ impl Decoder {
             hdr_len: 0,
             partial: None,
             fragments: 0,
+            tiny_fragments: 0,
             charged: 0,
             control: Vec::new(),
             pmd_no_ctx,
@@ -752,6 +762,7 @@ impl Decoder {
                     compressed = true;
                 }
                 self.fragments = 0;
+                self.tiny_fragments = 0;
                 let buf = if compressed {
                     // Reuse the compressed buffer of the previous message.
                     std::mem::take(&mut self.zbuf)
@@ -785,7 +796,11 @@ impl Decoder {
                     Some(p) => compressed = p.compressed(),
                 }
                 self.fragments = self.fragments.saturating_add(1);
-                if self.fragments > MAX_WS_FRAGMENTS {
+                if len < MAX_WS_TINY_FRAGMENT_BYTES {
+                    self.tiny_fragments = self.tiny_fragments.saturating_add(1);
+                }
+                if self.tiny_fragments > MAX_WS_FRAGMENTS || self.fragments > MAX_WS_TOTAL_FRAGMENTS
+                {
                     return Err(err(close::TOO_BIG, "too many message fragments"));
                 }
             }

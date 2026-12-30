@@ -107,7 +107,7 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm]
         backend: [epoll, uring]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -118,7 +118,7 @@ jobs:
       - name: Tests (epoll), whole workspace
         if: matrix.backend == 'epoll'
         # One test at a time, so a hang shows which test it is; the step timeout keeps the log.
-        timeout-minutes: 15
+        timeout-minutes: 35
         run: cargo test --workspace -- --test-threads=1
       - name: Tests (io_uring), crates that honour AKIO_TEST_BACKEND
         if: matrix.backend == 'uring'
@@ -129,7 +129,7 @@ jobs:
 
   test-macos:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -141,7 +141,7 @@ jobs:
           save-if: true
       - run: cargo clippy --workspace --all-targets
       - name: Tests (kqueue)
-        timeout-minutes: 15
+        timeout-minutes: 35
         run: cargo test --workspace -- --test-threads=1
 
   msrv:

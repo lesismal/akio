@@ -2,7 +2,7 @@
 //! `cargo run --release -p akio-http --example h2-server -- 0.0.0.0:8082`
 
 use akio::{Engine, Listener};
-use akio_http::{Context, Router, serve};
+use akio_http::{Context, HttpConfig, Router, serve_with};
 
 fn main() -> std::io::Result<()> {
     let addr = std::env::args()
@@ -21,8 +21,10 @@ fn main() -> std::io::Result<()> {
             let b = ctx.body().to_vec();
             ctx.bytes(200, "application/octet-stream", b);
         });
+    let mut cfg = HttpConfig::default();
+    cfg.http1 = false;
     let engine = Engine::builder()
-        .listen(Listener::tcp(addr).serve(serve(app)))
+        .listen(Listener::tcp(addr).serve(serve_with(cfg, app)))
         .build()?;
     println!("h2 on {:?}", engine.local_addrs());
     engine.run()
