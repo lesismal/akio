@@ -214,7 +214,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
         with:
           components: miri, rust-src
-      - run: cargo miri test -p akio-timer -p akio-buf -p akio-core -p akio-protobuf -p akio-log -p akio-regex
+      - run: cargo miri test --lib -p akio-timer -p akio-buf -p akio-core -p akio-protobuf -p akio-log -p akio-regex
       # `fuzzing::` tests replay the fuzz corpora: minutes per crate under Miri, and the fuzz
       # job already runs those inputs natively.
       - run: >-

@@ -265,6 +265,7 @@ mod tests {
     use crate::Regex;
 
     #[test]
+    #[cfg_attr(miri, ignore = "300-group capture matrix: too slow under Miri")]
     fn large_scratch_is_released_after_search() {
         let re = Regex::new(&"(a?)".repeat(300)).unwrap();
         let text = "a".repeat(1000);

@@ -1131,6 +1131,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "DFA vs NFA matrix: too slow under Miri")]
     fn accelerated_dfa_agrees_with_the_nfa() {
         let line =
             "2026-11-19T08:00:00Z conn 10.0.0.7:51234 closed: connection reset by peer after 15ms";

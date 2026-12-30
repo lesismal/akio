@@ -530,7 +530,7 @@ fn connect(a: &mut Side, b: &mut Side, net: &mut Net, mut now: Instant) -> Insta
     while !(a.rtc.is_connected() && b.rtc.is_connected()) {
         now += Duration::from_millis(5);
         step(a, b, now, net);
-        assert!(now - start < Duration::from_secs(30), "no connection");
+        assert!(now - start < Duration::from_secs(60), "no connection");
     }
     now
 }

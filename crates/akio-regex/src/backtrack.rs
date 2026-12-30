@@ -194,6 +194,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "exhaustive regex matrix: too slow under Miri")]
     fn agrees_with_the_pike_vm() {
         let patterns = [
             r"a+",
@@ -265,7 +266,8 @@ mod tests {
             seed as usize % m
         };
         let mut texts = vec![String::new()];
-        for len in 1..=5 {
+        let max_len = if cfg!(miri) { 3 } else { 5 };
+        for len in 1..=max_len {
             for k in 0..1usize << len {
                 texts.push(
                     (0..len)
@@ -274,7 +276,8 @@ mod tests {
                 );
             }
         }
-        for _ in 0..400 {
+        let count = if cfg!(miri) { 5 } else { 400 };
+        for _ in 0..count {
             let mut p = String::new();
             for _ in 0..=next(4) {
                 p.push_str(atoms[next(atoms.len())]);
@@ -291,6 +294,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "64 KiB input: too slow under Miri")]
     fn long_texts_go_to_the_pike_vm() {
         let re = Regex::new(r"(a+)(b)").unwrap();
         let n = 64 * 1024;
