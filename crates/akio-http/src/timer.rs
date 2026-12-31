@@ -278,8 +278,9 @@ mod tests {
     /// Waits up to 10 s for `cond`.
     fn eventually(cond: impl Fn() -> bool) -> bool {
         let start = Instant::now();
+        let timeout = Duration::from_secs(if cfg!(miri) { 30 } else { 10 });
         while !cond() {
-            if start.elapsed() > Duration::from_secs(10) {
+            if start.elapsed() > timeout {
                 return false;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -295,7 +296,8 @@ mod tests {
         let held = Arc::new(());
         let ran = Arc::new(AtomicUsize::new(0));
         let mut keys = Vec::new();
-        for _ in 0..1000 {
+        let n = if cfg!(miri) { 100 } else { 1000 };
+        for _ in 0..n {
             let (h, r) = (held.clone(), ran.clone());
             keys.push(after(Duration::from_secs(3600), move || {
                 drop(h);
