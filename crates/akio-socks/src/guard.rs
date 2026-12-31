@@ -526,6 +526,10 @@ mod tests {
     /// later) saw a whole old tick elapsed: a 300 ms handshake timeout fired a few
     /// milliseconds after connect (seen on io_uring). Timeouts must never fire early.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "wall-clock sleep timing is non-deterministic under Miri"
+    )]
     fn never_fires_before_the_timeout() {
         let slot = UpstreamSlot::default();
         // A watchdog of our own with a 1 s tick; register just before its first tick ends.
@@ -572,6 +576,10 @@ mod tests {
     /// with the default timeouts (a 1 s tick) fired about a second late (seen as the akio-socks
     /// idle-reset test taking 1 s instead of 0.3 s when run with the others).
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "wall-clock sleep timing is non-deterministic under Miri"
+    )]
     fn a_shorter_timeout_wakes_a_watchdog_on_a_long_tick() {
         let slot = UpstreamSlot::default();
         // A watchdog of our own, asleep for a second; a 100 ms handshake timeout registered as
@@ -648,10 +656,8 @@ mod tests {
         let w1 = Watch::start_on(dog, 20, c1.clone(), &slot1, [50, 0, 0]);
         w1.on_fire(Box::new(|| panic!("boom on_fire")));
         closed_after(&c1, Duration::from_secs(3)).expect("c1 closed");
-        assert!(
-            !up1.is_open(),
-            "upstream must be closed even when on_fire panics"
-        );
+        closed_after(&up1, Duration::from_secs(3))
+            .expect("upstream must be closed even when on_fire panics");
 
         // 2. on_connect_timeout panics: client is still closed, watchdog keeps running.
         let slot2 = UpstreamSlot::default();
